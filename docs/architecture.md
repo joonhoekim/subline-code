@@ -39,6 +39,12 @@ The inbox covers the workbench without switching tabs or taking terminal input. 
 
 The diff view uses the selected worktree and the same Git comparisons as Changes. A shared checkout has no reliable attribution for each hunk, so the heading identifies the scope of the diff. Closing the review closes the view without making a decision.
 
+## Coordination across restarts
+
+A member may still be running an older executable when a lead upgrades. An immediate transaction adds dependency and event tables to the version 1 database. Older readers keep their existing queries. A trigger checks dependencies on run insertion even for earlier launchers. Only a new task may add prerequisites, and each prerequisite has a lower task ID. This prevents cycles without a separate graph traversal.
+
+SQLite triggers append identifiers and the transition kind in the same transaction as each task change. A rolled-back update or replayed request leaves no extra event. Each observer keeps its own cursor. Missing terminal output and an observer's absence do not affect the task record.
+
 ## File views and editing
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.

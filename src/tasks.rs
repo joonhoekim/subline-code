@@ -1,5 +1,6 @@
 //! Commands and views shared by the local operator and members.
 mod bridge;
+mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -14,9 +15,11 @@ use std::{
 use subline_core::{Assignment, InboxItem, InboxKind, Member, Store, Task, random_key};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
 
-const HELP: &str = "slc task new GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
-slc task list [--repo DIR]
+const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
+slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS]
+slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
+slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
 slc task show TASK
 slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
@@ -30,7 +33,10 @@ slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
 slc finish SUMMARY --evidence TEXT
 
-Inbox covers all worktrees in the task database unless --repo selects one.
+Inbox and watch cover the task database unless --repo selects one worktree.
+Watch reads one batch of events after a sequence number. The default wait is zero.
+New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
+Follow-up creates a new task in the accepted run's worktree. Start it separately.
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
@@ -45,6 +51,14 @@ pub struct Card {
     pub detail: Vec<String>,
 }
 
+fn dependencies(task: &Task) -> String {
+    task.dependencies
+        .iter()
+        .map(|d| format!("T{} {}", d.id, d.state))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn card(task: Task, lead: bool) -> Card {
     let state = task.state().to_owned();
     let mut detail = vec![
@@ -52,6 +66,12 @@ fn card(task: Task, lead: bool) -> Card {
         format!("Files  {}", task.files),
         format!("Expected  {}", task.expected),
     ];
+    if let Some(run) = task.follow_up {
+        detail.push(format!("Follow-up to R{run}"));
+    }
+    if !task.dependencies.is_empty() {
+        detail.push(format!("Prerequisites  {}", dependencies(&task)));
+    }
     if lead && matches!(state.as_str(), "pending" | "stopped") {
         detail.push(format!("slc task start T{} -- PROGRAM", task.id));
     }
@@ -92,6 +112,9 @@ fn card(task: Task, lead: bool) -> Card {
             detail.push(format!("Decision  {note}"))
         }
         if lead && current {
+            if run.state == "closed" {
+                detail.push(format!("slc task follow-up R{} 'GOAL'", run.id))
+            }
             if run.state == "review" {
                 detail.push(format!("slc task accept R{} 'NOTE'", run.id))
             }
@@ -231,11 +254,13 @@ impl Binding {
 }
 
 fn brief(task: &Task, run: i64, prefix: &str) -> String {
-    let handover = if task.runs.len() > 1 {
-        "Read previous decisions and evidence in context before editing. Earlier runs are read-only."
-    } else {
-        ""
-    };
+    let mut handover = String::new();
+    if let Some(source) = task.follow_up {
+        handover.push_str(&format!("Follow-up to R{source}. Read its accepted report with the context command below before editing.\n"));
+    }
+    if task.runs.len() > 1 {
+        handover.push_str("Read previous decisions and evidence in context before editing. Earlier runs are read-only.");
+    }
     format!("You are the assigned member for T{}, run R{run}. Work only on this task.
 Worktree  {}
 Goal  {}
@@ -257,6 +282,33 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
+}
+
+// Keep prior evidence out of process arguments. Only the explicitly linked report
+// is part of the new assignment, not the source session's other attempts or mail.
+fn handoff(db: &Store, task: &Task) -> Result<()> {
+    let Some(run) = task.follow_up else {
+        return Ok(());
+    };
+    let source = db.task_for_run(run)?;
+    let report = source
+        .runs
+        .first()
+        .filter(|r| r.id == run && r.state == "closed" && source.root == task.root)
+        .context("follow-up source unavailable")?;
+    println!("Accepted report T{} R{run} (reference only)", source.id);
+    for (label, text) in [
+        ("Goal", source.goal.as_str()),
+        ("Result", report.result.as_deref().unwrap_or_default()),
+        ("Evidence", report.evidence.as_deref().unwrap_or_default()),
+        ("Decision", report.decision.as_deref().unwrap_or_default()),
+    ] {
+        println!("{label}");
+        for line in text.lines() {
+            println!("  {}", clean(line));
+        }
+    }
+    Ok(())
 }
 
 fn bootstrap(command: &[String]) -> Result<()> {
@@ -384,8 +436,39 @@ fn worktree(path: &str) -> Result<PathBuf> {
     Ok(trees[i].root.clone())
 }
 
+// The member can register even if the daemon's attachment reply was lost.
+// Reconcile just this attempt, without issuing another creation request.
+fn confirm_start(db: &Store, task: i64, run: i64, error: &str) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        let current = db.task(task)?;
+        let Some(attempt) = current.runs.first().filter(|r| r.id == run) else {
+            bail!("R{run} is no longer current. Check task show T{task}");
+        };
+        match attempt.state.as_str() {
+            "running" | "review" | "closed" => return Ok(()),
+            "stopped" => bail!("R{run} stopped. Check task show T{task} before a new attempt"),
+            _ if start.elapsed() < Duration::from_secs(3) => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            _ => bail!(
+                "R{run} launch unconfirmed: {}. Registration may still arrive. Check task show T{task} and the session before retrying.",
+                clean(error)
+            ),
+        }
+    }
+}
+
 struct Options(Vec<String>);
 impl Options {
+    fn flag(&mut self, flag: &str) -> bool {
+        if let Some(i) = self.0.iter().position(|s| s == flag) {
+            self.0.remove(i);
+            true
+        } else {
+            false
+        }
+    }
     fn take(&mut self, flag: &str) -> Result<Option<String>> {
         let Some(i) = self.0.iter().position(|s| s == flag) else {
             return Ok(None);
@@ -449,7 +532,16 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     ensure!(
         lead == matches!(
             op,
-            "new" | "list" | "inbox" | "show" | "start" | "accept" | "stop" | "reply"
+            "new"
+                | "follow-up"
+                | "list"
+                | "inbox"
+                | "watch"
+                | "show"
+                | "start"
+                | "accept"
+                | "stop"
+                | "reply"
         ),
         "unknown command, see slc task --help"
     );
@@ -458,8 +550,8 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         "use member commands inside an assigned session"
     );
     let n = match op {
-        "list" | "inbox" | "context" => 0,
-        "reply" | "accept" | "stop" => 2,
+        "list" | "inbox" | "watch" | "context" => 0,
+        "reply" | "accept" | "stop" | "follow-up" => 2,
         _ => 1,
     };
     ensure!(a.len() > n, "missing arguments, see slc task --help");
@@ -500,6 +592,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                     None => "\"$SUBLINE_CODE_BIN\"".to_owned(),
                 };
                 println!("{}", brief(&t, m.run, &prefix));
+                handoff(&db, &t)?;
                 print_card(card(t, false))
             }
             "ask" => {
@@ -546,35 +639,72 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         return Ok(());
     }
     match op {
-        "new" => {
-            let root = options.checkout()?;
-            let owner = options.take("--owner")?.unwrap_or_else(|| "member".into());
-            let files = options
-                .take("--files")?
-                .unwrap_or_else(|| "Only files required by the goal".into());
-            let expected = options
-                .take("--expect")?
-                .unwrap_or_else(|| "Changed files and verification results".into());
+        "watch" => watch::run(&db, options)?,
+        "new" | "follow-up" => {
+            let (goal, source, root, owner, files, expected) = if op == "follow-up" {
+                let run = id(&pos[1], 'R')?;
+                let parent = db.task_for_run(run)?;
+                (
+                    &pos[2],
+                    Some(run),
+                    parent.root,
+                    parent.owner,
+                    parent.files,
+                    parent.expected,
+                )
+            } else {
+                (
+                    &pos[1],
+                    None,
+                    options.checkout()?,
+                    "member".into(),
+                    "Only files required by the goal".into(),
+                    "Changed files and verification results".into(),
+                )
+            };
+            let after = options
+                .take("--after")?
+                .map(|ids| {
+                    ids.split(',')
+                        .map(|s| id(s.trim(), 'T'))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let owner = options.take("--owner")?.unwrap_or(owner);
+            let files = options.take("--files")?.unwrap_or(files);
+            let expected = options.take("--expect")?.unwrap_or(expected);
             options.done()?;
             println!(
                 "T{}",
-                db.create(
+                db.create_after(
                     Assignment {
                         root: &root,
-                        goal: &pos[1],
+                        goal,
                         owner: &owner,
                         files: &files,
                         expected: &expected
                     },
+                    &after,
+                    source,
                     &key
                 )?
             )
         }
         "list" => {
             let root = options.checkout()?;
+            let ready = options.flag("--ready");
             options.done()?;
             for t in db.list(&root)? {
-                println!("T{}  {}  {}", t.id, t.state(), clean(&t.goal))
+                if ready && t.state() != "pending" {
+                    continue;
+                }
+                let reason = if t.state() == "blocked" {
+                    format!("  [{}]", dependencies(&t))
+                } else {
+                    String::new()
+                };
+                println!("T{}  {}  {}{}", t.id, t.state(), clean(&t.goal), reason)
             }
         }
         "inbox" => {
@@ -600,16 +730,14 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             if let Some(ticket) = claim.ticket {
                 match launch::launch(&root, &dir, claim.id, &ticket, command) {
                     Ok(()) => (),
-                    Err(launch::LaunchError::NotSent(e)) => {
-                        db.exit(claim.id, &format!("Launch failed: {}", clean(&e)))?;
-                        bail!("R{} could not launch: {}", claim.id, clean(&e))
+                    Err(launch::LaunchError::Rejected(e)) => {
+                        if db.reject_launch(claim.id, &format!("Launch failed: {}", clean(&e)))? {
+                            bail!("R{} could not launch: {}", claim.id, clean(&e))
+                        }
+                        confirm_start(&db, task, claim.id, &e)?
                     }
                     Err(launch::LaunchError::Unconfirmed(e)) => {
-                        bail!(
-                            "R{} launch unconfirmed: {}. Check task show T{task} before retiring this run.",
-                            claim.id,
-                            clean(&e)
-                        )
+                        confirm_start(&db, task, claim.id, &e)?
                     }
                 }
             }

@@ -6,13 +6,13 @@ use std::{
 use subline_terminal_proto::{self as wire, Notice, Request, Size};
 
 pub enum LaunchError {
-    NotSent(String),
+    Rejected(String),
     Unconfirmed(String),
 }
 
 impl From<String> for LaunchError {
     fn from(error: String) -> Self {
-        Self::NotSent(error)
+        Self::Rejected(error)
     }
 }
 
@@ -27,7 +27,7 @@ pub fn launch(
     let root = path::absolute(root).map_err(error)?;
     // The daemon falls back to home for a missing working directory.
     if !root.is_dir() {
-        return Err(LaunchError::NotSent(format!(
+        return Err(LaunchError::Rejected(format!(
             "Worktree unavailable: {}",
             root.display()
         )));
@@ -80,7 +80,7 @@ pub fn launch(
             let _ = wire::write(&mut socket, &Request::Detach);
             Ok(())
         }
-        Some(Notice::Error(reason)) => Err(LaunchError::Unconfirmed(reason)),
+        Some(Notice::Error(reason)) => Err(LaunchError::Rejected(reason)),
         _ => Err(LaunchError::Unconfirmed(
             "No launch confirmation from subline-terminal".into(),
         )),

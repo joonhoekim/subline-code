@@ -6,13 +6,17 @@ use rusqlite::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
     time::Duration,
 };
 
+mod dependencies;
+pub mod events;
 mod read;
+pub use dependencies::Dependency;
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
@@ -79,6 +83,13 @@ impl Store {
         } else {
             ensure!(version == 1, "unsupported database version {version}")
         }
+        // Keep version 1 so members launched before the upgrade can still report.
+        if !tx.table_exists(None, "task_dependencies")? {
+            tx.execute_batch(include_str!("dependencies.sql"))?;
+        }
+        if !tx.table_exists(None, "task_events")? {
+            tx.execute_batch(include_str!("events.sql"))?;
+        }
         tx.commit()?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self(db))
@@ -139,6 +150,17 @@ impl Store {
     }
 
     pub fn create(&mut self, a: Assignment<'_>, key: &str) -> Result<i64> {
+        self.create_after(a, &[], None, key)
+    }
+
+    /// Wait for all named tasks. Only a closed run in this worktree can be a follow-up source.
+    pub fn create_after(
+        &mut self,
+        a: Assignment<'_>,
+        after: &[i64],
+        follow_up: Option<i64>,
+        key: &str,
+    ) -> Result<i64> {
         let root = a.root.canonicalize()?;
         ensure!(root.is_dir(), "invalid worktree");
         let path = root.to_str().context("expected UTF-8 worktree path")?;
@@ -152,18 +174,23 @@ impl Store {
         for text in [goal, owner, files, expected] {
             required(text)?
         }
-        self.write(
-            None,
-            key,
-            json!(["create", path, goal, owner, files, expected]),
-            |tx| {
-                tx.execute(
-                    "INSERT INTO tasks(root,goal,owner,files,expected) VALUES(?,?,?,?,?)",
-                    params![path, goal, owner, files, expected],
-                )?;
-                Ok(tx.last_insert_rowid())
-            },
-        )
+        let after = after.iter().copied().collect::<BTreeSet<_>>();
+        let payload = if after.is_empty() && follow_up.is_none() {
+            json!(["create", path, goal, owner, files, expected])
+        } else {
+            json!([
+                "create", path, goal, owner, files, expected, after, follow_up
+            ])
+        };
+        self.write(None, key, payload, |tx| {
+            tx.execute(
+                "INSERT INTO tasks(root,goal,owner,files,expected) VALUES(?,?,?,?,?)",
+                params![path, goal, owner, files, expected],
+            )?;
+            let id = tx.last_insert_rowid();
+            dependencies::attach(tx, id, path, after, follow_up)?;
+            Ok(id)
+        })
         .map(|x| x.0)
     }
 
@@ -184,6 +211,7 @@ impl Store {
                 matches!(state.as_str(), "pending" | "stopped"),
                 "task is {state}, cannot start another run"
             );
+            dependencies::check(tx, task)?;
             tx.execute(
                 "INSERT INTO runs(task,state,ticket) VALUES(?,'starting',?)",
                 params![task, hash(&ticket)],
@@ -287,6 +315,15 @@ impl Store {
         );
         tx.commit()?;
         Ok(())
+    }
+
+    /// Only invalidate a launch ticket that a supervisor has not yet consumed.
+    pub fn reject_launch(&mut self, run: i64, note: &str) -> Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE runs SET state='stopped',decision=?,ticket=NULL
+             WHERE id=? AND state='starting'",
+            params![note, run],
+        )? == 1)
     }
 
     /// Preserve a submitted report if the member exits during or after review.

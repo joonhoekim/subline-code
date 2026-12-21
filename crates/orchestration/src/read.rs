@@ -1,4 +1,4 @@
-use super::{Member, Result, Store};
+use super::{Dependency, Member, Result, Store, dependencies};
 use anyhow::Context;
 use rusqlite::{Connection, Row};
 use std::path::{Path, PathBuf};
@@ -39,6 +39,8 @@ pub struct Task {
     pub owner: String,
     pub files: String,
     pub expected: String,
+    pub dependencies: Vec<Dependency>,
+    pub follow_up: Option<i64>,
     pub runs: Vec<Run>,
 }
 #[derive(Debug)]
@@ -61,6 +63,11 @@ pub struct Question {
 }
 impl Task {
     pub fn state(&self) -> &str {
+        if self.runs.first().is_none_or(|run| run.state == "stopped")
+            && self.dependencies.iter().any(|d| d.state != "closed")
+        {
+            return "blocked";
+        }
         let Some(run) = self.runs.first() else {
             return "pending";
         };
@@ -135,11 +142,16 @@ impl Store {
         tx.commit()?;
         Ok(task)
     }
+    pub fn task_for_run(&self, run: i64) -> Result<Task> {
+        let tx = self.0.unchecked_transaction()?;
+        let task = load_for_run(&tx, run)?;
+        tx.commit()?;
+        Ok(task)
+    }
     pub fn context(&self, m: &Member<'_>) -> Result<Task> {
         let tx = self.0.unchecked_transaction()?;
         m.check(&tx)?;
-        let id = tx.query_row("SELECT task FROM runs WHERE id=?", [m.run], |r| r.get(0))?;
-        let task = load(&tx, id)?;
+        let task = load_for_run(&tx, m.run)?;
         tx.commit()?;
         Ok(task)
     }
@@ -180,6 +192,13 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
     })
 }
 
+fn load_for_run(db: &Connection, run: i64) -> Result<Task> {
+    let id = db
+        .query_row("SELECT task FROM runs WHERE id=?", [run], |r| r.get(0))
+        .with_context(|| format!("unknown run R{run}"))?;
+    load(db, id)
+}
+
 fn load(db: &Connection, id: i64) -> Result<Task> {
     let mut task = db
         .query_row(
@@ -193,11 +212,14 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                     owner: r.get(2)?,
                     files: r.get(3)?,
                     expected: r.get(4)?,
+                    dependencies: vec![],
+                    follow_up: None,
                     runs: vec![],
                 })
             },
         )
         .context("unknown task")?;
+    dependencies::load(db, &mut task)?;
     task.runs = db.prepare_cached(
         "SELECT id,state,session,result,evidence,decision FROM runs WHERE task=? ORDER BY id DESC"
     )?.query_map([id], |r| Ok(Run {

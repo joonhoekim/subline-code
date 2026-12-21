@@ -58,7 +58,7 @@ fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
 fn task_color(card: &Card) -> Color {
     let palette = theme::get();
     match card.state.as_str() {
-        "pending" | "waiting" => palette.gold,
+        "pending" | "waiting" | "blocked" => palette.gold,
         "starting" | "running" => palette.blue,
         "answered" | "review" => palette.mint,
         "stopped" => palette.red,

@@ -1,0 +1,96 @@
+use super::{Options, worktree};
+use anyhow::{Context, Result, ensure};
+use serde_json::json;
+use std::{
+    io::{self, Write},
+    thread,
+    time::{Duration, Instant},
+};
+use subline_core::{Store, events::Event};
+
+pub(super) fn run(db: &Store, mut options: Options) -> Result<()> {
+    let after = options.take("--after")?;
+    let timeout = Duration::from_secs(
+        options
+            .take("--timeout")?
+            .as_deref()
+            .unwrap_or("0")
+            .parse()
+            .context("expected non-negative seconds for --timeout")?,
+    );
+    let root = options
+        .take("--repo")?
+        .as_deref()
+        .map(worktree)
+        .transpose()?;
+    let as_json = options.flag("--json");
+    options.done()?;
+
+    let mut tail = db.event_tail()?;
+    let after = match after.as_deref() {
+        None => 0,
+        Some("now") => tail,
+        Some(value) => value
+            .parse()
+            .context("expected a non-negative integer or now for --after")?,
+    };
+    ensure!(
+        after >= 0,
+        "expected a non-negative integer or now for --after"
+    );
+    let start = Instant::now();
+    let mut scanned = after;
+    let events = loop {
+        // Sample before filtering. If nothing matches, only skip sequences
+        // already visible at that point, never a concurrent commit.
+        if tail > scanned {
+            let events = db.events(scanned, root.as_deref())?;
+            if !events.is_empty() {
+                break events;
+            }
+            scanned = tail;
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            break Vec::new();
+        }
+        thread::sleep(remaining.min(Duration::from_millis(100)));
+        tail = db.event_tail()?;
+    };
+
+    let cursor = events.last().map_or(after, |e| e.seq);
+    print_batch(&events, cursor, as_json)
+}
+
+fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if as_json {
+        let events: Vec<_> = events
+            .iter()
+            .map(|e| {
+                json!({
+                    "seq": e.seq, "kind": e.kind, "task": e.task,
+                    "run": e.run, "question": e.question,
+                })
+            })
+            .collect();
+        let result = json!({"cursor": cursor, "timed_out": events.is_empty(), "events": events});
+        writeln!(out, "{result}")?;
+    } else {
+        for event in events {
+            write!(out, "{}  {}  T{}", event.seq, event.kind, event.task)?;
+            if let Some(run) = event.run {
+                write!(out, "  R{run}")?;
+            }
+            if let Some(question) = event.question {
+                write!(out, "  Q{question}")?;
+            }
+            writeln!(out)?;
+        }
+        if events.is_empty() {
+            writeln!(out, "timeout")?;
+        }
+        writeln!(out, "cursor {cursor}")?;
+    }
+    Ok(out.flush()?)
+}

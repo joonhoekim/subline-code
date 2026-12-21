@@ -176,6 +176,210 @@ fn failed_launch_and_retry_do_not_claim_success() {
     assert!(!text.contains("R2"));
 }
 
+fn launch_reply(root: &Path, reject: bool) -> thread::JoinHandle<()> {
+    use std::os::unix::net::UnixListener;
+    use subline_terminal_proto::{self as wire, Notice, Request};
+    ok(root, &["task", "new", "Recover registration"]);
+    let listener = UnixListener::bind(root.join("daemon.sock")).unwrap();
+    let state = root.join("state");
+    thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        assert!(matches!(
+            wire::read(&mut socket).unwrap(),
+            Some(Request::Hello { .. })
+        ));
+        wire::write(
+            &mut socket,
+            &Notice::Hello {
+                version: wire::VERSION,
+                build: "test".into(),
+            },
+        )
+        .unwrap();
+        let Some(Request::Environment(vars)) = wire::read(&mut socket).unwrap() else {
+            panic!("expected launch environment")
+        };
+        let ticket = vars
+            .iter()
+            .find_map(|v| v.strip_prefix(b"SUBLINE_CODE_TICKET="))
+            .unwrap();
+        assert!(matches!(
+            wire::read(&mut socket).unwrap(),
+            Some(Request::New { .. })
+        ));
+        if reject {
+            wire::write(&mut socket, &Notice::Error("spawn denied".into())).unwrap();
+            return;
+        }
+        drop(socket);
+        drop(listener);
+        thread::sleep(Duration::from_millis(650));
+        let mut db = subline_core::Store::open(&state).unwrap();
+        db.register(1, std::str::from_utf8(ticket).unwrap(), "12")
+            .unwrap();
+        assert!(!db.reject_launch(1, "late error").unwrap());
+    })
+}
+
+#[test]
+fn daemon_rejection_retires_the_unused_ticket() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let daemon = launch_reply(root, true);
+    let out = cli(root, &["task", "start", "T1", "--", "sh"]);
+    daemon.join().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("spawn denied"));
+    assert!(ok(root, &["task", "show", "T1"]).contains("R1  stopped"));
+}
+
+#[test]
+fn lost_attachment_reply_reconciles_the_same_run_without_a_second_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let daemon = launch_reply(root, false);
+    let start = ["task", "start", "T1", "--request", "launch", "--", "sh"];
+    assert_eq!(ok(root, &start), "R1");
+    daemon.join().unwrap();
+    assert_eq!(ok(root, &start), "R1");
+    assert!(ok(root, &["task", "show", "T1"]).contains("R1  running  ·  session #12"));
+}
+
+#[test]
+fn readiness_and_follow_up_require_acceptance() {
+    use subline_core::{Member, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    ok(
+        root,
+        &[
+            "task", "new", "Original", "--owner", "layout", "--files", "tabs.rs", "--expect",
+            "test", "--repo", "other",
+        ],
+    );
+    ok(root, &["task", "new", "Integration", "--after", "T1"]);
+    let mut db = Store::open(&root.join("state")).unwrap();
+    let claim = db.claim(1, &["program".into()], "run").unwrap();
+    let token = db.register(claim.id, &claim.ticket.unwrap(), "7").unwrap();
+    let m = Member {
+        run: claim.id,
+        session: "7",
+        token: &token,
+    };
+    db.finish(&m, "Done", "Worked", "result").unwrap();
+    let next = [
+        "task",
+        "follow-up",
+        "R1",
+        "Additional test",
+        "--expect",
+        "more",
+        "--request",
+        "next",
+    ];
+    assert!(!cli(root, &next).status.success());
+    assert!(ok(root, &["task", "list", "--ready"]).is_empty());
+    assert!(ok(root, &["task", "list"]).contains("T1 review"));
+    assert!(
+        !cli(root, &["task", "start", "T2", "--", "true"])
+            .status
+            .success()
+    );
+    assert!(db.task(2).unwrap().runs.is_empty());
+    ok(root, &["task", "accept", "R1", "checked"]);
+    assert!(ok(root, &["task", "list", "--ready"]).contains("T2  pending"));
+    for _ in 0..2 {
+        assert_eq!(ok(root, &next), "T3");
+    }
+    let task = db.task(3).unwrap();
+    assert_eq!(task.root, other.canonicalize().unwrap());
+    assert_eq!(task.owner, "layout");
+    assert_eq!(task.files, "tabs.rs");
+    assert_eq!(task.expected, "more");
+    assert_eq!(task.follow_up, Some(1));
+    assert!(ok(root, &["task", "show", "T3"]).contains("Follow-up to R1"));
+    assert!(ok(root, &["task", "list", "--ready", "--repo", "other"]).contains("T3  pending"));
+    for invalid in ["T2,", "R1", "T0", "unknown"] {
+        assert!(
+            !cli(root, &["task", "new", "invalid", "--after", invalid])
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !cli(root, &["task", "start", "T3", "--", "true"])
+            .status
+            .success()
+    );
+    assert!(ok(root, &["task", "list", "--ready", "--repo", "other"]).is_empty());
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn follow_up_context_shares_the_accepted_report_without_the_old_mail() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
+    until(|| root.join("daemon.sock").exists());
+    ok(root, &["task", "new", "First change"]);
+    ok(
+        root,
+        &[
+            "task",
+            "start",
+            "T1",
+            "--",
+            "sh",
+            "-c",
+            r#"set -eu
+bin=$SUBLINE_CODE_BIN
+q=$("$bin" ask "private question")
+"$bin" wait "$q" --timeout 10
+"$bin" ack "$q"
+"$bin" finish "first result" --evidence "original evidence""#,
+        ],
+    );
+    until(|| ok(root, &["task", "inbox"]).contains("private question"));
+    ok(root, &["task", "reply", "Q1", "private answer"]);
+    until(|| ok(root, &["task", "show", "T1"]).contains("R1  review"));
+    ok(root, &["task", "accept", "R1", "validated"]);
+    ok(root, &["task", "follow-up", "R1", "Next change"]);
+    ok(
+        root,
+        &[
+            "task",
+            "start",
+            "T2",
+            "--",
+            "sh",
+            "-c",
+            r#"set -eu
+printf '%s' "$0" > brief
+"$SUBLINE_CODE_BIN" context --run R2 > context
+"$SUBLINE_CODE_BIN" finish "next result" --evidence "next check""#,
+        ],
+    );
+    until(|| ok(root, &["task", "show", "T2"]).contains("R2  review"));
+    let brief = fs::read_to_string(root.join("brief")).unwrap();
+    let context = fs::read_to_string(root.join("context")).unwrap();
+    assert!(brief.contains("Follow-up to R1"));
+    assert!(!brief.contains("original evidence"));
+    for expected in [
+        "Next change",
+        "first result",
+        "original evidence",
+        "validated",
+    ] {
+        assert!(context.contains(expected));
+    }
+    assert!(!context.contains("private question") && !context.contains("private answer"));
+}
+
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn two_disposable_sessions_share_a_worktree_and_receive_different_answers() {

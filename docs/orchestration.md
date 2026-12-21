@@ -46,6 +46,34 @@ Replace `PROGRAM ARG` with a trusted local member program and its arguments. The
 
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
+## Following events
+
+An event tells the lead what changed while it was away. The inbox shows what still needs attention. To use both, take a cursor before reading the inbox. A change during the read may appear in both. Check the current task before acting.
+
+```sh
+slc task watch --after now --json
+slc task inbox
+slc task watch --after 42 --timeout 60 --json
+```
+
+Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
+
+The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
+
+## Dependencies and follow-up work
+
+When the last prerequisite is accepted, a `ready` event identifies the waiting task in its own worktree, even if the approval happened elsewhere. A task created with every prerequisite already accepted is ready at creation. Its only initial event is `create`.
+
+```sh
+slc task new 'Check the combined changes' --after T1,T2 --request integration
+slc task list --ready
+slc task follow-up R1 'Extend the focus test to two windows' --request two-windows
+```
+
+Dependencies refer to earlier tasks, even across worktrees. A submitted report still needs the lead's acceptance. A stopped attempt keeps its dependants blocked until its replacement is accepted. `task list` and the task tab show the prerequisite IDs and states. `task list --ready` lists only unstarted tasks whose prerequisites are satisfied in the selected worktree. Check a stopped run separately before retrying it. Nothing launches automatically.
+
+A follow-up creates a new task in the accepted run's worktree. It inherits the owner, file scope and expected evidence unless you override them. Use the new task ID with `task start` and a trusted program. The new member reads the source goal, result, evidence and acceptance note through its own `context` command. It receives no earlier questions, credentials or terminal input. The new run has its own session. A dependency alone shares only IDs and states.
+
 ## Member commands
 
 Use the command prefix provided in the first prompt. It includes an absolute executable and a per-run `--via` socket. The socket works for descendants of the launch supervisor even when a shell filters environment variables. It lasts for the member process's lifetime. Shells that preserve the session environment can also use the following form.
@@ -63,7 +91,7 @@ A reply stays in SQLite until read and remains available for repeated reads. The
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.
-- `starting` means registration is pending or the launch could not be confirmed. `running` means a member registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
+- `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a member registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
 - A known launch failure or an observed exit without a report leaves the run `stopped`. If the supervisor disappears, the lead must check what is still running. Silent sessions never trigger automatic retries.
 - Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
 
