@@ -181,3 +181,26 @@ fn failed_child_can_be_retried_by_the_lead_in_the_same_slot() -> anyhow::Result<
     assert!(db.decide(child.run, true, "late", "accept").is_err());
     Ok(())
 }
+
+#[test]
+fn default_budget_includes_the_root_and_can_be_raised() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut db = Store::open(&root.join("state"))?;
+    let task = db.create(work(root), "new")?;
+    let cmd = ["agent".into()];
+    let run = db.claim(task, &cmd, "start")?;
+    let token = db.register(run.id, &run.ticket.unwrap(), "session")?;
+    let parent = worker(run.id, &token);
+    assert_eq!(db.children(&parent)?.0, 19);
+    for i in 1..20 {
+        db.delegate(&parent, work(root), &cmd, &format!("part-{i}"))?;
+    }
+    assert_eq!(db.children(&parent)?.0, 0);
+    assert!(db.delegate(&parent, work(root), &cmd, "over").is_err());
+
+    let other = tempfile::tempdir()?;
+    let (db, token) = tree(other.path(), 25);
+    assert_eq!(db.children(&worker(1, &token))?.0, 24);
+    Ok(())
+}

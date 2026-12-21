@@ -1,4 +1,4 @@
-//! Local review links come from a specific submission, never from arbitrary text.
+//! Review links come from a specific submission, never from arbitrary text.
 use super::{InboxItem, InboxKind, Options, Store, is_worker, state_dir};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -32,6 +32,9 @@ pub(super) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
         .into_iter()
         .find(|i| i.run == run && matches!(i.kind, InboxKind::Review { .. }))
         .with_context(|| format!("no pending review for R{run}"))?;
+    if (open || screenshot.is_some()) && crate::launch::local_only() {
+        subline_core::browser_origin(url(&item)?, true)?;
+    }
     if let Some(path) = screenshot {
         let InboxKind::Review {
             tab: Some(instance),

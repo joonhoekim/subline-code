@@ -49,9 +49,15 @@ A waiting worker can change the lead’s displayed state before the first row is
 
 Bound workers can query their own assignment and the state and accepted results of their direct children. The lead commands remain available to an unbound CLI. Routing questions to the lead is a collaboration rule in the assignment brief. It does not restrict a program’s access to other communication tools.
 
+## Default open, explicit restrictions
+
+A model can often choose a better way to use a tool as its capabilities improve. A hard-coded sequence or a list of approved sites freezes assumptions about today's tasks. Give agents general operations within the user's assignment. Keep restrictions explicit, tied to the reason for them and easy to revisit. The lead handles routine decisions and brings consequential choices to the user.
+
+A development server, a staging deployment and a shared drawing board can all be part of one task. The same browser commands work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
+
 ## Recursive delegation
 
-A worker may discover independent work after the lead has divided the original task. A depth limit alone allows a wide tree to consume many sessions. Each root run instead has a shared limit on the number of worker assignments. The worker chooses the shape of the tree. The lead retains every question and review, and the workbench sees the same conversation at every depth.
+A worker may discover independent work after the lead has divided the original task. A depth limit alone allows a wide tree to consume many sessions. Each root run shares a budget of 20 worker assignments by default. This adjustable budget manages finite session and compute resources. Revisit or remove it when resources no longer need this protection. The worker chooses the shape of the tree. The lead retains every question and review, and the workbench sees the same conversation at every depth.
 
 A delegation associates a new task with the specific parent run and the original root run. The store checks capacity, creates the assignment, issues its first ticket and records the caller’s request in one immediate transaction. A retry of a child task retains its parent and slot. A replacement parent has a new run ID and cannot take over its predecessor’s children.
 

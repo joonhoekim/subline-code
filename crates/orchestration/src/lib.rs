@@ -20,7 +20,7 @@ pub mod events;
 mod preview;
 mod read;
 pub use dependencies::Dependency;
-pub use preview::{tab_origin, validate_preview};
+pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
@@ -448,7 +448,7 @@ impl Store {
             m,
             result,
             evidence,
-            Some((tab_origin(url)?, Some(instance))),
+            Some((&tab_origin(url)?, Some(instance))),
             key,
         )
     }

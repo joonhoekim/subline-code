@@ -96,8 +96,14 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
     until(|| root.join("daemon.sock").exists());
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", server.local_addr().unwrap());
+    let start_url = format!("http://{}/start", server.local_addr().unwrap());
+    // Chromium resolves *.localhost to loopback, outside the local-only host list.
+    let url = format!(
+        "http://board.localhost:{}/",
+        server.local_addr().unwrap().port()
+    );
     server.set_nonblocking(true).unwrap();
+    let destination = url.clone();
     let fixture = thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
@@ -105,7 +111,16 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
                 client
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
-                if !matches!(client.read(&mut [0; 4096]), Ok(1..)) {
+                let mut request = [0; 4096];
+                let Ok(n @ 1..) = client.read(&mut request) else {
+                    continue;
+                };
+                if request[..n].starts_with(b"GET /start ") {
+                    write!(
+                        client,
+                        "HTTP/1.1 302 Found\r\nLocation: {destination}\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
                     continue;
                 }
                 client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<link rel=icon href='data:,'><input id=name><button onclick=\"if(document.querySelector('input').value==='kept') location.hash='filled'\">Submit</button>").unwrap();
@@ -128,7 +143,7 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
             r##"set -eu
 exec 2>errors
 s=$SUBLINE_CODE_BIN
-"$s" browser open "$0"
+"$s" browser open "$0" > origin
 "$s" browser fill '#name' kept
 "$s" browser click button
 "$s" browser url > page
@@ -138,7 +153,7 @@ s=$SUBLINE_CODE_BIN
 if "$s" browser fill '#name' changed; then exit 7; fi
 if "$s" browser close; then exit 8; fi
 touch transferred"##,
-            &url,
+            &start_url,
         ])
         .output()
         .unwrap();
@@ -157,6 +172,10 @@ touch transferred"##,
         thread::sleep(Duration::from_millis(100));
     }
     fixture.join().unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("origin")).unwrap().trim(),
+        url.trim_end_matches('/')
+    );
     assert_eq!(
         fs::read_to_string(root.join("page")).unwrap().trim(),
         format!("{url}#filled")
@@ -520,7 +539,7 @@ fn review_preview_is_explicit_and_retirement_does_not_imply_exit() {
     let root = dir.path();
     let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
     until(|| root.join("daemon.sock").exists());
-    let url = "http://127.0.0.1:4321/review?a=1&b=two#item";
+    let url = "https://staging.example.test:4321/review?a=1&b=two#item";
     let opener = root.join(if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -540,7 +559,7 @@ fn review_preview_is_explicit_and_retirement_does_not_imply_exit() {
         }
         cmd.output().unwrap()
     };
-    ok(root, &["task", "new", "Check local page"]);
+    ok(root, &["task", "new", "Check staging page"]);
     ok(
         root,
         &[
@@ -562,6 +581,15 @@ echo done > after-stop"#,
     let text = preview(false);
     assert!(text.status.success());
     assert_eq!(String::from_utf8(text.stdout).unwrap().trim(), url);
+    assert!(!root.join("opened").exists());
+    let blocked = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_BROWSER_LOCAL_ONLY", "1")
+        .env("PATH", root)
+        .args(["task", "preview", "R1", "--open"])
+        .output()
+        .unwrap();
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("local-only"));
     assert!(!root.join("opened").exists());
     assert!(preview(true).status.success());
     fs::write(root.join("fail"), "").unwrap();
@@ -702,6 +730,10 @@ level=$1
 brief=$2
 socket=$(printf '%s\n' "$brief" | awk -F"'" '/ --via / {print $4;exit}')
 test -n "$socket"
+test "$SUBLINE_CODE_BROWSER_LOCAL_ONLY" = 1
+printf '%s' "$brief" | grep -q 'Local-only mode'
+if env -i "$s" --via "$socket" finish unsafe --evidence skip --preview https://board.example 2> "blocked-$level"; then exit 2; fi
+grep -q local-only "blocked-$level"
 if "$s" task inbox; then exit 4; fi
 if [ "$level" = 3 ]; then
     if "$s" delegate extra -- /bin/false; then exit 5; fi
@@ -724,9 +756,9 @@ fi
 "$s" finish "verified $level" --evidence "checked $level"
 "#).unwrap();
     ok(root, &["task", "new", "root"]);
-    ok(
-        root,
-        &[
+    let start = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_BROWSER_LOCAL_ONLY", "1")
+        .args([
             "task",
             "start",
             "T1",
@@ -736,8 +768,10 @@ fi
             "/bin/sh",
             "delegate.sh",
             "1",
-        ],
-    );
+        ])
+        .output()
+        .unwrap();
+    assert!(start.status.success(), "{start:?}");
     until(|| ok(root, &["task", "inbox"]).contains("leaf question"));
     assert_eq!(worker_states(root).len(), 3);
     assert!(ok(root, &["task", "show", "T2"]).contains("Delegated by R1"));

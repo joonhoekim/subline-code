@@ -4,7 +4,9 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-pub const DEFAULT_MAX_WORKERS: u32 = 8;
+/// Temporary resource budget per root, including the initial worker.
+/// Revisit as resource costs change. The model chooses the tree shape.
+pub const DEFAULT_MAX_WORKERS: u32 = 20;
 
 #[derive(Debug)]
 pub struct Child {

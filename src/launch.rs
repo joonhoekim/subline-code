@@ -5,6 +5,18 @@ use std::{
 };
 use subline_terminal_proto::{self as wire, Notice, Request, Size};
 
+const LOCAL_ONLY: &str = "SUBLINE_CODE_BROWSER_LOCAL_ONLY";
+
+pub fn local_only() -> bool {
+    env::var_os(LOCAL_ONLY).is_some_and(|value| value == "1")
+}
+
+pub struct Parent<'a> {
+    pub daemon: &'a Path,
+    pub session: wire::SessionId,
+    pub local_only: bool,
+}
+
 pub enum LaunchError {
     Rejected(String),
     Unconfirmed(String),
@@ -22,7 +34,7 @@ pub fn launch(
     run: i64,
     ticket: &str,
     command: &[String],
-    parent: Option<(&Path, wire::SessionId)>,
+    parent: Option<Parent<'_>>,
 ) -> Result<(), LaunchError> {
     let error = |e: io::Error| e.to_string();
     let root = path::absolute(root).map_err(error)?;
@@ -55,6 +67,9 @@ pub fn launch(
             vars.push(setting);
         }
     }
+    if local_only() || parent.as_ref().is_some_and(|p| p.local_only) {
+        vars.push(format!("{LOCAL_ONLY}=1").into_bytes());
+    }
     let state_dir = path::absolute(state_dir).map_err(error)?;
     let mut state = b"SUBLINE_CODE_STATE_DIR=".to_vec();
     state.extend(wire::env::os_bytes(state_dir.as_os_str()));
@@ -63,7 +78,12 @@ pub fn launch(
     vars.push(format!("SUBLINE_CODE_TICKET={ticket}").into_bytes());
     // The worker bridge supplies the original daemon and session even when
     // the agent drops terminal environment variables in its command shell.
-    let mut socket = if let Some((daemon, id)) = parent {
+    let mut socket = if let Some(Parent {
+        daemon,
+        session: id,
+        ..
+    }) = parent
+    {
         vars.retain(|v| !v.starts_with(b"SUBLINE_TERMINAL_SOCKET="));
         let mut target = b"SUBLINE_TERMINAL_SOCKET=".to_vec();
         target.extend(wire::env::os_bytes(daemon.as_os_str()));

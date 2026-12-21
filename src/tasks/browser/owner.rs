@@ -116,7 +116,6 @@ impl Start {
 
 impl Owner {
     fn launch(start: Start) -> Result<Self> {
-        tab_origin(&start.url)?;
         ensure!(
             start.current()?.state == "running",
             "worker no longer active"
@@ -125,7 +124,7 @@ impl Owner {
         let socket = UnixListener::bind(dir.0.join("control"))?;
         socket.set_nonblocking(true)?;
         let instance = random_key()?;
-        let tab = Browser::launch(&start.url, &dir.0)?;
+        let tab = Browser::launch(&start.url, &dir.0, start.local_only)?;
         ensure!(
             start.current()?.state == "running",
             "worker no longer active"
@@ -150,7 +149,7 @@ impl Owner {
             );
             let url = self.tab.url()?;
             ensure!(
-                run.preview.as_deref() == Some(tab_origin(&url)?),
+                run.preview.as_deref() == Some(tab_origin(&url)?.as_str()),
                 "the original tab has left the submitted origin"
             );
             if capture {
@@ -255,10 +254,9 @@ pub(in crate::tasks) fn serve() -> Result<()> {
             bail!("browser launch failed")
         }
     };
-    send(
-        io::stdout().lock(),
-        &Reply::Ok(tab_origin(&owner.start.url)?.to_owned()),
-    )?;
+    // A redirect can change the origin before the first worker action.
+    let origin = tab_origin(&owner.tab.url()?)?;
+    send(io::stdout().lock(), &Reply::Ok(origin))?;
     ensure!(receive::<bool>(io::stdin().lock(), 16)?, "launch cancelled");
     owner.run()
 }

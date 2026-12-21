@@ -5,9 +5,17 @@ use std::{
 };
 
 #[test]
-fn rejects_remote_urls_before_launch() {
-    assert!(Browser::open("https://example.org/", true, &env::temp_dir()).is_err());
-    assert!(Browser::open("http://user:secret@localhost/", true, &env::temp_dir()).is_err());
+fn checks_browser_policy_before_launch() {
+    assert!(Browser::open("https://example.org/", true, &env::temp_dir(), true).is_err());
+    assert!(
+        Browser::open(
+            "http://user:secret@localhost/",
+            true,
+            &env::temp_dir(),
+            false
+        )
+        .is_err()
+    );
 }
 
 fn serve(server: TcpListener) -> io::Result<()> {
@@ -50,7 +58,7 @@ fn headless_tab_stays_bound_to_its_target() -> Result<()> {
     let server = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://{}/", server.local_addr()?);
     let fixture = thread::spawn(move || serve(server));
-    let mut tab = Browser::open(&url, true, &env::temp_dir())?;
+    let mut tab = Browser::open(&url, true, &env::temp_dir(), true)?;
     fixture.join().unwrap()?;
     let profile = tab._profile.path().to_owned();
     assert!(tab.alive());

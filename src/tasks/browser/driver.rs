@@ -16,7 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::tab_origin;
+use subline_core::browser_origin;
 use tempfile::TempDir;
 
 const ACTION: Duration = Duration::from_secs(5);
@@ -28,6 +28,7 @@ pub(super) struct Browser {
     target: String,
     session: String,
     frame: String,
+    local_only: bool,
 }
 
 fn executable() -> Result<PathBuf> {
@@ -109,16 +110,17 @@ fn start(profile: &Path, headless: bool) -> Result<(Pipe, Child)> {
 }
 
 impl Browser {
-    pub(super) fn launch(url: &str, dir: &Path) -> Result<Self> {
+    pub(super) fn launch(url: &str, dir: &Path, local_only: bool) -> Result<Self> {
         Self::open(
             url,
             env::var_os("SUBLINE_CODE_BROWSER_HEADLESS").is_some_and(|v| v == "1"),
             dir,
+            local_only,
         )
     }
 
-    fn open(url: &str, headless: bool, dir: &Path) -> Result<Self> {
-        tab_origin(url)?;
+    fn open(url: &str, headless: bool, dir: &Path, local_only: bool) -> Result<Self> {
+        browser_origin(url, local_only)?;
         let profile = tempfile::Builder::new()
             .prefix("slc-browser-")
             .permissions(Permissions::from_mode(0o700))
@@ -131,6 +133,7 @@ impl Browser {
             target: String::new(),
             session: String::new(),
             frame: String::new(),
+            local_only,
         };
         let deadline = Instant::now() + Duration::from_secs(12);
         let created = browser.pipe.call(
@@ -167,7 +170,7 @@ impl Browser {
         loop {
             match browser.document(deadline) {
                 Ok((_, current, ready)) if current != "about:blank" => {
-                    tab_origin(&current)?;
+                    browser_origin(&current, local_only)?;
                     if ready {
                         return Ok(browser);
                     }
@@ -234,7 +237,7 @@ impl Browser {
 
     fn current(&mut self, deadline: Instant) -> Result<(u64, String)> {
         let (context, url, _) = self.document(deadline)?;
-        tab_origin(&url)?;
+        browser_origin(&url, self.local_only)?;
         Ok((context, url))
     }
 

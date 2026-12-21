@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use subline_core::{Run, Store, Worker, tab_origin};
+use subline_core::{Run, Store, Worker, browser_origin};
 
 #[derive(Serialize, Deserialize)]
 struct Start {
@@ -23,6 +23,7 @@ struct Start {
     run: i64,
     registration: String,
     url: String,
+    local_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,19 +119,25 @@ fn current(db: &Store, worker: &Worker<'_>) -> Result<Run> {
         .context("run replaced")
 }
 
-pub(super) fn command(dir: &Path, db: &Store, worker: &Worker<'_>, args: &[String]) -> Result<()> {
-    let run = current(db, worker)?;
+pub(super) fn command(
+    dir: &Path,
+    db: &Store,
+    binding: &super::Binding,
+    args: &[String],
+) -> Result<()> {
+    let run = current(db, &binding.worker())?;
     ensure!(run.state == "running", "browser input ends at submission");
     let registration = run.observation_key.context("missing registration")?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let action = match args.as_slice() {
         ["open", url] => {
-            tab_origin(url)?;
+            browser_origin(url, binding.local_only)?;
             let start = Start {
                 dir: dir.into(),
                 run: run.id,
                 registration,
                 url: url.to_string(),
+                local_only: binding.local_only,
             };
             println!("{}", owner::start(&start)?);
             return Ok(());

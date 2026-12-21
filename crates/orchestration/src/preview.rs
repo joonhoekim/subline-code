@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, ensure};
+use url::{Host, Url};
 
-/// Validate a loopback HTTP URL and return its exact host and optional port for confirmation.
+/// Check the full link before storing it or handing it to a desktop opener.
 pub fn validate_preview(url: &str) -> Result<&str> {
     ensure!(
-        url.len() <= 2048 && url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
-        "preview URL must be at most 2048 visible ASCII characters without backslashes"
+        url.len() <= 2048 && url.is_ascii(),
+        "preview URL must be at most 2048 visible ASCII characters"
     );
-    let (authority, suffix) = split_local(url)?;
+    let (_, authority, suffix) = parse_http(url)?;
     ensure!(
         valid_suffix(suffix),
         "invalid preview path, query or fragment"
@@ -14,37 +15,70 @@ pub fn validate_preview(url: &str) -> Result<&str> {
     Ok(authority)
 }
 
-/// Only the origin is needed to identify a live tab's server. Never persist its route.
-pub fn tab_origin(url: &str) -> Result<&str> {
-    ensure!(
-        url.len() <= 32768 && url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
-        "expected a visible ASCII tab URL up to 32768 bytes without backslashes"
-    );
-    let (_, suffix) = split_local(url)?;
-    let origin = &url[..url.len() - suffix.len()];
+/// Match the browser's origin serialization. Never persist a live tab's route.
+pub fn tab_origin(url: &str) -> Result<String> {
+    browser_origin(url, false)
+}
+
+/// A local-only preference applies to the top-level document at each action.
+pub fn browser_origin(url: &str, local_only: bool) -> Result<String> {
+    let (parsed, _, _) = parse_http(url)?;
+    if local_only {
+        ensure!(
+            matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")),
+            "local-only browser mode requires localhost, 127.0.0.1 or [::1]"
+        );
+    }
+    let origin = parsed.origin().ascii_serialization();
     ensure!(origin.len() <= 2048, "invalid tab origin");
     Ok(origin)
 }
 
-fn split_local(url: &str) -> Result<(&str, &str)> {
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .context("preview URL must start with http:// or https://")?;
-    let (authority, suffix) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-    let port = ["127.0.0.1", "[::1]", "localhost"]
-        .into_iter()
-        .find_map(|host| authority.strip_prefix(host))
-        .context("preview host must be 127.0.0.1, [::1] or localhost")?;
+fn parse_http(input: &str) -> Result<(Url, &str, &str)> {
+    // The browser parser repairs some malformed URLs. Require an explicit
+    // authority and reject credentials before any such normalization.
     ensure!(
-        port.is_empty()
-            || port.strip_prefix(':').is_some_and(|digits| {
-                digits.bytes().all(|b| b.is_ascii_digit())
-                    && digits.parse::<u16>().is_ok_and(|n| n > 0)
-            }),
-        "expected a loopback host with an optional port from 1 to 65535"
+        input.len() <= 32768
+            && !input.contains('\\')
+            && !input.chars().any(|c| c.is_control() || c.is_whitespace()),
+        "expected a URL up to 32768 bytes without spaces, controls or backslashes"
     );
-    Ok((authority, suffix))
+    let (scheme, rest) = input
+        .split_once("://")
+        .context("expected an HTTP or HTTPS URL")?;
+    ensure!(
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"),
+        "expected an HTTP or HTTPS URL"
+    );
+    let (authority, suffix) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    ensure!(
+        !authority.is_empty() && !authority.contains('@'),
+        "expected a host without credentials"
+    );
+    let parsed = Url::parse(input).context("invalid browser URL")?;
+    ensure!(
+        !authority.ends_with(':') && parsed.port() != Some(0),
+        "invalid browser port"
+    );
+    let host = if authority.ends_with(']') {
+        authority
+    } else {
+        authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host)
+    };
+    match parsed.host().context("missing browser host")? {
+        Host::Ipv4(ip) => ensure!(ip.to_string() == host, "expected dotted decimal IPv4"),
+        Host::Domain(name) => ensure!(
+            name.strip_suffix('.')
+                .unwrap_or(name)
+                .split('.')
+                .all(|label| !label.is_empty()),
+            "invalid browser hostname"
+        ),
+        Host::Ipv6(_) => {}
+    }
+    Ok((parsed, authority, suffix))
 }
 
 fn valid_suffix(suffix: &str) -> bool {

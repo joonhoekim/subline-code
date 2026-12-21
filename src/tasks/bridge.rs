@@ -74,7 +74,14 @@ impl Bridge {
         let path = tmp.path().join("run");
         let listener = UnixListener::bind(&path)?;
         let daemon = subline_terminal_proto::paths::local_socket_path();
-        let bytes = serde_json::to_vec(&(dir, run, session, token, daemon))?;
+        let bytes = serde_json::to_vec(&(
+            dir,
+            run,
+            session,
+            token,
+            daemon,
+            crate::launch::local_only(),
+        ))?;
         thread::Builder::new()
             .name("worker-context".into())
             .spawn(move || {
@@ -99,7 +106,18 @@ pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
         !bytes.is_empty(),
         "command outside the assigned worker process tree"
     );
-    let (dir, run, session, token, daemon) = serde_json::from_slice(&bytes)?;
+    // Older supervisors send the first five fields only.
+    #[derive(serde::Deserialize)]
+    struct ContextFields(
+        PathBuf,
+        i64,
+        String,
+        String,
+        PathBuf,
+        #[serde(default)] bool,
+    );
+    let ContextFields(dir, run, session, token, daemon, local_only) =
+        serde_json::from_slice(&bytes)?;
     Ok((
         dir,
         Binding {
@@ -107,6 +125,7 @@ pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
             session,
             token,
             daemon,
+            local_only: local_only || crate::launch::local_only(),
         },
     ))
 }

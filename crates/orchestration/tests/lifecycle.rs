@@ -288,8 +288,51 @@ fn replacement_reads_earlier_decisions_and_rejects_late_reports() {
 }
 
 #[test]
-fn previews_require_an_exact_loopback_authority() {
+fn browser_origins_are_canonical_and_local_only_is_opt_in() {
+    use subline_core::{browser_origin, tab_origin};
+    assert_eq!(
+        tab_origin("HTTPS://Board.Example:443/page?q=1").unwrap(),
+        "https://board.example"
+    );
+    assert_eq!(
+        tab_origin("https://bücher.example/경로").unwrap(),
+        "https://xn--bcher-kva.example"
+    );
     for url in [
+        "https://localhost:3000/",
+        "http://127.0.0.1",
+        "http://[::1]",
+    ] {
+        browser_origin(url, true).unwrap();
+    }
+    for url in [
+        "http://localhost.example",
+        "https://board.example:8443",
+        "http://127.0.0.10",
+    ] {
+        assert_eq!(browser_origin(url, false).unwrap(), url);
+        assert!(browser_origin(url, true).is_err());
+    }
+    for url in [
+        "file:///test",
+        "https://user@example.org",
+        "https://@example.org",
+        "https://bad..host/",
+        "http://host:65536",
+    ] {
+        assert!(tab_origin(url).is_err());
+        assert!(validate_preview(url).is_err());
+    }
+}
+
+#[test]
+fn previews_accept_web_hosts_and_require_valid_links() {
+    for url in [
+        "http://localhost.",
+        "http://localhost.example",
+        "http://127.0.0.10",
+        "http://[::ffff:127.0.0.1]",
+        "https://example.org:5443/path?q=text#item",
         "http://localhost",
         "https://[::1]:65535/a%20b?x=1&y=2#top",
         "http://127.0.0.1:1?view=full",
@@ -303,16 +346,12 @@ fn previews_require_an_exact_loopback_authority() {
         "localhost:8000",
         "file://localhost/",
         "http:///localhost",
-        "http://localhost.",
-        "http://localhost.example",
         "http://user:pass@localhost",
         "http://localhost:80@example.org/",
         "http://localhost%2f.example",
         "http://localhost\\@example.org/",
         "http://127.1/",
-        "http://127.0.0.10",
         "http://2130706433",
-        "http://[::ffff:127.0.0.1]",
         "http://::1",
         "http://[::1]:",
         "http://[::1]:80:90",
@@ -348,7 +387,7 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
         session: "1",
         token: &token,
     };
-    let url = "http://localhost:4321/form?items[]=sensitive#private";
+    let url = "https://Board.Example:443/form?items[]=sensitive#private";
     let instance = subline_core::random_key()?;
     let finish =
         |db: &mut Store, tab| db.finish_with_tab(&worker, "ready", "passed", url, tab, "done");
@@ -376,7 +415,7 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
     );
     assert!(matches!(&db.inbox(None)?[0].kind, InboxKind::Review {
         tab: Some(tab), preview: Some(link), ..
-    } if *tab == instance && link == "http://localhost:4321"));
+    } if *tab == instance && link == "https://board.example"));
     db.decide(id, false, "revise", "decision")?;
     run(&mut db, task, "retry", "2");
     let history = db.task(task)?.runs;
@@ -399,8 +438,8 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
     };
     let finish =
         |db: &mut Store, url| db.finish_with_preview(&worker, "ready", "passed", Some(url), "done");
-    let url = "https://[::1]:4000/test?view=1#ok";
-    assert!(finish(&mut db, "https://example.org").is_err());
+    let url = "https://board.example:4000/test?view=1#ok";
+    assert!(finish(&mut db, "https://user@example.org").is_err());
     let sql = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
     sql.execute_batch(
         "CREATE TRIGGER reject_preview BEFORE INSERT ON run_previews
