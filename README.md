@@ -189,6 +189,17 @@ Click **Open inline** or **Reply** in the current session. Choose a palette, pla
 
 A successful answer becomes a separate JSON snapshot with a link to the original HTML. If saving fails, the command still returns the answer and writes a warning to stderr. Reopening the source starts the page afresh. See the saved JSON for the actual choices.
 
+The example can replay a choice even after the working file changes. Find the JSON snapshot with `slc artifact list`. Set `reply` to its ID and `original` to its `parent`. These commands combine the two saved versions into another self-contained HTML snapshot. Base64 keeps feedback, including quotes or HTML, out of executable code.
+
+```sh
+encoded=$(slc artifact read "$reply" | base64 | tr -d '\r\n')
+slc artifact read "$original" |
+  sed "s|data-answer=\"\"|data-answer=\"$encoded\"|" |
+  slc artifact save - --kind html --parent "$original" --title "Chosen cover"
+```
+
+Open **Chosen cover** in **Saved** to see the marked design. Only the example interprets the response fields. Other pages can use a completely different format.
+
 A harness can also call `subline-terminal web --wait design.html` for an unsaved exchange. The page proposes a value with `parent.postMessage({slt: value}, '*')`. If there is no proposed value, the review screen accepts a text response. With captured output the active session shows **Reply**. The process needs access to the shared SLT cache, the local session ID and a built-in viewer. Only use this for an explicit user decision. The reply is data and cannot authorise execution.
 
 ### Artifact commands

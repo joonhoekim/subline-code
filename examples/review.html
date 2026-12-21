@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-answer="">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Field notes · Cover study</title>
@@ -95,6 +95,8 @@ const colour = {
   Fjord:['#a0c5e1','#7c9fcd','#34628a','#172d47'],
   Heather:['#dfb1cf','#ba80a5','#755d87','#392e51']
 };
+// Only this example knows how its answer maps back to a cover.
+const answer = document.documentElement.dataset.answer;
 let palette, headline, mark;
 for (const [name,colours] of Object.entries(colour)) {
   const button = document.createElement('button');
@@ -123,7 +125,7 @@ function draw() {
   }
   $('#clear').disabled = !mark;
   const slt = {palette,colors,headline,titleWidthPercent,markPercentFromTopLeft:mark,feedback:$('#note').value};
-  parent.postMessage({slt},'*');
+  if (!answer) parent.postMessage({slt},'*');
 }
 const clamp = n => Math.max(0,Math.min(100,Math.round(n)));
 $('#cover').onclick = e => {
@@ -147,6 +149,29 @@ function reset() {
   draw();
 }
 $('#reset').onclick=reset;
-reset();
+if (!answer) {
+  reset();
+} else {
+  const bytes = Uint8Array.from(atob(answer), c => c.charCodeAt(0));
+  const saved = JSON.parse(new TextDecoder().decode(bytes));
+  palette = saved.palette;
+  headline = saved.headline;
+  mark = saved.markPercentFromTopLeft;
+  $('#size').value = saved.titleWidthPercent;
+  $('#note').value = saved.feedback;
+  draw();
+  $('header strong').textContent = 'Chosen cover';
+  $('header small').textContent = 'Field notes / Saved selection';
+  $('#hint').textContent = 'Open the original from the parent link in Saved to try another design.';
+  $('figcaption').textContent = mark ? 'Marked at '+mark.x+'% across, '+mark.y+'% down.' : 'No marked detail.';
+  $('#reset').remove();
+  $('#clear').remove();
+  $('#cover').onclick = $('#cover').onkeydown = null;
+  $('#cover').style.cursor = 'default';
+  for (const name of ['tabindex','role','aria-label']) $('#cover').removeAttribute(name);
+  document.querySelectorAll('button,input').forEach(control => control.disabled = true);
+  $('#note').readOnly = true;
+  $('#note').placeholder = 'No written feedback.';
+}
 </script>
 </html>
