@@ -69,7 +69,7 @@ pub fn launch(
     let mut socket = sessions::connect_for_creation().map_err(error)?;
     wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;
     let request = Request::New {
-        name: Some(format!("slc-member-R{run}")),
+        name: Some(format!("{}{run}", sessions::MEMBER_PREFIX)),
         size: Size {
             cols: 80,
             rows: 24,

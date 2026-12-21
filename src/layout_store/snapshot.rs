@@ -56,6 +56,7 @@ struct SavedTab {
 enum Resource {
     File(PathBuf),
     Diff { path: PathBuf, section: String },
+    // Legacy v1 tabs load as unavailable resources and are pruned with their splits.
     Task(i64),
     Terminal { id: u64, identity: String },
 }
@@ -72,7 +73,6 @@ impl Resource {
                 path: key.path.to_str()?.into(),
                 section: key.kind.label().into(),
             },
-            Page::Task(id) => Self::Task(*id),
             Page::Terminal(id) => {
                 let identity = w
                     .session(*id)
@@ -111,7 +111,6 @@ impl Resource {
                     kind,
                 })
             }
-            Self::Task(id) if *id > 0 => Page::Task(*id),
             Self::Terminal { id, identity } if !identity.is_empty() => {
                 let row = rows.iter().find(|s| s.id == *id)?;
                 if row.identity.as_ref() != Some(identity) {
@@ -277,7 +276,7 @@ impl Layout {
                     Tree {
                         root: w.tree.root.clone(),
                         panel: w.panel,
-                        show_activity: w.show_activity,
+                        show_activity: false, // Preserve the v1 shape for older readers.
                         folded_changes: w
                             .folded_changes
                             .iter()
@@ -352,7 +351,6 @@ impl Layout {
                 continue;
             };
             w.panel = tree.panel;
-            w.show_activity = tree.show_activity;
             w.folded_changes = tree.folded_changes.iter().cloned().collect();
             tree.view.apply(w, &[]);
             if tree

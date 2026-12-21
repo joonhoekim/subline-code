@@ -8,7 +8,6 @@ mod discovery;
 mod dock;
 mod editor;
 mod files;
-mod inbox;
 mod launch;
 mod layout_store;
 mod live;
@@ -22,6 +21,7 @@ mod sessions;
 mod sync;
 mod tasks;
 mod theme;
+mod tree;
 mod ui;
 mod usage;
 mod viewport;
@@ -46,14 +46,11 @@ use workspace::{Page, Panel, Worktree};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
-    Inbox,
     Project,
     Picker(picker::Command),
     RemoveProject(usize),
     Toggle(usize),
-    Activity(usize),
     ToggleChanges(usize),
-    Task(i64),
     Add(usize),
     Input(add::Field),
     Existing(bool),
@@ -81,7 +78,6 @@ enum Action {
 }
 
 struct App {
-    inbox: inbox::Inbox,
     usage: usage::Usage,
     edit: Option<editor::Request>,
     shared: bool,
@@ -128,7 +124,6 @@ impl App {
             .max_by_key(|(_, p)| p.components().count())
             .map_or(0, |(i, _)| i);
         Ok(Self {
-            inbox: inbox::Inbox::default(),
             usage: usage::Usage::default(),
             edit: None,
             shared: false,
@@ -245,7 +240,6 @@ impl App {
             return Ok(());
         }
         let w = self.current_mut();
-        w.next_board = None;
         w.files.show(None, 0)?;
         w.files.refresh();
         if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
@@ -370,9 +364,6 @@ impl App {
         changed
     }
     fn tick(&mut self) -> bool {
-        if self.inbox.open {
-            return self.inbox.poll();
-        }
         if self.poll_picker() {
             return true;
         }
@@ -584,8 +575,7 @@ impl App {
         }
         if !matches!(
             action,
-            Action::Activity(_)
-                | Action::ToggleChanges(_)
+            Action::ToggleChanges(_)
                 | Action::Toggle(_)
                 | Action::Theme
                 | Action::Wide
@@ -599,11 +589,6 @@ impl App {
             }
         }
         match action {
-            Action::Inbox => {
-                self.drag = None;
-                self.focus_session = None;
-                self.inbox.show()?;
-            }
             Action::Project => {
                 if !self.shared {
                     return Err("Shared projects are disabled in isolated mode".into());
@@ -638,10 +623,6 @@ impl App {
                     self.collapsed.insert(p.clone());
                 }
             }
-            Action::Activity(i) => {
-                let w = &mut self.trees[i];
-                w.show_activity = !w.show_activity;
-            }
             Action::Picker(_)
             | Action::Cancel
             | Action::Submit
@@ -666,23 +647,11 @@ impl App {
                 self.focus_right = false;
                 self.wide = false;
             }
-            Action::Session(_) | Action::Task(_) => {
-                let target = self
-                    .trees
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, w)| match action {
-                        Action::Session(id) if w.sessions.iter().any(|s| s.id == id) => {
-                            Some((i, Page::Terminal(id)))
-                        }
-                        Action::Task(id) if w.tasks.iter().any(|t| t.id == id) => {
-                            Some((i, Page::Task(id)))
-                        }
-                        _ => None,
-                    });
-                let Some((owner, page)) = target else {
+            Action::Session(id) => {
+                let Some(owner) = self.trees.iter().position(|w| w.session(id).is_some()) else {
                     return Ok(true);
                 };
+                let page = Page::Terminal(id);
                 if self.selected != owner {
                     self.switch(owner)?;
                 }
@@ -807,8 +776,7 @@ impl App {
         let Some(id) = self.focus_session.take() else {
             return false;
         };
-        if self.inbox.open
-            || self.terminal() != Some(id)
+        if self.terminal() != Some(id)
             || self.current().session(id).is_none()
             || self.layout.body.is_empty()
         {
@@ -836,17 +804,13 @@ impl App {
     }
     fn scroll(&mut self, delta: i32) {
         let height = self.layout.body.height as usize;
-        let end = if matches!(self.current().page(), Some(Page::Task(_))) {
-            self.layout.task_end
-        } else {
-            self.diff.len().saturating_sub(height)
-        };
+        let end = self.diff.len().saturating_sub(height);
         let w = self.current_mut();
         if let Some(i) = w.active {
             let tab = &mut w.tabs[i];
             match tab.page {
                 Page::File(_) => w.files.scroll(delta),
-                Page::Diff(_) | Page::Task(_) => {
+                Page::Diff(_) => {
                     tab.top = tab
                         .top
                         .min(end)
@@ -869,10 +833,6 @@ impl App {
         if let Event::Key(k) = &e
             && k.kind == KeyEventKind::Release
         {
-            return Ok(true);
-        }
-        if self.inbox.open {
-            self.inbox.handle(e, &self.layout.inbox, &self.trees);
             return Ok(true);
         }
         if self.interrupted {
@@ -948,7 +908,6 @@ impl App {
         }
         let page = self.layout.body.height.saturating_sub(1).max(1) as i32;
         let action = match k.code {
-            Key::Char('i') if k.modifiers.is_empty() => Action::Inbox,
             Key::Char('?') => Action::Help,
             Key::Char('p') => Action::Project,
             Key::Char('-') => Action::RemoveProject(self.selected),
@@ -1032,17 +991,6 @@ fn run(
     let previews = panes::Previews::start();
     let mut catalog = app.shared.then(catalog::Watch::start);
     let mut updates = sync::Updates::start();
-    // A slow read must neither stall input nor queue reads for hidden worktrees.
-    let (request, roots) = mpsc::sync_channel::<PathBuf>(0);
-    let (publish, boards) = mpsc::channel();
-    std::thread::spawn(move || {
-        for root in roots {
-            let result = tasks::board(&root);
-            if publish.send((root, result)).is_err() {
-                break;
-            }
-        }
-    });
     let mut dirty = true;
     loop {
         if let Some(request) = app.edit.take() {
@@ -1054,11 +1002,6 @@ fn run(
         }
         if let Some(catalog) = &mut catalog {
             dirty |= catalog.tick(&mut app)
-        }
-        if let Ok((root, result)) = boards.try_recv()
-            && let Some(w) = app.trees.iter_mut().find(|w| w.tree.root == root)
-        {
-            dirty |= w.update_board(result);
         }
         if let Some(update) = feed.latest() {
             let rows = update.map(|update| {
@@ -1107,32 +1050,6 @@ fn run(
                 continue;
             }
             previews.schedule(&mut app);
-            let now = Instant::now();
-            let w = app.current();
-            let reading_tasks = (w.panel == Panel::Agents && !app.layout.right.is_empty())
-                || app
-                    .layout
-                    .geometry
-                    .panes
-                    .iter()
-                    .any(|p| matches!(w.tabs[p.tab].page, Page::Task(_)));
-            let due = |i: &usize| app.trees[*i].next_board.is_none_or(|at| now >= at);
-            let next = reading_tasks
-                .then_some(app.selected)
-                .filter(due)
-                .or_else(|| {
-                    app.layout
-                        .visible_trees
-                        .iter()
-                        .copied()
-                        .filter(due)
-                        .min_by_key(|&i| app.trees[i].next_board)
-                });
-            if let Some(i) = next
-                && request.try_send(app.trees[i].tree.root.clone()).is_ok()
-            {
-                app.trees[i].next_board = Some(now + Duration::from_secs(1));
-            }
         }
         let wait = if app.attached { 25 } else { 160 };
         if event::poll(Duration::from_millis(wait))? {

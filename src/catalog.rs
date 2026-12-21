@@ -184,7 +184,6 @@ impl App {
             self.trees.push(w);
         }
         self.roots = self.trees.iter().map(|w| w.tree.root.clone()).collect();
-        self.inbox.restrict(&self.roots);
         let previous = selected.and_then(|p| self.roots.iter().position(|root| root == &p));
         self.selected = previous
             .or_else(|| folder.and_then(|p| self.roots.iter().position(|root| root == &p)))
@@ -375,7 +374,7 @@ mod tests {
         assert_eq!(child_checkouts(&paths), BTreeSet::from([repo.clone()]));
         let mut app = App::new(paths.clone()).unwrap();
         app.switch(app.index_at(&repo).unwrap()).unwrap();
-        app.current_mut().show_activity = true;
+        app.current_mut().panel = crate::Panel::Agents;
         let before = stamps(&paths, &app.roots);
         git(&["worktree", "add", "--detach", "../../external"]);
         assert_ne!(stamps(&paths, &app.roots), before);
@@ -383,7 +382,7 @@ mod tests {
             .unwrap();
         assert!(app.roots.contains(&base.join("external")));
         assert_eq!(app.current().tree.root, repo);
-        assert!(app.current().show_activity);
+        assert_eq!(app.current().panel, crate::Panel::Agents);
         fs::remove_dir_all(repo.join(".git")).unwrap();
         assert!(child_checkouts(&paths).is_empty());
         app.replace_catalog(paths.clone(), projects::discover(&paths))

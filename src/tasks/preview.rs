@@ -49,7 +49,7 @@ pub(super) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
     }
 }
 
-pub(crate) fn open_preview(item: &InboxItem) -> Result<()> {
+fn open_preview(item: &InboxItem) -> Result<()> {
     ensure!(!is_member(), "only the lead can open a review");
     let url = url(item)?;
     ensure!(item.root.is_dir(), "worktree unavailable");
@@ -57,7 +57,7 @@ pub(crate) fn open_preview(item: &InboxItem) -> Result<()> {
     ensure!(
         db.inbox(Some(std::slice::from_ref(&item.root)))?
             .contains(item),
-        "review changed, reopen the inbox"
+        "review changed, run slc task inbox again"
     );
     if let InboxKind::Review {
         tab: Some(instance),

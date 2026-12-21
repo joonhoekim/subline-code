@@ -1,4 +1,4 @@
-//! Commands and views shared by the local operator and members.
+//! Task commands for the lead and assigned members.
 mod bridge;
 mod browser;
 mod preview;
@@ -6,7 +6,6 @@ mod process;
 mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use preview::open_preview;
 use std::{
     env,
     ffi::OsString,
@@ -40,6 +39,11 @@ slc browser open URL | url | close
 slc browser fill SELECTOR TEXT | click SELECTOR | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
+Members send questions and results to the lead. The lead checks task inbox,
+answers questions and reviews evidence. Only the lead asks the user, using the
+existing conversation when a decision needs user input. Offer choices and a
+reasoned recommendation when useful. Summarize verified outcomes and material
+risks in that conversation. Keep routine coordination and retries internal.
 Inbox and watch cover the task database unless --repo selects one worktree.
 Watch reads one batch of events after a sequence number. The default wait is zero.
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
@@ -51,13 +55,11 @@ Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
 Stop retires a run in the database only. Check the session before reassigning.";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Card {
-    pub id: i64,
-    pub session: Option<u64>,
-    pub title: String,
-    pub state: String,
-    pub detail: Vec<String>,
+struct Card {
+    id: i64,
+    title: String,
+    state: String,
+    detail: Vec<String>,
 }
 
 fn dependencies(task: &Task) -> String {
@@ -163,10 +165,6 @@ fn card(task: Task, lead: bool, dir: &Path) -> Card {
         .collect();
     Card {
         id: task.id,
-        session: task
-            .runs
-            .first()
-            .and_then(|r| r.session.as_ref()?.parse().ok()),
         title: clean(&task.goal.replace('\n', " ")),
         state,
         detail,
@@ -210,31 +208,7 @@ pub(crate) fn state_dir() -> Result<PathBuf> {
     Ok(base.join("subline-code"))
 }
 
-pub fn board(root: &Path) -> Result<Vec<Card>, String> {
-    let read = || -> Result<Vec<Card>> {
-        let dir = state_dir()?;
-        let Some(store) = Store::reader(&dir)? else {
-            return Ok(vec![]);
-        };
-        if is_member() {
-            let binding = Binding::load()?;
-            let task = store.context(&binding.member())?;
-            return Ok(if task.root == root {
-                vec![card(task, false, &dir)]
-            } else {
-                vec![]
-            });
-        }
-        Ok(store
-            .list(root)?
-            .into_iter()
-            .map(|t| card(t, true, &dir))
-            .collect())
-    };
-    read().map_err(|e| clean(&e.to_string()))
-}
-
-pub(crate) fn is_member() -> bool {
+fn is_member() -> bool {
     [
         "SUBLINE_CODE_RUN",
         "SUBLINE_CODE_TOKEN",
@@ -314,10 +288,6 @@ Files  {}
 Expected evidence  {}
 {handover}
 
-If SUBLINE_TERMINAL_ID identifies this session and subline-terminal is available, use
-subline-terminal status busy 'SHORT TASK TITLE'
-when starting work or changing focus. Describe the current work in a few words. Keep private details out of the title.
-
 Use these exact command prefixes in this session. Replace placeholders with actual values.
 {prefix} context --run R{run}
 {prefix} ask 'QUESTION' --request unique-question-id
@@ -326,6 +296,8 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 {prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
 
 For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. To submit a live tab, use the same prefix with browser open URL, browser fill SELECTOR TEXT, browser click SELECTOR or browser screenshot PATH. Add --tab to finish to hand off the original tab. Omit credentials and private tokens.
+
+Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Do not contact the user or other members directly.
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)

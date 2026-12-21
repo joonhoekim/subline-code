@@ -1,6 +1,6 @@
 # subline-code
 
-A terminal workbench for projects, Git worktrees and live sessions. Each window has its own view of the shared project list.
+Subline Code brings projects, Git worktrees and live sessions together in a terminal window. The workbench follows desktop GUI conventions. Click a project on the left, work in centre tabs and use the right sidebar to browse files, inspect changes or return to a conversation. Each window has its own view of the shared project list.
 
 ![Choosing repositories in the workbench](docs/images/import-projects.png)
 
@@ -14,7 +14,7 @@ Run from the repository root in a UTF-8 terminal on Linux or macOS. True colour 
 
 The source launcher builds and starts the release binary. To use `slc` without Cargo or enable the subline-terminal button, [build the local package](docs/packaging.md) and put its bin directory on PATH.
 
-Files, Git and saved tasks work offline. Shells and member launches use a compatible local subline-terminal daemon. When none answers, creating a shell or starting a member starts `subline-terminald` from the executable's directory or PATH. Browsing the workspace never starts a daemon. Set `SLC_NO_AUTOSTART=1` to manage startup yourself. An explicit `SUBLINE_TERMINAL_SOCKET` also disables startup.
+Files and Git work offline. Shells and member launches use a compatible local subline-terminal daemon. When none answers, creating a shell or starting a member starts `subline-terminald` from the executable's directory or PATH. Browsing the workspace never starts a daemon. Set `SLC_NO_AUTOSTART=1` to manage startup yourself. An explicit `SUBLINE_TERMINAL_SOCKET` also disables startup.
 
 ## Workspace
 
@@ -53,17 +53,13 @@ Select a worktree on the left to restore its tabs, panes, scroll positions, expa
 
 Use the wheel over a sidebar, the tab bar, the overview, a pane or the project picker to scroll that area. The selection and keyboard focus stay where they are, even if the selected item scrolls out of view. Arrow keys bring the selection back into view.
 
-### Activity in the workspace
+### Sessions
 
-Press `n` or click **+** in the tab bar to open a shell. The terminal daemon chooses an unused name such as `hopper`, falling back to a number. Older `shell-` names with a random suffix appear as `Shell 12`, for example. This leaves the original session running under its existing name.
+Click **+** in the tab bar or press `n` to open a shell. The terminal daemon chooses an unused name such as `hopper`, falling back to a number. Older random `shell-` names appear as `Shell 12`, for example.
 
-An agent can update the tab and workspace label as its work changes. For example, run `subline-terminal status busy 'Check tab focus'` inside the session. A recognised agent's terminal title can also supply the label. The pane header keeps the session name alongside the task, and Agents and Overview keep the name on the first line. Clearing the report and title restores the name.
+Open **Agents** to switch sessions. A session can label its tab with a status report such as `subline-terminal status busy 'Check tab focus'`. A recognised agent’s terminal title can also supply the label. The pane header keeps the session name alongside the title.
 
-Expand the activity row under a worktree to see live sessions and tasks in progress or awaiting review. Each session shows its name and state. A child appears under its parent, including when it works in another checkout (↗). Click a session to focus its terminal in the owning worktree, or a task to read its details. Expanding the list keeps input in the current terminal.
-
-The live count includes shells and sessions started outside `slc task`. Parent links come from the terminal daemon. Sessions without a reported parent appear separately. Work inside a single session shares its status. Task counts are separate because a running task may also have a live session.
-
-If a lead finishes while a member is still working, the lead shows `↳ working`. When only a detached child command remains, it shows `↳ monitoring`. A question takes priority over an error, then active work. Click the arrow and state to open the session responsible, or click the name to open the lead. Agents and Overview show the source name on the second line. A question counts once in each list.
+An arrow beside a state points to a nested session. Click the state to open that session in its own checkout.
 
 A leading `~` marks a state inferred from a notification, recent output from a recognised agent, or a detached child command. Only an explicit report shows `done` or `error`. Three seconds of silence can clear an inferred working state. It cannot complete a turn.
 
@@ -92,7 +88,7 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 ### Files
 
-Select a directory to toggle it or a file to preview it. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB and clip long lines. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB and clip long lines. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
 
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
@@ -102,13 +98,9 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 ### Agents
 
-Press `2` to see [tasks and decisions](docs/orchestration.md) for this worktree above its sessions. Select a task to open the history and evidence in a centre tab. Use `slc task --help` for assignments and replies.
+Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-Press `i` or click **Inbox** to see questions, reviews and replies that stopped members did not acknowledge across all projects in this window. If you are typing in a terminal, press F6 first. Open an item with Enter or a click. Use `r` to reply, `d` to inspect the entire worktree, `a` to accept a report or `x` to request changes. Write a note, press Ctrl+S to review it, then Enter to confirm. Esc backs out one step at a time. Closing the inbox leaves the keyboard in the workbench.
-
-From a lead shell, use `slc task watch --after now --timeout 60` to wait for the next batch of task events. Pass the returned number to `--after` to resume. Use `task new GOAL --after T1,T2` to wait for two accepted tasks, `task list --ready` to find work you can start, and `task follow-up R1 GOAL` to give the next member an accepted report. See [dependencies and follow-up work](docs/orchestration.md#dependencies-and-follow-up-work).
-
-Members can submit a [local link](docs/orchestration.md#local-browser-previews) with `finish --preview URL`. To keep a form or other page state, use `browser open URL` and `finish --tab` to [hand off the original tab](docs/orchestration.md#handing-off-a-live-tab). Press `b` in the inbox review to check the destination and `o` to open it. After requesting changes, check the old member's process status in the task tab before assigning another attempt.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. [Member sessions and their messages](docs/orchestration.md) stay out of the workbench.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
@@ -160,8 +152,6 @@ Open two tabs. Drag a tab to the left, right, top or bottom of a pane and releas
 
 Dragging a divider changes the split ratio. Drag the outside borders of the centre to resize the sidebars. When space runs out, only the focused pane appears. The split returns when the window grows. Press `u` to return to one pane while keeping all tabs open.
 
-![File and task panes inside a Ghostty window](docs/images/docking.png)
-
 ## Colours
 
 Press `t` or click **Theme** to switch colours in this window. The footer shows the current source. Choose the starting preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`.
@@ -191,7 +181,6 @@ gold=215
 | w or + | Add a worktree |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
-| i | Open the lead inbox across projects |
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |

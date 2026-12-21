@@ -10,13 +10,14 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::theme;
+use crate::{theme, tree};
 use ratatui::{
     Frame,
     layout::Rect,
     style::Style,
     text::{Line, Span},
 };
+use unicode_width::UnicodeWidthStr;
 
 const PREVIEW_LIMIT: usize = 512 * 1024;
 
@@ -24,7 +25,7 @@ const PREVIEW_LIMIT: usize = 512 * 1024;
 struct Entry {
     path: PathBuf,
     label: String,
-    depth: usize,
+    levels: Vec<bool>,
     directory: bool,
     expanded: bool,
 }
@@ -85,7 +86,7 @@ impl TreeWatch {
             error: None,
             stamps,
         };
-        match children(&self.root, 0) {
+        match children(&self.root, None) {
             Ok(entries) => listing.entries = entries,
             Err(e) => {
                 listing.error = Some(format!("Cannot read folder · {e}"));
@@ -96,7 +97,7 @@ impl TreeWatch {
         while i < listing.entries.len() {
             let e = &listing.entries[i];
             if e.directory && expanded.contains(&e.path) {
-                match children(&e.path, e.depth + 1) {
+                match children(&e.path, Some(&e.levels)) {
                     Ok(items) => {
                         listing.entries[i].expanded = true;
                         listing.entries.splice(i + 1..i + 1, items);
@@ -198,7 +199,7 @@ impl Files {
             let start = self.selected + 1;
             let count = self.entries[start..]
                 .iter()
-                .take_while(|child| child.depth > entry.depth)
+                .take_while(|child| child.levels.len() > entry.levels.len())
                 .count();
             self.entries.drain(start..start + count);
             self.entries[self.selected].expanded = false;
@@ -211,7 +212,7 @@ impl Files {
 
     fn expand(&mut self, index: usize) -> io::Result<()> {
         let entry = &self.entries[index];
-        let children = children(&entry.path, entry.depth + 1)?;
+        let children = children(&entry.path, Some(&entry.levels))?;
         self.entries[index].expanded = true;
         self.entries.splice(index + 1..index + 1, children);
         Ok(())
@@ -325,13 +326,15 @@ impl Files {
                 "▾ "
             } else if entry.directory {
                 "▸ "
-            } else {
+            } else if entry.levels.is_empty() {
                 "· "
+            } else {
+                "─ "
             };
-            let indent = (entry.depth * 2).min(usize::from(row.width.saturating_sub(8)));
+            let guides = tree::guides(&entry.levels, row.width.saturating_sub(12));
+            let room = row.width.saturating_sub(2 + guides.width() as u16);
             let line = Line::from(vec![
-                Span::styled(if active { "▏" } else { " " }, Style::new().fg(theme.mint)),
-                Span::raw(" ".repeat(indent)),
+                Span::styled(guides, Style::new().fg(theme.muted)),
                 Span::styled(
                     glyph,
                     Style::new().fg(if active || current {
@@ -341,7 +344,7 @@ impl Files {
                     }),
                 ),
                 Span::styled(
-                    &*entry.label,
+                    tree::fit(&entry.label, room),
                     Style::new().fg(if current || active {
                         theme.mint
                     } else {
@@ -469,7 +472,7 @@ fn check_path(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn children(path: &Path, depth: usize) -> io::Result<Vec<Entry>> {
+fn children(path: &Path, parent: Option<&[bool]>) -> io::Result<Vec<Entry>> {
     check_path(path)?;
     let mut entries = Vec::new();
     for item in fs::read_dir(path)? {
@@ -503,7 +506,7 @@ fn children(path: &Path, depth: usize) -> io::Result<Vec<Entry>> {
         entries.push(Entry {
             path: item.path(),
             label: clean(&label),
-            depth,
+            levels: Vec::new(),
             directory: kind.is_dir(),
             expanded: false,
         });
@@ -513,6 +516,14 @@ fn children(path: &Path, depth: usize) -> io::Result<Vec<Entry>> {
             .cmp(&a.directory)
             .then_with(|| a.path.cmp(&b.path))
     });
+    if let Some(parent) = parent {
+        let count = entries.len();
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry.levels.reserve(parent.len() + 1);
+            entry.levels.extend_from_slice(parent);
+            entry.levels.push(i + 1 < count);
+        }
+    }
     Ok(entries)
 }
 
@@ -647,6 +658,41 @@ mod tests {
             assert_eq!(row.trim_end(), "  1      let a = \"�");
             assert_eq!(foreground(&terminal, "�"), expected);
         }
+    }
+
+    #[test]
+    fn connectors_follow_sibling_order_after_scroll_refresh_and_collapse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::write(root.join("src/nested/name.rs"), "").unwrap();
+        fs::write(root.join("src/z.rs"), "").unwrap();
+        let mut files = Files::new(root);
+        files.open().unwrap();
+        files.navigate(1);
+        files.open().unwrap();
+        let first_line = |files: &Files| {
+            let mut terminal = Terminal::new(TestBackend::new(22, 1)).unwrap();
+            terminal
+                .draw(|f| files.draw_tree(f, f.area(), true))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        files.navigate(1);
+        assert_eq!(first_line(&files).trim_end(), "│└─ name.rs");
+        fs::remove_file(root.join("src/z.rs")).unwrap();
+        files.refresh();
+        assert_eq!(first_line(&files).trim_end(), " └─ name.rs");
+        files.navigate(-1);
+        files.open().unwrap();
+        assert_eq!(first_line(&files).trim_end(), "└▸ nested");
+        assert_eq!(files.entries.len(), 2);
     }
 
     #[test]

@@ -313,11 +313,11 @@ fn empty_window_can_start_adding_a_project() {
 }
 
 #[test]
-fn hide_workbench_hosts_but_keep_member_sessions() {
+fn hide_workbench_hosts() {
     use sessions::is_workbench;
     assert!(is_workbench("slc-view-123-1", None));
     assert!(is_workbench("shell", Some("/bin/subline-code")));
-    assert!(!is_workbench("slc-member-R4", Some("/bin/slc")));
+    assert!(is_workbench("shell", Some("/bin/slc")));
     assert!(!is_workbench("shell", Some("bash")));
 }
 
@@ -406,112 +406,24 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
 }
 
 #[test]
-fn agents_keep_tasks_sessions_and_history_distinct_across_updates() {
+fn agents_keep_sessions_and_history_distinct() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let other = root.join("other");
-    fs::create_dir(&other).unwrap();
-    let mut app = App::new(vec![root.clone(), other]).unwrap();
-    app.update(Ok(vec![Session {
-        id: 9,
-        identity: None,
-        ports: vec![],
-        parent: None,
-        name: "worker".into(),
-        title: String::new(),
-        dir: Some(root),
-        agents: vec![],
-        activity: subline_terminal_proto::activity::Display::direct(
-            subline_terminal_proto::SessionId(9),
-            None,
-        ),
-        note: String::new(),
-        depth: 0,
-        windows: 0,
-    }]));
-    let card = |id, state: &str| tasks::Card {
-        id,
-        session: None,
-        title: format!("Goal {id}"),
-        state: state.into(),
-        detail: vec!["Which branch?".into()],
-    };
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    app.update(Ok(vec![session_row(9, None, temp.path())]));
     let w = app.current_mut();
     w.history.push(workspace::Record {
         session: "earlier".into(),
         transcript: None,
         at: 0,
     });
-    assert!(w.update_board(Ok(vec![card(9, "waiting"), card(8, "running")])));
     draw(&mut app, 120, 24);
     click(&mut app, Action::Select(Panel::Agents));
     key(&mut app, Key::Enter);
-    assert_eq!(app.current().page(), Some(&Page::Task(9)));
-    let answered = vec![card(8, "waiting"), card(9, "answered")];
-    assert!(app.current_mut().update_board(Ok(answered.clone())));
-    assert!(!app.current_mut().update_board(Ok(answered)));
-    assert_eq!(app.current().agent, 1);
-    key(&mut app, Key::Enter);
-    assert_eq!(app.current().tabs.len(), 1);
-    assert!(!app.attached);
-    draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(2));
     assert_eq!(app.terminal(), Some(9));
-    click(&mut app, Action::Open(3));
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Open(1));
     assert!(matches!(app.current().page(), Some(Page::Conversation(_))));
-    click(&mut app, Action::Switch(1));
-    assert!(app.current().tasks.is_empty());
-}
-
-#[test]
-fn narrow_task_detail_wraps_and_scrolls_to_the_last_line_offline() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut app = App::new(vec![temp.path().to_owned()]).unwrap();
-    let card = tasks::Card {
-        id: 5,
-        session: None,
-        title: "Measure".into(),
-        state: "review".into(),
-        detail: vec![
-            "東京".repeat(55),
-            "Evidence".into(),
-            "slc task accept R1 'NOTE'".into(),
-        ],
-    };
-    app.current_mut().update_board(Ok(vec![card]));
-    draw(&mut app, 44, 10);
-    key(&mut app, Key::Char('a'));
-    draw(&mut app, 44, 10);
-    key(&mut app, Key::Enter);
-    draw(&mut app, 44, 10);
-    assert!(app.layout.task_end > 0);
-    for _ in 0..5 {
-        key(&mut app, Key::PageDown);
-    }
-    let mut terminal = Terminal::new(TestBackend::new(44, 10)).unwrap();
-    terminal
-        .draw(|frame| app.layout = ui::draw(frame, &app))
-        .unwrap();
-    // A command can wrap anywhere. Read only the task pane in display order.
-    let text: String = app
-        .layout
-        .body
-        .positions()
-        .map(|p| terminal.backend().buffer()[p].symbol())
-        .collect();
-    assert!(text.contains("Evidence"));
-    assert!(text.contains("slc task"));
-    assert!(text.contains("accept R1 'NOTE'"));
-    assert!(text.contains("review"));
-    let area = app.layout.body;
-    app.handle(Event::Mouse(MouseEvent {
-        kind: MouseEventKind::ScrollUp,
-        column: area.x,
-        row: area.y,
-        modifiers: KeyModifiers::NONE,
-    }))
-    .unwrap();
-    assert!(app.current().tabs[0].top < app.layout.task_end);
+    assert!(!app.attached);
 }
 
 #[test]
@@ -998,40 +910,27 @@ fn picker_wheel_does_not_move_the_keyboard_selection() {
 }
 
 #[test]
-fn task_titles_update_without_moving_focus_or_reopening_the_tab() {
+fn session_titles_update_without_moving_focus_or_reopening_the_tab() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(vec![tmp.path().into()]).unwrap();
-    let mut member = session_row(7, None, tmp.path());
-    member.name = "slc-member-R3".into();
-    app.update(Ok(vec![member.clone()]));
-    app.current_mut().update_board(Ok(vec![tasks::Card {
-        id: 4,
-        session: Some(7),
-        title: "Fix tabs".into(),
-        state: "running".into(),
-        detail: vec![],
-    }]));
-    app.current_mut().show_activity = true;
+    let mut session = session_row(7, None, tmp.path());
+    app.update(Ok(vec![session.clone()]));
     app.current_mut().open(Page::Terminal(7));
     app.attached = true;
-    for (note, expected) in [
-        ("T4", "Fix tabs"),
-        ("Test tabs", "Test tabs"),
-        ("T4 · question", "Fix tabs"),
-    ] {
-        member.title = note.into();
-        app.update(Ok(vec![member.clone()]));
+    for expected in ["Fix tabs", "Test tabs"] {
+        session.title = expected.into();
+        app.update(Ok(vec![session.clone()]));
         let mut terminal = Terminal::new(TestBackend::new(164, 24)).unwrap();
         terminal
             .draw(|frame| app.layout = ui::draw(frame, &app))
             .unwrap();
-        for area in [app.layout.left, app.layout.tabs] {
-            let text: String = area
-                .positions()
-                .map(|p| terminal.backend().buffer()[p].symbol())
-                .collect();
-            assert!(text.contains(expected), "{text}");
-        }
+        let text: String = app
+            .layout
+            .tabs
+            .positions()
+            .map(|p| terminal.backend().buffer()[p].symbol())
+            .collect();
+        assert!(text.contains(expected), "{text}");
         assert_eq!(app.terminal(), Some(7));
         assert!(app.attached);
         assert_eq!(app.current().tabs.len(), 1);
@@ -1039,7 +938,7 @@ fn task_titles_update_without_moving_focus_or_reopening_the_tab() {
 }
 
 #[test]
-fn clicking_the_inherited_state_opens_the_member_in_its_own_checkout() {
+fn clicking_the_inherited_state_opens_a_nested_shell_in_its_own_checkout() {
     use subline_terminal_proto::{
         SessionId,
         activity::{Display, State},
@@ -1057,65 +956,41 @@ fn clicking_the_inherited_state_opens_the_member_in_its_own_checkout() {
     let mut child = session_row(2, Some(1), other.path());
     child.activity = Display::direct(SessionId(2), Some(State::Waiting));
     app.update(Ok(vec![parent, child]));
-    app.current_mut().show_activity = true;
+    app.current_mut().panel = Panel::Agents;
     draw(&mut app, 120, 24);
-    let pos = app
-        .layout
-        .left
-        .positions()
-        .find(|&p| app.layout.hit(p) == Some(Action::Session(1)))
-        .unwrap();
-    assert!(
-        app.layout
-            .left
-            .positions()
-            .any(|p| p.y == pos.y && p.x > pos.x && app.layout.hit(p) == Some(Action::Session(2)))
-    );
+    assert!(visible(&app, app.layout.right, Action::Session(2)));
     click(&mut app, Action::Session(2));
     assert_eq!(app.selected, 1);
     assert_eq!(app.focus_session, Some(2));
 }
 
 #[test]
-fn workspace_shows_live_children_across_roots_and_routes_clicks_to_the_owner() {
-    let lead = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let mut app = App::new(vec![lead.path().into(), other.path().into()]).unwrap();
-    let mut child = session_row(2, Some(1), other.path());
-    child.activity = subline_terminal_proto::activity::Display::direct(
-        subline_terminal_proto::SessionId(2),
-        Some(subline_terminal_proto::activity::State::Waiting),
-    );
-    app.update(Ok(vec![
-        session_row(1, None, lead.path()),
-        child,
-        session_row(3, None, lead.path()),
-    ]));
-    app.current_mut().update_board(Ok(vec![tasks::Card {
-        id: 42,
-        session: None,
-        title: "Check input".into(),
-        state: "review".into(),
-        detail: vec![],
-    }]));
-    draw(&mut app, 120, 24);
-    assert!(!visible(&app, app.layout.left, Action::Session(2)));
-    app.attached = true;
-    click(&mut app, Action::Activity(0));
-    assert!(app.attached);
-    for id in 1..=3 {
-        assert!(visible(&app, app.layout.left, Action::Session(id)));
+fn workspace_navigation_stays_identical_as_sessions_arrive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![tmp.path().into()]).unwrap();
+    let workspace = |app: &mut App, width| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+        terminal
+            .draw(|frame| app.layout = ui::draw(frame, app))
+            .unwrap();
+        let area = app.layout.left;
+        assert!(visible(app, area, Action::Switch(0)));
+        assert!(
+            area.positions()
+                .all(|p| !matches!(app.layout.hit(p), Some(Action::Session(_))))
+        );
+        area.positions()
+            .map(|p| terminal.backend().buffer()[p].symbol())
+            .collect::<String>()
+    };
+    for width in [80, 140] {
+        app.update(Ok(vec![]));
+        let empty = workspace(&mut app, width);
+        app.update(Ok((1..=50)
+            .map(|id| session_row(id, (id > 1).then_some(1), tmp.path()))
+            .collect()));
+        assert_eq!(workspace(&mut app, width), empty);
     }
-    click(&mut app, Action::Session(2));
-    assert_eq!(app.selected, 1);
-    assert_eq!(app.focus_session, Some(2));
-    assert_eq!(app.terminal(), Some(2));
-    click(&mut app, Action::Task(42));
-    assert_eq!(app.selected, 0);
-    assert_eq!(app.current().page(), Some(&Page::Task(42)));
-    app.update(Ok(vec![session_row(1, None, lead.path())]));
-    draw(&mut app, 120, 24);
-    assert!(!visible(&app, app.layout.left, Action::Session(2)));
 }
 
 #[test]

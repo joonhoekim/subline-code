@@ -7,6 +7,10 @@ use crate::{
 use ratatui::{Terminal, backend::TestBackend};
 use std::os::unix::{fs::symlink, net::UnixListener};
 
+fn diff_page(id: i64) -> Page {
+    Page::Diff(format!("example-{id}.txt").as_str().into())
+}
+
 fn named(name: &str) -> Key {
     Key::resolve(Some(name.as_ref()), Some("ignored".as_ref()))
         .unwrap()
@@ -124,16 +128,15 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     fs::write(&path, "private text\n".repeat(100)).unwrap();
     let mut app = App::new(vec![a.clone(), b.clone()]).unwrap();
     let mut store = open(&state, "desk", &mut app);
-    app.current_mut().open(Page::Task(7));
+    app.current_mut().open(diff_page(7));
     app.switch(1).unwrap();
     app.focus_right = true;
     app.widths = [Some(22), Some(32)];
     app.collapsed.insert(a.clone());
     let w = app.current_mut();
     w.panel = Panel::Changes;
-    w.show_activity = true;
     w.folded_changes.insert("child".into());
-    w.open(Page::Task(5));
+    w.open(diff_page(5));
     w.open(Page::Diff("change".into()));
     w.open(Page::File(path.clone()));
     w.place(1, 2, Some(Edge::Right)).unwrap();
@@ -153,13 +156,13 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     assert_eq!(next.widths, app.widths);
     assert!(next.focus_right && next.collapsed.contains(&a));
     let w = next.current();
-    assert!(w.show_activity && w.folded_changes.contains(Path::new("child")));
+    assert!(w.folded_changes.contains(Path::new("child")));
     assert_eq!(w.panel, Panel::Changes);
     assert_eq!(w.dock, dock);
     assert_eq!(w.page(), Some(&Page::File(path)));
     assert_eq!(w.files.top(), 25);
     assert_eq!(w.tabs[1].page, Page::Diff("change".into()));
-    assert_eq!(next.trees[1].page(), Some(&Page::Task(7)));
+    assert_eq!(next.trees[1].page(), Some(&diff_page(7)));
     draw(&mut next);
     assert_eq!(next.layout.geometry.panes.len(), 3);
 }
@@ -214,7 +217,7 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
         at: 123,
     }));
     w.open(Page::Terminal(99));
-    w.open(Page::Task(1));
+    w.open(diff_page(1));
     w.open(Page::Terminal(42));
     w.place(2, 3, Some(Edge::Left)).unwrap();
     w.select(3);
@@ -226,9 +229,9 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
 
     let mut edited = new();
     open(&state, "desk", &mut edited);
-    edited.current_mut().open(Page::Task(2));
+    edited.current_mut().open(diff_page(2));
     edited.update(Ok(vec![live.clone()]));
-    assert_eq!(edited.current().page(), Some(&Page::Task(2)));
+    assert_eq!(edited.current().page(), Some(&diff_page(2)));
     assert_eq!(edited.current().tabs.len(), 2);
 
     for rows in [
@@ -243,7 +246,7 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
         next.update(Ok(rows));
         next.update(Ok(vec![live.clone()]));
         assert_eq!(next.current().tabs.len(), 1);
-        assert_eq!(next.current().page(), Some(&Page::Task(1)));
+        assert_eq!(next.current().page(), Some(&diff_page(1)));
     }
     let mut next = new();
     let mut reopened = open(&state, "desk", &mut next);
@@ -260,8 +263,32 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
         .unwrap();
     assert!(!next.attached && next.focus_session.is_none());
     next.update(Ok(vec![row(&root, 42, Some("recycled"))]));
-    assert_eq!(next.current().page(), Some(&Page::Task(1)));
+    assert_eq!(next.current().page(), Some(&diff_page(1)));
     assert!(!next.attached && next.focus_session.is_none());
+}
+
+#[test]
+fn legacy_task_tabs_are_pruned_without_losing_the_other_pane() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let mut app = App::new(vec![tmp.path().into()]).unwrap();
+    let mut store = open(&state, "test", &mut app);
+    app.current_mut().open(diff_page(1));
+    app.current_mut().open(diff_page(2));
+    app.current_mut().place(0, 1, Some(Edge::Left)).unwrap();
+    store.save(&mut app).unwrap();
+    let path = store.dir.join("layout.json");
+    let mut data: serde_json::Value = serde_json::from_str(&contents(&store)).unwrap();
+    drop(store);
+    let tree = &mut data["trees"][0];
+    tree["show_activity"] = true.into();
+    tree["view"]["tabs"][1]["page"] = serde_json::json!({"Task": 42});
+    fs::write(path, data.to_string()).unwrap();
+    let mut next = App::new(vec![tmp.path().into()]).unwrap();
+    let _store = open(&state, "test", &mut next);
+    assert_eq!(next.current().tabs.len(), 1);
+    assert_eq!(next.current().page(), Some(&diff_page(1)));
+    assert_eq!(next.current().dock, Some(Dock::Tab(0)));
 }
 
 #[test]
@@ -271,7 +298,7 @@ fn malformed_layouts_cannot_partially_restore_or_replace_a_file() {
     let mut app = App::new(vec![tmp.path().into()]).unwrap();
     let mut store = open(&state, "test", &mut app);
     app.widths = [Some(21), None];
-    app.current_mut().open(Page::Task(1));
+    app.current_mut().open(diff_page(1));
     store.save(&mut app).unwrap();
     let path = store.dir.join("layout.json");
     let json = contents(&store);
@@ -344,9 +371,9 @@ fn shared_folder_wins_but_an_isolated_folder_list_keeps_the_saved_selection() {
     fs::create_dir(&b).unwrap();
     let new = || App::new(vec![a.clone(), b.clone()]).unwrap();
     let mut first = new();
-    first.current_mut().open(Page::Task(1));
+    first.current_mut().open(diff_page(1));
     first.switch(1).unwrap();
-    first.current_mut().open(Page::Task(2));
+    first.current_mut().open(diff_page(2));
     open(&state, "desk", &mut first).save(&mut first).unwrap();
     for (shared, preferred, expected) in [(true, Some(0), 0), (true, None, 1), (false, Some(0), 1)]
     {
@@ -354,10 +381,7 @@ fn shared_folder_wins_but_an_isolated_folder_list_keeps_the_saved_selection() {
         next.shared = shared;
         Store::open_in(&state, named("desk"), &mut next, preferred).unwrap();
         assert_eq!(next.selected, expected);
-        assert_eq!(
-            next.current().page(),
-            Some(&Page::Task(1 + expected as i64))
-        );
+        assert_eq!(next.current().page(), Some(&diff_page(1 + expected as i64)));
     }
 }
 
@@ -372,7 +396,7 @@ fn absent_roots_keep_their_views_without_being_added_to_the_catalog() {
     fs::create_dir(&b).unwrap();
     let new = || App::new(vec![a.clone(), b.clone()]).unwrap();
     let mut first = new();
-    first.trees[1].open(Page::Task(17));
+    first.trees[1].open(diff_page(17));
     first.trees[1].panel = Panel::Agents;
     first.collapsed.insert(b.clone());
     open(&state, "desk", &mut first).save(&mut first).unwrap();
@@ -380,7 +404,7 @@ fn absent_roots_keep_their_views_without_being_added_to_the_catalog() {
     let mut partial = App::new(vec![a.clone()]).unwrap();
     let mut store = open(&state, "desk", &mut partial);
     assert_eq!(partial.roots, std::slice::from_ref(&a));
-    partial.current_mut().open(Page::Task(3));
+    partial.current_mut().open(diff_page(3));
     store.save(&mut partial).unwrap();
     partial.replace_catalog(vec![], vec![]).unwrap();
     store.save(&mut partial).unwrap();
@@ -388,8 +412,8 @@ fn absent_roots_keep_their_views_without_being_added_to_the_catalog() {
 
     let mut next = new();
     open(&state, "desk", &mut next);
-    assert_eq!(next.trees[0].page(), Some(&Page::Task(3)));
-    assert_eq!(next.trees[1].page(), Some(&Page::Task(17)));
+    assert_eq!(next.trees[0].page(), Some(&diff_page(3)));
+    assert_eq!(next.trees[1].page(), Some(&diff_page(17)));
     assert_eq!(next.trees[1].panel, Panel::Agents);
     assert!(next.collapsed.contains(&b));
 }

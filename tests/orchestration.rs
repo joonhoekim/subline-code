@@ -498,6 +498,8 @@ printf '%s' "$0" > brief
     let brief = fs::read_to_string(root.join("brief")).unwrap();
     let context = fs::read_to_string(root.join("context")).unwrap();
     assert!(brief.contains("Follow-up to R1"));
+    assert!(brief.contains("Only the lead asks the user"));
+    assert!(context.contains("Only the lead asks the user"));
     assert!(!brief.contains("original evidence"));
     for expected in [
         "Next change",

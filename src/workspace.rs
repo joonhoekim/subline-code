@@ -4,13 +4,9 @@ use crate::{
     files::Files,
     projects::Tree,
     sessions::{Session, clean},
-    tasks::Card,
     viewport::Viewport,
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
@@ -23,7 +19,6 @@ pub enum Panel {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     File(PathBuf),
-    Task(i64),
     Terminal(u64),
     Diff(changes::Key),
     Conversation(Record),
@@ -49,13 +44,9 @@ pub struct Worktree {
     pub panel: Panel,
     pub tab_view: Viewport,
     pub overview: Viewport,
-    pub show_activity: bool,
     pub agent_view: Viewport,
     pub change_view: Viewport,
     pub files: Files,
-    pub tasks: Vec<Card>,
-    pub task_error: Option<String>,
-    pub next_board: Option<Instant>,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -95,12 +86,9 @@ impl Worktree {
             panel: Panel::Files,
             tab_view: Default::default(),
             overview: Default::default(),
-            show_activity: false,
             agent_view: Default::default(),
             change_view: Default::default(),
-            tasks: vec![],
-            task_error: None,
-            next_board: None,
+
             sessions: vec![],
             disconnected: Default::default(),
             restored: Default::default(),
@@ -226,23 +214,6 @@ impl Worktree {
         }
         self.sessions.iter().find(|s| s.id == id)
     }
-    pub fn session_label<'a>(&'a self, s: &'a Session) -> &'a str {
-        // Resolve the supervisor's short task reference locally. The goal
-        // stays in the task store, outside the daemon's public session list.
-        if s.name.starts_with("slc-member-R")
-            && let Some(task) = self.tasks.iter().find(|t| t.session == Some(s.id))
-            && (s.title.is_empty()
-                || s.title == format!("T{}", task.id)
-                || s.title == format!("T{} · question", task.id))
-        {
-            return &task.title;
-        }
-        if s.title.is_empty() {
-            &s.name
-        } else {
-            &s.title
-        }
-    }
     /// Only auto-select an unambiguous top-level conversation on first entry.
     pub fn lead(&self) -> Option<u64> {
         let mut roots = self
@@ -253,10 +224,6 @@ impl Worktree {
         roots.next().is_none().then_some(first.id)
     }
     pub fn agent_page(&self, index: usize) -> Option<Page> {
-        if let Some(task) = self.tasks.get(index) {
-            return Some(Page::Task(task.id));
-        }
-        let index = index - self.tasks.len();
         if let Some(s) = self.sessions.get(index) {
             return Some(Page::Terminal(s.id));
         }
@@ -266,36 +233,13 @@ impl Worktree {
             .map(Page::Conversation)
     }
     pub fn agent_count(&self) -> usize {
-        self.tasks.len() + self.sessions.len() + self.history.len()
+        self.sessions.len() + self.history.len()
     }
     pub fn restore_agent(&mut self, selected: Option<Page>) {
         self.agent = (0..self.agent_count())
             .find(|&i| self.agent_page(i) == selected)
             .unwrap_or(self.agent.min(self.agent_count().saturating_sub(1)));
     }
-    pub fn update_board(&mut self, result: Result<Vec<Card>, String>) -> bool {
-        let cards = match result {
-            Ok(cards) => cards,
-            Err(e) => {
-                let error = clean(&e);
-                let changed = self.task_error.as_ref() != Some(&error);
-                self.task_error = Some(error);
-                return changed;
-            }
-        };
-        let recovered = self.task_error.take().is_some();
-        if self.tasks == cards {
-            return recovered;
-        }
-        let selected = self.agent_page(self.agent);
-        let first = self.tasks.is_empty() && self.agent == 0 && self.page() != selected.as_ref();
-        self.tasks = cards;
-        if !first {
-            self.restore_agent(selected);
-        }
-        true
-    }
-
     pub fn refresh_changes(&mut self) {
         // A folder can have many checkouts. Let the Git worker scan them.
         if self.tree.git {

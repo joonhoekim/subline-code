@@ -30,7 +30,6 @@ impl Divider {
 pub struct Pane {
     pub tab: usize,
     pub area: Rect,
-    pub task_end: usize,
 }
 impl Pane {
     pub fn body(self) -> Rect {
@@ -109,20 +108,12 @@ impl Geometry {
         if !self.add(root, area, &mut Vec::new()) {
             self.panes.clear();
             self.dividers.clear();
-            self.panes.push(Pane {
-                tab: active,
-                area,
-                task_end: 0,
-            });
+            self.panes.push(Pane { tab: active, area });
         }
     }
     fn add(&mut self, node: &Dock, area: Rect, path: &mut Vec<usize>) -> bool {
         match node {
-            Dock::Tab(tab) => self.panes.push(Pane {
-                tab: *tab,
-                area,
-                task_end: 0,
-            }),
+            Dock::Tab(tab) => self.panes.push(Pane { tab: *tab, area }),
             Dock::Split {
                 horizontal,
                 ratio,
@@ -235,7 +226,7 @@ impl App {
                 return;
             }
             Some(Passive::Diff(lines)) => lines.len().saturating_sub(pane.body().height as usize),
-            _ => pane.task_end,
+            _ => return,
         };
         tab.top = tab
             .top

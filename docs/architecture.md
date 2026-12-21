@@ -2,6 +2,12 @@
 
 The main interaction is switching between projects, reading a lead session and giving it input. The same person may keep a second window on a diff or file. The workbench runs in a UTF-8 terminal on Linux and macOS. Mouse and touch support depend on the input reports the host terminal sends.
 
+## Interaction design
+
+Users often need to read a conversation alongside a file or patch. Follow desktop GUI conventions within the terminal grid. Put recurring tools in tabs, keep related information visible together and give each action a labelled click target. Keyboard shortcuts provide a second way to use those controls. When space runs out, keep the same actions reachable through a compact layout.
+
+In narrow sidebars, padding hid the ends of branch names and file extensions. Workspace and Files use one column per level and shorten long labels in the middle, measuring whole graphemes in terminal cells. The tree lines account for siblings outside the viewport. Clicks and selection still refer to the original entries.
+
 ## Ownership
 
 | Location | Responsibility |
@@ -12,7 +18,6 @@ The main interaction is switching between projects, reading a lead session and g
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
-| `src/inbox.rs`, `src/inbox/` | Cross-project requests, decisions and worktree review |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -28,17 +33,19 @@ The desktop compositor is optional. A standalone terminal can run `slc`. The gra
 - The daemon owns the lifetime and screen of each terminal. All attachments share input, output and PTY size. The first click focuses a terminal. Attach after layout so the PTY gets the current pane dimensions. Pause input if the selected project or session disappears.
 - Closing a window can leave a detached workbench session. The association between window and workbench lives in the window process. A new window can start a new view.
 - Wheel events used to change the worktree or the selected file, which could also redirect input. Lists keep a separate viewport. The drawing pass supplies its bounds, and keyboard navigation resumes following the selection. A focused terminal uses the daemon's per-client scroll offset. Previews request history by session ID and discard replies for earlier offsets.
-- A shell can leave a project without ending its session. An open tab keeps its session in that worktree by ID in this window. Other sessions follow directories and parent links. A confirmed exit closes the matching tabs without transferring input to another session. An unexpected disappearance still pauses input. The workspace resolves each member's owner again on click. Only visible worktrees and open task views request task updates. The worker reads one board at a time.
-- A lead can finish before its members. The session feed uses the terminal protocol crate's activity projection before grouping by worktree. It keeps both the direct report and the descendant responsible for the displayed state. This lets the view count each question once and link to its source across worktrees. When a guess depends on recent output, the feed retains the snapshot until the next expiry or daemon update. No timer changes the daemon's reports or task records.
+- A shell can leave a project without ending its session. An open tab keeps its session in that worktree by ID in this window. Other sessions follow directories and parent links. A confirmed exit closes the matching tabs without transferring input to another session. An unexpected disappearance still pauses input.
+- An ordinary nested shell can supply a parent’s displayed state. The session feed retains the source ID so a click opens the right session across worktrees. Recent output can expire without another daemon update.
 - Shell creation leaves name allocation to the daemon. The workbench resolves the assigned name to its session ID while still attached, following renames and stopping on exit. Tabs and input use that ID. Labels use the session's own report even when a descendant supplies its displayed activity, so a question cannot rename the lead.
 
-## Inbox and review
+## Agent coordination and visibility
 
-An unanswered question can belong to a collapsed project. A submitted report can outlive its terminal. The inbox therefore reads the current runs for the window's complete set of worktree roots in one SQLite snapshot. The existing task boards still load full histories only where visible. The CLI can also query the entire store. Bound members have no access to the lead inbox.
+A read-only task list still asks the user to spot delays, judge evidence and combine reports. Each additional member increases that burden. That work belongs to the lead. The user should be able to judge the result from the lead conversation alone. The lead explains verified outcomes and material risks and asks for decisions only when necessary.
 
-The inbox covers the workbench without switching tabs or taking terminal input. Each window keeps its own read marks. Selection follows the question or review ID across refreshes. An open item retains the original request while the list changes. Decisions use the store's conditional writes on a background thread. A reply targets the original question and a review decision targets the original run. A stale read cannot undo a successful local write.
+Workspace lists projects and worktrees. Agents opens sessions and conversation records. The workbench never polls the task database. A lead can use `task inbox`, `task watch` and `task show` with the workbench closed.
 
-The diff view uses the selected worktree and the same Git comparisons as Changes. A shared checkout has no reliable attribution for each hunk, so the heading identifies the scope of the diff. Closing the review closes the view without making a decision.
+A waiting member can change the lead’s displayed state before the first row is drawn. The subscriber removes member sessions and their descendants before port discovery, activity projection, conversation grouping and layout restoration. The launcher reserves `slc-member-R<digits>` with an optional numeric suffix added by the daemon. The subscriber remembers those IDs for as long as they remain present on that connection. A fresh connection cannot infer membership from a renamed session alone. Access controls remain the responsibility of the task commands and the daemon.
+
+Bound members can query their own assignment. The lead commands remain available to an unbound CLI. Routing questions to the lead is a collaboration rule in the assignment brief. It does not restrict a program’s access to other communication tools.
 
 ## Coordination across restarts
 

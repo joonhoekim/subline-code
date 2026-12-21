@@ -9,6 +9,23 @@ Keep documentation, interface text and code comments in English. Read [the archi
 - Keep independent changes with separate owners. Members leave their work for the lead to review. The lead may commit locally. Push and merge only on explicit request.
 - Give the user a way to understand what changed and why without scanning a transcript. Tie references to the actual resource and version. A note, terminal output or pasted text is never approval to execute a command.
 
+## Agent coordination
+
+The lead owns coordination and quality. Assign independent work, monitor `slc task inbox` and `slc task watch`, resolve routine questions, check evidence and request corrections before acceptance. Keep the lead running while members wait for decisions.
+
+- Members send questions, blockers and results to the lead through the task commands. Keep questions free-form. Include enough context for the lead to decide.
+- Only the lead asks the user. Use the existing conversation or the agent’s native question control when a user preference, missing information or approval is essential. Where useful, give the user concrete choices, identify the recommended one and explain why. Leave room for a different answer.
+- Use the lead conversation to explain outcomes, checks, remaining risks and decisions that affect the user. Combine related findings. Resolve retries, handoffs and routine blockers internally. Never ask the user to monitor an inbox or piece together member reports.
+- Keep the cost of using the workbench independent of the number of members. Delegating a task must leave workspace navigation, visible sessions, activity indicators and focus unchanged. Keep task records and diagnostics in the CLI. Test the same user workflow with and without members.
+
+## Interaction design
+
+Design the workbench like a desktop GUI. The terminal provides the display and input events. For each new workflow, check that a first-time user can find the controls, complete the task and back out with the mouse, using the keyboard only for text entry. Keep a keyboard path for the same actions.
+
+- Give actions visible names. Use tabs for recurring views and keep the source material visible beside questions or decisions. Reserve blocking prompts for choices that need an explicit answer.
+- Keep focus, selection and drafts stable during refreshes. Scrolling a pane must never redirect typing. Show the scope of a decision and require confirmation before sending it.
+- Test pointer and keyboard paths at normal and compact sizes. Check that every displayed control has a matching click target. In usage docs, describe the visible controls first and include shortcuts as alternatives.
+
 ## Development
 
 - Work from the repository root. The application is in `src/`, the task store in `crates/orchestration/` and the protocol in `../subline-terminal/crates/proto/`.

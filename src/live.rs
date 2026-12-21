@@ -70,10 +70,11 @@ fn connect() -> Result<Stream, String> {
 
 fn session_name(
     socket: &Stream,
-    list: Vec<wire::SessionInfo>,
+    mut list: Vec<wire::SessionInfo>,
     id: u64,
     expected: Option<&str>,
 ) -> Result<String, Failure> {
+    crate::sessions::exclude_members(&mut list, &mut Default::default());
     let session = list
         .into_iter()
         .find(|s| s.id == SessionId(id))
