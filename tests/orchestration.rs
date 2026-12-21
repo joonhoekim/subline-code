@@ -744,7 +744,9 @@ if [ "$level" = 3 ]; then
 else
     next=$((level+1))
     if [ "$level" = 1 ]; then
-        env -i "$s" --via "$socket" delegate "part $next" --request sub -- /bin/sh delegate.sh "$next"
+        # Keep the bridge client environment empty. The child fixture needs
+        # awk and grep even on systems where /bin/sh has no default PATH.
+        env -i "$s" --via "$socket" delegate "part $next" --request sub -- "$(command -v env)" PATH="$PATH" /bin/sh delegate.sh "$next"
     else
         "$s" delegate "part $next" --request sub -- /bin/sh delegate.sh "$next"
     fi
