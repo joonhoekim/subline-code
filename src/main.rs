@@ -1,4 +1,5 @@
 mod add;
+mod artifacts;
 mod catalog;
 mod changes;
 mod cli;
@@ -18,6 +19,7 @@ mod pointer;
 mod ports;
 mod projects;
 mod registry;
+mod saved;
 mod sessions;
 mod sync;
 mod tasks;
@@ -49,6 +51,8 @@ use workspace::{Page, Panel, Worktree};
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
     Project,
+    Saved,
+    Browse(saved::Choice),
     Picker(picker::Command),
     RemoveProject(usize),
     Toggle(usize),
@@ -100,6 +104,9 @@ struct App {
     focus_right: bool,
     wide: bool,
     help: bool,
+    saved: Option<saved::Browser>,
+    reply: Option<(u64, String)>,
+    reply_at: Instant,
     error: Option<String>,
     offline: bool,
     live: Live,
@@ -149,6 +156,9 @@ impl App {
             focus_right: false,
             wide: false,
             help: false,
+            saved: None,
+            reply: None,
+            reply_at: Instant::now(),
             error: None,
             offline: true,
             live: Live::default(),
@@ -432,6 +442,20 @@ impl App {
                 return true;
             }
         }
+        if self.reply_at.elapsed() >= Duration::from_millis(400) {
+            self.reply_at = Instant::now();
+            let next = self
+                .terminal()
+                .filter(|_| live::supports_web())
+                .and_then(|id| {
+                    subline_terminal_proto::web_wait::pending(subline_terminal_proto::SessionId(id))
+                        .map(|link| (id, link))
+                });
+            if self.reply != next {
+                self.reply = next;
+                return true;
+            }
+        }
         let area = self.layout.body;
         let Some(id) = self.terminal() else {
             return false;
@@ -594,6 +618,7 @@ impl App {
         if !matches!(
             action,
             Action::ToggleChanges(_)
+                | Action::Saved
                 | Action::ChangeTree(_)
                 | Action::Toggle(_)
                 | Action::Tool(_)
@@ -609,6 +634,13 @@ impl App {
             }
         }
         match action {
+            Action::Saved => {
+                self.saved = Some(
+                    saved::Browser::open(&self.current().tree.project)
+                        .map_err(|e| clean(&e.to_string()))?,
+                );
+            }
+            Action::Browse(_) => {}
             Action::Project => {
                 if !self.shared {
                     return Err("Shared projects are disabled in isolated mode".into());
@@ -870,6 +902,12 @@ impl App {
         {
             return Ok(true);
         }
+        if let Some(saved) = self.saved.as_mut() {
+            if saved.event(e, &self.layout) {
+                self.saved = None;
+            }
+            return Ok(true);
+        }
         if self.menu.is_some() {
             return self.menu_event(e);
         }
@@ -946,6 +984,7 @@ impl App {
         }
         let page = self.layout.body.height.saturating_sub(1).max(1) as i32;
         let action = match k.code {
+            Key::Char('i') => Action::Saved,
             Key::Char('?') => Action::Help,
             Key::Char('p') => Action::Project,
             Key::Char('-') => Action::RemoveProject(self.selected),

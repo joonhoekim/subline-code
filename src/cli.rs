@@ -13,6 +13,7 @@ use std::{
 
 const USAGE: &str = "Usage: slc [--window] [--layout NAME] [FOLDER ...]
        slc --isolated [--layout NAME] [FOLDER ...]
+       slc artifact --help
        slc ports [--json] [SESSION]
        slc project add FOLDER
        slc project scan FOLDER
@@ -46,6 +47,10 @@ pub struct Startup {
 }
 
 pub fn run(args: Vec<OsString>) -> io::Result<Option<Startup>> {
+    if args.first().is_some_and(|arg| arg == "artifact") {
+        crate::artifacts::run(&args[1..]).map_err(|e| io::Error::other(format!("{e:#}")))?;
+        return Ok(None);
+    }
     if crate::tasks::handles(&args) {
         crate::tasks::run(args).map_err(|e| io::Error::other(format!("{e:#}")))?;
         return Ok(None);

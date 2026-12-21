@@ -79,6 +79,14 @@ A terminal normally reserves Shift+drag for text selection. Subline-terminal for
 
 A menu can remain visible while a session ends or a watched folder changes. Rebuild its choices from the original pointer position before invoking a command. If the underlying paths, tabs or actions have changed, dismiss the menu. Remove tabs in descending index order and refresh the pane mapping once after the batch.
 
+## Explicit artifacts and visual replies
+
+A terminal screen disappears or changes as a harness redraws it. A durable reference needs stable content and the checkout in which it was saved. The [project library](../README.md#saved-artifacts) stores only explicit snapshots and confirmed responses to saved questions. It never scans transcripts, enables plug-ins or copies a worker mailbox. Projects share deduplicated bytes within one user's private state directory. Each lookup, parent link and removal is scoped to the project. A local ID is a reference, never a capability or execution approval.
+
+The library keeps paths as bytes, serialises publication with a SQLite write transaction and checks the content hash when reading. A deletion records unreferenced hashes for collection under the same writer lock. A file published just before a process crash can outlive its transaction. A user who can edit the state directory can change the library. The hash detects mismatches with the index and provides a stable reference for the caller.
+
+A harness can capture all command output. For a local question SLT publishes a short validated link under the session ID while the command holds a lock. SLC draws a button for the active session without selecting a tab or forwarding keystrokes. The viewer handles the review and the command receives JSON. The workbench has no page-specific actions, tool registry or automatic execution of replies.
+
 ## External tools
 
 A user opts in by placing executables in their configuration directory. The launcher starts one on a user action with the selected worktree as its working directory. The worktree cannot register tools. The launcher has no knowledge of their storage, file formats or agent capabilities.

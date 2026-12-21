@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Field notes · Cover study</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172c2b;--accent:#f3ab61;--sky:#facd9f;--land:#237064;--paper:#fffdf8}
+body{margin:0;background:#edece6;color:var(--ink);font:14px/1.45 system-ui}
+main{max-width:1140px;margin:auto;padding:clamp(12px,3.2vw,40px)}
+header,.tools,.line{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding-bottom:19px;margin-bottom:22px;border-bottom:1px solid #c7cbc4}
+b,small,label{font-size:11px;letter-spacing:.12em;font-weight:700;text-transform:uppercase}
+header strong{display:block;font-size:20px;letter-spacing:-.04em}
+#grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(230px,1fr);gap:clamp(16px,3vw,36px)}
+figure{margin:0}
+#cover{container-type:inline-size;position:relative;border-radius:6px;overflow:hidden;box-shadow:0 10px 25px #172c2b26;cursor:crosshair;isolation:isolate}
+svg{display:block;width:100%}
+h1{font:500 var(--size,12cqw)/.96 Georgia,serif;letter-spacing:-.065em;margin:0}
+#type{position:absolute;top:7%;left:7%;right:7%;color:var(--ink);pointer-events:none}
+#type p{margin:0 0 4cqw;font:bold 2cqw system-ui;letter-spacing:.24em}
+#type.bottom{top:auto;bottom:9%;color:#fff7df}
+figcaption{font-size:13px;color:#586763;padding:14px 0}
+#pin{position:absolute;width:28px;aspect-ratio:1;border-radius:50% 50% 50% 0;background:#e65336;color:white;border:2px solid white;transform:translate(-50%,-100%) rotate(-45deg);box-shadow:0 3px 12px #0004;pointer-events:none}
+#pin:after{content:"";display:block;width:7px;height:7px;border-radius:50%;background:white;margin:8px auto}
+aside{display:grid;align-content:start;gap:19px}
+section{display:grid;gap:9px}
+.tools{justify-content:start;flex-wrap:wrap;gap:6px}
+button,textarea{border:1px solid #c4ccc6;background:var(--paper);color:var(--ink);border-radius:8px;font:inherit;padding:9px 12px;cursor:pointer}
+button:hover{border-color:var(--land)}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+button:focus-visible,textarea:focus-visible{outline:3px solid #577def}
+#colours button:before{display:inline-block;content:"";width:.9em;height:.9em;border-radius:50%;background:var(--dot);margin-right:7px;vertical-align:-.04em;border:1px solid #fff6}
+input{width:100%;accent-color:var(--land)}
+output{font-variant-numeric:tabular-nums}
+textarea{width:100%;resize:vertical;min-height:77px;cursor:text}
+#clear{font-size:12px;padding:3px 9px}
+#clear:disabled{opacity:.4;cursor:default}
+#hint{padding-top:10px;border-top:1px solid #c7cbc4;font-size:13px;color:#536562}
+@media(max-width:650px){
+ #grid{display:block}
+ header{margin-bottom:14px;padding-bottom:12px}
+ figure{max-width:420px;margin:auto}
+ aside{gap:12px}
+}
+</style>
+<main>
+<header><div><small>Field notes / 01</small><strong>Choose a cover</strong></div><button id="reset">Reset</button></header>
+<div id="grid">
+<figure>
+<div id="cover" role="button" tabindex="0" aria-label="Mark a spot on the cover. Use arrow keys to move the mark.">
+<svg viewBox="0 0 560 560" aria-label="Layered mountains above a lake at sunset">
+<defs>
+<linearGradient id="air" x2="0" y2="1"><stop stop-color="var(--sky)"/><stop offset="1" stop-color="#fff3d8"/></linearGradient>
+<linearGradient id="lake" x2="0" y2="1"><stop stop-color="var(--accent)"/><stop offset="1" stop-color="var(--land)"/></linearGradient>
+<path id="pine" d="M0 0l-8 37 5-3-11 34 8-5-12 36 16-6v15h4V93l16 6L6 63l8 5-11-34 5 3Z"/>
+</defs>
+<path fill="url(#air)" d="M0 0H560V560H0Z"/>
+<circle fill="#fff7d9" cx="410" cy="188" r="72"/>
+<path fill="var(--accent)" d="M0 282 49 228 88 253 145 199 253 282 302 244 355 264 444 163 469 191 491 180 560 261V430H0Z"/>
+<path fill="#fff7d9" opacity=".82" d="m405 207 39-44 25 28 22-11 27 32-30-21-15 16-24-20-9 11-5-8Z"/>
+<path fill="var(--land)" opacity=".6" d="m0 240 79 36 87-42 121 78 36-3 117-58 67 20 53-36v197H0Z"/>
+<path fill="url(#lake)" d="M0 332h560v228H0Z"/>
+<path fill="var(--land)" d="M0 265q84 12 138 42t168 42L0 371ZM560 260q-58 38-195 81l195 14Z"/>
+<g fill="none" stroke="#fff6d7" stroke-width="2" opacity=".82"><path d="M339 362h86m-40 10h72m-164 11h120m-29 16h45m-185 8h83m36 10h39m-207 15h111m-4 19h53"/></g>
+<g fill="var(--ink)"><path d="M0 367q121 14 171 72t178 38q92-9 211-88v171H0Z"/>
+<use href="#pine" transform="translate(42 249) scale(1.6)"/>
+<use href="#pine" transform="translate(86 275) scale(1.5)"/>
+<use href="#pine" transform="translate(132 358)"/>
+<use href="#pine" transform="translate(487 343) scale(1.1)"/>
+<use href="#pine" transform="translate(538 279) scale(1.6)"/></g>
+<path d="m253 186 11 4 9-6m-4 14 7 3 5-4" fill="none" stroke="var(--ink)" stroke-width="2"/>
+</svg>
+<div id="type"><p>NO. 08 &nbsp; / &nbsp; ALPINE SERIES</p><h1>Still water</h1></div>
+<div id="pin" hidden></div>
+</div>
+<figcaption>Click the cover to mark a detail for the next revision.</figcaption>
+</figure>
+<aside>
+<section><b>Palette</b><div id="colours" class="tools"></div></section>
+<section><b>Headline</b><div id="positions" class="tools"><button>Sky</button><button>Shore</button></div></section>
+<section><div class="line"><label for="size">Type size</label><output></output></div><input id="size" type="range" min="8" max="16" step=".5" value="12"></section>
+<section>
+<div class="line"><label for="note">Feedback</label><button id="clear">Clear mark</button></div>
+<textarea id="note" maxlength="2000" placeholder="What would you change here?"></textarea>
+</section>
+<div id="hint">Choose <strong>Review</strong> below to check the response before sending it.</div>
+</aside>
+</div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const colour = {
+  Apricot:['#facd9f','#e68d54','#237064','#163b3a'],
+  Fjord:['#a0c5e1','#7c9fcd','#34628a','#172d47'],
+  Heather:['#dfb1cf','#ba80a5','#755d87','#392e51']
+};
+let palette, headline, mark;
+for (const [name,colours] of Object.entries(colour)) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.style.setProperty('--dot',colours[1]);
+  button.onclick = () => { palette = name; draw(); };
+  $('#colours').append(button);
+}
+for (const button of document.querySelectorAll('#positions button')) {
+  button.onclick = () => { headline = button.textContent; draw(); };
+}
+function draw() {
+  for (const button of document.querySelectorAll('.tools button')) {
+    button.setAttribute('aria-pressed', [headline,palette].includes(button.textContent));
+  }
+  const colors = Object.fromEntries(['sky','accent','land','ink'].map((key,i) => [key,colour[palette][i]]));
+  for (const [key,value] of Object.entries(colors)) document.documentElement.style.setProperty('--'+key,value);
+  $('#type').classList.toggle('bottom',headline === 'Shore');
+  const titleWidthPercent = +$('#size').value;
+  $('#type').style.setProperty('--size',titleWidthPercent+'cqw');
+  $('output').textContent = titleWidthPercent+'%';
+  $('#pin').hidden = !mark;
+  if (mark) {
+    $('#pin').style.left = mark.x+'%';
+    $('#pin').style.top = mark.y+'%';
+  }
+  $('#clear').disabled = !mark;
+  const slt = {palette,colors,headline,titleWidthPercent,markPercentFromTopLeft:mark,feedback:$('#note').value};
+  parent.postMessage({slt},'*');
+}
+const clamp = n => Math.max(0,Math.min(100,Math.round(n)));
+$('#cover').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  mark = {x:clamp(100*(e.clientX-r.x)/r.width),y:clamp(100*(e.clientY-r.y)/r.height)};
+  draw();
+};
+$('#cover').onkeydown = e => {
+  if (!['Enter',' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  mark ??= {x:50,y:50};
+  mark.x = clamp(mark.x+(e.key==='ArrowRight')-(e.key==='ArrowLeft'));
+  mark.y = clamp(mark.y+(e.key==='ArrowDown')-(e.key==='ArrowUp'));
+  draw();
+};
+$('#size').oninput = $('#note').oninput = draw;
+$('#clear').onclick = () => {mark=null;draw()};
+function reset() {
+  mark=null;palette='Apricot';headline='Sky';
+  $('#note').value='';$('#size').value=12;
+  draw();
+}
+$('#reset').onclick=reset;
+reset();
+</script>
+</html>

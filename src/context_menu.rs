@@ -29,6 +29,7 @@ enum Item {
     EditFile(usize),
     Shell(usize),
     Copy(PathBuf),
+    Save(PathBuf),
 }
 
 #[derive(PartialEq)]
@@ -152,6 +153,7 @@ impl App {
                 }
                 if let Page::File(path) = page {
                     add("Edit file", Run(Action::Edit(i)));
+                    add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
                 }
             }
@@ -170,6 +172,7 @@ impl App {
                     } else {
                         add("Open file", Run(Action::Open(i)));
                         add("Edit file", EditFile(i));
+                        add("Save snapshot", Save(path.into()));
                     }
                     add("Copy path", Copy(path.into()));
                 }
@@ -353,6 +356,12 @@ impl App {
                 self.switch(i)?;
                 return self.act(Action::New);
             }
+            Item::Save(path) => {
+                self.saved = Some(
+                    crate::saved::Browser::capture(&self.current().tree, &path)
+                        .map_err(|e| crate::sessions::clean(&e.to_string()))?,
+                );
+            }
             Item::Copy(path) => copy_path(&path)?,
         }
         Ok(true)
@@ -360,6 +369,10 @@ impl App {
 }
 
 fn copy_path(path: &Path) -> Result<(), String> {
+    copy_bytes(path.as_os_str().as_encoded_bytes())
+}
+
+pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<(), String> {
     let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("pbcopy", &[])
     } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -374,14 +387,10 @@ fn copy_path(path: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("{cmd} · {e}"))?;
-    let result = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(path.as_os_str().as_encoded_bytes());
+    let result = child.stdin.take().unwrap().write_all(bytes);
     let status = child.wait().map_err(|e| e.to_string())?;
     if result.is_err() || !status.success() {
-        return Err(format!("{cmd} could not copy the path"));
+        return Err(format!("{cmd} could not copy to the clipboard"));
     }
     Ok(())
 }

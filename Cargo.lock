@@ -1235,6 +1235,7 @@ dependencies = [
  "anyhow",
  "getrandom",
  "hex",
+ "libc",
  "rusqlite",
  "serde_json",
  "sha2",

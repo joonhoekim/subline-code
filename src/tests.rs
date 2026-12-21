@@ -1377,6 +1377,7 @@ fn files_menu_targets_the_clicked_file_and_does_not_activate_it_on_cancel() {
     let mut app = tab_fixture(tmp.path());
     let at = (app.layout.right.right() - 1, app.layout.right.y + 2);
     pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
+    rendered_point(&mut app, "Save snapshot", 150, 24);
     rendered_point(&mut app, "Copy path", 150, 24);
     key(&mut app, Key::Esc);
     assert_eq!(app.current().active, Some(3));
@@ -1442,4 +1443,88 @@ fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
     rendered_point(&mut app, "New shell here", 120, 24);
     app.handle(Event::Resize(50, 15)).unwrap();
     assert!(app.menu.is_none());
+}
+
+#[test]
+fn saved_items_search_review_follow_parent_and_return_to_the_worktree() {
+    use saved::Choice;
+    use subline_core::artifacts::{Library, New};
+    for (width, height) in [(44, 10), (120, 24)] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap();
+        let mut app = App::new(vec![path.clone()]).unwrap();
+        let mut library = Library::open(&path.join(".history")).unwrap();
+        let first = New {
+            project: &path,
+            worktree: &path,
+            kind: "text",
+            title: "First idea",
+            note: "Request",
+            session: None,
+            revision: None,
+            parent: None,
+        };
+        let request = library.save(first, b"Compare the options").unwrap();
+        let answer = library
+            .save(
+                New {
+                    parent: Some(request.id),
+                    kind: "json",
+                    title: "Decision",
+                    note: "",
+                    ..first
+                },
+                br#"{"size":2}"#,
+            )
+            .unwrap();
+        let point = rendered_point(&mut app, "Saved", width, height);
+        assert_eq!(app.layout.hit(point.into()), Some(Action::Saved));
+        app.saved = Some(saved::Browser::new(library, &path).unwrap());
+        key(&mut app, Key::Char('D'));
+        let at = rendered_point(&mut app, "Decision", width, height);
+        assert_eq!(
+            app.layout.hit(at.into()),
+            Some(Action::Browse(Choice::Row(0)))
+        );
+        click(&mut app, Action::Browse(Choice::Row(0)));
+        assert_eq!(
+            app.saved
+                .as_ref()
+                .unwrap()
+                .detail
+                .as_ref()
+                .unwrap()
+                .entry
+                .id,
+            answer.id
+        );
+        rendered_point(&mut app, "size", width, height);
+        for _ in 0..4 {
+            key(&mut app, Key::PageDown);
+        }
+        rendered_point(&mut app, "size", width, height);
+        click(&mut app, Action::Browse(Choice::Parent));
+        rendered_point(&mut app, "First idea", width, height);
+        key(&mut app, Key::Esc);
+        assert_eq!(app.saved.as_ref().unwrap().query, "D");
+        key(&mut app, Key::Enter);
+        rendered_point(&mut app, "Decision", width, height);
+        click(&mut app, Action::Browse(Choice::Close));
+        assert!(app.saved.is_none());
+        assert!(app.current().tabs.is_empty());
+    }
+}
+
+#[test]
+fn opening_saved_does_not_forward_input_to_an_attached_program() {
+    use subline_core::artifacts::Library;
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    let store = Library::open(&root.path().join("saved")).unwrap();
+    app.attached = true;
+    app.saved = Some(saved::Browser::new(store, root.path()).unwrap());
+    app.handle(Event::Paste("design\n".to_owned())).unwrap();
+    assert_eq!(app.saved.as_ref().unwrap().query, "design");
+    key(&mut app, Key::Esc);
+    assert!(app.saved.is_none() && app.attached);
 }

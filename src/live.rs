@@ -160,6 +160,22 @@ fn update(screen: &mut Option<Screen>, notice: Notice) -> Result<bool, String> {
     Ok(true)
 }
 
+pub fn supports_web() -> bool {
+    io::stdout().is_terminal()
+        && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal")
+        && wire::remote::host().is_none()
+}
+
+/// A diff can start or end anywhere in a button. Only forward local cache links.
+pub fn web_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link: &str) {
+    if wire::web_key(link).is_some()
+        && let Some(width) = std::num::NonZeroU16::new(width)
+    {
+        out.set_symbol(&format!("\x1b]8;;{link}\x1b\\{symbol}\x1b]8;;\x1b\\"))
+            .set_diff_option(ratatui::buffer::CellDiffOption::ForcedWidth(width));
+    }
+}
+
 impl Live {
     pub fn disconnect(&mut self) {
         *self = Self::default();
@@ -228,8 +244,7 @@ impl Live {
         }
         self.link = Some(Link::start(socket, size)?);
         // Kitty placeholders carry their image id in the foreground colour.
-        self.web_buttons = io::stdout().is_terminal()
-            && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal");
+        self.web_buttons = supports_web();
         if self.web_buttons && !crossterm::style::Colored::ansi_color_disabled_memoized() {
             self.relay = Some(wire::relay::Relay::default());
         }
@@ -388,18 +403,10 @@ impl Live {
                 out.set_symbol(&symbol)
                     .set_fg(color(cell.fg))
                     .set_bg(color(cell.bg));
-                // A diff can start or end anywhere in a button. Rebuild a
-                // complete OSC 8 span per cell using only a validated cache key.
                 if self.web_buttons
-                    && let Some(link) = cell
-                        .link
-                        .and_then(|i| s.links.get(i as usize))
-                        .filter(|link| wire::web_key(link).is_some())
+                    && let Some(link) = cell.link.and_then(|i| s.links.get(i as usize))
                 {
-                    out.set_symbol(&format!("\x1b]8;;{link}\x1b\\{symbol}\x1b]8;;\x1b\\"))
-                        .set_diff_option(ratatui::buffer::CellDiffOption::ForcedWidth(
-                            std::num::NonZeroU16::new(width as u16).unwrap(),
-                        ));
+                    web_cell(out, &symbol, width as u16, link);
                 }
                 for (flag, modifier) in [
                     (flags::BOLD, Modifier::BOLD),

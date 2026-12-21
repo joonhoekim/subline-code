@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+pub mod artifacts;
 mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;

@@ -166,6 +166,7 @@ fn cut(a: Rect, x: u16, w: u16) -> Rect {
         a.height,
     )
 }
+mod saved;
 mod sidebar;
 mod source_control;
 
@@ -407,6 +408,15 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         1,
         clean(&w.tree.root.to_string_lossy()).fg(palette.muted),
     );
+    if inner.width >= 18 {
+        layout.button(
+            f,
+            cut(strip(inner, 0), inner.width - 9, 9),
+            "i Saved",
+            true,
+            Action::Saved,
+        );
+    }
     if w.sessions.is_empty() {
         let message = if app.offline {
             "No session service connected"
@@ -558,7 +568,7 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 fn help(f: &mut Frame, a: Rect, has_tools: bool) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(25);
+    let h = a.height.min(26);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -585,6 +595,7 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
         ("v  /  s  /  u", "Split right, below / unsplit"),
         ("Drag tab", "Reorder or dock at a pane edge"),
         ("Drag border", "Resize a pane or sidebar"),
+        ("i", "Browse saved project artifacts"),
         ("e", "Edit the current file"),
         ("t", "Switch slt / terminal colours"),
         ("PgUp PgDn", "Scroll file or diff"),
@@ -778,7 +789,15 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             } else {
                 format!("  {}  /  {name}", clean(&w.tree.branch))
             };
-            let title = if matches!(page, Page::File(_)) {
+            let title = if selected
+                && let Page::Terminal(id) = page
+                && let Some((session, link)) = &app.reply
+                && session == id
+                && crumb.width >= 10
+            {
+                saved::link(f, cut(crumb, crumb.width - 7, 7), " Reply ", link);
+                cut(crumb, 0, crumb.width - 7)
+            } else if matches!(page, Page::File(_)) {
                 let width = if crumb.width >= 24 { 9 } else { 6 };
                 let edit = cut(crumb, crumb.width - width, width);
                 layout.button(
@@ -922,7 +941,11 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             buttons.push(("3 Changes", Action::Select(Panel::Changes)))
         }
     }
-    buttons.extend([("? Keys", Action::Help), ("n Shell", Action::New)]);
+    buttons.extend([
+        ("i Saved", Action::Saved),
+        ("? Keys", Action::Help),
+        ("n Shell", Action::New),
+    ]);
     let tool_label;
     if let Some(tool) = app.tools.first() {
         tool_label = format!("b {}", tool.name);
@@ -964,6 +987,10 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
         let line = strip(main, main.height - 1);
         paint(f, line, palette.rule);
         row(f, line, 0, format!(" {error}").fg(palette.red))
+    }
+    if let Some(browser) = &app.saved {
+        layout.targets.clear();
+        saved::draw(f, &mut layout, a, browser);
     }
     if app.help {
         help(f, a, !app.tools.is_empty())
