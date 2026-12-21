@@ -189,25 +189,28 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         );
         layout.button(f, slot, title, w.panel == panel, Action::Select(panel));
     }
-    let top = if w.panel == Panel::Changes { 3 } else { 2 };
-    let body = Rect::new(a.x, a.y + top, a.width, a.height - top);
-    let title = match w.panel {
-        Panel::Files => "EXPLORER",
-        Panel::Agents => "CONVERSATIONS",
-        Panel::Changes => "SOURCE CONTROL",
-    };
-    row(
-        f,
-        a,
-        1,
-        format!("  {title}")
-            .fg(if app.focus_right {
-                palette.mint
-            } else {
-                palette.muted
-            })
-            .bold(),
-    );
+    let body = Rect::new(a.x, a.y + 2, a.width, a.height - 2);
+    if w.panel == Panel::Changes {
+        source_control::toolbar(f, layout, app);
+    } else {
+        let title = if w.panel == Panel::Files {
+            "EXPLORER"
+        } else {
+            "CONVERSATIONS"
+        };
+        row(
+            f,
+            a,
+            1,
+            format!("  {title}")
+                .fg(if app.focus_right {
+                    palette.mint
+                } else {
+                    palette.muted
+                })
+                .bold(),
+        );
+    }
     layout.button(
         f,
         cut(strip(a, 1), a.width - 4, 4),
@@ -546,7 +549,7 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 fn help(f: &mut Frame, a: Rect) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(23);
+    let h = a.height.min(24);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -564,6 +567,7 @@ fn help(f: &mut Frame, a: Rect) {
         ("← →  /  h l", "Switch worktree"),
         ("Tab", "Switch sidebar"),
         ("1  2  3", "Files, Agents, Changes"),
+        ("o / Backspace", "List or tree / fold parent in Changes"),
         ("Enter", "Open or focus the terminal"),
         ("F6", "Move focus back to the workbench"),
         ("[  ]  /  x", "Previous tab, next tab / close"),

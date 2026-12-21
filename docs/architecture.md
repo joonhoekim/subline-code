@@ -8,6 +8,8 @@ Users often need to read a conversation alongside a file or patch. Follow deskto
 
 In narrow sidebars, padding hid the ends of branch names and file extensions. Workspace and Files use one column per level and shorten long labels in the middle, measuring whole graphemes in terminal cells. The tree lines account for siblings outside the viewport. Clicks and selection still refer to the original entries.
 
+Changes builds its tree from Git paths. Reading the current directory would lose deleted files and paths that only exist in a commit. Both views use the original report indices for opening diffs. Each worktree caches the visible rows until a Git report, fold or view changes. Navigation follows the displayed order and maps a hidden selection to its folded ancestor.
+
 ## Ownership
 
 | Location | Responsibility |

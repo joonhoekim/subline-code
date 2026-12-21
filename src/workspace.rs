@@ -56,6 +56,9 @@ pub struct Worktree {
     pub agent: usize,
     pub changes: changes::Report,
     pub folded_changes: std::collections::HashSet<PathBuf>,
+    pub change_tree: bool,
+    pub change_folds: std::collections::BTreeSet<changes::view::Fold>,
+    pub change_rows: std::cell::OnceCell<changes::view::Rows>,
     pub change: usize,
     pub changes_requested: bool,
 }
@@ -97,6 +100,9 @@ impl Worktree {
             agent: 0,
             changes: Default::default(),
             folded_changes: Default::default(),
+            change_tree: false,
+            change_folds: Default::default(),
+            change_rows: Default::default(),
             change: 0,
             changes_requested: false,
         }
@@ -259,32 +265,9 @@ impl Worktree {
             .iter()
             .position(|c| Some(&c.key) == key)
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
+        self.change_rows.take();
         self.changes = report;
         true
-    }
-    pub fn folded_group(&self, index: usize) -> Option<usize> {
-        self.changes
-            .groups
-            .iter()
-            .position(|g| g.range.contains(&index) && self.folded_changes.contains(&g.dir))
-    }
-    pub fn toggle_changes(&mut self, index: usize) {
-        let Some(group) = self.changes.groups.get(index) else {
-            return;
-        };
-        if !self.folded_changes.remove(&group.dir) {
-            self.folded_changes.insert(group.dir.clone());
-            // A pinned header can be far above the first visible file.
-            let header = index
-                + self.changes.groups[..index]
-                    .iter()
-                    .filter(|g| !self.folded_changes.contains(&g.dir))
-                    .map(|g| g.range.len() + self.changes.sections(g.range.clone()).count())
-                    .sum::<usize>();
-            if header < self.change_view.first() {
-                self.change_view.restore(header);
-            }
-        }
     }
     pub fn panel_view(&mut self) -> &mut Viewport {
         match self.panel {
@@ -303,20 +286,7 @@ impl Worktree {
         };
         match self.panel {
             Panel::Files => self.files.navigate(delta),
-            Panel::Changes => {
-                let mut next = step(self.change, self.changes.items.len());
-                if let Some(i) = self.folded_group(self.change) {
-                    let range = &self.changes.groups[i].range;
-                    // A folded section is a single stop. Enter reopens it.
-                    next = if delta < 0 {
-                        range.start.checked_sub(1)
-                    } else {
-                        (range.end < self.changes.items.len()).then_some(range.end)
-                    }
-                    .unwrap_or(self.change);
-                }
-                self.change = next;
-            }
+            Panel::Changes => self.move_change(delta),
             Panel::Agents => self.agent = step(self.agent, self.agent_count()),
         }
     }

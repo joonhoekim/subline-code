@@ -168,13 +168,13 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
             .map(|x| terminal.backend().buffer()[(x, panel.y + y)].symbol())
             .collect::<String>()
     };
-    assert!(line(3).contains("alpha"));
-    assert!(line(4).contains("Staged"));
-    assert!(line(5).contains("shared.rs"));
-    assert!(line(6).contains("Clean"));
-    assert!(line(7).contains("omega"));
-    assert!(line(8).contains("Changes"));
-    assert_eq!(app.layout.hit((panel.x + 3, panel.y + 6).into()), None);
+    assert!(line(2).contains("alpha"));
+    assert!(line(3).contains("Staged"));
+    assert!(line(4).contains("shared.rs"));
+    assert!(line(5).contains("Clean"));
+    assert!(line(6).contains("omega"));
+    assert!(line(7).contains("Changes"));
+    assert_eq!(app.layout.hit((panel.x + 3, panel.y + 5).into()), None);
     click(&mut app, Action::ToggleChanges(0));
     assert!(!visible(&app, panel, Action::Open(0)));
     assert!(visible(&app, panel, Action::Open(1)));
@@ -237,7 +237,7 @@ fn scrolling_a_folder_keeps_the_repository_visible_and_folding_keeps_input() {
     click(&mut app, Action::ToggleChanges(0));
     assert!(app.attached);
     assert_eq!(
-        app.layout.hit((panel.x + 3, panel.y + 4).into()),
+        app.layout.hit((panel.x + 3, panel.y + 3).into()),
         Some(Action::ToggleChanges(1))
     );
     assert!(visible(&app, panel, Action::Open(25)));
@@ -1099,4 +1099,139 @@ fn terminal_background_exit_keeps_the_other_worktree_attached() {
     assert!(app.trees[0].tabs.is_empty());
     assert!(app.attached && !app.interrupted);
     assert_eq!(app.terminal(), Some(2));
+}
+
+#[test]
+fn changes_tree_preserves_diff_selection_and_separate_section_folds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    let file = root.join("src/ui/input.rs");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for text in ["base", "branch", "index"] {
+        fs::write(&file, format!("{text}\n")).unwrap();
+        git(&root, &["add", "."]);
+        if text != "index" {
+            git(&root, &["commit", "--no-gpg-sign", "-m", text]);
+        }
+        if text == "base" {
+            git(&root, &["checkout", "-b", "topic"]);
+        }
+    }
+    fs::remove_dir_all(root.join("src")).unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Select(Panel::Changes));
+    click(&mut app, Action::ChangeTree(true));
+    let panel = app.layout.right;
+    click(&mut app, Action::Open(0));
+    assert!(app.diff.iter().any(|line| line == "-index"));
+    // Collapse src/ui for the deletion. Staged and committed use the same path.
+    key(&mut app, Key::Backspace);
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(visible(&app, panel, Action::Open(2)));
+    click(&mut app, Action::Open(2));
+    assert!(app.diff.iter().any(|line| line == "+branch"));
+    let patch = app.diff.clone();
+    let diff = app.current().page().cloned();
+    click(&mut app, Action::ToggleChanges(0));
+    click(&mut app, Action::ChangeTree(false));
+    assert!(!visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::Open(2)));
+    key(&mut app, Key::Backspace);
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, panel, Action::Open(2)));
+    key(&mut app, Key::Enter);
+    key(&mut app, Key::Char('o'));
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::ToggleChanges(0));
+    assert!(!visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::Open(2)));
+    assert_eq!(app.current().page(), diff.as_ref());
+    assert_eq!(app.diff, patch);
+    fs::write(root.join("another"), "new").unwrap();
+    app.current_mut().refresh_changes();
+    let w = app.current();
+    assert_eq!(w.change, 3);
+    assert!(w.change_tree);
+    assert!(w.change_rows().lines[w.change_rows().selected(0).unwrap()].folded);
+    assert_eq!(w.tabs.len(), 2);
+    assert_eq!(w.page(), diff.as_ref());
+}
+
+#[test]
+fn changes_tree_uses_checkout_relative_folders_and_keeps_terminal_focus() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for name in ["alpha", "beta"] {
+        git(&root, &["init", "-q", name]);
+        fs::create_dir(root.join(name).join("src")).unwrap();
+        fs::write(root.join(name).join("src/file.rs"), name).unwrap();
+    }
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    let w = app.current_mut();
+    w.panel = Panel::Changes;
+    w.set_changes(changes::scan(&root, Some(&["alpha".into(), "beta".into()])));
+    app.attached = true;
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::ChangeTree(true));
+    let panel = app.layout.right;
+    // Each checkout has a heading, a section, one directory and one file.
+    assert_eq!(app.current().change_rows().lines.len(), 8);
+    click(&mut app, Action::ToggleChanges(2));
+    assert!(app.attached);
+    assert!(!visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::Open(1)));
+    click(&mut app, Action::ToggleChanges(1));
+    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(app.attached);
+    click(&mut app, Action::Open(1));
+    assert!(app.diff.iter().any(|line| line == "+beta"));
+    assert_eq!(
+        app.current().page(),
+        Some(&Page::Diff("beta/src/file.rs".into()))
+    );
+}
+
+#[test]
+fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    app.focus_right = true;
+    let w = app.current_mut();
+    w.panel = Panel::Changes;
+    w.set_changes(changes::Report {
+        items: ["a.txt", "src/z.rs", "src/a.rs"]
+            .into_iter()
+            .map(|path| changes::Change {
+                key: path.into(),
+                status: "M".into(),
+                comparison: None,
+            })
+            .collect(),
+        ..Default::default()
+    });
+    draw(&mut app, 44, 10);
+    key(&mut app, Key::Char('o'));
+    draw(&mut app, 44, 10);
+    let panel = app.layout.right;
+    for mode in [true, false] {
+        assert!(visible(&app, panel, Action::ChangeTree(mode)));
+    }
+    key(&mut app, Key::Up);
+    assert_eq!(app.current().change, 1);
+    key(&mut app, Key::Up);
+    assert_eq!(app.current().change, 2);
+    key(&mut app, Key::Backspace);
+    draw(&mut app, 44, 10);
+    assert!(!visible(&app, panel, Action::Open(1)));
+    key(&mut app, Key::Down);
+    assert_eq!(app.current().change, 0);
+    key(&mut app, Key::Up);
+    key(&mut app, Key::Enter);
+    draw(&mut app, 44, 10);
+    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(app.current().tabs.is_empty());
 }

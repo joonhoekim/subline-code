@@ -1,182 +1,225 @@
 use super::*;
+use crate::{changes::view::Node, tree};
 
-fn heading(
-    f: &mut Frame,
-    layout: &mut Layout,
-    app: &App,
-    area: Rect,
-    index: usize,
-    pinned: Option<&str>,
-) {
-    let w = app.current();
-    let group = &w.changes.groups[index];
-    let p = theme::get();
-    let (prefix, summary, ink) = if group.error.is_some() {
-        ("  ", "Unavailable".to_owned(), p.red)
-    } else if group.range.is_empty() {
-        ("  ", "Clean".to_owned(), p.muted)
-    } else {
-        layout.add(area, Action::ToggleChanges(index));
-        let folded = w.folded_changes.contains(&group.dir);
-        if folded && app.focus_right && group.range.contains(&w.change) {
-            paint(f, area, p.selected);
-        }
-        (
-            if folded { "▸ " } else { "▾ " },
-            pinned.map_or_else(|| group.range.len().to_string(), str::to_owned),
-            p.gold,
-        )
-    };
-    let name = cut(
-        area,
-        0,
-        area.width.saturating_sub(summary.width() as u16 + 2),
-    );
-    row(
-        f,
-        name,
-        0,
-        format!("{prefix}{}", label(&group.dir)).fg(p.blue).bold(),
-    );
-    row(
-        f,
-        area,
-        0,
-        Line::from(format!("{summary} ").fg(ink)).right_aligned(),
-    );
+pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
+    let bar = strip(layout.right, 1);
+    let tree = app.current().change_tree;
+    let width = (bar.width.saturating_sub(5) / 2).min(9);
+    for (i, name) in ["List", "Tree"].into_iter().enumerate() {
+        let mode = i == 1;
+        layout.button(
+            f,
+            cut(bar, 1 + width * i as u16, width),
+            name,
+            tree == mode,
+            Action::ChangeTree(mode),
+        );
+    }
 }
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     let w = app.current();
-    let p = theme::get();
     let report = &w.changes;
-    if report.items.is_empty() && report.groups.is_empty() {
+    let rows = w.change_rows();
+    if rows.lines.is_empty() {
         let message = if w.changes_requested {
             "Checking repositories…"
         } else {
             report.error.as_deref().unwrap_or("Working tree clean")
         };
-        row(f, body, 0, format!("  {}", clean(message)).fg(p.muted));
+        row(
+            f,
+            body,
+            0,
+            format!("  {}", clean(message)).fg(theme::get().muted),
+        );
         return;
     }
-
-    // A heading occupies a screen row, but file selection is always keyed
-    // by its index in the report, even when other sections are folded.
-    let mut count = 0;
-    let mut selected = 0;
-    let mut headers = Vec::new();
-    let mut sections = Vec::new();
-    for i in 0..report.groups.len().max(1) {
-        let group = report.groups.get(i);
-        let mut range = 0..report.items.len();
-        if let Some(g) = group {
-            headers.push((count, i));
-            if g.range.contains(&w.change) {
-                selected = count;
-            }
-            count += 1;
-            if w.folded_changes.contains(&g.dir) {
-                continue;
-            }
-            range = g.range.clone();
-        }
-        for files in report.sections(range) {
-            if files.contains(&w.change) {
-                selected = count + 1 + w.change - files.start;
-            }
-            let start = count;
-            count += 1 + files.len();
-            sections.push((start, i, files));
-        }
-    }
+    let selected = rows.selected(w.change);
     let height = body.height as usize;
-    let first = w.change_view.layout(count, height, selected);
-    let visible = first..first + height;
-    for (line, i) in headers {
-        if visible.contains(&line) {
-            heading(f, layout, app, strip(body, (line - first) as u16), i, None);
+    let capacity = height - usize::from(rows.lines.len() > height);
+    let first = w
+        .change_view
+        .layout(rows.lines.len(), capacity, selected.unwrap_or(0));
+    // Keep the current checkout and section clickable when their headings
+    // have scrolled away. Split the pinned row when both are present.
+    let pin = cut(strip(body, 0), 1, body.width);
+    let mut line = first;
+    let mut section = None;
+    let mut repo = None;
+    while let Some(parent) = rows.lines[line].parent {
+        match rows.lines[parent].node {
+            Node::Repo(_) => repo = Some(parent),
+            Node::Section(_) => section = Some(parent),
+            _ => {}
         }
+        line = parent;
     }
-    for (start, i, files) in sections {
-        if start >= visible.end {
-            break;
+    let split = match (repo, section) {
+        (Some(_), Some(_)) => pin.width.saturating_sub(13).min(pin.width / 2),
+        (Some(_), None) => pin.width,
+        _ => 0,
+    };
+    if let Some(line) = repo {
+        heading(f, layout, w, cut(pin, 0, split), line, section.is_some());
+    }
+    if let Some(line) = section {
+        heading(
+            f,
+            layout,
+            w,
+            cut(pin, split, pin.width),
+            line,
+            repo.is_some(),
+        );
+    }
+    let pinned = usize::from(repo.is_some() || section.is_some());
+    for (area, line) in body.rows().skip(pinned).zip(first..rows.lines.len()) {
+        let entry = &rows.lines[line];
+        let marked = app.focus_right && selected == Some(line);
+        if marked {
+            paint(f, area, theme::get().selected);
         }
-        if start + files.len() < first {
-            continue;
-        }
-        let group = report.groups.get(i);
-        let entry = &report.items[files.start];
-        let mut name = entry.key.kind.label().to_owned();
-        if let Some(base) = &entry.comparison {
-            name.push_str(" · ");
-            name.push_str(&clean(&base.label));
-        }
-        if start <= first && group.is_some() {
-            // The repository header has scrolled off the top.
-            heading(
-                f,
-                layout,
-                app,
-                strip(layout.right, 2),
-                i,
-                (start < first).then_some(entry.key.kind.label()),
-            );
-        }
-        if visible.contains(&start) || group.is_none() {
-            let area = if start < first {
-                strip(layout.right, 2)
-            } else {
-                strip(body, (start - first) as u16)
-            };
-            row(
-                f,
-                area,
-                0,
-                format!("  {name}  {}", files.len()).fg(p.muted).bold(),
-            );
-        }
-        for line in (start + 1).max(first)..(start + 1 + files.len()).min(visible.end) {
-            let index = files.start + (line - start - 1);
-            let path = &report.items[index].key.path;
-            let relative = group
-                .and_then(|g| path.strip_prefix(&g.dir).ok())
-                .unwrap_or(path);
-            file(
-                f,
-                layout,
-                app,
-                strip(body, (line - first) as u16),
-                index,
-                relative,
-            );
+        let area = cut(area, 1, area.width);
+        match &entry.node {
+            Node::Repo(_) | Node::Section(_) => heading(f, layout, w, area, line, false),
+            Node::Directory(_) | Node::File => {
+                let action = if matches!(entry.node, Node::File) {
+                    Action::Open(entry.index)
+                } else {
+                    Action::ToggleChanges(line)
+                };
+                layout.add(area, action);
+                path_row(f, w, area, line, marked);
+            }
         }
     }
 }
 
-fn file(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect, index: usize, path: &Path) {
-    let w = app.current();
+fn heading(
+    f: &mut Frame,
+    layout: &mut Layout,
+    w: &Worktree,
+    area: Rect,
+    line: usize,
+    compact: bool,
+) {
     let p = theme::get();
-    let marked = app.focus_right && index == w.change;
-    if marked {
-        paint(f, area, p.selected);
-    }
-    let color = if marked { p.mint } else { p.text };
-    let marker = if marked { "› " } else { "  " };
-    let status = &w.changes.items[index].status;
-    let ink = match status.trim() {
-        "D" | "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => p.red,
-        "A" | "??" => p.mint,
-        _ => p.gold,
+    let entry = &w.change_rows().lines[line];
+    let (name, summary, ink, enabled) = match entry.node {
+        Node::Repo(i) => {
+            let group = &w.changes.groups[i];
+            let name = label(&group.dir);
+            if group.error.is_some() {
+                (name, "Unavailable".to_owned(), p.red, false)
+            } else if group.range.is_empty() {
+                (name, "Clean".to_owned(), p.muted, false)
+            } else {
+                (name, group.range.len().to_string(), p.blue, true)
+            }
+        }
+        Node::Section(count) => {
+            let item = &w.changes.items[entry.index];
+            let mut name = item.key.kind.label().to_owned();
+            if !compact && let Some(base) = &item.comparison {
+                let width = area
+                    .width
+                    .saturating_sub((name.width() + count.to_string().len() + 7) as u16);
+                if width > 0 {
+                    name.push_str(" · ");
+                    name.push_str(&tree::fit(&clean(&base.label), width));
+                }
+            }
+            (name, count.to_string(), p.muted, true)
+        }
+        _ => unreachable!(),
     };
+    let prefix = if !enabled {
+        "  "
+    } else if entry.folded {
+        "▸ "
+    } else {
+        "▾ "
+    };
+    let end = if compact {
+        1
+    } else {
+        summary.width() as u16 + 2
+    };
+    let room = area.width.saturating_sub(end + 2);
+    row(
+        f,
+        area,
+        0,
+        format!("{prefix}{}", tree::fit(&name, room)).fg(ink).bold(),
+    );
+    if !compact {
+        row(
+            f,
+            area,
+            0,
+            Line::from(format!("{summary} ").fg(ink)).right_aligned(),
+        );
+    }
+    if enabled {
+        layout.add(area, Action::ToggleChanges(line));
+    }
+}
+
+fn path_row(f: &mut Frame, w: &Worktree, area: Rect, line: usize, marked: bool) {
+    let p = theme::get();
+    let rows = w.change_rows();
+    let entry = &rows.lines[line];
+    let item = &w.changes.items[entry.index];
+    let color = if marked { p.mint } else { p.text };
+    let guide = if w.change_tree {
+        rows.guides(line, area.width.saturating_sub(12))
+    } else if marked {
+        "› ".into()
+    } else {
+        "  ".into()
+    };
+    let (name, glyph) = if let Node::Directory(dir) = &entry.node {
+        (label(dir), if entry.folded { "▸ " } else { "▾ " })
+    } else {
+        let path = &item.key.path;
+        let name = if w.change_tree {
+            label(path)
+        } else {
+            let relative = rows
+                .repo(line)
+                .and_then(|i| path.strip_prefix(&w.changes.groups[i].dir).ok())
+                .unwrap_or(path);
+            clean(&relative.to_string_lossy())
+        };
+        let ink = match item.status.trim() {
+            "D" | "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => p.red,
+            "A" | "??" => p.mint,
+            _ => p.gold,
+        };
+        row(
+            f,
+            area,
+            0,
+            Line::from(format!("{} ", item.status).fg(ink)).right_aligned(),
+        );
+        (name, if w.change_tree { "─ " } else { "" })
+    };
+    let width = area
+        .width
+        .saturating_sub((glyph.width() + guide.width() + 4) as u16);
     row(
         f,
         area,
         0,
         Line::from(vec![
-            marker.fg(color),
-            format!("{status}  ").fg(ink),
-            clean(&path.to_string_lossy()).fg(color),
+            guide.fg(if marked { p.mint } else { p.muted }),
+            glyph.fg(if matches!(entry.node, Node::Directory(_)) {
+                p.blue
+            } else {
+                p.muted
+            }),
+            tree::fit(&name, width).fg(color),
         ]),
     );
-    layout.add(area, Action::Open(index));
 }

@@ -16,7 +16,7 @@ Without a name, a local subline-terminal session can reopen its view while its h
 
 The shared project list determines which worktrees are available. An explicit folder in `slc --layout review FOLDER` takes precedence over the saved selection. With `--isolated`, supply the folders again. The saved worktree remains selected if present. Views for absent worktrees stay in the layout without adding them to the project list.
 
-- Each worktree keeps its file and diff tabs, active tab or overview, split directions, divider positions, scroll offsets, sidebar panel and folded change groups. The window also remembers its sidebar widths, wide view and collapsed projects.
+- Each worktree keeps its file and diff tabs, active tab or overview, split directions, divider positions, scroll offsets, sidebar panel, List or Tree view in Changes, and folded repositories, sections and folders. The window also remembers its sidebar widths, wide view and collapsed projects.
 - File tabs reopen regular files under the same worktree. Missing files, symlinks and paths that cannot be represented in UTF-8 are skipped. Diffs refresh from Git. Older layouts skip retired task tabs and collapse any empty splits.
 - Terminal tabs wait for the first successful daemon refresh. Both the session number and the local program's process identity must match. Changing the tabs before that refresh keeps your edits. A restored terminal starts as a detached preview. Click it or press Enter to attach. A temporary disconnect retains verified identities for the next launch. Reopen a disconnected terminal from Agents to use it in the current window.
 

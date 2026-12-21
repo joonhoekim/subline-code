@@ -33,6 +33,10 @@ struct Tree {
     panel: Panel,
     show_activity: bool,
     folded_changes: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    change_tree: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    change_folds: BTreeSet<changes::view::Fold>,
     view: View,
 }
 
@@ -277,6 +281,17 @@ impl Layout {
                         root: w.tree.root.clone(),
                         panel: w.panel,
                         show_activity: false, // Preserve the v1 shape for older readers.
+                        change_tree: w.change_tree,
+                        change_folds: w
+                            .change_folds
+                            .iter()
+                            .filter(|fold| {
+                                use changes::view::Fold;
+                                let (Fold::Section(_, path) | Fold::Directory(_, path)) = fold;
+                                path.to_str().is_some()
+                            })
+                            .cloned()
+                            .collect(),
                         folded_changes: w
                             .folded_changes
                             .iter()
@@ -352,6 +367,9 @@ impl Layout {
             };
             w.panel = tree.panel;
             w.folded_changes = tree.folded_changes.iter().cloned().collect();
+            w.change_tree = tree.change_tree;
+            w.change_folds.clone_from(&tree.change_folds);
+            w.change_rows.take();
             tree.view.apply(w, &[]);
             if tree
                 .view

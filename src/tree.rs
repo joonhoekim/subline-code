@@ -1,4 +1,4 @@
-//! Shared display rules for the workspace and file trees.
+//! Shared display rules for Workspace, Files and Changes.
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 

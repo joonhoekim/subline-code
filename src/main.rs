@@ -51,6 +51,7 @@ enum Action {
     RemoveProject(usize),
     Toggle(usize),
     ToggleChanges(usize),
+    ChangeTree(bool),
     Add(usize),
     Input(add::Field),
     Existing(bool),
@@ -469,8 +470,10 @@ impl App {
             }
             Panel::Changes => {
                 let i = row.unwrap_or(w.change);
-                if let Some(group) = w.folded_group(i) {
-                    w.toggle_changes(group);
+                if let Some(line) = w.change_rows().selected(i)
+                    && w.change_rows().lines[line].folded
+                {
+                    w.toggle_changes(line);
                     w.change_view.follow();
                     return Ok(());
                 }
@@ -576,6 +579,7 @@ impl App {
         if !matches!(
             action,
             Action::ToggleChanges(_)
+                | Action::ChangeTree(_)
                 | Action::Toggle(_)
                 | Action::Theme
                 | Action::Wide
@@ -678,7 +682,18 @@ impl App {
                     top: self.current().files.top(),
                 });
             }
-            Action::ToggleChanges(index) => self.current_mut().toggle_changes(index),
+            Action::ChangeTree(tree) => {
+                if !self.attached {
+                    self.focus_right = true;
+                }
+                self.current_mut().set_change_tree(tree);
+            }
+            Action::ToggleChanges(line) => {
+                if !self.attached {
+                    self.focus_right = true;
+                }
+                self.current_mut().toggle_changes(line);
+            }
             Action::Open(row) => {
                 self.open_right(Some(row))?;
                 if self.current().panel == Panel::Agents {
@@ -912,6 +927,13 @@ impl App {
             Key::Char('p') => Action::Project,
             Key::Char('-') => Action::RemoveProject(self.selected),
             Key::Char('t') => Action::Theme,
+            Key::Char('o') if self.focus_right && self.current().panel == Panel::Changes => {
+                Action::ChangeTree(!self.current().change_tree)
+            }
+            Key::Backspace if self.focus_right && self.current().panel == Panel::Changes => {
+                self.current_mut().fold_change_parent();
+                return Ok(true);
+            }
             Key::Char('e') if matches!(self.current().page(), Some(Page::File(_))) => {
                 Action::Edit(self.current().active.unwrap())
             }

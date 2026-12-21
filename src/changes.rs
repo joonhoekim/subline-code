@@ -1,4 +1,5 @@
 mod committed;
+pub mod view;
 
 use std::{
     ffi::OsStr,
@@ -9,7 +10,9 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Kind {
     Conflicts,
     Changes,
@@ -412,6 +415,10 @@ mod tests {
             PathBuf::from("z"),
             "clean".into(),
             "missing".into(),
+            // macOS rejects ill-formed UTF-8 at creation time.
+            #[cfg(target_os = "macos")]
+            PathBuf::from("a中"),
+            #[cfg(not(target_os = "macos"))]
             PathBuf::from(OsStr::from_bytes(b"a\xff")),
         ];
         for i in [0, 1, 3] {
@@ -531,6 +538,9 @@ mod tests {
         let root = repo.path();
         output(root, &["init", "-q"]).unwrap();
         fs::create_dir(root.join("dir")).unwrap();
+        #[cfg(target_os = "macos")]
+        let path = Path::new("dir/a b\n中");
+        #[cfg(not(target_os = "macos"))]
         let path = Path::new(OsStr::from_bytes(b"dir/a b\n\xff"));
         fs::write(
             root.join(path),

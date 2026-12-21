@@ -129,7 +129,11 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
 
 ### Changes
 
-Select a non-Git folder in **Workspace** and press `3` to see changes grouped by checkout. The panel includes the same immediate child repositories as the workspace and skips linked worktrees outside the folder. Each heading shows the number of entries, **Clean** or **Unavailable**. Click a repository name to fold or expand its files. The name stays visible while its files scroll. Arrow keys navigate the list and Enter opens a diff or expands a folded group.
+Open **Changes** and choose **List** for relative paths or **Tree** for folders. Click a section heading or a folder to fold or expand it. Each section remembers its own folders. Click a file to open its diff. Switching views preserves the selected file and open diffs. Deleted files appear under their original folders.
+
+With **Changes** focused, press `o` to switch views. Use ↑ and ↓ to move between visible files and folded headings. Backspace folds the enclosing folder, section or repository. Enter expands a folded heading or opens a diff.
+
+Select a non-Git folder in **Workspace** to group changes by checkout. The panel includes the same immediate child repositories as the workspace and skips linked worktrees outside the folder. Each repository heading shows the number of entries, **Clean** or **Unavailable**. Click the name to fold or expand its contents. The repository and section stay visible as you scroll.
 
 Paths under a heading are relative to that checkout. Diff tabs include the checkout name so that two repositories can have the same file open at once. Selecting a single Git worktree shows just its sections.
 
@@ -181,6 +185,7 @@ gold=215
 | w or + | Add a worktree |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
+| o / Backspace | Switch List and Tree / fold the parent in Changes |
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |

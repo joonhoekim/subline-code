@@ -136,6 +136,10 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     let w = app.current_mut();
     w.panel = Panel::Changes;
     w.folded_changes.insert("child".into());
+    w.set_change_tree(true);
+    let fold =
+        crate::changes::view::Fold::Directory(crate::changes::Kind::Committed, "child/src".into());
+    w.change_folds.insert(fold.clone());
     w.open(diff_page(5));
     w.open(Page::Diff("change".into()));
     w.open(Page::File(path.clone()));
@@ -157,6 +161,7 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     assert!(next.focus_right && next.collapsed.contains(&a));
     let w = next.current();
     assert!(w.folded_changes.contains(Path::new("child")));
+    assert!(w.change_tree && w.change_folds.contains(&fold));
     assert_eq!(w.panel, Panel::Changes);
     assert_eq!(w.dock, dock);
     assert_eq!(w.page(), Some(&Page::File(path)));
