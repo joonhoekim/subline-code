@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
     #[default]
     Files,
@@ -57,7 +57,10 @@ pub struct Worktree {
     pub task_error: Option<String>,
     pub next_board: Option<Instant>,
     pub sessions: Vec<Session>,
-    pub disconnected: std::collections::HashSet<u64>,
+    // Retain the last verified birth key for saving, never for input routing.
+    pub disconnected: std::collections::HashMap<u64, Option<String>>,
+    pub restored: std::collections::HashMap<u64, String>,
+    pub pending_layout: Option<crate::layout_store::Pending>,
     pub history: Vec<Record>,
     pub agent: usize,
     pub changes: changes::Report,
@@ -100,6 +103,8 @@ impl Worktree {
             next_board: None,
             sessions: vec![],
             disconnected: Default::default(),
+            restored: Default::default(),
+            pending_layout: None,
             history: vec![],
             agent: 0,
             changes: Default::default(),
@@ -197,6 +202,7 @@ impl Worktree {
         self.tab_view.follow();
         if let Page::Terminal(id) = self.tabs.remove(index).page {
             self.disconnected.remove(&id);
+            self.restored.remove(&id);
         }
         self.dock = self.dock.take().and_then(|root| root.remove(index));
         let remap = |n| if n > index { n - 1 } else { n };
@@ -215,7 +221,7 @@ impl Worktree {
         }
     }
     pub fn session(&self, id: u64) -> Option<&Session> {
-        if self.disconnected.contains(&id) {
+        if self.disconnected.contains_key(&id) {
             return None;
         }
         self.sessions.iter().find(|s| s.id == id)

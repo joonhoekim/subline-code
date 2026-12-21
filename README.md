@@ -18,6 +18,8 @@ Files, Git and saved tasks work offline. Shells and member launches use a compat
 
 ## Workspace
 
+Run `slc --layout review` to save a window's tabs, split positions and sidebars. Run it again with the same name to restore the view in a new terminal. Use a different name for a second window. A restored terminal stays in preview until you choose to attach. See [window layouts](docs/layouts.md) for automatic reuse in a local session.
+
 Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project.
 
 Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
@@ -107,6 +109,8 @@ Press `i` or click **Inbox** to see questions, reviews and replies that stopped 
 From a lead shell, use `slc task watch --after now --timeout 60` to wait for the next batch of task events. Pass the returned number to `--after` to resume. Use `task new GOAL --after T1,T2` to wait for two accepted tasks, `task list --ready` to find work you can start, and `task follow-up R1 GOAL` to give the next member an accepted report. See [dependencies and follow-up work](docs/orchestration.md#dependencies-and-follow-up-work).
 
 Members can attach a [local browser preview](docs/orchestration.md#local-browser-previews) with `finish --preview URL`. Press `b` in the inbox review to check the address before opening it. After requesting changes, check the old member's process status in the task tab before assigning another attempt.
+
+**Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
 

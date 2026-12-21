@@ -41,6 +41,42 @@ fn status(s: &Session) -> (Color, String) {
     (ink, format!("{prefix}{}", state.word()))
 }
 
+fn tcp_label(ports: &[u16], width: u16) -> String {
+    let mut label = String::new();
+    for (i, port) in ports.iter().enumerate() {
+        let next = if i == 0 {
+            format!("TCP {port}")
+        } else {
+            format!(", {port}")
+        };
+        let more = i + 1 < ports.len();
+        if label.len() + next.len() + usize::from(more) > width as usize {
+            if !label.is_empty() {
+                label.push('…');
+            }
+            break;
+        }
+        label.push_str(&next);
+    }
+    label
+}
+
+#[test]
+fn narrow_tcp_labels_keep_whole_port_numbers() {
+    assert_eq!(tcp_label(&[8000, 8080], 8), "");
+    assert_eq!(tcp_label(&[8000, 8080], 12), "TCP 8000…");
+    assert_eq!(tcp_label(&[8000, 8080], 14), "TCP 8000, 8080");
+}
+
+fn session_detail(s: &Session, detail: &str, width: u16) -> String {
+    let label = tcp_label(&s.ports, width);
+    if label.is_empty() {
+        detail.to_owned()
+    } else {
+        format!("{label}  ·  {detail}")
+    }
+}
+
 fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
     if s.activity.source.0 != s.id {
         let width = s
@@ -269,7 +305,16 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 ]),
             );
             row(f, r, 0, Line::from(state.fg(tone)).right_aligned());
-            row(f, r, 1, format!("    {detail}").fg(palette.muted));
+            row(
+                f,
+                r,
+                1,
+                format!(
+                    "    {}",
+                    session_detail(s, detail, r.width.saturating_sub(4))
+                )
+                .fg(palette.muted),
+            );
             layout.add(r, Action::Open(i));
             link_source(layout, r, s);
             continue;
@@ -466,7 +511,12 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         } else {
             "Detached"
         };
-        row(f, r, 1, format!("  {detail}").fg(palette.muted));
+        row(
+            f,
+            r,
+            1,
+            format!("  {}", session_detail(s, detail, r.width.saturating_sub(2))).fg(palette.muted),
+        );
         layout.add(r, Action::Session(s.id));
         link_source(layout, r, s);
     }
@@ -852,6 +902,20 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                     Action::Edit(pane.tab),
                 );
                 cut(crumb, 0, crumb.width - width)
+            } else if let Page::Terminal(id) = page
+                && let Some(s) = w.session(*id)
+                && !s.ports.is_empty()
+                && crumb.width >= 20
+            {
+                let label = tcp_label(&s.ports, crumb.width - 10);
+                let width = label.width() as u16;
+                row(
+                    f,
+                    cut(crumb, crumb.width - width, width),
+                    0,
+                    label.fg(palette.blue),
+                );
+                cut(crumb, 0, crumb.width - width - 1)
             } else {
                 crumb
             };

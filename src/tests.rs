@@ -336,6 +336,8 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
     };
     app.update(Ok(vec![Session {
         id: 7,
+        identity: None,
+        ports: vec![],
         parent: None,
         name: "layout".into(),
         title: String::new(),
@@ -412,6 +414,8 @@ fn agents_keep_tasks_sessions_and_history_distinct_across_updates() {
     let mut app = App::new(vec![root.clone(), other]).unwrap();
     app.update(Ok(vec![Session {
         id: 9,
+        identity: None,
+        ports: vec![],
         parent: None,
         name: "worker".into(),
         title: String::new(),
@@ -834,6 +838,8 @@ fn cancel_a_scan_and_jump_to_a_directory_with_a_pasted_path() {
 fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
     Session {
         id,
+        identity: None,
+        ports: vec![],
         parent,
         name: format!("job-{id}"),
         agents: vec![],

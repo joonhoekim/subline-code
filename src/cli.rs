@@ -11,8 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "Usage: slc [--window] [FOLDER ...]
-       slc --isolated [FOLDER ...]
+const USAGE: &str = "Usage: slc [--window] [--layout NAME] [FOLDER ...]
+       slc --isolated [--layout NAME] [FOLDER ...]
+       slc ports [--json] [SESSION]
        slc project add FOLDER
        slc project scan FOLDER
        slc project add --recursive FOLDER
@@ -26,6 +27,8 @@ const USAGE: &str = "Usage: slc [--window] [FOLDER ...]
 Folders join the shared project list. With no folder, reopen that list.
 If empty, slc adds the current directory unless it is home or --window
 was given. --isolated uses only the supplied folders or the current directory.
+--layout NAME saves and restores this window's view. Defaults to SUBLINE_CODE_LAYOUT
+or the current local subline-terminal session when available.
 Removing a project only changes the list. Use ./ before a folder whose name
 matches a command. Press w for a worktree, ? for keys and F6 for workbench focus.
 
@@ -39,11 +42,16 @@ pub struct Startup {
     pub paths: Vec<PathBuf>,
     pub preferred: Option<PathBuf>,
     pub shared: bool,
+    pub layout: Option<crate::layout_store::Key>,
 }
 
 pub fn run(args: Vec<OsString>) -> io::Result<Option<Startup>> {
     if crate::tasks::handles(&args) {
         crate::tasks::run(args).map_err(|e| io::Error::other(format!("{e:#}")))?;
+        return Ok(None);
+    }
+    if args.first().is_some_and(|arg| arg == "ports") {
+        crate::ports::run(&args[1..])?;
         return Ok(None);
     }
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
@@ -125,14 +133,34 @@ pub fn run(args: Vec<OsString>) -> io::Result<Option<Startup>> {
     Ok(None)
 }
 
-fn startup(args: &[OsString]) -> io::Result<Startup> {
-    let (shared, window, folders) = match args {
-        [flag, rest @ ..] if flag == "--isolated" => (false, false, rest),
-        [flag, rest @ ..] if flag == "--window" => (true, true, rest),
-        _ => (true, false, args),
-    };
+fn startup(mut args: &[OsString]) -> io::Result<Startup> {
+    let mut shared = true;
+    let mut window = false;
+    let mut name = None;
+    while let [flag, rest @ ..] = args {
+        if flag == "--layout" {
+            let Some((value, tail)) = rest.split_first() else {
+                return Err(io::Error::other("Expected --layout NAME"));
+            };
+            if name.replace(value.as_os_str()).is_some() {
+                return Err(io::Error::other("Specify only one layout"));
+            }
+            args = tail;
+        } else if flag == "--isolated" || flag == "--window" {
+            if !shared || window {
+                return Err(io::Error::other("Choose either --isolated or --window"));
+            }
+            window = flag == "--window";
+            shared = window;
+            args = rest;
+        } else {
+            break;
+        }
+    }
+    let layout =
+        crate::layout_store::Key::resolve(name, env::var_os("SUBLINE_CODE_LAYOUT").as_deref())?;
     let mut paths = Vec::new();
-    for folder in folders {
+    for folder in args {
         let path = Path::new(folder);
         if !path.is_dir() {
             return Err(io::Error::other(format!(
@@ -169,6 +197,7 @@ fn startup(args: &[OsString]) -> io::Result<Startup> {
         paths,
         preferred,
         shared,
+        layout,
     })
 }
 
@@ -239,6 +268,28 @@ fn parse(args: &[OsString]) -> io::Result<add::Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_flags_accept_either_order_and_reject_missing_or_unsafe_names() {
+        for args in [
+            ["--layout", "desk", "--isolated"],
+            ["--isolated", "--layout", "desk"],
+        ] {
+            let launch = startup(&args.map(OsString::from)).unwrap();
+            assert!(!launch.shared);
+            assert_eq!(
+                launch.layout,
+                crate::layout_store::Key::resolve(Some("desk".as_ref()), None).unwrap()
+            );
+        }
+        for args in [
+            &["--layout"][..],
+            &["--layout", "../other"],
+            &["--layout", "a", "--layout", "b"],
+        ] {
+            assert!(startup(&args.iter().map(OsString::from).collect::<Vec<_>>()).is_err());
+        }
+    }
 
     #[test]
     fn isolated_uses_only_explicit_folders_in_input_order() {

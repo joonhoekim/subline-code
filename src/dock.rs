@@ -14,7 +14,8 @@ impl Edge {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Dock {
     Tab(usize),
     Split {
@@ -48,15 +49,18 @@ impl Dock {
         }
     }
     pub fn remove(self, tab: usize) -> Option<Self> {
+        self.filter_map(&mut |n| (n != tab).then_some(n))
+    }
+    pub fn filter_map(self, f: &mut impl FnMut(usize) -> Option<usize>) -> Option<Self> {
         match self {
-            Self::Tab(n) => (n != tab).then_some(self),
+            Self::Tab(n) => f(n).map(Self::Tab),
             Self::Split {
                 horizontal,
                 ratio,
                 children,
             } => {
                 let [a, b] = *children;
-                match (a.remove(tab), b.remove(tab)) {
+                match (a.filter_map(f), b.filter_map(f)) {
                     (Some(a), Some(b)) => Some(Self::Split {
                         horizontal,
                         ratio,

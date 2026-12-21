@@ -1,4 +1,5 @@
 //! A view of the local daemon. All session lifetimes and activity reports belong to slt.
+use crate::ports;
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -15,6 +16,8 @@ use subline_terminal_proto::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub id: u64,
+    pub identity: Option<String>,
+    pub ports: Vec<u16>,
     pub parent: Option<u64>,
     pub name: String,
     pub agents: Vec<wire::Agent>,
@@ -170,22 +173,73 @@ fn attached_id(socket: &mut impl io::Read, mut name: String) -> io::Result<u64> 
 
 type Snapshot = Vec<wire::SessionInfo>;
 
+pub(crate) fn list(socket: &mut Stream) -> io::Result<Snapshot> {
+    wire::write(socket, &Request::List)?;
+    match receive(socket)? {
+        Notice::Sessions(list) => Ok(list),
+        _ => Err(io::Error::other("Expected a session list")),
+    }
+}
+
 #[derive(Default)]
 struct Inbox {
     latest: Option<Result<Snapshot, String>>,
     ended: HashSet<u64>,
+    roots: ports::Roots,
+    listeners: HashMap<ports::Process, Vec<u16>>,
+    changed: bool,
 }
 
 impl Inbox {
-    fn publish(&mut self, mut list: Snapshot, own: Option<wire::SessionId>) {
+    fn refresh(
+        &mut self,
+        roots: &ports::Roots,
+        mut listeners: HashMap<ports::Process, Vec<u16>>,
+        gone: HashSet<ports::Process>,
+    ) {
+        for (id, root) in roots {
+            if self.roots.get(id) != Some(root) {
+                continue;
+            }
+            let ports = listeners.remove(root);
+            if gone.contains(root) {
+                self.roots.remove(id);
+                self.changed = true;
+            }
+            if self.listeners.get(root) != ports.as_ref() {
+                self.changed = true;
+                if let Some(ports) = ports {
+                    self.listeners.insert(*root, ports);
+                } else {
+                    self.listeners.remove(root);
+                }
+            }
+        }
+    }
+
+    fn publish(
+        &mut self,
+        mut list: Snapshot,
+        own: Option<wire::SessionId>,
+        mut roots: ports::Roots,
+    ) {
         // The daemon can publish an exit just once, then immediately drop the row.
         list.retain(|s| {
             if s.ended.is_some() {
                 self.ended.insert(s.id.0);
                 return false;
             }
-            Some(s.id) != own && !is_workbench(&s.name, s.program.as_deref())
+            let visible = Some(s.id) != own && !is_workbench(&s.name, s.program.as_deref());
+            if !visible {
+                roots.remove(&s.id.0);
+            }
+            visible
         });
+        if self.roots != roots {
+            let current: HashSet<_> = roots.values().copied().collect();
+            self.listeners.retain(|p, _| current.contains(p));
+            self.roots = roots;
+        }
         self.latest = Some(Ok(list));
     }
 }
@@ -203,6 +257,29 @@ pub struct Feed {
 impl Feed {
     pub fn start() -> Self {
         let feed = Self::default();
+        let inbox = Arc::downgrade(&feed.inbox);
+        thread::spawn(move || {
+            let minimum = Duration::from_secs(3);
+            let mut delay = minimum;
+            loop {
+                thread::sleep(delay);
+                let Some(inbox) = inbox.upgrade() else { break };
+                delay = minimum;
+                let roots = inbox.lock().unwrap().roots.clone();
+                if !roots.is_empty() {
+                    let started = std::time::Instant::now();
+                    let listeners = ports::scan(&roots);
+                    let gone = roots
+                        .values()
+                        .filter(|p| !listeners.contains_key(p) && !p.current())
+                        .copied()
+                        .collect();
+                    inbox.lock().unwrap().refresh(&roots, listeners, gone);
+                    // Leave expensive trees idle for at least nine scan durations.
+                    delay = minimum.max(started.elapsed() * 9);
+                }
+            }
+        });
         let publisher = Self {
             inbox: feed.inbox.clone(),
             expires: None,
@@ -210,7 +287,12 @@ impl Feed {
         thread::spawn(move || {
             loop {
                 if let Err(error) = publisher.subscribe() {
-                    publisher.inbox.lock().unwrap().latest = Some(Err(clean(&error.to_string())));
+                    {
+                        let mut inbox = publisher.inbox.lock().unwrap();
+                        inbox.roots.clear();
+                        inbox.listeners.clear();
+                        inbox.latest = Some(Err(clean(&error.to_string())));
+                    }
                     thread::sleep(Duration::from_secs(3));
                 }
             }
@@ -226,20 +308,25 @@ impl Feed {
     }
 
     fn at(&mut self, now: u64) -> Option<Result<Update, String>> {
-        let Inbox { latest, ended } = std::mem::take(&mut *self.inbox.lock().unwrap());
-        let list = match latest {
+        let mut inbox = self.inbox.lock().unwrap();
+        let list = match inbox.latest.take() {
             Some(Ok(list)) => list,
             Some(Err(e)) => {
                 self.expires = None;
                 return Some(Err(e));
             }
-            None if self.expires.as_ref()?.0 <= now => self.expires.take()?.1,
+            None if inbox.changed || self.expires.as_ref()?.0 <= now => self.expires.take()?.1,
             None => return None,
         };
+        let ended = std::mem::take(&mut inbox.ended);
+        inbox.changed = false;
+        let roots = inbox.roots.clone();
+        let listeners = inbox.listeners.clone();
+        drop(inbox);
         let display = activity::project(&list, Some(now));
         let names: std::collections::HashMap<_, _> =
             list.iter().map(|s| (s.id, display_name(s))).collect();
-        let mut deadline = None;
+        let mut deadline = (!roots.is_empty()).then_some(u64::MAX);
         let rows = list
             .iter()
             .map(|s| {
@@ -257,8 +344,14 @@ impl Feed {
                         .filter(|text| !text.is_empty())
                         .unwrap_or_else(|| clean(&s.title))
                 };
+                let root = roots.get(&s.id.0);
                 Session {
                     id: s.id.0,
+                    identity: root.and_then(|p| p.identity()),
+                    ports: root
+                        .and_then(|p| listeners.get(p))
+                        .cloned()
+                        .unwrap_or_default(),
                     parent: s.parent.map(|p| p.0),
                     name: names[&s.id].clone(),
                     agents: s.agents.clone(),
@@ -283,7 +376,8 @@ impl Feed {
             let Notice::Sessions(list) = receive(&mut socket)? else {
                 continue;
             };
-            self.inbox.lock().unwrap().publish(list, own);
+            let roots = ports::roots(&socket, &list);
+            self.inbox.lock().unwrap().publish(list, own, roots);
         }
     }
 }
@@ -502,13 +596,52 @@ mod tests {
         replacement.name = old.name.clone();
         let workbench = entry(3, None, Some("slc"), None);
         let mut inbox = feed.inbox.lock().unwrap();
-        inbox.publish(vec![old], None);
-        inbox.publish(vec![replacement, workbench], None);
+        inbox.publish(vec![old], None, ports::Roots::new());
+        inbox.publish(vec![replacement, workbench], None, ports::Roots::new());
         drop(inbox);
         let update = feed.at(1000).unwrap().unwrap();
         assert_eq!(update.ended, [1].into());
         assert_eq!(update.rows.len(), 1);
         assert_eq!(update.rows[0].id, 2);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn a_quiet_session_refreshes_and_discards_late_listener_results() {
+        let mut feed = Feed::default();
+        let root = ports::Process::read(std::process::id()).unwrap();
+        let roots = ports::Roots::from([(1, root)]);
+        let mut session = entry(1, None, None, None);
+        session.pid = Some(std::process::id());
+        feed.inbox
+            .lock()
+            .unwrap()
+            .publish(vec![session.clone()], None, roots.clone());
+        let row = feed.at(1).unwrap().unwrap().rows.remove(0);
+        assert_eq!(row.identity, root.identity());
+        assert!(row.ports.is_empty());
+        let refresh = |feed: &Feed, ports| {
+            feed.inbox.lock().unwrap().refresh(
+                &roots,
+                HashMap::from([(root, ports)]),
+                HashSet::new(),
+            );
+        };
+        refresh(&feed, vec![8080]);
+        assert_eq!(feed.at(2).unwrap().unwrap().rows[0].ports, [8080]);
+        refresh(&feed, vec![8080]);
+        assert!(feed.at(3).is_none());
+        refresh(&feed, vec![]);
+        assert!(feed.at(4).unwrap().unwrap().rows[0].ports.is_empty());
+        session.pid = None;
+        feed.inbox
+            .lock()
+            .unwrap()
+            .publish(vec![session], None, ports::Roots::new());
+        refresh(&feed, vec![8080]);
+        let row = feed.at(5).unwrap().unwrap().rows.remove(0);
+        assert_eq!(row.identity, None);
+        assert!(row.ports.is_empty());
     }
 
     #[test]
@@ -585,6 +718,8 @@ mod tests {
     fn row(id: u64, parent: Option<u64>, dir: &str) -> Session {
         Session {
             id,
+            identity: None,
+            ports: vec![],
             parent,
             dir: Some(dir.into()),
             name: id.to_string(),

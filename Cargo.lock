@@ -1073,6 +1073,7 @@ dependencies = [
  "nix",
  "ratatui",
  "ratatui-textarea",
+ "serde",
  "serde_json",
  "subline-core",
  "subline-terminal-proto",

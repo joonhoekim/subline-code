@@ -10,10 +10,12 @@ mod editor;
 mod files;
 mod inbox;
 mod launch;
+mod layout_store;
 mod live;
 mod panes;
 mod picker;
 mod pointer;
+mod ports;
 mod projects;
 mod registry;
 mod sessions;
@@ -303,16 +305,19 @@ impl App {
     fn update(&mut self, update: Result<Vec<Session>, String>) -> bool {
         let offline = update.is_err();
         let rows = update.unwrap_or_default();
+        let mut changed = self.offline != offline;
+        if !offline {
+            changed |= self.refresh_layout(&rows);
+        }
         let tabs = self.trees.iter().enumerate().flat_map(|(i, w)| {
             w.tabs.iter().filter_map(move |t| match t.page {
-                Page::Terminal(id) if !w.disconnected.contains(&id) => Some((id, i)),
+                Page::Terminal(id) if !w.disconnected.contains_key(&id) => Some((id, i)),
                 _ => None,
             })
         });
         let groups = sessions::group(&self.roots, &rows, tabs);
         let history = workspace::history(&self.roots, &rows, &groups);
         self.reports = rows;
-        let mut changed = self.offline != offline;
         if offline {
             self.interrupted_session = None;
             if changed {
@@ -323,11 +328,20 @@ impl App {
         self.offline = offline;
         for ((w, list), past) in self.trees.iter_mut().zip(groups).zip(history) {
             if offline {
-                w.disconnected
-                    .extend(w.tabs.iter().filter_map(|t| match t.page {
-                        Page::Terminal(id) => Some(id),
-                        _ => None,
-                    }));
+                for tab in &w.tabs {
+                    if let Page::Terminal(id) = tab.page {
+                        w.disconnected.entry(id).or_insert_with(|| {
+                            w.sessions.iter().find(|s| s.id == id)?.identity.clone()
+                        });
+                    }
+                }
+            } else {
+                for (id, identity) in &mut w.disconnected {
+                    let live = self.reports.iter().find(|s| s.id == *id);
+                    if live.and_then(|s| s.identity.as_ref()) != identity.as_ref() {
+                        *identity = None;
+                    }
+                }
             }
             if list == w.sessions && past == w.history {
                 continue;
@@ -641,7 +655,12 @@ impl App {
                     self.current_mut().open(Page::Terminal(id));
                     self.load()?;
                 }
-                self.request_focus();
+                if !self
+                    .terminal()
+                    .is_some_and(|id| self.current().restored.contains_key(&id))
+                {
+                    self.request_focus();
+                }
             }
             Action::Workspace => {
                 self.focus_right = false;
@@ -795,7 +814,11 @@ impl App {
         {
             return false;
         }
-        match self.live.attach(id, self.layout.body) {
+        let expected = self.trees[self.selected]
+            .restored
+            .get(&id)
+            .map(String::as_str);
+        match self.live.attach(id, self.layout.body, expected) {
             Ok(()) => {
                 self.attached = true;
                 if let Some(i) = self.current().active {
@@ -999,7 +1022,11 @@ impl App {
     }
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> {
+fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    mut app: App,
+    mut store: Option<layout_store::Store>,
+) -> io::Result<()> {
     let mut feed = Feed::start();
     let usage = usage::start();
     let previews = panes::Previews::start();
@@ -1047,6 +1074,17 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> 
             dirty = true;
         }
         dirty |= app.tick();
+        if let Some(layout) = &mut store
+            && layout.due()
+            && let Err(e) = layout.save(&mut app)
+        {
+            app.error = Some(format!(
+                "Layout saving disabled · {}",
+                clean(&e.to_string())
+            ));
+            store = None;
+            dirty = true;
+        }
         if !app.trees.is_empty() {
             dirty |= previews.update(&mut app)
         }
@@ -1105,7 +1143,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> 
             }
             dirty |= !motion && (!app.attached || matches!(e, Event::Resize(..) | Event::Mouse(_)));
             match app.handle(e) {
-                Ok(false) => break Ok(()),
+                Ok(false) => {
+                    if let Some(layout) = &mut store {
+                        layout.save(&mut app)?;
+                    }
+                    return Ok(());
+                }
                 Err(err) => {
                     app.error = Some(clean(&err));
                     dirty = true
@@ -1145,15 +1188,21 @@ fn start() -> io::Result<()> {
     };
     let mut app = App::new(startup.paths)?;
     app.shared = startup.shared;
-    if let Some(path) = startup.preferred
-        && let Some(i) = app.index_at(&path)
-    {
-        app.selected = i
+    let preferred = startup.preferred.as_deref().and_then(|p| app.index_at(p));
+    if let Some(i) = preferred {
+        app.selected = i;
     }
     app.error = theme::init().err().map(|e| clean(&e));
+    let store = startup.layout.and_then(|key| {
+        layout_store::Store::open(key, &mut app, preferred)
+            .map_err(|e| {
+                app.error = Some(format!("Layout disabled · {}", clean(&e.to_string())));
+            })
+            .ok()
+    });
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
-        let result = run(terminal, app);
+        let result = run(terminal, app, store);
         execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
         result
     })

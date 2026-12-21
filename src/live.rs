@@ -68,7 +68,12 @@ fn connect() -> Result<Stream, String> {
     crate::sessions::connect().map_err(error)
 }
 
-fn session_name(list: Vec<wire::SessionInfo>, id: u64) -> Result<String, Failure> {
+fn session_name(
+    socket: &Stream,
+    list: Vec<wire::SessionInfo>,
+    id: u64,
+    expected: Option<&str>,
+) -> Result<String, Failure> {
     let session = list
         .into_iter()
         .find(|s| s.id == SessionId(id))
@@ -78,6 +83,17 @@ fn session_name(list: Vec<wire::SessionInfo>, id: u64) -> Result<String, Failure
     }
     if crate::sessions::is_workbench(&session.name, session.program.as_deref()) {
         return Err(Failure::Interrupted("Session unavailable".into()));
+    }
+    // The saved program can exit between the last subscription update and a click.
+    if let Some(expected) = expected {
+        let actual = crate::ports::roots(socket, std::slice::from_ref(&session))
+            .get(&id)
+            .and_then(|process| process.identity());
+        if actual.as_deref() != Some(expected) {
+            return Err(Failure::Interrupted(
+                "Restored program changed. Select a live session.".into(),
+            ));
+        }
     }
     Ok(session.name)
 }
@@ -167,7 +183,7 @@ impl Live {
         true
     }
 
-    pub fn attach(&mut self, id: u64, area: Rect) -> Result<(), Failure> {
+    pub fn attach(&mut self, id: u64, area: Rect, expected: Option<&str>) -> Result<(), Failure> {
         self.disconnect();
         let mut socket = connect()?;
         let size = size(area);
@@ -175,7 +191,7 @@ impl Live {
         let Notice::Sessions(list) = receive(&mut socket)? else {
             return Err(Failure::Interrupted("Missing session list".into()));
         };
-        let name = session_name(list, id)?;
+        let name = session_name(&socket, list, id, expected)?;
         wire::write(
             &mut socket,
             &Request::Attach {
@@ -194,7 +210,7 @@ impl Live {
         loop {
             match receive(&mut socket)? {
                 Notice::Sessions(list) => {
-                    if session_name(list, id)? != name {
+                    if session_name(&socket, list, id, expected)? != name {
                         return Err(Failure::Interrupted(
                             "Session changed while attaching".into(),
                         ));
