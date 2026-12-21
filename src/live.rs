@@ -37,6 +37,7 @@ pub struct Live {
     link: Option<Link>,
     pointer: mouse::Pointer,
     scroll_target: Option<usize>,
+    web_buttons: bool,
     relay: Option<wire::relay::Relay>,
 }
 
@@ -227,10 +228,9 @@ impl Live {
         }
         self.link = Some(Link::start(socket, size)?);
         // Kitty placeholders carry their image id in the foreground colour.
-        if io::stdout().is_terminal()
-            && !crossterm::style::Colored::ansi_color_disabled_memoized()
-            && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal")
-        {
+        self.web_buttons = io::stdout().is_terminal()
+            && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal");
+        if self.web_buttons && !crossterm::style::Colored::ansi_color_disabled_memoized() {
             self.relay = Some(wire::relay::Relay::default());
         }
         self.screen = screen;
@@ -388,6 +388,23 @@ impl Live {
                 out.set_symbol(&symbol)
                     .set_fg(color(cell.fg))
                     .set_bg(color(cell.bg));
+                // A diff can start or end anywhere in a button. Rebuild a
+                // complete OSC 8 span per cell using only a validated cache key.
+                if self.web_buttons
+                    && let Some(key) = cell
+                        .link
+                        .and_then(|i| s.links.get(i as usize))
+                        .and_then(|link| wire::web_key(link))
+                {
+                    out.set_symbol(&format!(
+                        "\x1b]8;;slt-web:{key}\x1b\\{symbol}\x1b]8;;\x1b\\"
+                    ))
+                    .set_diff_option(
+                        ratatui::buffer::CellDiffOption::ForcedWidth(
+                            std::num::NonZeroU16::new(width as u16).unwrap(),
+                        ),
+                    );
+                }
                 for (flag, modifier) in [
                     (flags::BOLD, Modifier::BOLD),
                     (flags::DIM, Modifier::DIM),
@@ -590,6 +607,50 @@ mod tests {
         assert_eq!(b[(2, 1)].symbol(), "\u{10eeee}\u{305}\u{305}");
         assert_eq!(b[(3, 1)].symbol(), " ");
         assert!(matches!(b[(2, 1)].fg, Color::Rgb(..)));
+    }
+
+    #[test]
+    fn web_buttons_keep_their_width_and_never_relay_arbitrary_control_bytes() {
+        let area = Rect::new(0, 0, 4, 1);
+        let mut s = screen(area);
+        let link = "slt-web:abcdefghijklmnopqrstuvwx.html";
+        s.links = vec![
+            link.into(),
+            format!("{link}\x07"),
+            "https://example.org".into(),
+        ];
+        s.cells = "Open"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| wire::Cell {
+                c,
+                extra: None,
+                fg: wire::Color::Foreground,
+                bg: wire::Color::Background,
+                flags: 0,
+                underline: None,
+                link: Some(i as u16),
+            })
+            .collect();
+        let mut live = Live {
+            screen: Some(s),
+            web_buttons: true,
+            ..Live::default()
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
+        terminal.draw(|f| live.draw(f, area)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(
+            buffer[(0, 0)].symbol(),
+            format!("\x1b]8;;{link}\x1b\\O\x1b]8;;\x1b\\")
+        );
+        for (i, c) in ["p", "e", "n"].into_iter().enumerate() {
+            assert_eq!(buffer[(i as u16 + 1, 0)].symbol(), c);
+        }
+        live.web_buttons = false;
+        terminal.draw(|f| live.draw(f, area)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "O");
     }
 
     #[test]

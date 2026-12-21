@@ -164,6 +164,8 @@ Press F6 to return to the workbench before using its keyboard shortcuts. In term
 
 ## Pictures in a terminal
 
+In a connected SLT session, run `subline-terminal web --title "Report" report.html` or `subline-terminal web http://localhost:3000`. Click **Open web** for a self-contained HTML snapshot or a live page. SLT opens a sheet on macOS and the system browser on Linux and Windows. Reattaching leaves the page closed. Disconnected previews show plain text.
+
 Inside SLT, connect to a session and try `subline-terminal image preview.png` with a PNG. The session can also use Kitty, iTerm2 inline files or Sixel. Disconnected previews and sessions with colour disabled in SLC show a marker instead. Ordinary image paths in output remain text.
 
 With terminal input focused, paste a picture using Cmd+V on macOS or Ctrl+Shift+V elsewhere. Check the thumbnail and the path before pressing Enter. Whether that path attaches an image depends on the receiving program.
