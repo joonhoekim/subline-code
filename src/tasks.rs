@@ -11,11 +11,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::{Assignment, Member, Store, Task, random_key};
+use subline_core::{Assignment, InboxItem, InboxKind, Member, Store, Task, random_key};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
 
 const HELP: &str = "slc task new GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
 slc task list [--repo DIR]
+slc task inbox [--repo DIR]
 slc task show TASK
 slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
@@ -29,6 +30,7 @@ slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
 slc finish SUMMARY --evidence TEXT
 
+Inbox covers all worktrees in the task database unless --repo selects one.
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
@@ -164,7 +166,7 @@ pub fn board(root: &Path) -> Result<Vec<Card>, String> {
     read().map_err(|e| clean(&e.to_string()))
 }
 
-fn is_member() -> bool {
+pub(crate) fn is_member() -> bool {
     [
         "SUBLINE_CODE_RUN",
         "SUBLINE_CODE_TOKEN",
@@ -343,6 +345,45 @@ fn print_card(c: Card) {
         c.detail.join("\n")
     )
 }
+
+fn print_inbox(item: InboxItem) {
+    let line = |s: &str| clean(&s.replace('\n', " "));
+    println!(
+        "T{}  R{}  {}  {}  {}",
+        item.task,
+        item.run,
+        line(&item.root.to_string_lossy()),
+        line(&item.owner),
+        line(&item.goal)
+    );
+    match item.kind {
+        InboxKind::Question { id, body } => println!("  Q{id}  question  {}", line(&body)),
+        InboxKind::Review { result, evidence } => {
+            println!("  review  {}", line(&result));
+            println!("  Evidence  {}", line(&evidence));
+        }
+        InboxKind::Undelivered {
+            id,
+            body,
+            answer,
+            delivered,
+        } => {
+            let status = if delivered {
+                "delivered, unacknowledged"
+            } else {
+                "undelivered"
+            };
+            println!("  Q{id}  stopped  {}", line(&body));
+            println!("  Reply · {status}  {}", line(&answer));
+        }
+    }
+}
+
+fn worktree(path: &str) -> Result<PathBuf> {
+    let (i, trees) = cli::discover(Path::new(path))?;
+    Ok(trees[i].root.clone())
+}
+
 struct Options(Vec<String>);
 impl Options {
     fn take(&mut self, flag: &str) -> Result<Option<String>> {
@@ -354,9 +395,7 @@ impl Options {
         Ok(Some(self.0.remove(i)))
     }
     fn checkout(&mut self) -> Result<PathBuf> {
-        let path = self.take("--repo")?.unwrap_or_else(|| ".".into());
-        let (i, trees) = cli::discover(Path::new(&path))?;
-        Ok(trees[i].root.clone())
+        worktree(self.take("--repo")?.as_deref().unwrap_or("."))
     }
     fn done(self) -> Result<()> {
         ensure!(
@@ -410,7 +449,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     ensure!(
         lead == matches!(
             op,
-            "new" | "list" | "show" | "start" | "accept" | "stop" | "reply"
+            "new" | "list" | "inbox" | "show" | "start" | "accept" | "stop" | "reply"
         ),
         "unknown command, see slc task --help"
     );
@@ -419,7 +458,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         "use member commands inside an assigned session"
     );
     let n = match op {
-        "list" | "context" => 0,
+        "list" | "inbox" | "context" => 0,
         "reply" | "accept" | "stop" => 2,
         _ => 1,
     };
@@ -536,6 +575,17 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             options.done()?;
             for t in db.list(&root)? {
                 println!("T{}  {}  {}", t.id, t.state(), clean(&t.goal))
+            }
+        }
+        "inbox" => {
+            let root = options
+                .take("--repo")?
+                .as_deref()
+                .map(worktree)
+                .transpose()?;
+            options.done()?;
+            for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
+                print_inbox(item);
             }
         }
         "show" => {

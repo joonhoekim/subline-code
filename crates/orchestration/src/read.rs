@@ -3,6 +3,34 @@ use anyhow::Context;
 use rusqlite::{Connection, Row};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxItem {
+    pub task: i64,
+    pub run: i64,
+    pub root: PathBuf,
+    pub goal: String,
+    pub owner: String,
+    pub kind: InboxKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InboxKind {
+    Question {
+        id: i64,
+        body: String,
+    },
+    Review {
+        result: String,
+        evidence: String,
+    },
+    Undelivered {
+        id: i64,
+        body: String,
+        answer: String,
+        delivered: bool,
+    },
+}
+
 #[derive(Debug)]
 pub struct Task {
     pub id: i64,
@@ -49,6 +77,58 @@ impl Task {
 }
 
 impl Store {
+    /// Read current requests across all tasks or just the supplied canonical worktrees.
+    pub fn inbox(&self, roots: Option<&[PathBuf]>) -> Result<Vec<InboxItem>> {
+        if let Some([]) = roots {
+            return Ok(Vec::new());
+        }
+        let roots = roots.map(serde_json::to_string).transpose()?;
+        // One statement keeps the snapshot consistent. A review has one row even
+        // when the member acknowledged several questions before submitting.
+        let mut stmt = self.0.prepare_cached(
+            "SELECT t.id, r.id, t.root, t.goal, t.owner, r.state, r.result, r.evidence,
+                    q.id, q.body, q.answer, q.delivered
+             FROM tasks t JOIN runs r ON r.id=t.current_run
+             LEFT JOIN questions q ON q.run=r.id AND r.state IN ('running','stopped')
+             WHERE (?1 IS NULL OR t.root IN (SELECT value FROM json_each(?1)))
+               AND (r.state='review'
+                    OR (r.state='running' AND q.id IS NOT NULL AND q.answer IS NULL)
+                    OR (r.state='stopped' AND q.answer IS NOT NULL AND q.acknowledged=0))
+             ORDER BY CASE r.state WHEN 'running' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,
+                      coalesce(q.id, r.id)",
+        )?;
+        let mut rows = stmt.query([roots])?;
+        let mut items = Vec::new();
+        while let Some(row) = rows.next()? {
+            let kind = match row.get::<_, String>(5)?.as_str() {
+                "running" => InboxKind::Question {
+                    id: row.get(8)?,
+                    body: row.get(9)?,
+                },
+                "review" => InboxKind::Review {
+                    result: row.get(6)?,
+                    evidence: row.get(7)?,
+                },
+                "stopped" => InboxKind::Undelivered {
+                    id: row.get(8)?,
+                    body: row.get(9)?,
+                    answer: row.get(10)?,
+                    delivered: row.get(11)?,
+                },
+                state => anyhow::bail!("unexpected inbox state {state}"),
+            };
+            items.push(InboxItem {
+                task: row.get(0)?,
+                run: row.get(1)?,
+                root: PathBuf::from(row.get::<_, String>(2)?),
+                goal: row.get(3)?,
+                owner: row.get(4)?,
+                kind,
+            });
+        }
+        Ok(items)
+    }
+
     pub fn task(&self, id: i64) -> Result<Task> {
         let tx = self.0.unchecked_transaction()?;
         let task = load(&tx, id)?;

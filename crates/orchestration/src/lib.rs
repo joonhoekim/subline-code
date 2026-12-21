@@ -13,7 +13,7 @@ use std::{
 };
 
 mod read;
-pub use read::{Question, Run, Task};
+pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
 pub struct Member<'a> {

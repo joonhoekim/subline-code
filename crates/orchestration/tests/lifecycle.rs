@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Barrier},
     thread,
 };
-use subline_core::{Assignment, Member, Store};
+use subline_core::{Assignment, InboxItem, InboxKind, Member, Store};
 
 fn new_task(db: &mut Store, root: &Path, key: &str) -> i64 {
     db.create(
@@ -24,6 +24,118 @@ fn run(db: &mut Store, task: i64, key: &str, session: &str) -> (i64, String) {
     let token = db.register(claim.id, &ticket, session).unwrap();
     assert!(db.register(claim.id, &ticket, session).is_err());
     (claim.id, token)
+}
+
+#[test]
+fn inbox_groups_open_questions_and_reviews_across_worktrees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let other = root.join("second checkout");
+    std::fs::create_dir(&other).unwrap();
+    let dir = root.join("state");
+    let mut db = Store::open(&dir).unwrap();
+    let reader = Store::reader(&dir).unwrap().unwrap();
+    let review = new_task(&mut db, &root, "first");
+    let task = new_task(&mut db, &other, "second");
+    let (first, secret) = run(&mut db, review, "start", "1");
+    let reviewer = Member {
+        run: first,
+        session: "1",
+        token: &secret,
+    };
+    for body in ["Name?", "Location?"] {
+        let q = db.ask(&reviewer, body, body).unwrap();
+        db.reply(q, "answer", body).unwrap();
+        db.delivered(&reviewer, q).unwrap();
+        db.ack(&reviewer, q, &format!("ack-{q}")).unwrap();
+    }
+    db.finish(&reviewer, "ready", "checks passed", "finish")
+        .unwrap();
+    let (second, token) = run(&mut db, task, "another", "2");
+    let member = Member {
+        run: second,
+        session: "2",
+        token: &token,
+    };
+    let questions = ["Scope?", "Tests?"].map(|body| InboxItem {
+        task,
+        run: second,
+        root: other.clone(),
+        goal: "Test focus".into(),
+        owner: "reviewer".into(),
+        kind: InboxKind::Question {
+            id: db.ask(&member, body, body).unwrap(),
+            body: body.into(),
+        },
+    });
+    let report = InboxItem {
+        task: review,
+        run: first,
+        root: root.clone(),
+        goal: "Test focus".into(),
+        owner: "reviewer".into(),
+        kind: InboxKind::Review {
+            result: "ready".into(),
+            evidence: "checks passed".into(),
+        },
+    };
+    let all = reader.inbox(None).unwrap();
+    assert_eq!(all[..2], questions);
+    assert_eq!(all[2..], [report]);
+    assert!(reader.inbox(Some(&[])).unwrap().is_empty());
+    assert_eq!(
+        reader.inbox(Some(std::slice::from_ref(&other))).unwrap(),
+        questions
+    );
+    assert_eq!(
+        reader.inbox(Some(&[other.clone(), root, other])).unwrap(),
+        all
+    );
+    db.decide(first, true, "verified", "accept").unwrap();
+    assert_eq!(reader.inbox(None).unwrap(), questions);
+}
+
+#[test]
+fn inbox_keeps_only_unacknowledged_replies_until_reassignment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("state")).unwrap();
+    let task = new_task(&mut db, tmp.path(), "task");
+    let (id, token) = run(&mut db, task, "start", "1");
+    let member = Member {
+        run: id,
+        session: "1",
+        token: &token,
+    };
+    let [pending, delivered, confirmed] = ["A?", "B?", "C?"].map(|body| {
+        let q = db.ask(&member, body, body).unwrap();
+        db.reply(q, "yes", body).unwrap();
+        q
+    });
+    db.delivered(&member, delivered).unwrap();
+    db.delivered(&member, confirmed).unwrap();
+    db.ack(&member, confirmed, "ack").unwrap();
+    assert!(db.inbox(None).unwrap().is_empty());
+    db.ask(&member, "Unanswered?", "last").unwrap();
+    assert!(db.exit(id, "interrupted").unwrap());
+    let replies: Vec<_> = db
+        .inbox(None)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.kind)
+        .collect();
+    assert_eq!(
+        replies,
+        [(pending, "A?", false), (delivered, "B?", true)].map(|(id, body, delivered)| {
+            InboxKind::Undelivered {
+                id,
+                body: body.into(),
+                answer: "yes".into(),
+                delivered,
+            }
+        })
+    );
+    run(&mut db, task, "replacement", "2");
+    assert!(db.inbox(None).unwrap().is_empty());
 }
 
 #[test]

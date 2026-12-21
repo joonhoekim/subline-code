@@ -85,6 +85,78 @@ fn member_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
 }
 
 #[test]
+fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
+    use subline_core::{Member, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let other = root.join("other project");
+    fs::create_dir(&other).unwrap();
+    assert!(ok(root, &["task", "inbox"]).is_empty());
+    ok(root, &["task", "new", "layout", "--owner", "tabs"]);
+    ok(root, &["task", "new", "theme", "--repo", "other project"]);
+    let mut db = Store::open(&root.join("state")).unwrap();
+    for task in [1, 2] {
+        let session = task.to_string();
+        let claim = db.claim(task, &["program".into()], &session).unwrap();
+        let token = db
+            .register(claim.id, &claim.ticket.unwrap(), &session)
+            .unwrap();
+        let member = Member {
+            run: claim.id,
+            session: &session,
+            token: &token,
+        };
+        if task == 1 {
+            db.finish(&member, "done", "checked focus", "finish")
+                .unwrap();
+        } else {
+            db.ask(&member, "Colour?\x1b[2J", "ask").unwrap();
+            let q = db.ask(&member, "Font?", "font").unwrap();
+            db.reply(q, "mono", "answer").unwrap();
+            db.delivered(&member, q).unwrap();
+        }
+    }
+    let all = ok(root, &["task", "inbox"]);
+    let local = ok(root, &["task", "inbox", "--repo", "."]);
+    let second = ok(root, &["task", "inbox", "--repo", "other project"]);
+    assert_eq!(all, format!("{second}\n{local}"));
+    assert!(local.contains(&format!(
+        "T1  R1  {}  tabs  layout",
+        root.canonicalize().unwrap().display()
+    )));
+    assert!(local.contains("review  done"));
+    assert!(local.contains("Evidence  checked focus"));
+    assert!(second.contains(&format!(
+        "T2  R2  {}",
+        other.canonicalize().unwrap().display()
+    )));
+    assert!(second.contains("Q1  question  Colour?"));
+    assert!(!second.contains('\x1b'));
+    assert!(!second.contains("Q2"));
+    ok(root, &["task", "reply", "Q1", "blue"]);
+    ok(root, &["task", "stop", "R2", "interrupted"]);
+    let stopped = ok(root, &["task", "inbox", "--repo", "other project"]);
+    assert!(stopped.contains("Q1  stopped"));
+    assert!(stopped.contains("undelivered  blue"));
+    assert!(stopped.contains("Q2  stopped"));
+    assert!(stopped.contains("delivered, unacknowledged  mono"));
+    assert_eq!(ok(root, &["task", "inbox"]), format!("{local}\n{stopped}"));
+    let denied = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_RUN", "1")
+        .args(["task", "inbox"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("use member commands"));
+    assert!(
+        !cli(root, &["--via", "unused", "task", "inbox"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn failed_launch_and_retry_do_not_claim_success() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
