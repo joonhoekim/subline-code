@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Barrier},
     thread,
 };
-use subline_core::{Assignment, InboxItem, InboxKind, Member, Store};
+use subline_core::{Assignment, InboxItem, InboxKind, Member, Store, validate_preview};
 
 fn new_task(db: &mut Store, root: &Path, key: &str) -> i64 {
     db.create(
@@ -77,6 +77,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
         kind: InboxKind::Review {
             result: "ready".into(),
             evidence: "checks passed".into(),
+            preview: None,
         },
     };
     let all = reader.inbox(None).unwrap();
@@ -283,4 +284,165 @@ fn replacement_reads_earlier_decisions_and_rejects_late_reports() {
     assert_eq!(history.runs[1].questions[0].answer.as_deref(), Some("UI"));
     assert!(db.exit(id, "no report").unwrap());
     assert_eq!(db.task(task).unwrap().state(), "stopped");
+}
+
+#[test]
+fn previews_require_an_exact_loopback_authority() {
+    for url in [
+        "http://localhost",
+        "https://[::1]:65535/a%20b?x=1&y=2#top",
+        "http://127.0.0.1:1?view=full",
+        "https://localhost#section",
+        "http://localhost:8080/@name/a:b?next=/home",
+    ] {
+        validate_preview(url).unwrap();
+    }
+    for url in [
+        "",
+        "localhost:8000",
+        "file://localhost/",
+        "http:///localhost",
+        "http://localhost.",
+        "http://localhost.example",
+        "http://user:pass@localhost",
+        "http://localhost:80@example.org/",
+        "http://localhost%2f.example",
+        "http://localhost\\@example.org/",
+        "http://127.1/",
+        "http://127.0.0.10",
+        "http://2130706433",
+        "http://[::ffff:127.0.0.1]",
+        "http://::1",
+        "http://[::1]:",
+        "http://[::1]:80:90",
+        "http://localhost:+80",
+        "http://localhost:0",
+        "http://localhost:65536",
+        "http://localhost/a b",
+        "http://localhost/\n",
+        "http://localhost/\x7f",
+        "http://localhost/é",
+        "http://localhost/\\path",
+        "http://localhost/%0x",
+        "http://localhost/?a=%",
+        "http://localhost/#a#b",
+    ] {
+        assert!(validate_preview(url).is_err(), "{url:?}");
+    }
+    let prefix = "http://localhost/";
+    let limit = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+    validate_preview(&limit).unwrap();
+    assert!(validate_preview(&(limit + "a")).is_err());
+}
+
+#[test]
+fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("state");
+    let mut db = Store::open(&dir)?;
+    let task = new_task(&mut db, tmp.path(), "task");
+    let (id, token) = run(&mut db, task, "start", "1");
+    let member = Member {
+        run: id,
+        session: "1",
+        token: &token,
+    };
+    let finish =
+        |db: &mut Store, url| db.finish_with_preview(&member, "ready", "passed", Some(url), "done");
+    let url = "https://[::1]:4000/test?view=1#ok";
+    assert!(finish(&mut db, "https://example.org").is_err());
+    let sql = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
+    sql.execute_batch(
+        "CREATE TRIGGER reject_preview BEFORE INSERT ON run_previews
+         BEGIN SELECT RAISE(ABORT,'failed to save'); END;",
+    )?;
+    assert!(finish(&mut db, url).is_err());
+    assert_eq!(db.task(task)?.state(), "running");
+    sql.execute_batch("DROP TRIGGER reject_preview")?;
+    assert_eq!(finish(&mut db, url)?, id);
+    drop(sql);
+    drop(db);
+
+    let mut db = Store::open(&dir)?;
+    assert_eq!(finish(&mut db, url)?, id);
+    assert!(finish(&mut db, "http://localhost").is_err());
+    assert!(db.finish(&member, "ready", "passed", "done").is_err());
+    let reader = Store::reader(&dir)?.unwrap();
+    assert_eq!(
+        reader.inbox(None)?[0].kind,
+        InboxKind::Review {
+            result: "ready".into(),
+            evidence: "passed".into(),
+            preview: Some(url.into()),
+        }
+    );
+
+    db.decide(id, false, "retry", "reject")?;
+    let (next, token) = run(&mut db, task, "retry", "2");
+    let replacement = Member {
+        run: next,
+        session: "2",
+        token: &token,
+    };
+    db.finish(&replacement, "ready", "passed", "done")?;
+    let history = reader.task(task)?;
+    assert_eq!(history.runs[1].preview.as_deref(), Some(url));
+    assert_eq!(history.runs[0].preview, None);
+    let inbox = reader.inbox(None)?;
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].run, next);
+    assert!(matches!(
+        inbox[0].kind,
+        InboxKind::Review { preview: None, .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn legacy_reviews_and_finish_receipts_survive_the_preview_upgrade() -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::DirBuilderExt;
+
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("state");
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let legacy = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
+    legacy.execute_batch(include_str!("../src/schema.sql"))?;
+    legacy.execute(
+        "INSERT INTO tasks VALUES(1,'/checkout','test','owner','src','tests',NULL)",
+        [],
+    )?;
+    legacy.execute(
+        "INSERT INTO runs VALUES(1,1,'review',NULL,'1',?,'ready','passed',NULL)",
+        [hex::encode(Sha256::digest("token"))],
+    )?;
+    legacy.execute("UPDATE tasks SET current_run=1", [])?;
+    legacy.execute(
+        "INSERT INTO requests VALUES('run:1','done',?,1)",
+        [hex::encode(Sha256::digest(
+            r#"["finish","ready","passed"]"#,
+        ))],
+    )?;
+    let reader = Store::reader(&dir)?.unwrap();
+    assert_eq!(reader.task(1)?.runs[0].preview, None);
+    let inbox = reader.inbox(None)?;
+    assert!(matches!(
+        inbox[0].kind,
+        InboxKind::Review { preview: None, .. }
+    ));
+    assert!(!legacy.table_exists(None, "run_previews")?);
+
+    let mut db = Store::open(&dir)?;
+    let member = Member {
+        run: 1,
+        session: "1",
+        token: "token",
+    };
+    assert_eq!(db.finish(&member, "ready", "passed", "done")?, 1);
+    assert_eq!(reader.inbox(None)?, inbox);
+    assert_eq!(
+        legacy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
 }

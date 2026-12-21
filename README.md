@@ -106,6 +106,8 @@ Press `i` or click **Inbox** to see questions, reviews and replies that stopped 
 
 From a lead shell, use `slc task watch --after now --timeout 60` to wait for the next batch of task events. Pass the returned number to `--after` to resume. Use `task new GOAL --after T1,T2` to wait for two accepted tasks, `task list --ready` to find work you can start, and `task follow-up R1 GOAL` to give the next member an accepted report. See [dependencies and follow-up work](docs/orchestration.md#dependencies-and-follow-up-work).
 
+Members can attach a [local browser preview](docs/orchestration.md#local-browser-previews) with `finish --preview URL`. Press `b` in the inbox review to check the address before opening it. After requesting changes, check the old member's process status in the task tab before assigning another attempt.
+
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.

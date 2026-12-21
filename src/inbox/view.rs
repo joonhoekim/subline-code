@@ -1,4 +1,4 @@
-use super::{Action, Detail, Inbox, Item, Kind, id};
+use super::{Action, Browser, Detail, Inbox, Item, Kind, id};
 use crate::{sessions::clean, theme, ui::wrap_lines};
 use ratatui::{
     Frame,
@@ -117,6 +117,9 @@ impl Inbox {
         let mut body = Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 1);
         let unread = self.items.len().saturating_sub(self.seen.len());
         let title = match &self.detail {
+            Some(d) if d.preview().is_some() && header.width < 60 => {
+                format!(" T{} R{} · Review", d.item.task, d.item.run)
+            }
             Some(d) => format!(
                 " Inbox  /  T{}  R{}  ·  {}",
                 d.item.task,
@@ -130,6 +133,18 @@ impl Inbox {
             ),
         };
         f.render_widget(Line::from(title).fg(p.mint).bg(p.side).bold(), header);
+        if let Some(d) = &self.detail
+            && let Some(browser) = &d.browser
+        {
+            browser.draw(
+                f,
+                body,
+                &mut layout,
+                d.preview().unwrap(),
+                self.current(&d.item),
+            );
+            return layout;
+        }
         if let Some(d) = &self.detail
             && let Some(changes) = &d.changes
         {
@@ -189,6 +204,10 @@ impl Inbox {
             } else {
                 let mut buttons = vec![("Esc Back", Action::Back)];
                 if self.current(&d.item) {
+                    if d.preview().is_some() {
+                        let button = Rect::new(header.right() - 11, header.y, 11, 1);
+                        layout.buttons(f, button, &[("b Browser", Action::Browser)]);
+                    }
                     match d.item.kind {
                         Kind::Question { .. } => buttons.push(("r Reply", Action::Reply)),
                         Kind::Review { .. } => buttons.extend([
@@ -277,6 +296,57 @@ impl Inbox {
     }
 }
 
+impl Browser {
+    fn draw(
+        &self,
+        f: &mut Frame,
+        area: Rect,
+        layout: &mut Layout,
+        (url, host): (&str, &str),
+        current: bool,
+    ) {
+        let p = theme::get();
+        let mut buttons = vec![("Esc Back", Action::Back)];
+        let mut lines = Vec::new();
+        wrap_lines(&mut lines, area.width, &format!("Server  {host}"), p.mint);
+        wrap_lines(&mut lines, area.width, url, p.text);
+        let fits = lines.len() <= usize::from(area.height - 2);
+        let message = match self {
+            Self::Confirm { shown } => {
+                shown.set(current && fits);
+                if !current {
+                    ("Review no longer current", p.gold)
+                } else if !fits {
+                    ("Resize to show the full URL before opening", p.gold)
+                } else {
+                    buttons.push(("o Open", Action::ConfirmBrowser));
+                    ("Open this URL in an external browser?", p.gold)
+                }
+            }
+            Self::Opening(_) => {
+                buttons.clear();
+                ("Opening in external browser…", p.blue)
+            }
+            Self::Finished(Ok(())) => ("Sent to external browser", p.mint),
+            Self::Finished(Err(error)) => (error.as_str(), p.red),
+        };
+        f.render_widget(
+            Line::from(message.0).fg(message.1).bold(),
+            Rect { height: 1, ..area },
+        );
+        if fits {
+            for (row, line) in area.rows().skip(1).zip(lines) {
+                f.render_widget(line, row);
+            }
+        }
+        layout.buttons(
+            f,
+            Rect::new(area.x, area.bottom() - 1, area.width, 1),
+            &buttons,
+        );
+    }
+}
+
 impl Detail {
     fn draw(&self, f: &mut Frame, area: Rect, layout: &mut Layout) {
         let p = theme::get();
@@ -295,10 +365,18 @@ impl Detail {
         add("", p.text);
         match &item.kind {
             Kind::Question { body, .. } => add(body, p.text),
-            Kind::Review { result, evidence } => {
+            Kind::Review {
+                result,
+                evidence,
+                preview,
+            } => {
                 add(result, p.text);
                 add("\nEvidence", p.mint);
                 add(evidence, p.text);
+                if let Some(url) = preview {
+                    add("\nPreview", p.mint);
+                    add(url, p.text);
+                }
                 add(
                     "\nRequesting changes retires the run. It does not end the process.",
                     p.gold,

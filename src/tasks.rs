@@ -1,8 +1,11 @@
 //! Commands and views shared by the local operator and members.
 mod bridge;
+mod preview;
+mod process;
 mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
+pub(crate) use preview::open_preview;
 use std::{
     env,
     ffi::OsString,
@@ -21,6 +24,7 @@ slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
 slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
 slc task show TASK
+slc task preview RUN [--open]
 slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
 slc task accept RUN NOTE
@@ -31,12 +35,13 @@ slc context [--run RUN]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
-slc finish SUMMARY --evidence TEXT
+slc finish SUMMARY --evidence TEXT [--preview URL]
 
 Inbox and watch cover the task database unless --repo selects one worktree.
 Watch reads one batch of events after a sequence number. The default wait is zero.
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
+Preview prints the local HTTP(S) URL for a pending review. --open launches the browser.
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
@@ -59,7 +64,7 @@ fn dependencies(task: &Task) -> String {
         .join(", ")
 }
 
-fn card(task: Task, lead: bool) -> Card {
+fn card(task: Task, lead: bool, dir: &Path) -> Card {
     let state = task.state().to_owned();
     let mut detail = vec![
         format!("Owner  {}", task.owner),
@@ -72,7 +77,7 @@ fn card(task: Task, lead: bool) -> Card {
     if !task.dependencies.is_empty() {
         detail.push(format!("Prerequisites  {}", dependencies(&task)));
     }
-    if lead && matches!(state.as_str(), "pending" | "stopped") {
+    if lead && state == "pending" {
         detail.push(format!("slc task start T{} -- PROGRAM", task.id));
     }
     for (i, run) in task.runs.iter().enumerate() {
@@ -84,6 +89,17 @@ fn card(task: Task, lead: bool) -> Card {
             .unwrap_or_default();
         detail.push(String::new());
         detail.push(format!("R{}  {}{session}", run.id, run.state));
+        if lead
+            && run.session.is_some()
+            && (current || run.state == "stopped")
+            && run.state != "closed"
+        {
+            detail.push(process_note(dir, run).into());
+        }
+        if lead && current && run.state == "stopped" {
+            detail.push("Check for unfinished edits and background jobs before retrying.".into());
+            detail.push(format!("slc task start T{} -- PROGRAM", task.id));
+        }
         if run.state == "starting" {
             detail.push("Launch unconfirmed. Check the session before retiring this run.".into())
         }
@@ -107,6 +123,12 @@ fn card(task: Task, lead: bool) -> Card {
         }
         if let Some(evidence) = &run.evidence {
             detail.push(format!("Evidence  {evidence}"))
+        }
+        if let Some(url) = &run.preview {
+            detail.push(format!("Preview  {url}"));
+            if lead && current && run.state == "review" {
+                detail.push(format!("slc task preview R{} --open", run.id));
+            }
         }
         if let Some(note) = &run.decision {
             detail.push(format!("Decision  {note}"))
@@ -142,6 +164,19 @@ fn card(task: Task, lead: bool) -> Card {
     }
 }
 
+fn process_note(dir: &Path, run: &subline_core::Run) -> &'static str {
+    match run
+        .observation_key
+        .as_deref()
+        .map(|key| process::status(dir, key))
+        .unwrap_or(process::Status::Unknown)
+    {
+        process::Status::Observing => "Member process  ·  supervisor active, exit unconfirmed",
+        process::Status::Exited => "Member process  ·  direct command ended",
+        process::Status::Unknown => "Member process  ·  unknown, check the session",
+    }
+}
+
 pub(crate) fn state_dir() -> Result<PathBuf> {
     if let Some(dir) = env::var_os("SUBLINE_CODE_STATE_DIR") {
         let dir = PathBuf::from(dir);
@@ -168,14 +203,15 @@ pub(crate) fn state_dir() -> Result<PathBuf> {
 
 pub fn board(root: &Path) -> Result<Vec<Card>, String> {
     let read = || -> Result<Vec<Card>> {
-        let Some(store) = Store::reader(&state_dir()?)? else {
+        let dir = state_dir()?;
+        let Some(store) = Store::reader(&dir)? else {
             return Ok(vec![]);
         };
         if is_member() {
             let binding = Binding::load()?;
             let task = store.context(&binding.member())?;
             return Ok(if task.root == root {
-                vec![card(task, false)]
+                vec![card(task, false, &dir)]
             } else {
                 vec![]
             });
@@ -183,7 +219,7 @@ pub fn board(root: &Path) -> Result<Vec<Card>, String> {
         Ok(store
             .list(root)?
             .into_iter()
-            .map(|t| card(t, true))
+            .map(|t| card(t, true, &dir))
             .collect())
     };
     read().map_err(|e| clean(&e.to_string()))
@@ -280,6 +316,8 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 {prefix} ack Q_NUMBER
 {prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
 
+For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. Omit credentials and private tokens.
+
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
 }
@@ -315,16 +353,24 @@ fn bootstrap(command: &[String]) -> Result<()> {
     let (program, args) = command.split_first().context("missing member command")?;
     let run = env::var("SUBLINE_CODE_RUN")?.parse()?;
     let session = session()?;
-    let mut db = Store::open(&state_dir()?)?;
+    let dir = state_dir()?;
+    let mut db = Store::open(&dir)?;
     let token = db.register(run, &env::var("SUBLINE_CODE_TICKET")?, &session)?;
+    // This is supplementary evidence. An unavailable monitor leaves the status unknown.
+    let mut monitor = None;
     let result = (|| -> Result<_> {
         let task = db.context(&Member {
             run,
             session: &session,
             token: &token,
         })?;
+        monitor = task
+            .runs
+            .first()
+            .and_then(|r| r.observation_key.as_deref())
+            .and_then(|key| process::Monitor::begin(&dir, key).ok());
         ensure!(env::current_dir()? == task.root, "member worktree mismatch");
-        let bridge = bridge::Bridge::start(&state_dir()?, run, &session, &token)?;
+        let bridge = bridge::Bridge::start(&dir, run, &session, &token)?;
         // The launch has already succeeded. Losing the list connection must
         // never restart a member or invalidate a recorded task transition.
         if let Ok(parent) = env::var("SUBLINE_CODE_PARENT")
@@ -365,6 +411,9 @@ fn bootstrap(command: &[String]) -> Result<()> {
     let (mut child, _bridge) = match result {
         Ok(child) => child,
         Err(e) => {
+            if let Some(monitor) = monitor {
+                let _ = monitor.exited();
+            }
             db.exit(run, &format!("Member setup failed: {e:#}"))?;
             return Err(e);
         }
@@ -372,7 +421,10 @@ fn bootstrap(command: &[String]) -> Result<()> {
     drop(db);
     // A dying monitor is not evidence the child stopped. Only act on a known exit.
     let status = child.wait()?;
-    let mut db = Store::open(&state_dir()?)?;
+    if let Some(monitor) = monitor {
+        let _ = monitor.exited();
+    }
+    let mut db = Store::open(&dir)?;
     let missing = db.exit(run, &format!("Exited without a report ({status})"))?;
     ensure!(!missing, "member exited without reporting");
     ensure!(status.success(), "member exited with {status}");
@@ -410,9 +462,16 @@ fn print_inbox(item: InboxItem) {
     );
     match item.kind {
         InboxKind::Question { id, body } => println!("  Q{id}  question  {}", line(&body)),
-        InboxKind::Review { result, evidence } => {
+        InboxKind::Review {
+            result,
+            evidence,
+            preview,
+        } => {
             println!("  review  {}", line(&result));
             println!("  Evidence  {}", line(&evidence));
+            if let Some(url) = preview {
+                println!("  Preview  {}", line(&url));
+            }
         }
         InboxKind::Undelivered {
             id,
@@ -538,6 +597,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 | "inbox"
                 | "watch"
                 | "show"
+                | "preview"
                 | "start"
                 | "accept"
                 | "stop"
@@ -593,7 +653,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 };
                 println!("{}", brief(&t, m.run, &prefix));
                 handoff(&db, &t)?;
-                print_card(card(t, false))
+                print_card(card(t, false, &dir))
             }
             "ask" => {
                 options.done()?;
@@ -628,8 +688,12 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             }
             "finish" => {
                 let evidence = options.take("--evidence")?.context("missing --evidence")?;
+                let preview = options.take("--preview")?;
                 options.done()?;
-                println!("R{}", db.finish(&m, &pos[1], &evidence, &key)?)
+                println!(
+                    "R{}",
+                    db.finish_with_preview(&m, &pos[1], &evidence, preview.as_deref(), &key)?
+                )
             }
             _ => bail!("unknown member command"),
         }
@@ -640,6 +704,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     }
     match op {
         "watch" => watch::run(&db, options)?,
+        "preview" => preview::run(&db, id(&pos[1], 'R')?, options)?,
         "new" | "follow-up" => {
             let (goal, source, root, owner, files, expected) = if op == "follow-up" {
                 let run = id(&pos[1], 'R')?;
@@ -720,7 +785,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         }
         "show" => {
             options.done()?;
-            print_card(card(db.task(id(&pos[1], 'T')?)?, true))
+            print_card(card(db.task(id(&pos[1], 'T')?)?, true, &dir))
         }
         "start" => {
             options.done()?;
@@ -749,11 +814,14 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         }
         "accept" | "stop" => {
             options.done()?;
-            println!(
-                "R{}",
-                db.decide(id(&pos[1], 'R')?, op == "accept", &pos[2], &key)?
-            );
+            let run = db.decide(id(&pos[1], 'R')?, op == "accept", &pos[2], &key)?;
+            println!("R{run}");
             if op == "stop" {
+                if let Ok(task) = db.task_for_run(run)
+                    && let Some(attempt) = task.runs.iter().find(|r| r.id == run)
+                {
+                    eprintln!("{}", process_note(&dir, attempt));
+                }
                 eprintln!("Run retired. Check the old process before reassigning.")
             }
         }

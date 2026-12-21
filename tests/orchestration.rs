@@ -157,6 +157,29 @@ fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
 }
 
 #[test]
+fn observation_is_bound_to_registration_even_if_run_and_session_numbers_repeat() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let register = || {
+        ok(root, &["task", "new", "repeated"]);
+        let mut db = subline_core::Store::open(&root.join("state")).unwrap();
+        let claim = db.claim(1, &["sh".into()], "launch").unwrap();
+        assert_eq!(claim.id, 1);
+        db.register(1, &claim.ticket.unwrap(), "12").unwrap();
+        let before = db.task(1).unwrap().runs.remove(0).observation_key.unwrap();
+        db.decide(1, false, "stop", "stop").unwrap();
+        let after = db.task(1).unwrap().runs.remove(0).observation_key.unwrap();
+        assert_eq!(before, after);
+        after
+    };
+    let key = register();
+    let state = root.join("state");
+    fs::rename(state.join("tasks.sqlite3"), root.join("previous.sqlite3")).unwrap();
+    assert_ne!(key, register());
+    assert!(ok(root, &["task", "show", "T1"]).contains("unknown, check the session"));
+}
+
+#[test]
 fn failed_launch_and_retry_do_not_claim_success() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -378,6 +401,77 @@ printf '%s' "$0" > brief
         assert!(context.contains(expected));
     }
     assert!(!context.contains("private question") && !context.contains("private answer"));
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn review_preview_is_explicit_and_retirement_does_not_imply_exit() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
+    until(|| root.join("daemon.sock").exists());
+    let url = "http://127.0.0.1:4321/review?a=1&b=two#item";
+    let opener = root.join(if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    });
+    fs::write(
+        &opener,
+        "#!/bin/sh\n[ ! -e fail ] || exit 17\nprintf '%s %s\\n' \"$#\" \"$1\" >> opened\n",
+    )
+    .unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+    let preview = |open: bool| {
+        let mut cmd = isolated(root, env!("CARGO_BIN_EXE_subline-code"));
+        cmd.env("PATH", root).args(["task", "preview", "R1"]);
+        if open {
+            cmd.arg("--open");
+        }
+        cmd.output().unwrap()
+    };
+    ok(root, &["task", "new", "Check local page"]);
+    ok(
+        root,
+        &[
+            "task",
+            "start",
+            "T1",
+            "--",
+            "sh",
+            "-c",
+            r#"set -eu
+if "$SUBLINE_CODE_BIN" finish unsafe --evidence skip --preview file:///tmp/index; then exit 2; fi
+"$SUBLINE_CODE_BIN" finish layout --evidence checked --preview "$0"
+while [ ! -e allow-exit ]; do sleep 0.05; done
+echo done > after-stop"#,
+            url,
+        ],
+    );
+    until(|| ok(root, &["task", "inbox"]).contains(url));
+    let text = preview(false);
+    assert!(text.status.success());
+    assert_eq!(String::from_utf8(text.stdout).unwrap().trim(), url);
+    assert!(!root.join("opened").exists());
+    assert!(preview(true).status.success());
+    fs::write(root.join("fail"), "").unwrap();
+    let failure = preview(true);
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("17"));
+    fs::rename(root.join("fail"), root.join("failed")).unwrap();
+    assert!(ok(root, &["task", "show", "T1"]).contains("R1  review"));
+    ok(root, &["task", "stop", "R1", "revise"]);
+    let stopped = ok(root, &["task", "show", "T1"]);
+    assert!(stopped.contains("R1  stopped") && stopped.contains("supervisor active"));
+    assert!(!preview(true).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("opened")).unwrap(),
+        format!("1 {url}\n")
+    );
+    fs::write(root.join("allow-exit"), "").unwrap();
+    until(|| ok(root, &["task", "show", "T1"]).contains("direct command ended"));
+    assert!(root.join("after-stop").exists());
 }
 
 #[test]

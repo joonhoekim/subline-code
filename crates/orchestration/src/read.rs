@@ -22,6 +22,7 @@ pub enum InboxKind {
     Review {
         result: String,
         evidence: String,
+        preview: Option<String>,
     },
     Undelivered {
         id: i64,
@@ -46,10 +47,13 @@ pub struct Task {
 #[derive(Debug)]
 pub struct Run {
     pub id: i64,
+    /// Distinguishes registrations even when a database is recreated with the same run IDs.
+    pub observation_key: Option<String>,
     pub state: String,
     pub session: Option<String>,
     pub result: Option<String>,
     pub evidence: Option<String>,
+    pub preview: Option<String>,
     pub decision: Option<String>,
     pub questions: Vec<Question>,
 }
@@ -90,11 +94,12 @@ impl Store {
             return Ok(Vec::new());
         }
         let roots = roots.map(serde_json::to_string).transpose()?;
-        // One statement keeps the snapshot consistent. A review has one row even
-        // when the member acknowledged several questions before submitting.
-        let mut stmt = self.0.prepare_cached(
+        // Keep the schema check and inbox rows in the same snapshot during upgrades.
+        let tx = self.0.unchecked_transaction()?;
+        let preview = preview_column(&tx)?;
+        let mut stmt = tx.prepare_cached(&format!(
             "SELECT t.id, r.id, t.root, t.goal, t.owner, r.state, r.result, r.evidence,
-                    q.id, q.body, q.answer, q.delivered
+                    q.id, q.body, q.answer, q.delivered, {preview}
              FROM tasks t JOIN runs r ON r.id=t.current_run
              LEFT JOIN questions q ON q.run=r.id AND r.state IN ('running','stopped')
              WHERE (?1 IS NULL OR t.root IN (SELECT value FROM json_each(?1)))
@@ -102,8 +107,8 @@ impl Store {
                     OR (r.state='running' AND q.id IS NOT NULL AND q.answer IS NULL)
                     OR (r.state='stopped' AND q.answer IS NOT NULL AND q.acknowledged=0))
              ORDER BY CASE r.state WHEN 'running' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,
-                      coalesce(q.id, r.id)",
-        )?;
+                      coalesce(q.id, r.id)"
+        ))?;
         let mut rows = stmt.query([roots])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
@@ -115,6 +120,7 @@ impl Store {
                 "review" => InboxKind::Review {
                     result: row.get(6)?,
                     evidence: row.get(7)?,
+                    preview: row.get(12)?,
                 },
                 "stopped" => InboxKind::Undelivered {
                     id: row.get(8)?,
@@ -182,6 +188,15 @@ impl Store {
     }
 }
 
+// A reader can see a version 1 database before the first upgraded writer opens it.
+fn preview_column(db: &Connection) -> Result<&'static str> {
+    Ok(if db.table_exists(None, "run_previews")? {
+        "(SELECT url FROM run_previews WHERE run=r.id)"
+    } else {
+        "NULL"
+    })
+}
+
 fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
     Ok(Question {
         id: row.get(0)?,
@@ -220,12 +235,28 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
         )
         .context("unknown task")?;
     dependencies::load(db, &mut task)?;
-    task.runs = db.prepare_cached(
-        "SELECT id,state,session,result,evidence,decision FROM runs WHERE task=? ORDER BY id DESC"
-    )?.query_map([id], |r| Ok(Run {
-        id:r.get(0)?, state:r.get(1)?, session:r.get(2)?,
-        result:r.get(3)?, evidence:r.get(4)?, decision:r.get(5)?, questions:vec![]
-    }))?.collect::<rusqlite::Result<_>>()?;
+    let preview = preview_column(db)?;
+    task.runs = db
+        .prepare_cached(&format!(
+            "SELECT id,state,session,result,evidence,decision,{preview},member
+             FROM runs r WHERE task=? ORDER BY id DESC"
+        ))?
+        .query_map([id], |r| {
+            Ok(Run {
+                id: r.get(0)?,
+                state: r.get(1)?,
+                session: r.get(2)?,
+                result: r.get(3)?,
+                evidence: r.get(4)?,
+                decision: r.get(5)?,
+                preview: r.get(6)?,
+                observation_key: r
+                    .get::<_, Option<String>>(7)?
+                    .map(|member| super::hash(&format!("process:{member}"))),
+                questions: vec![],
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     let mut questions = db.prepare_cached(
         "SELECT id,body,answer,delivered,acknowledged FROM questions WHERE run=? ORDER BY id",
     )?;

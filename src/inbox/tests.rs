@@ -43,11 +43,15 @@ fn press(app: &mut App, key: Key) {
     );
 }
 
-fn click(app: &mut App, action: Action) {
-    let (column, row) = (0..10)
+fn target(app: &App, action: Action) -> (u16, u16) {
+    (0..10)
         .flat_map(|row| (0..44).map(move |x| (x, row)))
         .find(|&(x, y)| app.layout.inbox.hit(x, y) == Some(action))
-        .expect("action fits");
+        .expect("action fits")
+}
+
+fn click(app: &mut App, action: Action) {
+    let (column, row) = target(app, action);
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
@@ -156,12 +160,15 @@ fn compact_review_decisions_are_explicit_and_reads_can_fail() {
     item.kind = Kind::Review {
         result: "result".into(),
         evidence: "evidence".into(),
+        preview: None,
     };
     app.inbox.replace(vec![item]);
     app.inbox.show().unwrap();
     screen(&mut app, 44, 10);
     press(&mut app, Key::Enter);
-    screen(&mut app, 44, 10);
+    assert!(!screen(&mut app, 44, 10).contains("b Browser"));
+    press(&mut app, Key::Char('b'));
+    assert!(app.inbox.detail.as_ref().unwrap().browser.is_none());
     click(&mut app, Action::Revise);
     assert!(screen(&mut app, 44, 10).contains("Request changes"));
     press(&mut app, Key::Esc);
@@ -176,6 +183,141 @@ fn compact_review_decisions_are_explicit_and_reads_can_fail() {
     screen(&mut app, 15, 4);
     press(&mut app, Key::Esc);
     assert!(app.inbox.open);
+}
+
+const URL: &str = "http://127.0.0.1:8080/test?tab=a#end";
+
+fn preview_review(root: &std::path::Path, url: &str) -> App {
+    let mut app = App::new(vec![root.into()]).unwrap();
+    let mut item = question(root, 1);
+    item.kind = Kind::Review {
+        result: "result".into(),
+        evidence: "evidence".into(),
+        preview: Some(url.into()),
+    };
+    app.inbox.replace(vec![item]);
+    app.inbox.show().unwrap();
+    app.inbox.act(Action::Open(0), &app.trees);
+    assert!(screen(&mut app, 44, 10).contains("b Browser"));
+    app
+}
+
+fn confirm(app: &mut App, event: Event) {
+    app.inbox
+        .browser_event(event, &app.layout.inbox, &app.trees, |item| {
+            ensure!(
+                matches!(&item.kind, Kind::Review { preview: Some(url), .. } if url == URL),
+                "unexpected destination"
+            );
+            Ok(())
+        });
+}
+
+fn check_browser_result(app: &mut App) {
+    let start = std::time::Instant::now();
+    while !app.inbox.poll() {
+        assert!(start.elapsed().as_secs() < 2);
+        thread::yield_now();
+    }
+    let text = screen(app, 44, 10);
+    assert!(text.contains("Sent to external browser"), "{text}");
+}
+
+#[test]
+fn browser_needs_a_visible_confirmation_and_leaves_review_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = preview_review(dir.path(), URL);
+    let open = Event::Key(KeyEvent::new(Key::Char('o'), KeyModifiers::NONE));
+    assert!(screen(&mut app, 44, 16).contains(URL));
+    press(&mut app, Key::Char('b'));
+    confirm(&mut app, open.clone());
+    let text = screen(&mut app, 44, 10);
+    assert!(
+        text.contains(URL) && text.contains("o Open") && text.contains("Server  127.0.0.1:8080")
+    );
+    press(&mut app, Key::Char('b'));
+    press(&mut app, Key::Char('a'));
+    press(&mut app, Key::Enter);
+    app.handle(Event::Paste("o".into())).unwrap();
+    confirm(
+        &mut app,
+        Event::Key(KeyEvent::new_with_kind(
+            Key::Char('o'),
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        )),
+    );
+    assert!(screen(&mut app, 44, 10).contains("o Open"));
+    press(&mut app, Key::Esc);
+    assert!(screen(&mut app, 44, 10).contains("b Browser"));
+    press(&mut app, Key::Char('b'));
+    screen(&mut app, 44, 10);
+    confirm(&mut app, open);
+    check_browser_result(&mut app);
+    click(&mut app, Action::Back);
+    assert!(app.inbox.detail.as_ref().unwrap().draft.is_none());
+    assert!(app.inbox.saving.is_none() && app.inbox.items.len() == 1);
+}
+
+#[test]
+fn browser_click_never_confirms_itself_or_a_replaced_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = preview_review(dir.path(), URL);
+    let browser = target(&app, Action::Browser);
+    click(&mut app, Action::Browser);
+    screen(&mut app, 44, 10);
+    let (column, row) = target(&app, Action::ConfirmBrowser);
+    assert_ne!(
+        app.layout.inbox.hit(browser.0, browser.1),
+        Some(Action::ConfirmBrowser)
+    );
+    let click_open = Event::Mouse(MouseEvent {
+        column,
+        row,
+        kind: MouseEventKind::Down(MouseButton::Left),
+        modifiers: KeyModifiers::NONE,
+    });
+    confirm(&mut app, click_open.clone());
+    confirm(
+        &mut app,
+        Event::Key(KeyEvent::new(Key::Esc, KeyModifiers::NONE)),
+    );
+    assert!(matches!(
+        app.inbox.detail.as_ref().unwrap().browser,
+        Some(Browser::Opening(_))
+    ));
+    check_browser_result(&mut app);
+    press(&mut app, Key::Esc);
+    screen(&mut app, 44, 10);
+    click(&mut app, Action::Browser);
+    screen(&mut app, 44, 10);
+    let mut changed = app.inbox.items[0].clone();
+    if let Kind::Review { preview, .. } = &mut changed.kind {
+        *preview = Some("http://localhost:4000".into());
+    }
+    app.inbox.replace(vec![changed]);
+    confirm(&mut app, click_open);
+    assert!(screen(&mut app, 44, 10).contains("unavailable"));
+    press(&mut app, Key::Esc);
+    assert!(!screen(&mut app, 44, 10).contains("b Browser"));
+}
+
+#[test]
+fn preview_must_fit_in_full_and_still_have_a_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://localhost/{}#end", "a".repeat(300));
+    let mut app = preview_review(dir.path(), &url);
+    press(&mut app, Key::Char('b'));
+    let text = screen(&mut app, 44, 14);
+    assert!(text.split_whitespace().collect::<String>().contains(&url));
+    let text = screen(&mut app, 44, 10);
+    assert!(text.contains("Resize") && !text.contains("o Open"));
+    let open = Event::Key(KeyEvent::new(Key::Char('o'), KeyModifiers::NONE));
+    confirm(&mut app, open.clone());
+    assert!(screen(&mut app, 44, 14).contains("o Open"));
+    app.trees.clear();
+    confirm(&mut app, open);
+    assert!(screen(&mut app, 44, 14).contains("unavailable"));
 }
 
 #[test]

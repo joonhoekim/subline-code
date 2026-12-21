@@ -15,8 +15,10 @@ use std::{
 
 mod dependencies;
 pub mod events;
+mod preview;
 mod read;
 pub use dependencies::Dependency;
+pub use preview::validate_preview;
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
@@ -90,6 +92,12 @@ impl Store {
         if !tx.table_exists(None, "task_events")? {
             tx.execute_batch(include_str!("events.sql"))?;
         }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS run_previews (
+                run INTEGER PRIMARY KEY REFERENCES runs(id),
+                url TEXT NOT NULL
+            )",
+        )?;
         tx.commit()?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self(db))
@@ -357,9 +365,26 @@ impl Store {
         evidence: &str,
         key: &str,
     ) -> Result<i64> {
+        self.finish_with_preview(m, result, evidence, None, key)
+    }
+
+    pub fn finish_with_preview(
+        &mut self,
+        m: &Member<'_>,
+        result: &str,
+        evidence: &str,
+        preview: Option<&str>,
+        key: &str,
+    ) -> Result<i64> {
         required(result)?;
         required(evidence)?;
-        self.write(Some(m), key, json!(["finish", result, evidence]), |tx| {
+        let payload = if let Some(url) = preview {
+            validate_preview(url)?;
+            json!(["finish", result, evidence, url])
+        } else {
+            json!(["finish", result, evidence])
+        };
+        self.write(Some(m), key, payload, |tx| {
             m.active(tx)?;
             let n = tx.execute(
                 "UPDATE runs SET state='review',result=?,evidence=? WHERE id=?
@@ -367,6 +392,12 @@ impl Store {
                 params![result, evidence, m.run, m.run],
             )?;
             ensure!(n == 1, "outstanding decisions must be acknowledged");
+            if let Some(url) = preview {
+                tx.execute(
+                    "INSERT INTO run_previews(run,url) VALUES(?,?)",
+                    params![m.run, url],
+                )?;
+            }
             Ok(m.run)
         })
         .map(|x| x.0)

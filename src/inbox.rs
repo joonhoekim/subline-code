@@ -9,7 +9,7 @@ use crate::{App, Worktree, sessions::clean, tasks, viewport::Viewport};
 use anyhow::{Result, ensure};
 use compose::{Compose, Outcome};
 use crossterm::event::{Event, KeyCode as Key, KeyEventKind, MouseButton, MouseEventKind};
-use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, sync::mpsc, thread};
 use subline_core::{InboxItem as Item, InboxKind as Kind, Store, random_key};
 pub use view::Layout;
 
@@ -36,6 +36,14 @@ enum Action {
     Accept,
     Revise,
     Diff,
+    Browser,
+    ConfirmBrowser,
+}
+
+enum Browser {
+    Confirm { shown: Cell<bool> },
+    Opening(mpsc::Receiver<Saved>),
+    Finished(Saved),
 }
 
 struct Draft {
@@ -49,6 +57,18 @@ struct Detail {
     top: usize,
     draft: Option<Draft>,
     changes: Option<changes::Changes>,
+    browser: Option<Browser>,
+}
+
+impl Detail {
+    fn preview(&self) -> Option<(&str, &str)> {
+        match &self.item.kind {
+            Kind::Review {
+                preview: Some(url), ..
+            } => Some((url, subline_core::validate_preview(url).ok()?)),
+            _ => None,
+        }
+    }
 }
 
 type Saved = std::result::Result<(), String>;
@@ -171,6 +191,17 @@ impl Inbox {
     }
 
     pub fn poll(&mut self) -> bool {
+        if let Some(d) = &mut self.detail
+            && let Some(Browser::Opening(rx)) = &d.browser
+        {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => Err("Browser launch interrupted".into()),
+            };
+            d.browser = Some(Browser::Finished(result));
+            return true;
+        }
         if let Some(changes) = self.detail.as_mut().and_then(|d| d.changes.as_mut()) {
             return changes.poll();
         }
@@ -249,6 +280,7 @@ impl Inbox {
                 top: 0,
                 draft: None,
                 changes: None,
+                browser: None,
             });
             return;
         }
@@ -272,12 +304,72 @@ impl Inbox {
                 self.detail.as_mut().unwrap().changes = Some(changes);
                 return;
             }
+            (Action::Browser, _) if detail.preview().is_some() => {
+                self.detail.as_mut().unwrap().browser = Some(Browser::Confirm {
+                    shown: Cell::new(false),
+                });
+                return;
+            }
             _ => return,
         };
         self.detail.as_mut().unwrap().draft = Some(Draft {
             action,
             editor: Compose::new(title),
             opening_key: None,
+        });
+    }
+
+    fn browser_event(
+        &mut self,
+        event: Event,
+        layout: &Layout,
+        trees: &[Worktree],
+        open: fn(&Item) -> Result<()>,
+    ) {
+        let action = match event {
+            Event::Key(k) if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
+                match k.code {
+                    Key::Esc => Action::Back,
+                    Key::Char('o') => Action::ConfirmBrowser,
+                    _ => return,
+                }
+            }
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                let Some(action) = layout.hit(m.column, m.row) else {
+                    return;
+                };
+                action
+            }
+            _ => return,
+        };
+        let d = self.detail.as_mut().unwrap();
+        if matches!(d.browser, Some(Browser::Opening(_))) {
+            return;
+        }
+        if action == Action::Back {
+            d.browser = None;
+            return;
+        }
+        let Some(Browser::Confirm { shown }) = &d.browser else {
+            return;
+        };
+        if action != Action::ConfirmBrowser || !layout.ready || !shown.get() {
+            return;
+        }
+        if self.error.is_some()
+            || !self.items.contains(&d.item)
+            || !trees.iter().any(|w| w.tree.root == d.item.root)
+        {
+            d.browser = Some(Browser::Finished(Err(
+                "Review or worktree unavailable".into()
+            )));
+            return;
+        }
+        let item = d.item.clone();
+        let (tx, rx) = mpsc::channel();
+        d.browser = Some(Browser::Opening(rx));
+        thread::spawn(move || {
+            let _ = tx.send(open(&item).map_err(|e| clean(&e.to_string())));
         });
     }
 
@@ -296,6 +388,10 @@ impl Inbox {
         }
         let page = layout.page.max(1) as i32;
         if let Some(detail) = &mut self.detail {
+            if detail.browser.is_some() {
+                self.browser_event(event, layout, trees, tasks::open_preview);
+                return;
+            }
             if let Some(changes) = &mut detail.changes {
                 if changes.handle(event) {
                     detail.changes = None;
@@ -367,6 +463,11 @@ impl Inbox {
                         Key::Char('a') => Action::Accept,
                         Key::Char('x') => Action::Revise,
                         Key::Char('d') => Action::Diff,
+                        Key::Char('b')
+                            if k.kind == KeyEventKind::Press && k.modifiers.is_empty() =>
+                        {
+                            Action::Browser
+                        }
                         _ => return,
                     };
                     self.act(action, trees);

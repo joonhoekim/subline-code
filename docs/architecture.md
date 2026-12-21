@@ -33,13 +33,17 @@ The desktop compositor is optional. A standalone terminal can run `slc`. The gra
 
 ## Inbox and review
 
-An unanswered question can belong to a collapsed project. A submitted report can outlive its terminal. The inbox therefore reads the current runs for the window's complete set of worktree roots in one SQLite statement. The existing task boards still load full histories only where visible. The CLI can also query the entire store. Bound members have no access to the lead inbox.
+An unanswered question can belong to a collapsed project. A submitted report can outlive its terminal. The inbox therefore reads the current runs for the window's complete set of worktree roots in one SQLite snapshot. The existing task boards still load full histories only where visible. The CLI can also query the entire store. Bound members have no access to the lead inbox.
 
 The inbox covers the workbench without switching tabs or taking terminal input. Each window keeps its own read marks. Selection follows the question or review ID across refreshes. An open item retains the original request while the list changes. Decisions use the store's conditional writes on a background thread. A reply targets the original question and a review decision targets the original run. A stale read cannot undo a successful local write.
 
 The diff view uses the selected worktree and the same Git comparisons as Changes. A shared checkout has no reliable attribution for each hunk, so the heading identifies the scope of the diff. Closing the review closes the view without making a decision.
 
 ## Coordination across restarts
+
+Stopping a run revokes access while its command can continue to edit files. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.
+
+A browser preview belongs to one report. The store commits the optional URL with the submission and includes it in the request receipt comparison. The opener validates the URL again, checks that the original review is still pending and passes one argument to the desktop opener. No browser process participates in the task lifecycle.
 
 A member may still be running an older executable when a lead upgrades. An immediate transaction adds dependency and event tables to the version 1 database. Older readers keep their existing queries. A trigger checks dependencies on run insertion even for earlier launchers. Only a new task may add prerequisites, and each prerequisite has a lower task ID. This prevents cycles without a separate graph traversal.
 

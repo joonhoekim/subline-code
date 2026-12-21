@@ -18,6 +18,7 @@ Press F6 to leave terminal input and `i` to open **Inbox**. You can also click *
 | --- | --- |
 | Question | `r` replies to this question. Two questions from one member have separate rows. |
 | Review | `d` opens a read-only view of the entire worktree. Use Tab to switch between files and patches, Esc to return. Other members' edits can appear here. Reopen the view for a fresh listing. |
+| Local preview | When a report includes a preview, `b` shows the browser destination. Check the full URL, then press `o` to open it or Esc to cancel. |
 | Review decision | `a` accepts the report. `x` requests changes by retiring the run with your reason. Check the old process before starting a new run. |
 | Undelivered or unconfirmed reply | A member stopped before receiving or acknowledging a reply. Inspect the question and answer here. The entry leaves the inbox on reassignment and stays in the task history. |
 
@@ -88,11 +89,26 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 
 A reply stays in SQLite until read and remains available for repeated reads. The member must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. There is no automatic wake-up or terminal input injection.
 
+## Local browser previews
+
+A member with a running development server can attach a URL to its report.
+
+```sh
+"$SUBLINE_CODE_BIN" finish 'Updated the form' --evidence 'Checked keyboard navigation' --preview 'http://127.0.0.1:3000/form'
+```
+
+Use `http://` or `https://` with `127.0.0.1`, `[::1]` or `localhost` and an optional port. Use at most 2048 visible ASCII characters and percent-encode spaces or non-ASCII text. Leave out credentials and private tokens. The full address is stored with the report and appears in task history. Links in ordinary text have no browser action.
+
+From a lead shell, `slc task preview R1` prints the address for a pending review. To open it in the default browser, run `slc task preview R1 --open`. This uses `xdg-open` on Linux and `open` on macOS. Opening a page leaves the review pending.
+
+The browser connects from the lead's machine, using its own cookies and settings. Check that the intended server still owns the port. Another process can take the port, and a page can redirect elsewhere. Opening a URL can change local application state. The workbench reports immediate launcher errors. A successful handoff does not verify page loading. The workbench does not start servers, forward ports or retain a member's browser state.
+
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.
 - `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a member registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
-- A known launch failure or an observed exit without a report leaves the run `stopped`. If the supervisor disappears, the lead must check what is still running. Silent sessions never trigger automatic retries.
+- A known launch failure or an observed exit without a report leaves the run `stopped`. An explicit rejection invalidates an unused launch ticket. A lost response leaves registration possible even after the three-second check. Silent sessions never trigger automatic retries.
+- Check the **Member process** line in `task show` or the task tab before reassigning. An active supervisor has yet to confirm exit. An ended direct command can still have background jobs. Older sessions, missing evidence and a lost supervisor can leave the status unknown. Verify the session and any remaining jobs separately.
 - Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
 
 ## Storage and trust
