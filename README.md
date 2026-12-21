@@ -102,6 +102,8 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Press `2` to see [tasks and decisions](docs/orchestration.md) for this worktree above its sessions. Select a task to open the history and evidence in a centre tab. Use `slc task --help` for assignments and replies.
 
+Press `i` or click **Inbox** to see questions, reviews and replies that stopped members did not acknowledge across all projects in this window. If you are typing in a terminal, press F6 first. Open an item with Enter or a click. Use `r` to reply, `d` to inspect the entire worktree, `a` to accept a report or `x` to request changes. Write a note, press Ctrl+S to review it, then Enter to confirm. Esc backs out one step at a time. Closing the inbox leaves the keyboard in the workbench.
+
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
@@ -181,6 +183,7 @@ gold=215
 | w or + | Add a worktree |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
+| i | Open the lead inbox across projects |
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |

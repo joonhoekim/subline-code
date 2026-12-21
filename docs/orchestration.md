@@ -6,9 +6,24 @@ When started inside a local terminal session, the member appears under the calli
 
 The workbench resolves the member's task number to its goal locally. The member brief asks for a short working title when the work changes. An explicit status note takes the place of the goal in the tab and workspace until the next report.
 
-Open **Agents** with `2` to see the active worktree's tasks above its sessions. Tasks with unanswered questions come first. Open a task in a centre tab to read its questions, delivery status, evidence and earlier attempts. The view is read-only. Use the CLI for decisions, even with the TUI closed.
+Open **Agents** with `2` to see the active worktree's tasks above its sessions. Tasks with unanswered questions come first. Open a task in a centre tab to read its questions, delivery status, evidence and earlier attempts. This history is read-only. Leads can make decisions in the inbox or use the CLI even with the TUI closed.
 
 ![A question and a report awaiting review in one worktree](images/tasks.png)
+
+## Lead inbox
+
+Press F6 to leave terminal input and `i` to open **Inbox**. You can also click **Inbox** in Agents or the footer. The list includes collapsed projects and worktrees outside the visible sidebar. An isolated window includes only its own projects. Use the arrow keys or `j` and `k`, then Enter, or click a row. A dot marks an item you have not opened in this window. The button counts pending questions and reviews plus unread delivery notices. Reading a question or review leaves the decision pending.
+
+| Item | Available actions |
+| --- | --- |
+| Question | `r` replies to this question. Two questions from one member have separate rows. |
+| Review | `d` opens a read-only view of the entire worktree. Use Tab to switch between files and patches, Esc to return. Other members' edits can appear here. Reopen the view for a fresh listing. |
+| Review decision | `a` accepts the report. `x` requests changes by retiring the run with your reason. Check the old process before starting a new run. |
+| Undelivered or unconfirmed reply | A member stopped before receiving or acknowledging a reply. Inspect the question and answer here. The entry leaves the inbox on reassignment and stays in the task history. |
+
+Write a reply or decision note. Enter inserts a newline. Use PgUp and PgDn to read the request while editing. Ctrl+S shows the confirmation step, then Enter submits. Esc returns to editing. To discard a non-empty draft, press Esc while editing and then Ctrl+D. If another window answers first or replaces the run, the draft stays available and cannot be sent to its replacement. A terminal waiting for input alone creates no decision. No inbox action types into a terminal.
+
+Esc returns from the item to the list and from the list to the previous workspace. Select a terminal explicitly to resume typing there.
 
 ## Lead commands
 
@@ -20,6 +35,7 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
   --expect 'Report the failing case and test result' --request tabs-1
 ./slc task start T1 --request tabs-run-1 -- PROGRAM ARG
 ./slc task list
+./slc task inbox
 ./slc task show T1
 ./slc task reply Q1 'Keep the same tab selected'
 ./slc task show T1
@@ -27,6 +43,8 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
 ```
 
 Replace `PROGRAM ARG` with a trusted local member program and its arguments. The launcher uses a compatible local daemon and can [start it on demand](packaging.md). The program receives the assignment as its final argument. Use a standalone `'{brief}'` argument to choose another position. The brief includes the goal, worktree, scope, expected evidence, IDs and exact commands. It is visible in process arguments, so keep secrets out of it.
+
+`slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
 ## Member commands
 

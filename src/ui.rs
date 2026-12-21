@@ -93,6 +93,7 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 
 #[derive(Default)]
 pub struct Layout {
+    pub inbox: crate::inbox::Layout,
     pub visible_trees: Vec<usize>,
     pub picker_list: Rect,
     pub tabs: Rect,
@@ -210,6 +211,8 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             2,
             format!("  Tasks unavailable  {error}").fg(palette.red),
         );
+    } else if !crate::tasks::is_member() {
+        layout.button(f, strip(a, 2), &app.inbox.label(), false, Action::Inbox);
     }
     let (count, index, step, view) = (w.agent_count(), w.agent, 2, &w.agent_view);
     if count == 0 {
@@ -469,6 +472,24 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
     }
 }
 
+pub(crate) fn wrap_lines(lines: &mut Vec<Line<'static>>, columns: u16, text: &str, color: Color) {
+    for part in text.split('\n') {
+        let mut line = String::new();
+        let mut width = 0;
+        for g in Span::raw(part).styled_graphemes(Style::default()) {
+            let size = g.symbol.width();
+            if width + size > columns as usize {
+                lines.push(Line::from(line).fg(color));
+                line = String::new();
+                width = 0;
+            }
+            line.push_str(g.symbol);
+            width += size;
+        }
+        lines.push(Line::from(line).fg(color));
+    }
+}
+
 fn task_detail(f: &mut Frame, layout: &mut Layout, w: &Worktree, id: i64, index: usize) {
     let palette = theme::get();
     let a = layout.body;
@@ -477,23 +498,7 @@ fn task_detail(f: &mut Frame, layout: &mut Layout, w: &Worktree, id: i64, index:
         return;
     };
     let mut lines = Vec::new();
-    let mut wrap = |text: &str, color| {
-        for part in text.split('\n') {
-            let mut line = String::new();
-            let mut width = 0;
-            for g in Span::raw(part).styled_graphemes(Style::default()) {
-                let size = g.symbol.width();
-                if width + size > a.width as usize {
-                    lines.push(Line::from(line).fg(color));
-                    line = String::new();
-                    width = 0;
-                }
-                line.push_str(g.symbol);
-                width += size;
-            }
-            lines.push(Line::from(line).fg(color));
-        }
-    };
+    let mut wrap = |text: &str, color| wrap_lines(&mut lines, a.width, text, color);
     wrap(&card.title, palette.mint);
     wrap("", palette.text);
     for line in &card.detail {
@@ -620,7 +625,7 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 fn help(f: &mut Frame, a: Rect) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(22);
+    let h = a.height.min(23);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -638,6 +643,7 @@ fn help(f: &mut Frame, a: Rect) {
         ("← →  /  h l", "Switch worktree"),
         ("Tab", "Switch sidebar"),
         ("1  2  3", "Files, Agents, Changes"),
+        ("i", "Inbox across projects"),
         ("Enter", "Open or focus the terminal"),
         ("F6", "Move focus back to the workbench"),
         ("[  ]  /  x", "Previous tab, next tab / close"),
@@ -713,6 +719,10 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let a = f.area();
     let mut layout = Layout::default();
     paint(f, a, palette.base);
+    if app.inbox.open {
+        layout.inbox = app.inbox.draw(f);
+        return layout;
+    }
     if app.interrupted {
         row(f, a, 0, "Terminal input stopped".fg(palette.gold));
         row(f, a, 2, "Session or project unavailable.".fg(palette.text));
@@ -945,6 +955,10 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
         buttons.push(("Enter Terminal", Action::Connect))
+    }
+    let inbox_label = app.inbox.label();
+    if !crate::tasks::is_member() {
+        buttons.push((inbox_label.as_str(), Action::Inbox));
     }
     if app.wide {
         buttons.push(("Restore", Action::Wide))

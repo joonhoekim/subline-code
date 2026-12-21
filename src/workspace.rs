@@ -67,6 +67,21 @@ pub struct Worktree {
 }
 
 impl Worktree {
+    /// Linked worktrees outside this folder do not belong in its combined diff.
+    pub fn git_children(&self, trees: &[Self]) -> Option<Vec<PathBuf>> {
+        (!self.tree.git).then(|| {
+            trees
+                .iter()
+                .filter(|child| {
+                    child.tree.git
+                        && child.tree.folder.is_some()
+                        && child.tree.root.parent() == Some(self.tree.root.as_path())
+                })
+                .filter_map(|child| child.tree.root.file_name().map(PathBuf::from))
+                .collect()
+        })
+    }
+
     pub fn new(tree: Tree) -> Self {
         Self {
             files: Files::new(&tree.root),

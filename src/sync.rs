@@ -3,6 +3,7 @@
 use crate::{
     App, Page, Panel, changes,
     files::{FileStamp, Listing, Preview, TreeWatch},
+    inbox,
     panes::Passive,
     sessions::clean,
 };
@@ -13,6 +14,7 @@ use std::{
 };
 
 pub struct Updates {
+    inbox: Worker<inbox::Query, inbox::Snapshot>,
     files: Worker<FileJob, FileUpdate>,
     git: Worker<GitJob, GitUpdate>,
 }
@@ -20,6 +22,7 @@ pub struct Updates {
 impl Updates {
     pub fn start() -> Self {
         Self {
+            inbox: Worker::start(Duration::from_secs(2), inbox::Query::read),
             files: Worker::start(Duration::from_millis(700), FileJob::read),
             git: Worker::start(Duration::from_secs(3), GitJob::read),
         }
@@ -29,12 +32,18 @@ impl Updates {
         if app.trees.get(app.selected).is_none() {
             return false;
         }
+        if app.inbox.refresh && self.inbox.next.is_some() {
+            self.inbox.next = Some(Instant::now());
+        }
+        let inbox = self
+            .inbox
+            .tick(app, inbox::Query::new, inbox::Snapshot::apply);
         let files = self.files.tick(app, FileJob::visible, FileUpdate::apply);
         if app.current().changes_requested && self.git.next.is_some() {
             self.git.next = Some(Instant::now());
         }
         let git = self.git.tick(app, GitJob::visible, GitUpdate::apply);
-        files || git
+        files || git || inbox
     }
 }
 
@@ -216,19 +225,7 @@ impl GitJob {
         (visible(app, Panel::Changes) || !diffs.is_empty()).then(|| Self {
             generation: w.files.generation(),
             root: w.tree.root.clone(),
-            children: (!w.tree.git).then(|| {
-                // Only checkouts in this folder belong in the combined diff.
-                // A project's linked worktrees can live elsewhere.
-                app.trees
-                    .iter()
-                    .filter(|child| {
-                        child.tree.git
-                            && child.tree.folder.is_some()
-                            && child.tree.root.parent() == Some(w.tree.root.as_path())
-                    })
-                    .filter_map(|child| child.tree.root.file_name().map(PathBuf::from))
-                    .collect()
-            }),
+            children: w.git_children(&app.trees),
             diffs,
         })
     }

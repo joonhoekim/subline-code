@@ -12,6 +12,7 @@ The main interaction is switching between projects, reading a lead session and g
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/inbox.rs`, `src/inbox/` | Cross-project requests, decisions and worktree review |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -29,6 +30,14 @@ The desktop compositor is optional. A standalone terminal can run `slc`. The gra
 - A shell can leave a project without ending its session. An open tab keeps its session in that worktree by ID in this window. Other sessions follow directories and parent links. A confirmed exit closes the matching tabs without transferring input to another session. An unexpected disappearance still pauses input. The workspace resolves each member's owner again on click. Only visible worktrees and open task views request task updates. The worker reads one board at a time.
 - A lead can finish before its members. The session feed uses the terminal protocol crate's activity projection before grouping by worktree. It keeps both the direct report and the descendant responsible for the displayed state. This lets the view count each question once and link to its source across worktrees. When a guess depends on recent output, the feed retains the snapshot until the next expiry or daemon update. No timer changes the daemon's reports or task records.
 - Shell creation leaves name allocation to the daemon. The workbench resolves the assigned name to its session ID while still attached, following renames and stopping on exit. Tabs and input use that ID. Labels use the session's own report even when a descendant supplies its displayed activity, so a question cannot rename the lead.
+
+## Inbox and review
+
+An unanswered question can belong to a collapsed project. A submitted report can outlive its terminal. The inbox therefore reads the current runs for the window's complete set of worktree roots in one SQLite statement. The existing task boards still load full histories only where visible. The CLI can also query the entire store. Bound members have no access to the lead inbox.
+
+The inbox covers the workbench without switching tabs or taking terminal input. Each window keeps its own read marks. Selection follows the question or review ID across refreshes. An open item retains the original request while the list changes. Decisions use the store's conditional writes on a background thread. A reply targets the original question and a review decision targets the original run. A stale read cannot undo a successful local write.
+
+The diff view uses the selected worktree and the same Git comparisons as Changes. A shared checkout has no reliable attribution for each hunk, so the heading identifies the scope of the diff. Closing the review closes the view without making a decision.
 
 ## File views and editing
 

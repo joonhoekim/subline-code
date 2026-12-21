@@ -184,6 +184,7 @@ impl App {
             self.trees.push(w);
         }
         self.roots = self.trees.iter().map(|w| w.tree.root.clone()).collect();
+        self.inbox.restrict(&self.roots);
         let previous = selected.and_then(|p| self.roots.iter().position(|root| root == &p));
         self.selected = previous
             .or_else(|| folder.and_then(|p| self.roots.iter().position(|root| root == &p)))

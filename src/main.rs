@@ -8,6 +8,7 @@ mod discovery;
 mod dock;
 mod editor;
 mod files;
+mod inbox;
 mod launch;
 mod live;
 mod panes;
@@ -43,6 +44,7 @@ use workspace::{Page, Panel, Worktree};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
+    Inbox,
     Project,
     Picker(picker::Command),
     RemoveProject(usize),
@@ -77,6 +79,7 @@ enum Action {
 }
 
 struct App {
+    inbox: inbox::Inbox,
     usage: usage::Usage,
     edit: Option<editor::Request>,
     shared: bool,
@@ -123,6 +126,7 @@ impl App {
             .max_by_key(|(_, p)| p.components().count())
             .map_or(0, |(i, _)| i);
         Ok(Self {
+            inbox: inbox::Inbox::default(),
             usage: usage::Usage::default(),
             edit: None,
             shared: false,
@@ -352,6 +356,9 @@ impl App {
         changed
     }
     fn tick(&mut self) -> bool {
+        if self.inbox.open {
+            return self.inbox.poll();
+        }
         if self.poll_picker() {
             return true;
         }
@@ -578,6 +585,11 @@ impl App {
             }
         }
         match action {
+            Action::Inbox => {
+                self.drag = None;
+                self.focus_session = None;
+                self.inbox.show()?;
+            }
             Action::Project => {
                 if !self.shared {
                     return Err("Shared projects are disabled in isolated mode".into());
@@ -776,7 +788,8 @@ impl App {
         let Some(id) = self.focus_session.take() else {
             return false;
         };
-        if self.terminal() != Some(id)
+        if self.inbox.open
+            || self.terminal() != Some(id)
             || self.current().session(id).is_none()
             || self.layout.body.is_empty()
         {
@@ -833,6 +846,10 @@ impl App {
         if let Event::Key(k) = &e
             && k.kind == KeyEventKind::Release
         {
+            return Ok(true);
+        }
+        if self.inbox.open {
+            self.inbox.handle(e, &self.layout.inbox, &self.trees);
             return Ok(true);
         }
         if self.interrupted {
@@ -908,6 +925,7 @@ impl App {
         }
         let page = self.layout.body.height.saturating_sub(1).max(1) as i32;
         let action = match k.code {
+            Key::Char('i') if k.modifiers.is_empty() => Action::Inbox,
             Key::Char('?') => Action::Help,
             Key::Char('p') => Action::Project,
             Key::Char('-') => Action::RemoveProject(self.selected),
