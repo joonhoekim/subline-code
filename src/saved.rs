@@ -41,6 +41,48 @@ pub struct Detail {
     pub max_offset: std::cell::Cell<u16>,
 }
 
+fn preview(text: &str, json: bool, id: i64) -> String {
+    const LIMIT: usize = 32768;
+    // A small, deeply nested array can expand enormously with indentation.
+    // Bound both the parse tree and pretty-printed output before display.
+    let pretty = (json && text.len() <= LIMIT)
+        .then(|| {
+            let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+            let mut buf = vec![0; LIMIT];
+            let mut writer = buf.as_mut_slice();
+            serde_json::to_writer_pretty(&mut writer, &value).ok()?;
+            let used = LIMIT - writer.len();
+            buf.truncate(used);
+            String::from_utf8(buf).ok()
+        })
+        .flatten();
+    let mut chars = pretty
+        .as_deref()
+        .unwrap_or(text)
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n');
+    let mut preview: String = chars.by_ref().take(LIMIT).collect();
+    if chars.next().is_some() {
+        preview.push_str(&format!("\n… Read all with slc artifact read {id}"));
+    }
+    preview
+}
+
+#[test]
+fn json_preview_falls_back_before_indentation_can_exhaust_memory() {
+    assert_eq!(preview("[1]", true, 1), "[\n  1\n]");
+    let nested = format!(
+        "{}{}0{}",
+        "[".repeat(120),
+        "0,".repeat(1000),
+        "]".repeat(120)
+    );
+    assert_eq!(preview(&nested, true, 1), nested);
+    let large = format!("[{}0]", "0,".repeat(20000));
+    let clipped = preview(&large, true, 23);
+    assert!(clipped.len() < 33000 && clipped.ends_with("read 23"));
+}
+
 fn web_link(body: &[u8]) -> Result<String> {
     let mut child = artifacts::viewer()
         .args(["web", "--link", "-"])
@@ -134,26 +176,7 @@ impl Browser {
                     "Click the picture to toggle actual size.".to_owned()
                 }
             }
-            _ => {
-                let text = std::str::from_utf8(&bytes)?;
-                let pretty = if entry.kind == "json" {
-                    serde_json::from_str::<serde_json::Value>(text)
-                        .ok()
-                        .and_then(|value| serde_json::to_string_pretty(&value).ok())
-                } else {
-                    None
-                };
-                let text = pretty.as_deref().unwrap_or(text);
-                let mut preview: String = text
-                    .chars()
-                    .filter(|c| !c.is_control() || *c == '\n')
-                    .take(32768)
-                    .collect();
-                if text.chars().count() > 32768 {
-                    preview.push_str(&format!("\n… Read all with slc artifact read {id}"));
-                }
-                preview
-            }
+            _ => preview(std::str::from_utf8(&bytes)?, entry.kind == "json", id),
         };
         self.detail = Some(Detail {
             entry,

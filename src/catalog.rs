@@ -189,6 +189,7 @@ impl App {
             .or_else(|| folder.and_then(|p| self.roots.iter().position(|root| root == &p)))
             .unwrap_or_default();
         if previous.is_none() {
+            self.saved = None;
             self.workspace_view.follow();
             self.interrupted |= self.attached;
             self.detach();

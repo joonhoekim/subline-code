@@ -77,9 +77,7 @@ fn infer(path: &Path, bytes: &[u8]) -> &'static str {
                     .is_some_and(|s| s.eq_ignore_ascii_case(tag))
             }) {
                 "html"
-            } else if start.starts_with(['{', '['])
-                && serde_json::from_slice::<Value>(bytes).is_ok()
-            {
+            } else if start.starts_with(['{', '[']) && validate("json", bytes).is_ok() {
                 "json"
             } else {
                 "text"
@@ -122,7 +120,8 @@ fn validate(kind: &str, bytes: &[u8]) -> Result<()> {
     match kind {
         "png" => check_png(bytes)?,
         "json" => {
-            serde_json::from_slice::<Value>(bytes).context("invalid JSON")?;
+            let text = std::str::from_utf8(bytes).context("expected UTF-8")?;
+            serde_json::from_str::<serde::de::IgnoredAny>(text).context("invalid JSON")?;
         }
         "html" | "text" => {
             std::str::from_utf8(bytes).context("expected UTF-8")?;

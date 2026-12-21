@@ -888,6 +888,15 @@ impl App {
         }
     }
 
+    // Check before dispatch so closing an overlay also repaints an idle terminal.
+    fn redraw_for_input(&self, e: &Event) -> bool {
+        self.menu.is_some()
+            || !matches!(e, Event::Mouse(m) if m.kind == MouseEventKind::Moved)
+                && (!self.attached
+                    || self.saved.is_some()
+                    || matches!(e, Event::Resize(..) | Event::Mouse(_)))
+    }
+
     fn handle(&mut self, e: Event) -> Result<bool, String> {
         if matches!(e, Event::Resize(..) | Event::Key(_)) {
             self.drag = None;
@@ -901,6 +910,9 @@ impl App {
             && k.kind == KeyEventKind::Release
         {
             return Ok(true);
+        }
+        if self.interrupted {
+            self.saved = None;
         }
         if let Some(saved) = self.saved.as_mut() {
             if saved.event(e, &self.layout) {
@@ -1165,8 +1177,7 @@ fn run(
             if motion && !app.attached && app.menu.is_none() {
                 continue;
             }
-            dirty |= app.menu.is_some()
-                || !motion && (!app.attached || matches!(e, Event::Resize(..) | Event::Mouse(_)));
+            dirty |= app.redraw_for_input(&e);
             match app.handle(e) {
                 Ok(false) => {
                     if let Some(layout) = &mut store {

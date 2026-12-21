@@ -1523,8 +1523,22 @@ fn opening_saved_does_not_forward_input_to_an_attached_program() {
     let store = Library::open(&root.path().join("saved")).unwrap();
     app.attached = true;
     app.saved = Some(saved::Browser::new(store, root.path()).unwrap());
-    app.handle(Event::Paste("design\n".to_owned())).unwrap();
+    let paste = Event::Paste("design\n".to_owned());
+    assert!(app.redraw_for_input(&paste));
+    app.handle(paste).unwrap();
     assert_eq!(app.saved.as_ref().unwrap().query, "design");
     key(&mut app, Key::Esc);
     assert!(app.saved.is_none() && app.attached);
+    assert!(!app.redraw_for_input(&Event::Paste("text".into())));
+    let browser = || {
+        let store = Library::open(&root.path().join("saved")).unwrap();
+        saved::Browser::new(store, root.path()).unwrap()
+    };
+    app.saved = Some(browser());
+    app.interrupted = true;
+    key(&mut app, Key::Esc);
+    assert!(app.saved.is_none() && !app.interrupted);
+    app.saved = Some(browser());
+    app.replace_catalog(vec![], vec![]).unwrap();
+    assert!(app.saved.is_none());
 }
