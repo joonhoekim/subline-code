@@ -1,5 +1,5 @@
 //! Some launchers filter shell environments. A per-run socket supplies a
-//! member binding only to processes descended from this launch supervisor.
+//! worker binding only to processes descended from this launch supervisor.
 use super::Binding;
 use anyhow::{Context, Result, ensure};
 use nix::sys::socket::{getsockopt, sockopt};
@@ -76,7 +76,7 @@ impl Bridge {
         let daemon = subline_terminal_proto::paths::local_socket_path();
         let bytes = serde_json::to_vec(&(dir, run, session, token, daemon))?;
         thread::Builder::new()
-            .name("member-context".into())
+            .name("worker-context".into())
             .spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { break };
@@ -91,13 +91,13 @@ impl Bridge {
 }
 
 pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
-    let stream = UnixStream::connect(path).context("member supervisor unavailable")?;
+    let stream = UnixStream::connect(path).context("worker supervisor unavailable")?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut bytes = Vec::new();
     stream.take(16384).read_to_end(&mut bytes)?;
     ensure!(
         !bytes.is_empty(),
-        "command outside the assigned member process tree"
+        "command outside the assigned worker process tree"
     );
     let (dir, run, session, token, daemon) = serde_json::from_slice(&bytes)?;
     Ok((

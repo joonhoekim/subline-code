@@ -1,5 +1,5 @@
-//! The supervisor holds the lock while observing the direct member process.
-//! Losing the lock alone says nothing about whether the member exited.
+//! The supervisor holds the lock while observing the direct worker process.
+//! Losing the lock alone says nothing about whether the worker exited.
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, TryLockError},
@@ -22,7 +22,7 @@ fn path(dir: &Path, key: &str) -> PathBuf {
 }
 
 fn open(dir: &Path, key: &str, create: bool) -> Result<File> {
-    // std opens files close-on-exec, so the member cannot keep this lock alive.
+    // std opens files close-on-exec, so the worker cannot keep this lock alive.
     let file = File::options()
         .read(true)
         .write(create)

@@ -37,7 +37,7 @@ pub fn launch(
         .into_os_string()
         .into_string()
         .map_err(|_| "Executable path is not UTF-8".to_string())?;
-    let mut argv = vec![exe, "__member".into()];
+    let mut argv = vec![exe, "__worker".into()];
     argv.extend_from_slice(command);
 
     let mut vars = wire::env::SessionEnv::default().vars();
@@ -69,7 +69,7 @@ pub fn launch(
     let mut socket = sessions::connect_for_creation().map_err(error)?;
     wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;
     let request = Request::New {
-        name: Some(format!("{}{run}", sessions::MEMBER_PREFIX)),
+        name: Some(format!("{}{run}", sessions::WORKER_PREFIX)),
         size: Size {
             cols: 80,
             rows: 24,

@@ -1,4 +1,4 @@
-//! Task commands for the lead and assigned members.
+//! Task commands for the lead and assigned workers.
 mod bridge;
 mod browser;
 mod preview;
@@ -15,7 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::{Assignment, InboxItem, InboxKind, Member, Store, Task, random_key};
+use subline_core::{Assignment, InboxItem, InboxKind, Store, Task, Worker, random_key};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
 
 const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
@@ -30,7 +30,7 @@ slc task reply QUESTION ANSWER
 slc task accept RUN NOTE
 slc task stop RUN REASON
 
-Member commands (bound session only)
+Worker commands (bound session only)
 slc context [--run RUN]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
@@ -39,7 +39,7 @@ slc browser open URL | url | close
 slc browser fill SELECTOR TEXT | click SELECTOR | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
-Members send questions and results to the lead. The lead checks task inbox,
+Workers send questions and results to the lead. The lead checks task inbox,
 answers questions and reviews evidence. Only the lead asks the user, using the
 existing conversation when a decision needs user input. Offer choices and a
 reasoned recommendation when useful. Summarize verified outcomes and material
@@ -49,7 +49,7 @@ Watch reads one batch of events after a sequence number. The default wait is zer
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
 Preview prints the pending URL. --open activates the submitted tab or opens a plain link.
---tab hands off the member's original browser tab until the lead accepts or stops the run.
+--tab hands off the worker's original browser tab until the lead accepts or stops the run.
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
@@ -178,9 +178,9 @@ fn process_note(dir: &Path, run: &subline_core::Run) -> &'static str {
         .map(|key| process::status(dir, key))
         .unwrap_or(process::Status::Unknown)
     {
-        process::Status::Observing => "Member process  ·  supervisor active, exit unconfirmed",
-        process::Status::Exited => "Member process  ·  direct command ended",
-        process::Status::Unknown => "Member process  ·  unknown, check the session",
+        process::Status::Observing => "Worker process  ·  supervisor active, exit unconfirmed",
+        process::Status::Exited => "Worker process  ·  direct command ended",
+        process::Status::Unknown => "Worker process  ·  unknown, check the session",
     }
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn state_dir() -> Result<PathBuf> {
     Ok(base.join("subline-code"))
 }
 
-fn is_member() -> bool {
+fn is_worker() -> bool {
     [
         "SUBLINE_CODE_RUN",
         "SUBLINE_CODE_TOKEN",
@@ -239,12 +239,12 @@ impl Binding {
                 .context("no run in this session")?
                 .parse()?,
             session: session()?,
-            token: env::var("SUBLINE_CODE_TOKEN").context("no member binding")?,
+            token: env::var("SUBLINE_CODE_TOKEN").context("no worker binding")?,
             daemon: wire::paths::local_socket_path(),
         })
     }
-    fn member(&self) -> Member<'_> {
-        Member {
+    fn worker(&self) -> Worker<'_> {
+        Worker {
             run: self.run,
             session: &self.session,
             token: &self.token,
@@ -254,7 +254,7 @@ impl Binding {
     // Only publish the current database state. A retried ask may already have
     // been answered. The session list needs no question or evidence text.
     fn publish(&self, db: &Store) -> Result<()> {
-        let task = db.context(&self.member())?;
+        let task = db.context(&self.worker())?;
         let (state, note) = match task.state() {
             "waiting" => (Activity::Waiting, format!("T{} · question", task.id)),
             "review" | "closed" => (Activity::Done, format!("T{}", task.id)),
@@ -280,7 +280,7 @@ fn brief(task: &Task, run: i64, prefix: &str) -> String {
     if task.runs.len() > 1 {
         handover.push_str("Read previous decisions and evidence in context before editing. Earlier runs are read-only.");
     }
-    format!("You are the assigned member for T{}, run R{run}. Work only on this task.
+    format!("You are the assigned worker for T{}, run R{run}. Work only on this task.
 Worktree  {}
 Goal  {}
 Owner  {}
@@ -297,7 +297,7 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 
 For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. To submit a live tab, use the same prefix with browser open URL, browser fill SELECTOR TEXT, browser click SELECTOR or browser screenshot PATH. Add --tab to finish to hand off the original tab. Omit credentials and private tokens.
 
-Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Do not contact the user or other members directly.
+Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Do not contact the user or other workers directly.
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
@@ -331,7 +331,7 @@ fn handoff(db: &Store, task: &Task) -> Result<()> {
 }
 
 fn bootstrap(command: &[String]) -> Result<()> {
-    let (program, args) = command.split_first().context("missing member command")?;
+    let (program, args) = command.split_first().context("missing worker command")?;
     let run = env::var("SUBLINE_CODE_RUN")?.parse()?;
     let session = session()?;
     let dir = state_dir()?;
@@ -340,7 +340,7 @@ fn bootstrap(command: &[String]) -> Result<()> {
     // This is supplementary evidence. An unavailable monitor leaves the status unknown.
     let mut monitor = None;
     let result = (|| -> Result<_> {
-        let task = db.context(&Member {
+        let task = db.context(&Worker {
             run,
             session: &session,
             token: &token,
@@ -350,10 +350,10 @@ fn bootstrap(command: &[String]) -> Result<()> {
             .first()
             .and_then(|r| r.observation_key.as_deref())
             .and_then(|key| process::Monitor::begin(&dir, key).ok());
-        ensure!(env::current_dir()? == task.root, "member worktree mismatch");
+        ensure!(env::current_dir()? == task.root, "worker worktree mismatch");
         let bridge = bridge::Bridge::start(&dir, run, &session, &token)?;
         // The launch has already succeeded. Losing the list connection must
-        // never restart a member or invalidate a recorded task transition.
+        // never restart a worker or invalidate a recorded task transition.
         if let Ok(parent) = env::var("SUBLINE_CODE_PARENT")
             && let Ok(parent) = parent.parse()
             && let Some(id) = wire::env::own_session()
@@ -387,7 +387,7 @@ fn bootstrap(command: &[String]) -> Result<()> {
             .env("SUBLINE_CODE_TOKEN", token)
             .env("SUBLINE_CODE_BIN", env::current_exe()?)
             .env("SUBLINE_CODE_TASK", task.id.to_string());
-        Ok((cmd.spawn().context("could not start member")?, bridge))
+        Ok((cmd.spawn().context("could not start worker")?, bridge))
     })();
     let (mut child, _bridge) = match result {
         Ok(child) => child,
@@ -395,7 +395,7 @@ fn bootstrap(command: &[String]) -> Result<()> {
             if let Some(monitor) = monitor {
                 let _ = monitor.exited();
             }
-            db.exit(run, &format!("Member setup failed: {e:#}"))?;
+            db.exit(run, &format!("Worker setup failed: {e:#}"))?;
             return Err(e);
         }
     };
@@ -407,8 +407,8 @@ fn bootstrap(command: &[String]) -> Result<()> {
     }
     let mut db = Store::open(&dir)?;
     let missing = db.exit(run, &format!("Exited without a report ({status})"))?;
-    ensure!(!missing, "member exited without reporting");
-    ensure!(status.success(), "member exited with {status}");
+    ensure!(!missing, "worker exited without reporting");
+    ensure!(status.success(), "worker exited with {status}");
     Ok(())
 }
 
@@ -478,7 +478,7 @@ fn worktree(path: &str) -> Result<PathBuf> {
     Ok(trees[i].root.clone())
 }
 
-// The member can register even if the daemon's attachment reply was lost.
+// The worker can register even if the daemon's attachment reply was lost.
 // Reconcile just this attempt, without issuing another creation request.
 fn confirm_start(db: &Store, task: i64, run: i64, error: &str) -> Result<()> {
     let start = Instant::now();
@@ -534,10 +534,10 @@ impl Options {
 pub fn handles(args: &[OsString]) -> bool {
     match args.first().and_then(|s| s.to_str()) {
         Some(
-            "task" | "ask" | "wait" | "ack" | "finish" | "__member" | "__tab_owner" | "--via"
-            | "browser",
+            "task" | "ask" | "wait" | "ack" | "finish" | "__worker" | "__member" | "__tab_owner"
+            | "--via" | "browser",
         ) => true,
-        Some("context") => is_member() || args.get(1).is_some_and(|a| a == "--run"),
+        Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
         _ => false,
     }
 }
@@ -551,7 +551,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut a = args.as_slice();
-    if a[0] == "__member" {
+    if matches!(a[0].as_str(), "__worker" | "__member") {
         return bootstrap(&a[1..]);
     }
     if a[0] == "__tab_owner" {
@@ -564,7 +564,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                     a[2].as_str(),
                     "context" | "ask" | "wait" | "ack" | "finish" | "browser"
                 ),
-            "expected a member command"
+            "expected a worker command"
         );
         let path = &a[1];
         a = &a[2..];
@@ -587,7 +587,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             None => (state_dir()?, Binding::load()?),
         };
         let db = Store::reader(&dir)?.context("task database unavailable")?;
-        return browser::command(&dir, &db, &binding.member(), &a[1..]);
+        return browser::command(&dir, &db, &binding.worker(), &a[1..]);
     }
     ensure!(
         lead == matches!(
@@ -607,8 +607,8 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         "unknown command, see slc task --help"
     );
     ensure!(
-        !lead || !is_member(),
-        "use member commands inside an assigned session"
+        !lead || !is_worker(),
+        "use worker commands inside an assigned session"
     );
     let n = match op {
         "list" | "inbox" | "watch" | "context" => 0,
@@ -640,7 +640,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             Some(binding) => binding,
             None => Binding::load()?,
         };
-        let m = binding.member();
+        let m = binding.worker();
         if let Some(requested) = options.take("--run")? {
             ensure!(id(&requested, 'R')? == m.run, "wrong run for this session")
         }
@@ -700,7 +700,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 };
                 println!("R{run}")
             }
-            _ => bail!("unknown member command"),
+            _ => bail!("unknown worker command"),
         }
         if matches!(op, "ask" | "ack" | "wait" | "finish") {
             let _ = binding.publish(&db);
@@ -727,7 +727,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                     &pos[1],
                     None,
                     options.checkout()?,
-                    "member".into(),
+                    "worker".into(),
                     "Only files required by the goal".into(),
                     "Changed files and verification results".into(),
                 )

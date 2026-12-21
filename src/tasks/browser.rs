@@ -1,4 +1,4 @@
-//! The tab owner outlives the member PTY. Only it holds the private browser pipe.
+//! The tab owner outlives the worker PTY. Only it holds the private browser pipe.
 mod driver;
 mod owner;
 
@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use subline_core::{Member, Run, Store, tab_origin};
+use subline_core::{Run, Store, Worker, tab_origin};
 
 #[derive(Serialize, Deserialize)]
 struct Start {
@@ -109,17 +109,17 @@ fn save_png(path: &str, data: &str) -> Result<()> {
     Ok(())
 }
 
-fn current(db: &Store, member: &Member<'_>) -> Result<Run> {
-    db.context(member)?
+fn current(db: &Store, worker: &Worker<'_>) -> Result<Run> {
+    db.context(worker)?
         .runs
         .into_iter()
         .next()
-        .filter(|r| r.id == member.run)
+        .filter(|r| r.id == worker.run)
         .context("run replaced")
 }
 
-pub(super) fn command(dir: &Path, db: &Store, member: &Member<'_>, args: &[String]) -> Result<()> {
-    let run = current(db, member)?;
+pub(super) fn command(dir: &Path, db: &Store, worker: &Worker<'_>, args: &[String]) -> Result<()> {
+    let run = current(db, worker)?;
     ensure!(run.state == "running", "browser input ends at submission");
     let registration = run.observation_key.context("missing registration")?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -153,15 +153,15 @@ pub(super) fn command(dir: &Path, db: &Store, member: &Member<'_>, args: &[Strin
 
 pub(super) fn finish(
     db: &mut Store,
-    member: &Member<'_>,
+    worker: &Worker<'_>,
     result: &str,
     evidence: &str,
     key: &str,
 ) -> Result<i64> {
-    let run = current(db, member)?;
+    let run = current(db, worker)?;
     // A committed receipt can be replayed even if the reviewer has since closed the tab.
     if let (Some(url), Some(instance)) = (run.preview, run.tab) {
-        return db.finish_with_tab(member, result, evidence, &url, &instance, key);
+        return db.finish_with_tab(worker, result, evidence, &url, &instance, key);
     }
     ensure!(run.state == "running", "run no longer active");
     // The owner processes no other command until this connection closes.
@@ -170,7 +170,7 @@ pub(super) fn finish(
         Action::Submit,
     )?;
     let (url, instance): (String, String) = serde_json::from_str(&payload)?;
-    let submitted = db.finish_with_tab(member, result, evidence, &url, &instance, key);
+    let submitted = db.finish_with_tab(worker, result, evidence, &url, &instance, key);
     drop(guard);
     submitted
 }

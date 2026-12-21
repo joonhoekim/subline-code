@@ -15,7 +15,7 @@ Keep the export in your shell configuration to make the command available in new
 
 The package contains `bin/slc`, the compatibility link `bin/subline-code` and `bin/subline-terminald`. Keep the executables together. Both builds use `--locked` and the same protocol source. The graphical terminal is optional. On NixOS the binaries refer to the build machine's store paths. Rebuild locally on another host.
 
-Run `slc` in your preferred terminal. Opening files and reading Git changes work without a daemon. Creating a shell or starting a member can start the bundled daemon on demand. Use `SLC_NO_AUTOSTART=1` to disable automatic startup. If an existing daemon speaks an incompatible protocol, coordinate an upgrade separately to protect running sessions.
+Run `slc` in your preferred terminal. Opening files and reading Git changes work without a daemon. Creating a shell or starting a worker can start the bundled daemon on demand. Use `SLC_NO_AUTOSTART=1` to disable automatic startup. If an existing daemon speaks an incompatible protocol, coordinate an upgrade separately to protect running sessions.
 
 ## NixOS development install
 

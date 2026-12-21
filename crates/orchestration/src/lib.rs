@@ -22,7 +22,7 @@ pub use preview::{tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
-pub struct Member<'a> {
+pub struct Worker<'a> {
     pub run: i64,
     pub session: &'a str,
     pub token: &'a str,
@@ -85,7 +85,7 @@ impl Store {
         } else {
             ensure!(version == 1, "unsupported database version {version}")
         }
-        // Keep version 1 so members launched before the upgrade can still report.
+        // Keep version 1 so workers launched before the upgrade can still report.
         if !tx.table_exists(None, "task_dependencies")? {
             tx.execute_batch(include_str!("dependencies.sql"))?;
         }
@@ -123,7 +123,7 @@ impl Store {
     // The receipt and its effect commit together. A replay must never dispatch again.
     fn write(
         &mut self,
-        caller: Option<&Member<'_>>,
+        caller: Option<&Worker<'_>>,
         key: &str,
         payload: serde_json::Value,
         apply: impl FnOnce(&Transaction<'_>) -> Result<i64>,
@@ -208,7 +208,7 @@ impl Store {
     }
 
     pub fn claim(&mut self, task: i64, command: &[String], key: &str) -> Result<Claim> {
-        ensure!(!command.is_empty(), "missing member command");
+        ensure!(!command.is_empty(), "missing worker command");
         let ticket = random_key()?;
         let (id, fresh) = self.write(None, key, json!(["start", task, command]), |tx| {
             let state = tx
@@ -255,7 +255,7 @@ impl Store {
         })
     }
 
-    /// Consume the ticket before any member program starts. The member receives
+    /// Consume the ticket before any worker program starts. The worker receives
     /// a different credential, so a repeated bootstrap cannot take over.
     pub fn register(&mut self, run: i64, ticket: &str, session: &str) -> Result<String> {
         required(session)?;
@@ -269,7 +269,7 @@ impl Store {
         Ok(token)
     }
 
-    pub fn ask(&mut self, m: &Member<'_>, body: &str, key: &str) -> Result<i64> {
+    pub fn ask(&mut self, m: &Worker<'_>, body: &str, key: &str) -> Result<i64> {
         required(body)?;
         self.write(Some(m), key, json!(["ask", body]), |tx| {
             m.active(tx)?;
@@ -297,7 +297,7 @@ impl Store {
         .map(|x| x.0)
     }
 
-    pub fn receive(&mut self, m: &Member<'_>, q: i64) -> Result<Option<String>> {
+    pub fn receive(&mut self, m: &Worker<'_>, q: i64) -> Result<Option<String>> {
         let tx = self.0.transaction()?;
         m.check(&tx)?;
         m.active(&tx)?;
@@ -313,7 +313,7 @@ impl Store {
         Ok(answer)
     }
 
-    pub fn delivered(&mut self, m: &Member<'_>, q: i64) -> Result<()> {
+    pub fn delivered(&mut self, m: &Worker<'_>, q: i64) -> Result<()> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -339,7 +339,7 @@ impl Store {
         )? == 1)
     }
 
-    /// Preserve a submitted report if the member exits during or after review.
+    /// Preserve a submitted report if the worker exits during or after review.
     pub fn exit(&mut self, run: i64, note: &str) -> Result<bool> {
         Ok(self.0.execute(
             "UPDATE runs SET state='stopped',decision=?,ticket=NULL
@@ -348,7 +348,7 @@ impl Store {
         )? == 1)
     }
 
-    pub fn ack(&mut self, m: &Member<'_>, q: i64, key: &str) -> Result<i64> {
+    pub fn ack(&mut self, m: &Worker<'_>, q: i64, key: &str) -> Result<i64> {
         self.write(Some(m), key, json!(["ack", q]), |tx| {
             m.active(tx)?;
             ensure!(
@@ -365,7 +365,7 @@ impl Store {
 
     pub fn finish(
         &mut self,
-        m: &Member<'_>,
+        m: &Worker<'_>,
         result: &str,
         evidence: &str,
         key: &str,
@@ -375,7 +375,7 @@ impl Store {
 
     pub fn finish_with_preview(
         &mut self,
-        m: &Member<'_>,
+        m: &Worker<'_>,
         result: &str,
         evidence: &str,
         preview: Option<&str>,
@@ -386,7 +386,7 @@ impl Store {
 
     pub fn finish_with_tab(
         &mut self,
-        m: &Member<'_>,
+        m: &Worker<'_>,
         result: &str,
         evidence: &str,
         url: &str,
@@ -408,7 +408,7 @@ impl Store {
 
     fn submit(
         &mut self,
-        m: &Member<'_>,
+        m: &Worker<'_>,
         result: &str,
         evidence: &str,
         preview: Option<(&str, Option<&str>)>,
@@ -468,7 +468,7 @@ impl Store {
     }
 }
 
-impl Member<'_> {
+impl Worker<'_> {
     fn check(&self, db: &Connection) -> Result<()> {
         let valid = db
             .query_row(
@@ -479,7 +479,7 @@ impl Member<'_> {
             )
             .optional()?;
         if valid.is_none() {
-            bail!("invalid or superseded member binding")
+            bail!("invalid or superseded worker binding")
         }
         Ok(())
     }

@@ -2,13 +2,13 @@
 
 A task belongs to a worktree. Each attempt is a run in a fresh subline-terminal session. Multiple tasks can share a worktree. A task can have only one current run awaiting launch, working or under review.
 
-The terminal daemon tracks member processes and parent links. Task questions, evidence and decisions live in the task store. A missing terminal connection does not undo a task update. The workbench excludes member sessions and their descendants so the lead’s status reflects the conversation the user opened.
+The terminal daemon tracks worker processes and parent links. Task questions, evidence and decisions live in the task store. A missing terminal connection does not undo a task update. The workbench excludes worker sessions and their descendants so the lead’s status reflects the conversation the user opened.
 
 ## Who makes decisions
 
-Members send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation or through the agent’s native question control. When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
+Workers send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation or through the agent’s native question control. When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
 
-Give the user a single account of what changed, what was verified and what remains uncertain. Report a problem early if it changes the expected outcome or calls for a decision. Handle ordinary retries and disagreements within the team. For example, when a member asks which tab should retain focus, first check the existing interaction rules and tests. Escalate only if the choice requires a user preference.
+Give the user a single account of what changed, what was verified and what remains uncertain. Report a problem early if it changes the expected outcome or calls for a decision. Handle ordinary retries and disagreements within the team. For example, when a worker asks which tab should retain focus, first check the existing interaction rules and tests. Escalate only if the choice requires a user preference.
 
 The lead needs to run the coordination loop. Opening the workbench does not start a lead or answer questions automatically.
 
@@ -19,7 +19,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | Item | Lead action |
 | --- | --- |
 | Question | Read the task context and answer the specific question with `slc task reply Q1 'ANSWER'`. |
-| Review | Check the worktree, evidence and tests. A shared checkout may include changes from other members. Use `slc task accept R1 'NOTE'` after verification or `slc task stop R1 'REASON'` to request corrections. |
+| Review | Check the worktree, evidence and tests. A shared checkout may include changes from other workers. Use `slc task accept R1 'NOTE'` after verification or `slc task stop R1 'REASON'` to request corrections. |
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [local links](#local-browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Undelivered or unconfirmed reply | Check the previous process before reassigning. The notice leaves the inbox on reassignment and stays in task history. |
 
@@ -40,7 +40,7 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
 ./slc task accept R1 'Verified the regression test and the keyboard behaviour'
 ```
 
-Replace `PROGRAM ARG` with a trusted local member program and its arguments. The launcher uses a compatible local daemon and can [start it on demand](packaging.md). The program receives the assignment as its final argument. Use a standalone `'{brief}'` argument to choose another position. The brief includes the goal, worktree, scope, expected evidence, IDs and exact commands. It is visible in process arguments, so keep secrets out of it.
+Replace `PROGRAM ARG` with a trusted local worker program and its arguments. The launcher uses a compatible local daemon and can [start it on demand](packaging.md). The program receives the assignment as its final argument. Use a standalone `'{brief}'` argument to choose another position. The brief includes the goal, worktree, scope, expected evidence, IDs and exact commands. It is visible in process arguments, so keep secrets out of it.
 
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
@@ -70,11 +70,11 @@ slc task follow-up R1 'Extend the focus test to two windows' --request two-windo
 
 Dependencies refer to earlier tasks, even across worktrees. A submitted report still needs the lead's acceptance. A stopped attempt keeps its dependants blocked until its replacement is accepted. `task list` and `task show` show the prerequisite IDs and states. `task list --ready` lists only unstarted tasks whose prerequisites are satisfied in the selected worktree. Check a stopped run separately before retrying it. Nothing launches automatically.
 
-A follow-up creates a new task in the accepted run's worktree. It inherits the owner, file scope and expected evidence unless you override them. Use the new task ID with `task start` and a trusted program. The new member reads the source goal, result, evidence and acceptance note through its own `context` command. It receives no earlier questions, credentials or terminal input. The new run has its own session. A dependency alone shares only IDs and states.
+A follow-up creates a new task in the accepted run's worktree. It inherits the owner, file scope and expected evidence unless you override them. Use the new task ID with `task start` and a trusted program. The new worker reads the source goal, result, evidence and acceptance note through its own `context` command. It receives no earlier questions, credentials or terminal input. The new run has its own session. A dependency alone shares only IDs and states.
 
-## Member commands
+## Worker commands
 
-Use the command prefix provided in the first prompt. It includes an absolute executable and a per-run `--via` socket. The socket works for descendants of the launch supervisor even when a shell filters environment variables. It lasts for the member process's lifetime. Shells that preserve the session environment can also use the following form.
+Use the command prefix provided in the first prompt. It includes an absolute executable and a per-run `--via` socket. The socket works for descendants of the launch supervisor even when a shell filters environment variables. It lasts for the worker process's lifetime. Shells that preserve the session environment can also use the following form.
 
 ```sh
 "$SUBLINE_CODE_BIN" context --run R1
@@ -84,11 +84,11 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
 ```
 
-Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The member must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. There is no automatic wake-up or terminal input injection.
+Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. There is no automatic wake-up or terminal input injection.
 
 ## Local browser previews
 
-A member with a running development server can attach a URL to its report.
+A worker with a running development server can attach a URL to its report.
 
 ```sh
 "$SUBLINE_CODE_BIN" finish 'Updated the form' --evidence 'Checked keyboard navigation' --preview 'http://127.0.0.1:3000/form'
@@ -98,44 +98,44 @@ Use `http://` or `https://` with `127.0.0.1`, `[::1]` or `localhost` and an opti
 
 From a lead shell, `slc task preview R1` prints the address for a pending review. To open it in the default browser, run `slc task preview R1 --open`. This uses `xdg-open` on Linux and `open` on macOS. Opening a page leaves the review pending.
 
-The browser connects from the lead's machine, using its own cookies and settings. Check that the intended server still owns the port. Another process can take the port, and a page can redirect elsewhere. Opening a URL can change local application state. The CLI reports immediate launcher errors. A successful handoff does not verify page loading. The preview command does not start servers, forward ports or retain a member's browser state.
+The browser connects from the lead's machine, using its own cookies and settings. Check that the intended server still owns the port. Another process can take the port, and a page can redirect elsewhere. Opening a URL can change local application state. The CLI reports immediate launcher errors. A successful handoff does not verify page loading. The preview command does not start servers, forward ports or retain a worker's browser state.
 
 ## Handing off a live tab
 
-Use a live tab when the reviewer needs the current page, including unsaved form values or scroll position. Start a local server independently if the page needs to keep making requests after the member exits. Use [session ports](ports.md) to find candidate ports and check which service owns them.
+Use a live tab when the reviewer needs the current page, including unsaved form values or scroll position. Start a local server independently if the page needs to keep making requests after the worker exits. Use [session ports](ports.md) to find candidate ports and check which service owns them.
 
-The member runs these commands with its assigned prefix. Replace the URL and selectors with the page under review.
+The worker runs these commands with its assigned prefix. Replace the URL and selectors with the page under review.
 
 ```sh
 "$SUBLINE_CODE_BIN" browser open 'http://127.0.0.1:3000/form'
 "$SUBLINE_CODE_BIN" browser fill '#name' 'Review example'
 "$SUBLINE_CODE_BIN" browser click '#next'
-"$SUBLINE_CODE_BIN" browser screenshot member.png
+"$SUBLINE_CODE_BIN" browser screenshot worker.png
 "$SUBLINE_CODE_BIN" finish 'Prepared step two' --evidence 'Checked initial values' --tab --request final
 ```
 
 - Each run can have one live tab in its own temporary Chrome or Chromium profile. `browser url` prints its current URL. `browser close` ends the private browser before submission. Use only trusted local pages. A page can contact other servers and observe entered text. Keep secrets out of URLs, arguments, test fields and screenshots.
 - Selectors use the first matching element in the top document. Filling an input or textarea dispatches input and change events. A DOM click may have side effects. Pages requiring trusted physical input may ignore it. Screenshots save the visible viewport to a new PNG file and never replace an existing file.
-- Choose `--tab` or `--preview URL` at submission. After a successful `--tab`, member commands can no longer control the browser. The review records the origin (scheme, host and port) and a unique tab instance. Paths, query strings and fragments stay out of the stored address.
+- Choose `--tab` or `--preview URL` at submission. After a successful `--tab`, worker commands can no longer control the browser. The review records the origin (scheme, host and port) and a unique tab instance. Paths, query strings and fragments stay out of the stored address.
 - The lead checks the origin with `slc task preview R1`, then runs `slc task preview R1 --open` or `slc task preview R1 --screenshot lead.png`. Without a flag the command prints the submitted origin. Activation asks the window manager to show the original tab. The page is live and may change. A closed tab, a different origin or a lost owner prevents handoff. There is no automatic navigation or replacement.
 - Accepting or stopping the run ends its private browser and removes the temporary profile on normal shutdown. Save any needed screenshots first. This feature cannot restore a tab after a reboot.
 
-Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the member for screenshot-only review without a visible window. The [driver](../src/tasks/browser/driver/README.md) uses a private pipe and opens no debugging port.
+Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the worker for screenshot-only review without a visible window. The [driver](../src/tasks/browser/driver/README.md) uses a private pipe and opens no debugging port.
 
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.
-- `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a member registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
+- `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a worker registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
 - A known launch failure or an observed exit without a report leaves the run `stopped`. An explicit rejection invalidates an unused launch ticket. A lost response leaves registration possible even after the three-second check. Silent sessions never trigger automatic retries.
-- Check the **Member process** line in `task show` before reassigning. An active supervisor has yet to confirm exit. An ended direct command can still have background jobs. Older sessions, missing evidence and a lost supervisor can leave the status unknown. Verify the session and any remaining jobs separately.
+- Check the **Worker process** line in `task show` before reassigning. An active supervisor has yet to confirm exit. An ended direct command can still have background jobs. Older sessions, missing evidence and a lost supervisor can leave the status unknown. Verify the session and any remaining jobs separately.
 - Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
 
 ## Storage and trust
 
 The Rust library in `crates/orchestration/` owns the state transitions and SQLite transactions. The CLI handles launch and supervision. Subline-terminal owns the terminal sessions. The library has no terminal or UI dependencies.
 
-The database is `tasks.sqlite3` under `$XDG_STATE_HOME/subline-code` (default `~/.local/state/subline-code`) on Linux or `~/Library/Application Support/subline-code` on macOS. To isolate a run, set `SUBLINE_CODE_STATE_DIR` to an absolute private directory with mode 0700 for the lead and its members. Worktrees are identified by canonical directory paths.
+The database is `tasks.sqlite3` under `$XDG_STATE_HOME/subline-code` (default `~/.local/state/subline-code`) on Linux or `~/Library/Application Support/subline-code` on macOS. To isolate a run, set `SUBLINE_CODE_STATE_DIR` to an absolute private directory with mode 0700 for the lead and its workers. Worktrees are identified by canonical directory paths.
 
-SQLite stores assignments, questions, answers, evidence, decisions and request receipts. The launcher exchanges a single-use ticket for a member credential at registration. Only fingerprints of these credentials are stored in the database. Terminal buffers and full transcripts stay outside it.
+SQLite stores assignments, questions, answers, evidence, decisions and request receipts. The launcher exchanges a single-use ticket for a worker credential at registration. Only fingerprints of these credentials are stored in the database. Terminal buffers and full transcripts stay outside it.
 
-Use trusted programs under one local OS account. The binding checks prevent accidental cross-run writes. Anyone with direct access to the database or an unbound lead CLI can change task state. File scope is guidance for the member. The launcher provides no filesystem sandbox.
+Use trusted programs under one local OS account. The binding checks prevent accidental cross-run writes. Anyone with direct access to the database or an unbound lead CLI can change task state. File scope is guidance for the worker. The launcher provides no filesystem sandbox.

@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Barrier},
     thread,
 };
-use subline_core::{Assignment, InboxItem, InboxKind, Member, Store, validate_preview};
+use subline_core::{Assignment, InboxItem, InboxKind, Store, Worker, validate_preview};
 
 fn new_task(db: &mut Store, root: &Path, key: &str) -> i64 {
     db.create(
@@ -38,7 +38,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
     let review = new_task(&mut db, &root, "first");
     let task = new_task(&mut db, &other, "second");
     let (first, secret) = run(&mut db, review, "start", "1");
-    let reviewer = Member {
+    let reviewer = Worker {
         run: first,
         session: "1",
         token: &secret,
@@ -52,7 +52,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
     db.finish(&reviewer, "ready", "checks passed", "finish")
         .unwrap();
     let (second, token) = run(&mut db, task, "another", "2");
-    let member = Member {
+    let worker = Worker {
         run: second,
         session: "2",
         token: &token,
@@ -64,7 +64,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
         goal: "Test focus".into(),
         owner: "reviewer".into(),
         kind: InboxKind::Question {
-            id: db.ask(&member, body, body).unwrap(),
+            id: db.ask(&worker, body, body).unwrap(),
             body: body.into(),
         },
     });
@@ -103,21 +103,21 @@ fn inbox_keeps_only_unacknowledged_replies_until_reassignment() {
     let mut db = Store::open(&tmp.path().join("state")).unwrap();
     let task = new_task(&mut db, tmp.path(), "task");
     let (id, token) = run(&mut db, task, "start", "1");
-    let member = Member {
+    let worker = Worker {
         run: id,
         session: "1",
         token: &token,
     };
     let [pending, delivered, confirmed] = ["A?", "B?", "C?"].map(|body| {
-        let q = db.ask(&member, body, body).unwrap();
+        let q = db.ask(&worker, body, body).unwrap();
         db.reply(q, "yes", body).unwrap();
         q
     });
-    db.delivered(&member, delivered).unwrap();
-    db.delivered(&member, confirmed).unwrap();
-    db.ack(&member, confirmed, "ack").unwrap();
+    db.delivered(&worker, delivered).unwrap();
+    db.delivered(&worker, confirmed).unwrap();
+    db.ack(&worker, confirmed, "ack").unwrap();
     assert!(db.inbox(None).unwrap().is_empty());
-    db.ask(&member, "Unanswered?", "last").unwrap();
+    db.ask(&worker, "Unanswered?", "last").unwrap();
     assert!(db.exit(id, "interrupted").unwrap());
     let replies: Vec<_> = db
         .inbox(None)
@@ -190,7 +190,7 @@ fn concurrent_claims_and_interrupted_launch_never_issue_a_second_ticket() {
 }
 
 #[test]
-fn two_members_on_one_checkout_cannot_read_or_ack_each_others_questions() {
+fn two_workers_on_one_checkout_cannot_read_or_ack_each_others_questions() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let dir = root.join("state");
@@ -201,34 +201,34 @@ fn two_members_on_one_checkout_cannot_read_or_ack_each_others_questions() {
     let other = new_task(&mut db, &root, "second");
     let (run1, secret) = run(&mut db, task, "start", "1");
     let (run2, other_secret) = run(&mut db, other, "start2", "2");
-    let member = Member {
+    let worker = Worker {
         run: run1,
         token: &secret,
         session: "1",
     };
-    let second = Member {
+    let second = Worker {
         run: run2,
         token: &other_secret,
         session: "2",
     };
-    let wrong = Member {
+    let wrong = Worker {
         run: run1,
         token: &other_secret,
         session: "1",
     };
     assert!(db.context(&wrong).is_err());
     assert!(
-        db.context(&Member {
+        db.context(&Worker {
             session: "2",
-            ..member
+            ..worker
         })
         .is_err()
     );
-    let q = db.ask(&member, "which?", "q").unwrap();
-    assert_eq!(q, db.ask(&member, "which?", "q").unwrap());
-    assert!(db.ask(&member, "different", "q").is_err());
+    let q = db.ask(&worker, "which?", "q").unwrap();
+    assert_eq!(q, db.ask(&worker, "which?", "q").unwrap());
+    assert!(db.ask(&worker, "different", "q").is_err());
     assert!(db.receive(&second, q).is_err());
-    assert!(db.receive(&member, q).unwrap().is_none());
+    assert!(db.receive(&worker, q).unwrap().is_none());
     assert_eq!(db.list(&root).unwrap()[0].id, task);
     drop(db);
     let mut db = Store::open(&dir).unwrap();
@@ -236,16 +236,16 @@ fn two_members_on_one_checkout_cannot_read_or_ack_each_others_questions() {
     db.reply(q, "A", "answer").unwrap();
     assert!(db.reply(q, "B", "answer").is_err());
     assert!(db.reply(q, "A", "new").is_err());
-    assert!(db.ack(&member, q, "ack").is_err());
-    assert_eq!(db.receive(&member, q).unwrap().unwrap(), "A");
-    db.delivered(&member, q).unwrap();
+    assert!(db.ack(&worker, q, "ack").is_err());
+    assert_eq!(db.receive(&worker, q).unwrap().unwrap(), "A");
+    db.delivered(&worker, q).unwrap();
     assert!(db.ack(&second, q, "ack").is_err());
-    assert!(db.finish(&member, "ok", "log", "finish").is_err());
-    db.ack(&member, q, "ack").unwrap();
-    db.finish(&member, "ok", "log", "finish").unwrap();
+    assert!(db.finish(&worker, "ok", "log", "finish").is_err());
+    db.ack(&worker, q, "ack").unwrap();
+    db.finish(&worker, "ok", "log", "finish").unwrap();
     assert!(!db.exit(run1, "late exit").unwrap());
-    db.finish(&member, "ok", "log", "finish").unwrap();
-    assert!(db.finish(&member, "new", "log", "finish").is_err());
+    db.finish(&worker, "ok", "log", "finish").unwrap();
+    assert!(db.finish(&worker, "new", "log", "finish").is_err());
     db.decide(run1, true, "reviewed", "accept").unwrap();
     assert!(db.claim(task, &["program".into()], "new start").is_err());
     drop(db);
@@ -263,7 +263,7 @@ fn replacement_reads_earlier_decisions_and_rejects_late_reports() {
     let mut db = Store::open(&tmp.path().join("state")).unwrap();
     let task = new_task(&mut db, tmp.path(), "task");
     let (id, token) = run(&mut db, task, "old", "1");
-    let old = Member {
+    let old = Worker {
         run: id,
         session: "1",
         token: &token,
@@ -272,7 +272,7 @@ fn replacement_reads_earlier_decisions_and_rejects_late_reports() {
     db.reply(q, "UI", "reply").unwrap();
     db.decide(id, false, "handover", "retire").unwrap();
     let (id, token) = run(&mut db, task, "new", "2");
-    let next = Member {
+    let next = Worker {
         run: id,
         session: "2",
         token: &token,
@@ -343,7 +343,7 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
     let mut db = Store::open(&dir)?;
     let task = new_task(&mut db, tmp.path(), "task");
     let (id, token) = run(&mut db, task, "start", "1");
-    let member = Member {
+    let worker = Worker {
         run: id,
         session: "1",
         token: &token,
@@ -351,21 +351,21 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
     let url = "http://localhost:4321/form?items[]=sensitive#private";
     let instance = subline_core::random_key()?;
     let finish =
-        |db: &mut Store, tab| db.finish_with_tab(&member, "ready", "passed", url, tab, "done");
+        |db: &mut Store, tab| db.finish_with_tab(&worker, "ready", "passed", url, tab, "done");
     assert!(finish(&mut db, "invalid").is_err());
-    let q = db.ask(&member, "Which view?", "ask")?;
+    let q = db.ask(&worker, "Which view?", "ask")?;
     assert!(finish(&mut db, &instance).is_err());
     assert_eq!(db.task(task)?.runs[0].tab, None);
     db.reply(q, "left", "answer")?;
-    db.delivered(&member, q)?;
-    db.ack(&member, q, "ack")?;
+    db.delivered(&worker, q)?;
+    db.ack(&worker, q, "ack")?;
     assert_eq!(finish(&mut db, &instance)?, id);
     drop(db);
     let mut db = Store::open(&dir)?;
     assert_eq!(finish(&mut db, &instance)?, id);
     assert!(finish(&mut db, &subline_core::random_key()?).is_err());
     assert!(
-        db.finish_with_preview(&member, "ready", "passed", Some(url), "done")
+        db.finish_with_preview(&worker, "ready", "passed", Some(url), "done")
             .is_err()
     );
     let legacy = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
@@ -392,13 +392,13 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
     let mut db = Store::open(&dir)?;
     let task = new_task(&mut db, tmp.path(), "task");
     let (id, token) = run(&mut db, task, "start", "1");
-    let member = Member {
+    let worker = Worker {
         run: id,
         session: "1",
         token: &token,
     };
     let finish =
-        |db: &mut Store, url| db.finish_with_preview(&member, "ready", "passed", Some(url), "done");
+        |db: &mut Store, url| db.finish_with_preview(&worker, "ready", "passed", Some(url), "done");
     let url = "https://[::1]:4000/test?view=1#ok";
     assert!(finish(&mut db, "https://example.org").is_err());
     let sql = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
@@ -416,7 +416,7 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
     let mut db = Store::open(&dir)?;
     assert_eq!(finish(&mut db, url)?, id);
     assert!(finish(&mut db, "http://localhost").is_err());
-    assert!(db.finish(&member, "ready", "passed", "done").is_err());
+    assert!(db.finish(&worker, "ready", "passed", "done").is_err());
     let reader = Store::reader(&dir)?.unwrap();
     assert_eq!(
         reader.inbox(None)?[0].kind,
@@ -430,7 +430,7 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
 
     db.decide(id, false, "retry", "reject")?;
     let (next, token) = run(&mut db, task, "retry", "2");
-    let replacement = Member {
+    let replacement = Worker {
         run: next,
         session: "2",
         token: &token,
@@ -484,12 +484,12 @@ fn legacy_reviews_and_finish_receipts_survive_the_preview_upgrade() -> anyhow::R
     assert!(!legacy.table_exists(None, "run_previews")?);
 
     let mut db = Store::open(&dir)?;
-    let member = Member {
+    let worker = Worker {
         run: 1,
         session: "1",
         token: "token",
     };
-    assert_eq!(db.finish(&member, "ready", "passed", "done")?, 1);
+    assert_eq!(db.finish(&worker, "ready", "passed", "done")?, 1);
     assert_eq!(reader.inbox(None)?, inbox);
     assert_eq!(
         legacy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,

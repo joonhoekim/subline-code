@@ -1,4 +1,4 @@
-use super::{Dependency, Member, Result, Store, dependencies};
+use super::{Dependency, Result, Store, Worker, dependencies};
 use anyhow::Context;
 use rusqlite::{Connection, Row};
 use std::path::{Path, PathBuf};
@@ -157,7 +157,7 @@ impl Store {
         tx.commit()?;
         Ok(task)
     }
-    pub fn context(&self, m: &Member<'_>) -> Result<Task> {
+    pub fn context(&self, m: &Worker<'_>) -> Result<Task> {
         let tx = self.0.unchecked_transaction()?;
         m.check(&tx)?;
         let task = load_for_run(&tx, m.run)?;
@@ -260,7 +260,7 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                 tab: r.get(7)?,
                 observation_key: r
                     .get::<_, Option<String>>(8)?
-                    .map(|member| super::hash(&format!("process:{member}"))),
+                    .map(|worker| super::hash(&format!("process:{worker}"))),
                 questions: vec![],
             })
         })?

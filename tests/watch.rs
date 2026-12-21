@@ -6,7 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::{Assignment, Member, Store};
+use subline_core::{Assignment, Store, Worker};
 
 fn watch(root: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_subline-code"));
@@ -62,12 +62,12 @@ fn checkpoint_and_replay_by_worktree_without_private_text() {
         batch(root, &["--after", "now", "--repo", ".", "--timeout", "0"]),
         json!({"events": [], "cursor": 2, "timed_out": true})
     );
-    let claim = db.claim(task, &["member".into()], "start").unwrap();
+    let claim = db.claim(task, &["worker".into()], "start").unwrap();
     let token = db
         .register(claim.id, &claim.ticket.unwrap(), "session")
         .unwrap();
     db.ask(
-        &Member {
+        &Worker {
             run: claim.id,
             session: "session",
             token: &token,

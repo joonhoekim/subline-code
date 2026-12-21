@@ -383,35 +383,37 @@ impl Feed {
         socket.set_read_timeout(None)?;
         let own = wire::env::own_session();
         // Session IDs are scoped to this daemon connection.
-        let mut members = HashSet::new();
+        let mut workers = HashSet::new();
         loop {
             let Notice::Sessions(mut list) = receive(&mut socket)? else {
                 continue;
             };
-            exclude_members(&mut list, &mut members);
+            exclude_workers(&mut list, &mut workers);
             let roots = ports::roots(&socket, &list);
             self.inbox.lock().unwrap().publish(list, own, roots);
         }
     }
 }
 
-pub(crate) const MEMBER_PREFIX: &str = "slc-member-R";
+pub(crate) const WORKER_PREFIX: &str = "slc-worker-R";
 
-fn member_name(name: &str) -> bool {
+fn worker_name(name: &str) -> bool {
     // The daemon appends a numeric suffix on a name collision.
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    name.strip_prefix(MEMBER_PREFIX).is_some_and(|run| {
-        run.split_once('-')
-            .map_or_else(|| number(run), |(id, suffix)| number(id) && number(suffix))
-    })
+    name.strip_prefix(WORKER_PREFIX)
+        .or_else(|| name.strip_prefix("slc-member-R"))
+        .is_some_and(|run| {
+            run.split_once('-')
+                .map_or_else(|| number(run), |(id, suffix)| number(id) && number(suffix))
+        })
 }
 
-// Remove whole member subtrees before projecting activity, history or ports.
+// Remove whole worker subtrees before projecting activity, history or ports.
 // Remember live descendants across renames and the exit of their supervisor.
-pub(crate) fn exclude_members(list: &mut Snapshot, previous: &mut HashSet<wire::SessionId>) {
+pub(crate) fn exclude_workers(list: &mut Snapshot, previous: &mut HashSet<wire::SessionId>) {
     let mut pending: Vec<_> = list
         .iter()
-        .filter(|s| member_name(&s.name) || previous.contains(&s.id))
+        .filter(|s| worker_name(&s.name) || previous.contains(&s.id))
         .map(|s| s.id)
         .collect();
     previous.clear();
@@ -639,20 +641,20 @@ mod tests {
     }
 
     #[test]
-    fn member_waits_and_descendants_never_change_the_leads_activity() {
+    fn worker_waits_and_descendants_never_change_the_leads_activity() {
         use wire::Activity::*;
         let lead = entry(1, None, None, Some(Done));
-        let mut member = entry(2, Some(1), Some("codex"), Some(Waiting));
-        member.name = "slc-member-R12-1".into();
+        let mut worker = entry(2, Some(1), Some("codex"), Some(Waiting));
+        worker.name = "slc-worker-R12-1".into();
         let mut child = entry(3, Some(2), Some("sh"), Some(Error));
         child.dir = Some("/other".into());
         let mut user = entry(4, None, None, None);
-        user.name = "slc-member-Research".into();
+        user.name = "slc-worker-Research".into();
         let mut orphan = entry(5, None, None, Some(Waiting));
         orphan.name = "slc-member-R42".into();
-        let mut members = HashSet::new();
-        let mut list = vec![child.clone(), lead, member.clone(), orphan, user];
-        exclude_members(&mut list, &mut members);
+        let mut workers = HashSet::new();
+        let mut list = vec![child.clone(), lead, worker.clone(), orphan, user];
+        exclude_workers(&mut list, &mut workers);
         let mut feed = Feed::default();
         feed.inbox
             .lock()
@@ -663,16 +665,16 @@ mod tests {
         assert_eq!(rows[0].activity.state, Some(State::Done));
         assert_eq!(rows[0].note, "own report");
 
-        member.name = "renamed".into();
-        let mut list = vec![child.clone(), member];
-        exclude_members(&mut list, &mut members);
+        worker.name = "renamed".into();
+        let mut list = vec![child.clone(), worker];
+        exclude_workers(&mut list, &mut workers);
         assert!(list.is_empty());
         child.parent = None;
         let mut list = vec![child];
-        exclude_members(&mut list, &mut members);
+        exclude_workers(&mut list, &mut workers);
         assert!(list.is_empty());
-        exclude_members(&mut list, &mut members);
-        assert!(members.is_empty());
+        exclude_workers(&mut list, &mut workers);
+        assert!(workers.is_empty());
     }
 
     #[test]

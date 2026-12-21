@@ -38,7 +38,7 @@ pub(super) fn start(start: &Start) -> Result<String> {
             cmd.env_remove(name);
         }
     }
-    // SAFETY: setsid is async-signal-safe and uses no shared memory. Leave the member PTY.
+    // SAFETY: setsid is async-signal-safe and uses no shared memory. Leave the worker PTY.
     unsafe {
         cmd.pre_exec(|| {
             if nix::libc::setsid() < 0 {
@@ -110,7 +110,7 @@ impl Start {
             .into_iter()
             .next()
             .filter(|r| r.id == self.run && r.observation_key.as_ref() == Some(&self.registration))
-            .context("member replaced")
+            .context("worker replaced")
     }
 }
 
@@ -119,7 +119,7 @@ impl Owner {
         tab_origin(&start.url)?;
         ensure!(
             start.current()?.state == "running",
-            "member no longer active"
+            "worker no longer active"
         );
         let dir = SocketDir::claim(socket_dir(&start.registration)?)?;
         let socket = UnixListener::bind(dir.0.join("control"))?;
@@ -128,7 +128,7 @@ impl Owner {
         let tab = Browser::launch(&start.url, &dir.0)?;
         ensure!(
             start.current()?.state == "running",
-            "member no longer active"
+            "worker no longer active"
         );
         Ok(Self {
             start,

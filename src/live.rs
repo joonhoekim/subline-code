@@ -74,7 +74,7 @@ fn session_name(
     id: u64,
     expected: Option<&str>,
 ) -> Result<String, Failure> {
-    crate::sessions::exclude_members(&mut list, &mut Default::default());
+    crate::sessions::exclude_workers(&mut list, &mut Default::default());
     let session = list
         .into_iter()
         .find(|s| s.id == SessionId(id))

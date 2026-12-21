@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
-use subline_core::{Assignment, Member, Store, events::Event};
+use subline_core::{Assignment, Store, Worker, events::Event};
 
 fn create(db: &mut Store, root: &Path) -> i64 {
     db.create(
@@ -23,7 +23,7 @@ fn only_real_transitions_are_replayed_across_restarts() {
     let mut db = Store::open(&dir).unwrap();
     let task = create(&mut db, tmp.path());
     assert_eq!(create(&mut db, tmp.path()), task);
-    let cmd = ["member".to_owned()];
+    let cmd = ["worker".to_owned()];
     let first = db.claim(task, &cmd, "first").unwrap().id;
     assert!(db.exit(first, "failed launch").unwrap());
     assert!(!db.exit(first, "retry").unwrap());
@@ -33,20 +33,20 @@ fn only_real_transitions_are_replayed_across_restarts() {
     let token = db.register(run, &ticket, "session").unwrap();
     assert!(db.register(run, &ticket, "session").is_err());
     assert!(db.claim(task, &cmd, "second").unwrap().ticket.is_none());
-    let member = Member {
+    let worker = Worker {
         run,
         token: &token,
         session: "session",
     };
-    let q = db.ask(&member, "private question", "ask").unwrap();
-    assert_eq!(db.ask(&member, "private question", "ask").unwrap(), q);
+    let q = db.ask(&worker, "private question", "ask").unwrap();
+    assert_eq!(db.ask(&worker, "private question", "ask").unwrap(), q);
     for key in ["ack", "ack", "another ack"] {
         db.reply(q, "private answer", "reply").unwrap();
-        db.delivered(&member, q).unwrap();
-        db.ack(&member, q, key).unwrap();
+        db.delivered(&worker, q).unwrap();
+        db.ack(&worker, q, key).unwrap();
     }
     for _ in 0..2 {
-        db.finish(&member, "result", "evidence", "finish").unwrap();
+        db.finish(&worker, "result", "evidence", "finish").unwrap();
         db.decide(run, true, "approved", "accept").unwrap();
     }
     drop(db);

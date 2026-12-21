@@ -52,12 +52,12 @@ fn ok(root: &Path, args: &[&str]) -> String {
 fn until(mut test: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(12);
     while !test() {
-        assert!(Instant::now() < end, "timed out waiting for member");
+        assert!(Instant::now() < end, "timed out waiting for worker");
         thread::sleep(Duration::from_millis(80));
     }
 }
 
-fn member_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
+fn worker_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
     use subline_terminal_proto::{self as wire, Notice, Request};
     let mut socket = wire::Stream::connect(root.join("daemon.sock")).unwrap();
     socket
@@ -79,14 +79,14 @@ fn member_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
         panic!("expected sessions")
     };
     rows.into_iter()
-        .filter(|s| s.ended.is_none() && s.name.starts_with("slc-member-"))
+        .filter(|s| s.ended.is_none() && s.name.starts_with("slc-worker-"))
         .filter_map(|s| s.status.map(|report| report.state))
         .collect()
 }
 
 #[test]
 #[ignore = "requires subline-terminald and Chrome or Chromium with sandbox support"]
-fn a_report_hands_the_same_live_tab_to_the_lead_after_member_exit() {
+fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -132,7 +132,7 @@ s=$SUBLINE_CODE_BIN
 "$s" browser fill '#name' kept
 "$s" browser click button
 "$s" browser url > page
-"$s" browser screenshot member.png
+"$s" browser screenshot worker.png
 "$s" finish done --evidence checked --tab --request final
 "$s" finish done --evidence checked --tab --request final
 if "$s" browser fill '#name' changed; then exit 7; fi
@@ -168,7 +168,7 @@ touch transferred"##,
     assert!(ok(root, &["task", "inbox"]).contains("Live tab"));
     ok(root, &["task", "preview", "R1", "--open"]);
     ok(root, &["task", "preview", "R1", "--screenshot", "lead.png"]);
-    let original = fs::read(root.join("member.png")).unwrap();
+    let original = fs::read(root.join("worker.png")).unwrap();
     assert!(original.starts_with(b"\x89PNG"));
     assert_eq!(original, fs::read(root.join("lead.png")).unwrap());
     assert!(
@@ -192,8 +192,8 @@ touch transferred"##,
 }
 
 #[test]
-fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
-    use subline_core::{Member, Store};
+fn lead_inbox_shows_worktrees_and_respects_repo_and_worker_boundaries() {
+    use subline_core::{Store, Worker};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let other = root.join("other project");
@@ -208,19 +208,19 @@ fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
         let token = db
             .register(claim.id, &claim.ticket.unwrap(), &session)
             .unwrap();
-        let member = Member {
+        let worker = Worker {
             run: claim.id,
             session: &session,
             token: &token,
         };
         if task == 1 {
-            db.finish(&member, "done", "checked focus", "finish")
+            db.finish(&worker, "done", "checked focus", "finish")
                 .unwrap();
         } else {
-            db.ask(&member, "Colour?\x1b[2J", "ask").unwrap();
-            let q = db.ask(&member, "Font?", "font").unwrap();
+            db.ask(&worker, "Colour?\x1b[2J", "ask").unwrap();
+            let q = db.ask(&worker, "Font?", "font").unwrap();
             db.reply(q, "mono", "answer").unwrap();
-            db.delivered(&member, q).unwrap();
+            db.delivered(&worker, q).unwrap();
         }
     }
     let all = ok(root, &["task", "inbox"]);
@@ -255,7 +255,7 @@ fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
         .unwrap();
     assert!(!denied.status.success());
     assert!(denied.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&denied.stderr).contains("use member commands"));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("use worker commands"));
     assert!(
         !cli(root, &["--via", "unused", "task", "inbox"])
             .status
@@ -380,7 +380,7 @@ fn lost_attachment_reply_reconciles_the_same_run_without_a_second_launch() {
 
 #[test]
 fn readiness_and_follow_up_require_acceptance() {
-    use subline_core::{Member, Store};
+    use subline_core::{Store, Worker};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let other = root.join("other");
@@ -396,7 +396,7 @@ fn readiness_and_follow_up_require_acceptance() {
     let mut db = Store::open(&root.join("state")).unwrap();
     let claim = db.claim(1, &["program".into()], "run").unwrap();
     let token = db.register(claim.id, &claim.ticket.unwrap(), "7").unwrap();
-    let m = Member {
+    let m = Worker {
         run: claim.id,
         session: "7",
         token: &token,
@@ -591,7 +591,7 @@ fn two_disposable_sessions_share_a_worktree_and_receive_different_answers() {
     let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
     until(|| root.join("daemon.sock").exists());
     fs::write(
-        root.join("member.sh"),
+        root.join("worker.sh"),
         r#"set -eu
 test -z "${SUBLINE_CODE_TICKET-}"
 case "$1" in *"run R$SUBLINE_CODE_RUN"*) ;; *) exit 3 ;; esac
@@ -625,7 +625,7 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
                     goal,
                     "--",
                     "sh",
-                    "member.sh"
+                    "worker.sh"
                 ]
             ),
             run
@@ -637,11 +637,11 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
             .all(|i| root.join(format!("question-{i}")).exists())
     });
     use subline_terminal_proto::Activity;
-    assert_eq!(member_states(root), [Activity::Waiting; 2]);
+    assert_eq!(worker_states(root), [Activity::Waiting; 2]);
     let socket = fs::read_to_string(root.join("socket-1")).unwrap();
     let outside = cli(root, &["--via", &socket, "context"]);
     assert!(!outside.status.success());
-    assert!(String::from_utf8_lossy(&outside.stderr).contains("outside the assigned member"));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("outside the assigned worker"));
     assert_eq!(
         ok(
             root,
@@ -653,7 +653,7 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
                 "layout",
                 "--",
                 "sh",
-                "member.sh"
+                "worker.sh"
             ]
         ),
         "R1"
@@ -670,9 +670,9 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
             );
         }
     }
-    until(|| member_states(root) == [Activity::Busy; 2]);
+    until(|| worker_states(root) == [Activity::Busy; 2]);
     fs::write(root.join("allow-finish"), "").unwrap();
-    until(|| member_states(root) == [Activity::Done; 2]);
+    until(|| worker_states(root) == [Activity::Done; 2]);
     fs::write(root.join("allow-exit"), "").unwrap();
     until(|| ok(root, &["task", "list"]).matches("  review  ").count() == 2);
     for (task, run, answer) in [("T1", "R1", "left"), ("T2", "R2", "right")] {

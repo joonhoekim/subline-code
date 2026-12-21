@@ -1,5 +1,5 @@
 //! Local review links come from a specific submission, never from arbitrary text.
-use super::{InboxItem, InboxKind, Options, Store, is_member, state_dir};
+use super::{InboxItem, InboxKind, Options, Store, is_worker, state_dir};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     process::{Command, Stdio},
@@ -50,7 +50,7 @@ pub(super) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
 }
 
 fn open_preview(item: &InboxItem) -> Result<()> {
-    ensure!(!is_member(), "only the lead can open a review");
+    ensure!(!is_worker(), "only the lead can open a review");
     let url = url(item)?;
     ensure!(item.root.is_dir(), "worktree unavailable");
     let db = Store::reader(&state_dir()?)?.context("task database unavailable")?;

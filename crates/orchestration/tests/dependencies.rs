@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{os::unix::fs::DirBuilderExt, path::Path};
-use subline_core::{Assignment, Dependency, Member, Store};
+use subline_core::{Assignment, Dependency, Store, Worker};
 
 fn assignment<'a>(root: &'a Path, goal: &'a str) -> Assignment<'a> {
     Assignment {
@@ -21,8 +21,8 @@ fn start(db: &mut Store, task: i64, key: &str) -> (i64, String) {
     (claim.id, token)
 }
 
-fn member(run: i64, token: &str) -> Member<'_> {
-    Member {
+fn worker(run: i64, token: &str) -> Worker<'_> {
+    Worker {
         run,
         token,
         session: "session",
@@ -32,7 +32,7 @@ fn member(run: i64, token: &str) -> Member<'_> {
 fn review(db: &mut Store, task: i64, key: &str) -> i64 {
     let (run, token) = start(db, task, key);
     db.finish(
-        &member(run, &token),
+        &worker(run, &token),
         "source report",
         "source evidence",
         "finish",
@@ -190,7 +190,7 @@ fn every_current_run_must_be_accepted_even_across_worktrees() {
     blocked(&mut db, "T2 (stopped)");
     let (replacement, token) = start(&mut db, second, "retry second");
     blocked(&mut db, "T2 (running)");
-    db.finish(&member(replacement, &token), "fixed", "tests", "finish")
+    db.finish(&worker(replacement, &token), "fixed", "tests", "finish")
         .unwrap();
     blocked(&mut db, "T2 (review)");
     db.decide(replacement, true, "accepted", "accept second")
@@ -221,7 +221,7 @@ fn follow_up_links_one_closed_current_run_without_copying_text_or_credentials() 
     db.decide(old, false, "redo", "reject").unwrap();
     let (run, token) = start(&mut db, source, "second attempt");
     db.finish(
-        &member(run, &token),
+        &worker(run, &token),
         "source report",
         "source evidence",
         "finish",
@@ -244,9 +244,9 @@ fn follow_up_links_one_closed_current_run_without_copying_text_or_credentials() 
         .unwrap();
     assert_eq!(db.task(explicit).unwrap().dependencies.len(), 1);
     let (child, secret) = start(&mut db, next, "launch");
-    assert!(db.context(&member(child, &token)).is_err());
-    assert!(db.context(&member(run, &secret)).is_err());
-    let context = db.context(&member(child, &secret)).unwrap();
+    assert!(db.context(&worker(child, &token)).is_err());
+    assert!(db.context(&worker(run, &secret)).is_err());
+    let context = db.context(&worker(child, &secret)).unwrap();
     assert_eq!(context.follow_up, Some(run));
     assert_eq!(
         context.dependencies,

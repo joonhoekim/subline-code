@@ -14,7 +14,7 @@ Run from the repository root in a UTF-8 terminal on Linux or macOS. True colour 
 
 The source launcher builds and starts the release binary. To use `slc` without Cargo or enable the subline-terminal button, [build the local package](docs/packaging.md) and put its bin directory on PATH.
 
-Files and Git work offline. Shells and member launches use a compatible local subline-terminal daemon. When none answers, creating a shell or starting a member starts `subline-terminald` from the executable's directory or PATH. Browsing the workspace never starts a daemon. Set `SLC_NO_AUTOSTART=1` to manage startup yourself. An explicit `SUBLINE_TERMINAL_SOCKET` also disables startup.
+Files and Git work offline. Shells and worker launches use a compatible local subline-terminal daemon. When none answers, creating a shell or starting a worker starts `subline-terminald` from the executable's directory or PATH. Browsing the workspace never starts a daemon. Set `SLC_NO_AUTOSTART=1` to manage startup yourself. An explicit `SUBLINE_TERMINAL_SOCKET` also disables startup.
 
 ## Workspace
 
@@ -100,7 +100,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. [Member sessions and their messages](docs/orchestration.md) stay out of the workbench.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. [Worker sessions and their messages](docs/orchestration.md) stay out of the workbench.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
