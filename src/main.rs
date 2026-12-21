@@ -1,0 +1,935 @@
+mod add;
+mod catalog;
+mod changes;
+mod cli;
+mod create;
+mod daemon;
+mod discovery;
+mod dock;
+mod files;
+mod launch;
+mod live;
+mod panes;
+mod picker;
+mod pointer;
+mod projects;
+mod registry;
+mod sessions;
+mod sync;
+mod tasks;
+mod theme;
+mod ui;
+mod workspace;
+
+use crossterm::{
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyCode as Key, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    },
+    execute,
+};
+use live::Live;
+use sessions::{Feed, Session, clean};
+use std::{
+    env, io,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use workspace::{Page, Panel, Worktree};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Action {
+    Project,
+    Picker(picker::Command),
+    RemoveProject(usize),
+    Toggle(usize),
+    Add(usize),
+    Input(add::Field),
+    Existing(bool),
+    Submit,
+    Cancel,
+    Workspace,
+    Switch(usize),
+    Session(u64),
+    Select(Panel),
+    Open(usize),
+    Tab(usize),
+    Close,
+    Split(dock::Edge),
+    Unsplit,
+    Theme,
+    Cycle(i32),
+    Connect,
+    Detach,
+    New,
+    Wide,
+    Home,
+    Help,
+    Refresh,
+    Quit,
+}
+
+struct App {
+    shared: bool,
+    project: Option<catalog::Prompt>,
+    interrupted: bool,
+    focus_session: Option<u64>,
+    form: Option<add::Form>,
+    collapsed: std::collections::HashSet<PathBuf>,
+    paths: Vec<PathBuf>,
+    reports: Vec<Session>,
+    roots: Vec<PathBuf>,
+    trees: Vec<Worktree>,
+    selected: usize,
+    focus_right: bool,
+    wide: bool,
+    help: bool,
+    error: Option<String>,
+    offline: bool,
+    live: Live,
+    attached: bool,
+    pending: Option<(u64, Instant)>,
+    starting: Option<mpsc::Receiver<io::Result<u64>>>,
+    preview_at: Instant,
+    diff: Vec<String>,
+    layout: ui::Layout,
+    drag: Option<pointer::Drag>,
+    passive: std::collections::HashMap<usize, panes::Passive>,
+    widths: [Option<u16>; 2],
+}
+
+impl App {
+    fn new(paths: Vec<PathBuf>) -> io::Result<Self> {
+        let trees: Vec<_> = projects::discover(&paths)
+            .into_iter()
+            .map(Worktree::new)
+            .collect();
+        let roots: Vec<_> = trees.iter().map(|w| w.tree.root.clone()).collect();
+        let selected = roots
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| paths[0].starts_with(p))
+            .max_by_key(|(_, p)| p.components().count())
+            .map_or(0, |(i, _)| i);
+        Ok(Self {
+            shared: false,
+            project: None,
+            interrupted: false,
+            focus_session: None,
+            form: None,
+            collapsed: Default::default(),
+            paths,
+            reports: vec![],
+            roots,
+            trees,
+            selected,
+            focus_right: false,
+            wide: false,
+            help: false,
+            error: None,
+            offline: true,
+            live: Live::default(),
+            attached: false,
+            pending: None,
+            starting: None,
+            preview_at: Instant::now(),
+            diff: vec![],
+            layout: ui::Layout::default(),
+            drag: None,
+            passive: Default::default(),
+            widths: [None; 2],
+        })
+    }
+    fn current(&self) -> &Worktree {
+        &self.trees[self.selected]
+    }
+    fn current_mut(&mut self) -> &mut Worktree {
+        &mut self.trees[self.selected]
+    }
+    fn terminal(&self) -> Option<u64> {
+        match self.trees.get(self.selected)?.page() {
+            Some(Page::Terminal(id)) => Some(*id),
+            _ => None,
+        }
+    }
+    fn detach(&mut self) {
+        self.focus_session = None;
+        self.attached = false;
+        self.live.disconnect();
+        self.preview_at = Instant::now();
+    }
+    fn remember(&mut self) {
+        if self.trees.is_empty() {
+            return;
+        }
+        let w = self.current_mut();
+        if let Some(i) = w.active
+            && matches!(w.tabs[i].page, Page::File(_))
+        {
+            w.tabs[i].top = w.files.top();
+        }
+    }
+    fn load(&mut self) -> Result<(), String> {
+        self.drag = None;
+        self.detach();
+        self.diff.clear();
+        self.prepare_panes();
+        let w = self.current_mut();
+        let file = match w.page() {
+            Some(Page::File(path)) => Some(path.clone()),
+            _ => None,
+        };
+        let top = w.active.map_or(0, |i| w.tabs[i].top);
+        w.files.show(file.as_deref(), top)?;
+        if let Some(Page::Diff(path)) = w.page() {
+            let change = w
+                .changes
+                .iter()
+                .find(|c| &c.path == path)
+                .ok_or("No remaining changes")?;
+            self.diff = changes::diff(&w.tree.root, change)?;
+        }
+        Ok(())
+    }
+    fn switch(&mut self, index: usize) -> Result<(), String> {
+        self.starting = None;
+        self.remember();
+        self.current_mut().files.show(None, 0)?;
+        self.selected = index;
+        self.collapsed.remove(&self.trees[index].tree.project);
+        self.focus_right = false;
+        self.wide = false;
+        self.pending = None;
+        let w = self.current_mut();
+        w.files.refresh();
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+            w.refresh_changes()
+        }
+        self.load()
+    }
+    fn rediscover(&mut self) -> Result<(), String> {
+        let paths = if self.shared {
+            registry::read().map_err(|e| clean(&e.to_string()))?
+        } else {
+            self.paths.clone()
+        };
+        let trees = projects::discover(&paths);
+        self.replace_catalog(paths, trees)
+    }
+    fn refresh(&mut self) -> Result<(), String> {
+        self.rediscover()?;
+        if self.trees.is_empty() {
+            return Ok(());
+        }
+        let w = self.current_mut();
+        w.next_board = None;
+        w.files.show(None, 0)?;
+        w.files.refresh();
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+            w.refresh_changes()
+        }
+        self.load()
+    }
+    fn update(&mut self, update: Result<Vec<Session>, String>) -> bool {
+        let offline = update.is_err();
+        let rows = update.unwrap_or_default();
+        let groups = sessions::group(&self.roots, &rows);
+        let history = workspace::history(&self.roots, &rows, &groups);
+        self.reports = rows;
+        let mut changed = self.offline != offline;
+        self.offline = offline;
+        for ((w, list), past) in self.trees.iter_mut().zip(groups).zip(history) {
+            if offline {
+                w.disconnected
+                    .extend(w.tabs.iter().filter_map(|t| match t.page {
+                        Page::Terminal(id) => Some(id),
+                        _ => None,
+                    }));
+            }
+            if list == w.sessions && past == w.history {
+                continue;
+            }
+            changed = true;
+            let selected = w.agent_page(w.agent);
+            w.sessions = list;
+            w.history = past;
+            w.restore_agent(selected);
+        }
+        if let Some(id) = self.terminal()
+            && self.current().session(id).is_none()
+        {
+            self.interrupted |= self.attached;
+            self.detach();
+        }
+        changed
+    }
+    fn tick(&mut self) -> bool {
+        if self.poll_picker() {
+            return true;
+        }
+        if self.trees.is_empty() {
+            return false;
+        }
+        if let Some(form) = self.form.as_mut() {
+            match form.poll() {
+                None => return false,
+                Some(Err(error)) => form.error = Some(error),
+                Some(Ok(path)) => {
+                    self.form = None;
+                    if let Err(e) = self.reveal(path) {
+                        self.error = Some(clean(&e))
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some(receiver) = &self.starting {
+            let result = receiver.try_recv();
+            if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                self.starting = None;
+                match result {
+                    Ok(Ok(id)) => self.pending = Some((id, Instant::now())),
+                    Ok(Err(e)) => self.error = Some(clean(&e.to_string())),
+                    Err(_) => self.error = Some("Shell launcher unavailable".into()),
+                }
+                return true;
+            }
+        }
+        if let Some((id, time)) = self.pending {
+            if self.current().session(id).is_some() {
+                self.pending = None;
+                self.remember();
+                self.current_mut().open(Page::Terminal(id));
+                self.focus_right = false;
+                if let Err(e) = self.load() {
+                    self.error = Some(clean(&e))
+                } else {
+                    self.request_focus()
+                }
+                return true;
+            }
+            if time.elapsed() > Duration::from_secs(6) {
+                self.pending = None;
+                self.error = Some("Shell started. Check Agents.".into());
+                return true;
+            }
+        }
+        let area = self.layout.body;
+        let Some(id) = self.terminal() else {
+            return false;
+        };
+        if area.is_empty() || self.current().session(id).is_none() {
+            return false;
+        }
+        if !self.attached {
+            return false;
+        }
+        match self.live.poll(area) {
+            Ok(changed) => changed,
+            Err(e) => {
+                self.interrupted = true;
+                self.detach();
+                self.preview_at += Duration::from_secs(2);
+                self.error = Some(clean(&e));
+                true
+            }
+        }
+    }
+
+    fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
+        self.remember();
+        self.focus_right = true;
+        let w = self.current_mut();
+        let page = match w.panel {
+            Panel::Files => {
+                if let Some(i) = row
+                    && !w.files.select_row(i)
+                {
+                    return Ok(());
+                }
+                if !w.files.open()? {
+                    return Ok(());
+                }
+                Page::File(w.files.path().unwrap().to_owned())
+            }
+            Panel::Agents => {
+                let i = row.unwrap_or(w.agent);
+                let Some(page) = w.agent_page(i) else {
+                    return Ok(());
+                };
+                w.agent = i;
+                page
+            }
+            Panel::Changes => {
+                let i = row.unwrap_or(w.change);
+                let Some(c) = w.changes.get(i) else {
+                    return Ok(());
+                };
+                w.change = i;
+                Page::Diff(c.path.clone())
+            }
+        };
+        w.open(page);
+        self.load()
+    }
+
+    fn reveal(&mut self, path: PathBuf) -> Result<(), String> {
+        self.rediscover()?;
+
+        let index = self
+            .roots
+            .iter()
+            .position(|p| *p == path)
+            .ok_or_else(|| format!("Worktree at {}. Refresh with r.", path.display()))?;
+        self.switch(index)
+    }
+
+    fn form_action(&mut self, action: Action) -> Result<(), String> {
+        let Some(form) = self.form.as_mut() else {
+            return Ok(());
+        };
+        if form.busy() {
+            return Ok(());
+        }
+        match action {
+            Action::Cancel => self.form = None,
+            Action::Existing(existing) => {
+                form.request.existing = existing;
+                form.error = None;
+                form.focus(add::Field::Branch)
+            }
+            Action::Input(field) => form.focus(field),
+            Action::Submit => {
+                let req = &form.request;
+                if req.existing
+                    && req.path.is_empty()
+                    && let Some(w) = self.trees.iter().find(|w| {
+                        w.tree.project == req.source.project && w.tree.branch == req.branch
+                    })
+                {
+                    let path = w.tree.root.clone();
+                    self.form = None;
+                    return self.reveal(path);
+                }
+                form.submit()
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn form_input(&mut self, e: Event) -> Result<(), String> {
+        let form = self.form.as_mut().unwrap();
+        if form.busy() {
+            return Ok(());
+        }
+        if self.layout.body.is_empty() {
+            if matches!(e,Event::Key(k) if k.code==Key::Esc) {
+                self.form = None
+            }
+            return Ok(());
+        }
+        match e {
+            Event::Paste(text) => form.insert(&text),
+            Event::Key(k) => {
+                let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+                match k.code {
+                    Key::Esc => self.form = None,
+                    Key::Char('c') if ctrl => self.form = None,
+                    Key::Tab | Key::Down => form.step(true),
+                    Key::BackTab | Key::Up => form.step(false),
+                    Key::Enter if k.kind == KeyEventKind::Press => {
+                        self.form_action(Action::Submit)?
+                    }
+                    Key::F(2) => {
+                        let next = !form.request.existing;
+                        self.form_action(Action::Existing(next))?
+                    }
+                    code => form.edit(code, ctrl),
+                }
+            }
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(action) = self.layout.hit((m.column, m.row).into()) {
+                    self.form_action(action)?
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    fn act(&mut self, action: Action) -> Result<bool, String> {
+        if action == Action::New && (self.starting.is_some() || self.pending.is_some()) {
+            return Ok(true);
+        }
+        self.starting = None;
+        self.error = None;
+        self.pending = None;
+        if self.attached {
+            self.detach()
+        }
+        match action {
+            Action::Project => {
+                if !self.shared {
+                    return Err("Shared projects are disabled in isolated mode".into());
+                }
+                self.open_picker()?;
+            }
+            Action::RemoveProject(i) => {
+                if !self.shared {
+                    return Err("Shared projects are disabled in isolated mode".into());
+                }
+                self.project = Some(catalog::Prompt::Remove(self.trees[i].tree.project.clone()));
+            }
+            Action::Add(i) => {
+                let project = &self.trees[i].tree;
+                let source = if project.project == self.current().tree.project {
+                    &self.current().tree
+                } else {
+                    project
+                };
+                if !source.git {
+                    return Err("Choose a Git project to add a worktree".into());
+                }
+                self.form = Some(add::Form::new(source.clone()));
+            }
+            Action::Toggle(i) => {
+                let p = &self.trees[i].tree.project;
+                if !self.collapsed.remove(p) {
+                    self.collapsed.insert(p.clone());
+                }
+            }
+            Action::Picker(_)
+            | Action::Cancel
+            | Action::Submit
+            | Action::Input(_)
+            | Action::Existing(_) => self.form_action(action)?,
+            Action::Switch(i) => {
+                self.switch(i)?;
+                if self.current().tabs.is_empty()
+                    && let Some(id) = self.current().lead()
+                {
+                    self.current_mut().open(Page::Terminal(id));
+                    self.load()?;
+                }
+                self.request_focus();
+            }
+            Action::Workspace => {
+                self.focus_right = false;
+                self.wide = false;
+            }
+            Action::Session(id) => {
+                self.remember();
+                self.current_mut().open(Page::Terminal(id));
+                self.focus_right = false;
+                self.load()?;
+                self.request_focus();
+            }
+            Action::Open(row) => {
+                self.open_right(Some(row))?;
+                if self.current().panel == Panel::Agents {
+                    self.request_focus()
+                }
+            }
+            Action::Select(panel) => {
+                self.focus_right = true;
+                self.wide = false;
+                self.current_mut().panel = panel;
+                if panel == Panel::Changes {
+                    self.current_mut().refresh_changes()
+                }
+            }
+            Action::Tab(i) => {
+                self.remember();
+                self.focus_right = false;
+                self.current_mut().select(i);
+                self.load()?;
+                self.request_focus();
+            }
+            Action::Cycle(delta) => {
+                let w = self.current();
+                if !w.tabs.is_empty() {
+                    let next = (w
+                        .active
+                        .map_or(if delta > 0 { -1 } else { 0 }, |i| i as i32)
+                        + delta)
+                        .rem_euclid(w.tabs.len() as i32);
+                    return self.act(Action::Tab(next as usize));
+                }
+            }
+            Action::Theme => theme::toggle(),
+            Action::Split(edge) => {
+                if let Some(index) = self.current().active {
+                    self.remember();
+                    self.current_mut().place(index, index, Some(edge))?;
+                    self.focus_right = false;
+                    self.load()?;
+                } else {
+                    return Err("Open two tabs before splitting".into());
+                }
+            }
+            Action::Unsplit => {
+                self.current_mut().dock = self.current().active.map(dock::Dock::Tab);
+                self.prepare_panes();
+            }
+            Action::Close => {
+                self.current_mut().close();
+                self.load()?;
+            }
+            Action::Connect => {
+                self.request_focus();
+            }
+            Action::Detach => self.detach(),
+            Action::New => {
+                let root = self.current().tree.root.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(sessions::new_shell(&root));
+                });
+                self.starting = Some(rx);
+            }
+            Action::Wide => {
+                self.wide = !self.wide;
+                self.focus_right = false;
+            }
+            Action::Home => {
+                self.remember();
+                self.wide = false;
+                self.focus_right = false;
+                self.current_mut().active = None;
+                self.load()?;
+            }
+            Action::Refresh => self.refresh()?,
+            Action::Help => self.help = true,
+            Action::Quit => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn request_focus(&mut self) {
+        if let Some(id) = self.terminal()
+            && self.current().session(id).is_some()
+        {
+            self.focus_right = false;
+            self.focus_session = Some(id);
+        }
+    }
+    // Apply focus after drawing so the selected pane's new dimensions reach the PTY.
+    fn focus_after_layout(&mut self) -> bool {
+        let Some(id) = self.focus_session.take() else {
+            return false;
+        };
+        if self.terminal() != Some(id)
+            || self.current().session(id).is_none()
+            || self.layout.body.is_empty()
+        {
+            return false;
+        }
+        match self.live.attach(id, self.layout.body) {
+            Ok(()) => self.attached = true,
+            Err(error) => {
+                self.interrupted = true;
+                self.error = Some(clean(&error));
+            }
+        }
+        true
+    }
+    fn scroll(&mut self, delta: i32) {
+        let height = self.layout.body.height as usize;
+        let end = if matches!(self.current().page(), Some(Page::Task(_))) {
+            self.layout.task_end
+        } else {
+            self.diff.len().saturating_sub(height)
+        };
+        let w = self.current_mut();
+        if let Some(i) = w.active {
+            let tab = &mut w.tabs[i];
+            match tab.page {
+                Page::File(_) => w.files.scroll(delta),
+                Page::Diff(_) | Page::Task(_) => {
+                    tab.top = tab
+                        .top
+                        .min(end)
+                        .saturating_add_signed(delta as isize)
+                        .min(end)
+                }
+                _ => (),
+            }
+        }
+    }
+
+    fn handle(&mut self, e: Event) -> Result<bool, String> {
+        if matches!(e, Event::Resize(..) | Event::Key(_)) {
+            self.drag = None;
+        }
+        if matches!(e, Event::Resize(..)) {
+            self.preview_at = Instant::now();
+            return Ok(true);
+        }
+        if let Event::Key(k) = &e
+            && k.kind == KeyEventKind::Release
+        {
+            return Ok(true);
+        }
+        if self.interrupted {
+            if matches!(e,Event::Key(k) if k.code==Key::Esc)
+                || matches!(e,Event::Mouse(m) if m.kind==MouseEventKind::Down(MouseButton::Left))
+            {
+                self.interrupted = false;
+            }
+            return Ok(true);
+        }
+        if self.project.is_some() {
+            return self.project_event(e);
+        }
+        if self.trees.is_empty() {
+            return match e {
+                Event::Key(k) => match k.code {
+                    Key::Char('q') | Key::Esc => Ok(false),
+                    Key::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Ok(false),
+                    Key::Char('p' | '+') | Key::Enter => self.act(Action::Project),
+                    _ => Ok(true),
+                },
+                Event::Mouse(m)
+                    if m.kind == MouseEventKind::Down(MouseButton::Left)
+                        && self.layout.hit((m.column, m.row).into()) == Some(Action::Project) =>
+                {
+                    self.act(Action::Project)
+                }
+                _ => Ok(true),
+            };
+        }
+        if self.form.is_some() {
+            self.form_input(e)?;
+            return Ok(true);
+        }
+        if self.help {
+            if matches!(e, Event::Key(_))
+                || matches!(&e,Event::Mouse(m) if matches!(m.kind,MouseEventKind::Down(_)))
+            {
+                self.help = false
+            }
+            return Ok(true);
+        }
+        if let Event::Mouse(m) = e {
+            return self.pointer(m);
+        }
+        if self.attached {
+            if matches!(&e,Event::Key(k) if k.code==Key::F(6) ||
+                (k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code,Key::Char(']'|'5'))))
+            {
+                self.detach()
+            } else if !self.layout.body.is_empty()
+                && let Err(err) = self.live.input(e)
+            {
+                self.interrupted = true;
+                self.detach();
+                return Err(err);
+            }
+            return Ok(true);
+        }
+        let Event::Key(k) = e else { return Ok(true) };
+        if k.code == Key::Char('q')
+            || (k.code == Key::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL))
+        {
+            return Ok(false);
+        }
+        if self.layout.body.is_empty() {
+            return Ok(true);
+        }
+        self.error = None;
+        if k.code != Key::Char('n') {
+            self.pending = None;
+            self.starting = None;
+        }
+        let page = self.layout.body.height.saturating_sub(1).max(1) as i32;
+        let action = match k.code {
+            Key::Char('?') => Action::Help,
+            Key::Char('p') => Action::Project,
+            Key::Char('-') => Action::RemoveProject(self.selected),
+            Key::Char('t') => Action::Theme,
+            Key::Char('v') => Action::Split(dock::Edge::Right),
+            Key::Char('s') => Action::Split(dock::Edge::Bottom),
+            Key::Char('u') => Action::Unsplit,
+            Key::Char('w' | '+') => Action::Add(self.selected),
+            Key::Char(' ') => Action::Wide,
+            Key::Tab | Key::BackTab => {
+                self.wide = false;
+                self.focus_right = !self.focus_right;
+                return Ok(true);
+            }
+            Key::Left | Key::Char('h') => {
+                Action::Switch((self.selected + self.trees.len() - 1) % self.trees.len())
+            }
+            Key::Right | Key::Char('l') => Action::Switch((self.selected + 1) % self.trees.len()),
+            Key::Up | Key::Down | Key::Char('k' | 'j') => {
+                let d = if matches!(k.code, Key::Up | Key::Char('k')) {
+                    -1
+                } else {
+                    1
+                };
+                if self.focus_right {
+                    self.current_mut().move_selection(d);
+                    return Ok(true);
+                }
+                Action::Switch(
+                    self.selected
+                        .saturating_add_signed(d as isize)
+                        .min(self.trees.len() - 1),
+                )
+            }
+            Key::PageDown | Key::PageUp => {
+                self.scroll(if k.code == Key::PageUp { -page } else { page });
+                return Ok(true);
+            }
+            Key::Char('r') => Action::Refresh,
+            Key::Char('n') => Action::New,
+            Key::Char('1' | 'f') => Action::Select(Panel::Files),
+            Key::Char('2' | 'a') => Action::Select(Panel::Agents),
+            Key::Char('3' | 'g') => Action::Select(Panel::Changes),
+            Key::Char('[') => Action::Cycle(-1),
+            Key::Char(']') => Action::Cycle(1),
+            Key::Char('x') => Action::Close,
+            Key::Esc => Action::Home,
+            Key::Enter if self.focus_right => {
+                if self.current().panel == Panel::Agents
+                    && self.terminal().is_some()
+                    && self.current().agent_page(self.current().agent).as_ref()
+                        == self.current().page()
+                {
+                    Action::Connect
+                } else {
+                    self.open_right(None)?;
+                    if self.current().panel == Panel::Agents {
+                        self.request_focus()
+                    }
+                    return Ok(true);
+                }
+            }
+            Key::Enter if self.terminal().is_some() => Action::Connect,
+            Key::Enter => Action::Select(self.current().panel),
+            _ => return Ok(true),
+        };
+        self.act(action)
+    }
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> {
+    let feed = Feed::start();
+    let previews = panes::Previews::start();
+    let mut catalog = app.shared.then(catalog::Watch::start);
+    let mut updates = sync::Updates::start();
+    // A slow read must neither stall input nor queue reads for hidden worktrees.
+    let (request, roots) = mpsc::sync_channel::<PathBuf>(0);
+    let (publish, boards) = mpsc::channel();
+    std::thread::spawn(move || {
+        for root in roots {
+            let result = tasks::board(&root);
+            if publish.send((root, result)).is_err() {
+                break;
+            }
+        }
+    });
+    let mut dirty = true;
+    loop {
+        if let Some(catalog) = &mut catalog {
+            dirty |= catalog.tick(&mut app)
+        }
+        if let Ok((root, result)) = boards.try_recv()
+            && let Some(w) = app.trees.iter_mut().find(|w| w.tree.root == root)
+        {
+            dirty |= w.update_board(result);
+        }
+        if let Some(update) = feed.latest() {
+            dirty |= app.update(update)
+        }
+        dirty |= app.tick();
+        if !app.trees.is_empty() {
+            dirty |= previews.update(&mut app)
+        }
+        if dirty {
+            let mut layout = ui::Layout::default();
+            terminal.draw(|frame| layout = ui::draw(frame, &app))?;
+            if layout.body.height != app.layout.body.height {
+                app.preview_at = Instant::now();
+            }
+            app.layout = layout;
+            dirty = false;
+        }
+        if app.focus_after_layout() {
+            dirty = true;
+            continue;
+        }
+        if !app.trees.is_empty() {
+            if updates.tick(&mut app) {
+                dirty = true;
+                continue;
+            }
+            previews.schedule(&mut app);
+            let w = app.current();
+            let now = Instant::now();
+            if ((w.panel == Panel::Agents && !app.layout.right.is_empty())
+                || app
+                    .layout
+                    .geometry
+                    .panes
+                    .iter()
+                    .any(|p| matches!(w.tabs[p.tab].page, Page::Task(_))))
+                && w.next_board.is_none_or(|at| now >= at)
+                && request.try_send(w.tree.root.clone()).is_ok()
+            {
+                app.current_mut().next_board = Some(now + Duration::from_secs(1));
+            }
+        }
+        let wait = if app.attached { 25 } else { 160 };
+        if event::poll(Duration::from_millis(wait))? {
+            let e = event::read()?;
+            let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
+            if motion && !app.attached {
+                continue;
+            }
+            dirty |= !motion && (!app.attached || matches!(e, Event::Resize(..) | Event::Mouse(_)));
+            match app.handle(e) {
+                Ok(false) => break Ok(()),
+                Err(err) => {
+                    app.error = Some(clean(&err));
+                    dirty = true
+                }
+                _ => dirty |= !app.attached,
+            }
+        }
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    match start() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("slc: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> io::Result<()> {
+    let Some(startup) = cli::run(env::args_os().skip(1).collect())? else {
+        return Ok(());
+    };
+    let mut app = App::new(startup.paths)?;
+    app.shared = startup.shared;
+    if let Some(path) = startup.preferred
+        && let Some(i) = app.index_at(&path)
+    {
+        app.selected = i
+    }
+    app.error = theme::init().err().map(|e| clean(&e));
+    ratatui::run(|terminal| {
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+        let result = run(terminal, app);
+        execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
+        result
+    })
+}
+
+#[cfg(test)]
+mod tests;

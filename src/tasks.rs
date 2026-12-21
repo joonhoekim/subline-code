@@ -1,0 +1,533 @@
+//! Commands and views shared by the local operator and members.
+mod bridge;
+use crate::{cli, launch, sessions::clean};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    env,
+    ffi::OsString,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+use subline_core::{Assignment, Member, Store, Task, random_key};
+
+const HELP: &str = "slc task new GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
+slc task list [--repo DIR]
+slc task show TASK
+slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
+slc task reply QUESTION ANSWER
+slc task accept RUN NOTE
+slc task stop RUN REASON
+
+Member commands (bound session only)
+slc context [--run RUN]
+slc ask QUESTION
+slc wait QUESTION [--timeout SECONDS]
+slc ack QUESTION
+slc finish SUMMARY --evidence TEXT
+
+Use --request KEY on a write to replay the same operation safely.
+Place options after positional arguments and before --. A start appends the
+brief as the last argument or substitutes a standalone {brief} argument.
+Stop retires a run in the database only. Check the session before reassigning.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub id: i64,
+    pub title: String,
+    pub state: String,
+    pub detail: Vec<String>,
+}
+
+fn card(task: Task, lead: bool) -> Card {
+    let state = task.state().to_owned();
+    let mut detail = vec![
+        format!("Owner  {}", task.owner),
+        format!("Files  {}", task.files),
+        format!("Expected  {}", task.expected),
+    ];
+    if lead && matches!(state.as_str(), "pending" | "stopped") {
+        detail.push(format!("slc task start T{} -- PROGRAM", task.id));
+    }
+    for (i, run) in task.runs.iter().enumerate() {
+        let current = i == 0;
+        let session = run
+            .session
+            .as_ref()
+            .map(|s| format!("  ·  session #{s}"))
+            .unwrap_or_default();
+        detail.push(String::new());
+        detail.push(format!("R{}  {}{session}", run.id, run.state));
+        if run.state == "starting" {
+            detail.push("Launch unconfirmed. Check the session before retiring this run.".into())
+        }
+        for q in &run.questions {
+            detail.push(format!("Q{}  {}", q.id, q.body));
+            if let Some(answer) = &q.answer {
+                let delivery = if q.acknowledged {
+                    "acknowledged"
+                } else if q.delivered {
+                    "delivered, awaiting acknowledgement"
+                } else {
+                    "awaiting delivery"
+                };
+                detail.push(format!("Reply · {delivery}  {answer}"));
+            } else if lead && current && run.state == "running" {
+                detail.push(format!("slc task reply Q{} 'ANSWER'", q.id));
+            }
+        }
+        if let Some(result) = &run.result {
+            detail.push(format!("Result  {result}"))
+        }
+        if let Some(evidence) = &run.evidence {
+            detail.push(format!("Evidence  {evidence}"))
+        }
+        if let Some(note) = &run.decision {
+            detail.push(format!("Decision  {note}"))
+        }
+        if lead && current {
+            if run.state == "review" {
+                detail.push(format!("slc task accept R{} 'NOTE'", run.id))
+            }
+            if matches!(run.state.as_str(), "review" | "starting" | "running") {
+                detail.push(format!(
+                    "slc task stop R{} 'REASON'  (does not end the session)",
+                    run.id
+                ))
+            }
+        }
+    }
+    let detail = detail
+        .iter()
+        .flat_map(|s| s.split('\n').map(clean))
+        .collect();
+    Card {
+        id: task.id,
+        title: clean(&task.goal.replace('\n', " ")),
+        state,
+        detail,
+    }
+}
+
+pub(crate) fn state_dir() -> Result<PathBuf> {
+    if let Some(dir) = env::var_os("SUBLINE_CODE_STATE_DIR") {
+        let dir = PathBuf::from(dir);
+        ensure!(dir.is_absolute(), "SUBLINE_CODE_STATE_DIR must be absolute");
+        return Ok(dir);
+    }
+    let home = || {
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .context("HOME unavailable")
+    };
+    let base = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else if let Some(dir) = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        dir
+    } else {
+        home()?.join(".local/state")
+    };
+    Ok(base.join("subline-code"))
+}
+
+pub fn board(root: &Path) -> Result<Vec<Card>, String> {
+    let read = || -> Result<Vec<Card>> {
+        let Some(store) = Store::reader(&state_dir()?)? else {
+            return Ok(vec![]);
+        };
+        if is_member() {
+            let binding = Binding::load()?;
+            let task = store.context(&binding.member())?;
+            return Ok(if task.root == root {
+                vec![card(task, false)]
+            } else {
+                vec![]
+            });
+        }
+        Ok(store
+            .list(root)?
+            .into_iter()
+            .map(|t| card(t, true))
+            .collect())
+    };
+    read().map_err(|e| clean(&e.to_string()))
+}
+
+fn is_member() -> bool {
+    [
+        "SUBLINE_CODE_RUN",
+        "SUBLINE_CODE_TOKEN",
+        "SUBLINE_CODE_TICKET",
+        "SUBLINE_CODE_TASK",
+        "SUBLINE_CODE_BIN",
+    ]
+    .iter()
+    .any(|k| env::var_os(k).is_some())
+}
+fn session() -> Result<String> {
+    Ok(subline_terminal_proto::env::own_session()
+        .context("expected a subline-terminal session")?
+        .0
+        .to_string())
+}
+
+struct Binding {
+    run: i64,
+    session: String,
+    token: String,
+}
+impl Binding {
+    fn load() -> Result<Self> {
+        Ok(Self {
+            run: env::var("SUBLINE_CODE_RUN")
+                .context("no run in this session")?
+                .parse()?,
+            session: session()?,
+            token: env::var("SUBLINE_CODE_TOKEN").context("no member binding")?,
+        })
+    }
+    fn member(&self) -> Member<'_> {
+        Member {
+            run: self.run,
+            session: &self.session,
+            token: &self.token,
+        }
+    }
+}
+
+fn brief(task: &Task, run: i64, prefix: &str) -> String {
+    let handover = if task.runs.len() > 1 {
+        "Read previous decisions and evidence in context before editing. Earlier runs are read-only."
+    } else {
+        ""
+    };
+    format!("You are the assigned member for T{}, run R{run}. Work only on this task.
+Worktree  {}
+Goal  {}
+Owner  {}
+Files  {}
+Expected evidence  {}
+{handover}
+
+Use these exact command prefixes in this session. Replace placeholders with actual values.
+{prefix} context --run R{run}
+{prefix} ask 'QUESTION' --request unique-question-id
+{prefix} wait Q_NUMBER --timeout 60
+{prefix} ack Q_NUMBER
+{prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
+
+Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
+        task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
+}
+
+fn bootstrap(command: &[String]) -> Result<()> {
+    let (program, args) = command.split_first().context("missing member command")?;
+    let run = env::var("SUBLINE_CODE_RUN")?.parse()?;
+    let session = session()?;
+    let mut db = Store::open(&state_dir()?)?;
+    let token = db.register(run, &env::var("SUBLINE_CODE_TICKET")?, &session)?;
+    let result = (|| -> Result<_> {
+        let task = db.context(&Member {
+            run,
+            session: &session,
+            token: &token,
+        })?;
+        ensure!(env::current_dir()? == task.root, "member worktree mismatch");
+        let bridge = bridge::Bridge::start(&state_dir()?, run, &session, &token)?;
+        let text = brief(&task, run, &bridge::prefix(&bridge.path)?);
+        let mut cmd = Command::new(program);
+        let mut inserted = false;
+        for arg in args {
+            if arg == "{brief}" {
+                cmd.arg(&text);
+                inserted = true
+            } else {
+                cmd.arg(arg);
+            }
+        }
+        if !inserted {
+            cmd.arg(text);
+        }
+        cmd.env_remove("SUBLINE_CODE_TICKET")
+            .env("SUBLINE_CODE_TOKEN", token)
+            .env("SUBLINE_CODE_BIN", env::current_exe()?)
+            .env("SUBLINE_CODE_TASK", task.id.to_string());
+        Ok((cmd.spawn().context("could not start member")?, bridge))
+    })();
+    let (mut child, _bridge) = match result {
+        Ok(child) => child,
+        Err(e) => {
+            db.exit(run, &format!("Member setup failed: {e:#}"))?;
+            return Err(e);
+        }
+    };
+    drop(db);
+    // A dying monitor is not evidence the child stopped. Only act on a known exit.
+    let status = child.wait()?;
+    let mut db = Store::open(&state_dir()?)?;
+    let missing = db.exit(run, &format!("Exited without a report ({status})"))?;
+    ensure!(!missing, "member exited without reporting");
+    ensure!(status.success(), "member exited with {status}");
+    Ok(())
+}
+
+fn id(s: &str, prefix: char) -> Result<i64> {
+    let value: i64 = s
+        .strip_prefix(prefix)
+        .unwrap_or(s)
+        .parse()
+        .with_context(|| format!("expected {prefix} followed by a number"))?;
+    ensure!(value > 0, "expected a positive ID");
+    Ok(value)
+}
+fn print_card(c: Card) {
+    println!(
+        "T{}  {}  {}\n{}",
+        c.id,
+        c.state,
+        c.title,
+        c.detail.join("\n")
+    )
+}
+struct Options(Vec<String>);
+impl Options {
+    fn take(&mut self, flag: &str) -> Result<Option<String>> {
+        let Some(i) = self.0.iter().position(|s| s == flag) else {
+            return Ok(None);
+        };
+        ensure!(i + 1 < self.0.len(), "missing value for {flag}");
+        self.0.remove(i);
+        Ok(Some(self.0.remove(i)))
+    }
+    fn checkout(&mut self) -> Result<PathBuf> {
+        let path = self.take("--repo")?.unwrap_or_else(|| ".".into());
+        let (i, trees) = cli::discover(Path::new(&path))?;
+        Ok(trees[i].root.clone())
+    }
+    fn done(self) -> Result<()> {
+        ensure!(
+            self.0.is_empty(),
+            "unexpected arguments, see slc task --help"
+        );
+        Ok(())
+    }
+}
+
+pub fn handles(args: &[OsString]) -> bool {
+    match args.first().and_then(|s| s.to_str()) {
+        Some("task" | "ask" | "wait" | "ack" | "finish" | "__member" | "--via") => true,
+        Some("context") => is_member() || args.get(1).is_some_and(|a| a == "--run"),
+        _ => false,
+    }
+}
+
+pub fn run(args: Vec<OsString>) -> Result<()> {
+    let args = args
+        .into_iter()
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| anyhow::anyhow!("expected UTF-8 arguments"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut a = args.as_slice();
+    if a[0] == "__member" {
+        return bootstrap(&a[1..]);
+    }
+    let via = if a[0] == "--via" {
+        ensure!(
+            a.len() >= 3 && matches!(a[2].as_str(), "context" | "ask" | "wait" | "ack" | "finish"),
+            "expected a member command"
+        );
+        let path = &a[1];
+        a = &a[2..];
+        Some(path)
+    } else {
+        None
+    };
+    let lead = a[0] == "task";
+    if lead {
+        a = &a[1..]
+    }
+    if a.is_empty() || a[0] == "--help" || a[0] == "-h" {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let op = a[0].as_str();
+    ensure!(
+        lead == matches!(
+            op,
+            "new" | "list" | "show" | "start" | "accept" | "stop" | "reply"
+        ),
+        "unknown command, see slc task --help"
+    );
+    ensure!(
+        !lead || !is_member(),
+        "use member commands inside an assigned session"
+    );
+    let n = match op {
+        "list" | "context" => 0,
+        "reply" | "accept" | "stop" => 2,
+        _ => 1,
+    };
+    ensure!(a.len() > n, "missing arguments, see slc task --help");
+    let (pos, rest) = a.split_at(n + 1);
+    let (opts, command) = if op == "start" {
+        let i = rest
+            .iter()
+            .position(|s| s == "--")
+            .context("expected -- PROGRAM [ARG ...]")?;
+        (&rest[..i], &rest[i + 1..])
+    } else {
+        (rest, &[][..])
+    };
+    let mut options = Options(opts.to_vec());
+    let key = options.take("--request")?.unwrap_or(random_key()?);
+    let (dir, bound) = if let Some(path) = via {
+        let (dir, binding) = bridge::connect(path)?;
+        (dir, Some(binding))
+    } else {
+        (state_dir()?, None)
+    };
+    let mut db = Store::open(&dir)?;
+    if !lead {
+        let binding = match bound {
+            Some(binding) => binding,
+            None => Binding::load()?,
+        };
+        let m = binding.member();
+        if let Some(requested) = options.take("--run")? {
+            ensure!(id(&requested, 'R')? == m.run, "wrong run for this session")
+        }
+        match op {
+            "context" => {
+                options.done()?;
+                let t = db.context(&m)?;
+                let prefix = match via {
+                    Some(path) => bridge::prefix(Path::new(path))?,
+                    None => "\"$SUBLINE_CODE_BIN\"".to_owned(),
+                };
+                println!("{}", brief(&t, m.run, &prefix));
+                print_card(card(t, false))
+            }
+            "ask" => {
+                options.done()?;
+                println!("Q{}", db.ask(&m, &pos[1], &key)?)
+            }
+            "wait" => {
+                let timeout: u64 = options
+                    .take("--timeout")?
+                    .unwrap_or_else(|| "60".into())
+                    .parse()?;
+                options.done()?;
+                let start = Instant::now();
+                let q = id(&pos[1], 'Q')?;
+                loop {
+                    if let Some(answer) = db.receive(&m, q)? {
+                        let mut out = std::io::stdout().lock();
+                        writeln!(out, "{answer}")?;
+                        out.flush()?;
+                        db.delivered(&m, q)?;
+                        break;
+                    }
+                    ensure!(
+                        start.elapsed() < Duration::from_secs(timeout),
+                        "no reply yet. Run wait Q{q} again"
+                    );
+                    thread::sleep(Duration::from_millis(300))
+                }
+            }
+            "ack" => {
+                options.done()?;
+                println!("Q{}", db.ack(&m, id(&pos[1], 'Q')?, &key)?)
+            }
+            "finish" => {
+                let evidence = options.take("--evidence")?.context("missing --evidence")?;
+                options.done()?;
+                println!("R{}", db.finish(&m, &pos[1], &evidence, &key)?)
+            }
+            _ => bail!("unknown member command"),
+        }
+        return Ok(());
+    }
+    match op {
+        "new" => {
+            let root = options.checkout()?;
+            let owner = options.take("--owner")?.unwrap_or_else(|| "member".into());
+            let files = options
+                .take("--files")?
+                .unwrap_or_else(|| "Only files required by the goal".into());
+            let expected = options
+                .take("--expect")?
+                .unwrap_or_else(|| "Changed files and verification results".into());
+            options.done()?;
+            println!(
+                "T{}",
+                db.create(
+                    Assignment {
+                        root: &root,
+                        goal: &pos[1],
+                        owner: &owner,
+                        files: &files,
+                        expected: &expected
+                    },
+                    &key
+                )?
+            )
+        }
+        "list" => {
+            let root = options.checkout()?;
+            options.done()?;
+            for t in db.list(&root)? {
+                println!("T{}  {}  {}", t.id, t.state(), clean(&t.goal))
+            }
+        }
+        "show" => {
+            options.done()?;
+            print_card(card(db.task(id(&pos[1], 'T')?)?, true))
+        }
+        "start" => {
+            options.done()?;
+            let task = id(&pos[1], 'T')?;
+            let root = db.task(task)?.root;
+            let claim = db.claim(task, command, &key)?;
+            if let Some(ticket) = claim.ticket {
+                match launch::launch(&root, &dir, claim.id, &ticket, command) {
+                    Ok(()) => (),
+                    Err(launch::LaunchError::NotSent(e)) => {
+                        db.exit(claim.id, &format!("Launch failed: {}", clean(&e)))?;
+                        bail!("R{} could not launch: {}", claim.id, clean(&e))
+                    }
+                    Err(launch::LaunchError::Unconfirmed(e)) => {
+                        bail!(
+                            "R{} launch unconfirmed: {}. Check task show T{task} before retiring this run.",
+                            claim.id,
+                            clean(&e)
+                        )
+                    }
+                }
+            }
+            println!("R{}", claim.id)
+        }
+        "reply" => {
+            options.done()?;
+            println!("Q{}", db.reply(id(&pos[1], 'Q')?, &pos[2], &key)?)
+        }
+        "accept" | "stop" => {
+            options.done()?;
+            println!(
+                "R{}",
+                db.decide(id(&pos[1], 'R')?, op == "accept", &pos[2], &key)?
+            );
+            if op == "stop" {
+                eprintln!("Run retired. Check the old process before reassigning.")
+            }
+        }
+        _ => bail!("unknown task command"),
+    }
+    Ok(())
+}

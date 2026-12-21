@@ -1,0 +1,16 @@
+[package]
+name = "subline-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+getrandom = "0.4"
+hex = "0.4"
+rusqlite = { version = "0.38", features = ["bundled"] }
+sha2 = "0.11"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

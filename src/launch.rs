@@ -1,0 +1,83 @@
+use crate::sessions;
+use std::{
+    env, io,
+    path::{self, Path},
+};
+use subline_terminal_proto::{self as wire, Notice, Request, Size};
+
+pub enum LaunchError {
+    NotSent(String),
+    Unconfirmed(String),
+}
+
+impl From<String> for LaunchError {
+    fn from(error: String) -> Self {
+        Self::NotSent(error)
+    }
+}
+
+pub fn launch(
+    root: &Path,
+    state_dir: &Path,
+    run: i64,
+    ticket: &str,
+    command: &[String],
+) -> Result<(), LaunchError> {
+    let error = |e: io::Error| e.to_string();
+    let root = path::absolute(root).map_err(error)?;
+    // The daemon falls back to home for a missing working directory.
+    if !root.is_dir() {
+        return Err(LaunchError::NotSent(format!(
+            "Worktree unavailable: {}",
+            root.display()
+        )));
+    }
+    let exe = env::current_exe()
+        .map_err(error)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Executable path is not UTF-8".to_string())?;
+    let mut argv = vec![exe, "__member".into()];
+    argv.extend_from_slice(command);
+
+    let mut vars = wire::env::SessionEnv::default().vars();
+    vars.retain(|v| {
+        !v.starts_with(b"SUBLINE_CODE_")
+            && !v.starts_with(b"SUBLINE_TERMINAL_ID=")
+            && !v.starts_with(b"SUBLINE_TERMINAL_SESSION=")
+            && !v.starts_with(b"SUBLINE_TERMINAL_REMOTE=")
+    });
+    let state_dir = path::absolute(state_dir).map_err(error)?;
+    let mut state = b"SUBLINE_CODE_STATE_DIR=".to_vec();
+    state.extend(wire::env::os_bytes(state_dir.as_os_str()));
+    vars.push(state);
+    vars.push(format!("SUBLINE_CODE_RUN={run}").into_bytes());
+    vars.push(format!("SUBLINE_CODE_TICKET={ticket}").into_bytes());
+
+    let mut socket = sessions::connect_for_creation().map_err(error)?;
+    wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;
+    let request = Request::New {
+        name: Some(format!("slc-member-R{run}")),
+        size: Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        },
+        cwd: Some(root),
+        command: argv,
+    };
+    let uncertain = |e: io::Error| LaunchError::Unconfirmed(e.to_string());
+    wire::write(&mut socket, &request).map_err(uncertain)?;
+    match wire::read(&mut socket).map_err(uncertain)? {
+        Some(Notice::Attached { .. }) => {
+            // The session already exists. Closing the connection also detaches it.
+            let _ = wire::write(&mut socket, &Request::Detach);
+            Ok(())
+        }
+        Some(Notice::Error(reason)) => Err(LaunchError::Unconfirmed(reason)),
+        _ => Err(LaunchError::Unconfirmed(
+            "No launch confirmation from subline-terminal".into(),
+        )),
+    }
+}

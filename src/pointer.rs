@@ -1,0 +1,126 @@
+use crate::{Action, App, panes::Divider};
+use crossterm::event::{
+    MouseButton::Left,
+    MouseEvent,
+    MouseEventKind::{Down, Drag as Dragging, ScrollDown, ScrollUp, Up},
+};
+use ratatui::layout::Position;
+
+pub enum Drag {
+    Tab { index: usize, at: Option<Position> },
+    Border(Divider),
+    Sidebar(usize),
+}
+
+impl App {
+    pub fn pointer(&mut self, m: MouseEvent) -> Result<bool, String> {
+        let p = Position::new(m.column, m.row);
+        if self.drag.is_none() && self.attached {
+            match self.live.mouse(m, self.layout.body) {
+                Ok(true) => return Ok(true),
+                Err(err) => {
+                    self.interrupted = true;
+                    self.detach();
+                    return Err(err);
+                }
+                Ok(false) => (),
+            }
+        }
+        match m.kind {
+            Down(Left) => {
+                self.drag = None;
+                if let Some(action) = self.layout.hit(p) {
+                    if let Action::Tab(index) = action {
+                        self.drag = Some(Drag::Tab { index, at: None });
+                    } else {
+                        return self.act(action);
+                    }
+                } else if let Some(d) = self
+                    .layout
+                    .geometry
+                    .dividers
+                    .iter()
+                    .find(|d| d.line.contains(p))
+                {
+                    self.drag = Some(Drag::Border(d.clone()));
+                } else if let Some(i) = self.layout.grips.iter().position(|r| r.contains(p)) {
+                    self.drag = Some(Drag::Sidebar(i));
+                } else if let Some(pane) = self.layout.geometry.at(p) {
+                    if Some(pane.tab) != self.current().active {
+                        return self.act(Action::Tab(pane.tab));
+                    }
+                    self.focus_right = false;
+                    if !self.attached {
+                        self.request_focus()
+                    }
+                }
+            }
+            Dragging(Left) | Up(Left) => {
+                let release = matches!(m.kind, Up(Left));
+                let Some(mut drag) = self.drag.take() else {
+                    return Ok(true);
+                };
+                match &mut drag {
+                    Drag::Border(d) => {
+                        if let Some(tree) = self.current_mut().dock.as_mut() {
+                            tree.resize(&d.path, d.ratio(p))
+                        }
+                    }
+                    Drag::Sidebar(i) => {
+                        let size = if *i == 0 {
+                            p.x.saturating_sub(self.layout.left.x)
+                        } else {
+                            self.layout.right.right().saturating_sub(p.x + 1)
+                        };
+                        self.widths[*i] = Some(size.clamp(if *i == 0 { 15 } else { 23 }, 70));
+                    }
+                    Drag::Tab { index, at } => {
+                        let index = *index;
+                        if release {
+                            if index >= self.current().tabs.len() {
+                                return Ok(true);
+                            }
+                            if let Some(Action::Tab(to)) = self.layout.hit(p) {
+                                if index != to {
+                                    self.remember();
+                                    self.current_mut().reorder(index, to);
+                                    self.prepare_panes();
+                                } else {
+                                    return self.act(Action::Tab(index));
+                                }
+                            } else if let Some(pane) = self.layout.geometry.at(p) {
+                                self.remember();
+                                let (edge, _) = pane.drop_zone(p);
+                                self.current_mut().place(index, pane.tab, edge)?;
+                                self.focus_right = false;
+                                self.load()?;
+                            }
+                        } else {
+                            *at = Some(p)
+                        }
+                    }
+                }
+                if !release {
+                    self.drag = Some(drag)
+                }
+            }
+            ScrollUp | ScrollDown if self.drag.is_none() => {
+                let by = if matches!(m.kind, ScrollUp) { -1 } else { 1 };
+                if self.layout.right.contains(p) {
+                    self.focus_right = !self.attached;
+                    self.current_mut().move_selection(by)
+                } else if let Some(pane) = self.layout.geometry.at(p) {
+                    self.scroll_pane(pane, by * 3)
+                } else if self.layout.left.contains(p) && !self.attached {
+                    self.switch(
+                        self.selected
+                            .saturating_add_signed(by as isize)
+                            .min(self.trees.len() - 1),
+                    )?;
+                }
+            }
+            _ => (),
+        }
+        Ok(true)
+    }
+}

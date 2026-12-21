@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Build a local package without a terminal window or a system installation.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+case "${1:-}" in
+    -h|--help)
+        echo 'Usage: [SLT_SOURCE=CHECKOUT] tools/package-slc [NEW_DIRECTORY | --client-only]'
+        exit 0 ;;
+esac
+if (( $# > 1 )); then
+    echo 'Expected one destination directory or --client-only' >&2
+    exit 2
+fi
+dest=${1:-"$root/target/slc"}
+if [[ $dest != --client-only && ( -e "$dest" || -L "$dest" ) ]]; then
+    echo "Choose a new package directory. Already exists: $dest" >&2
+    exit 1
+fi
+source_dir=${SLT_SOURCE:-"$root/../subline-terminal"}
+if [[ ! -f "$source_dir/crates/daemon/Cargo.toml" || ! -f "$source_dir/crates/proto/Cargo.toml" ]]; then
+    echo 'Set SLT_SOURCE to a matching subline-terminal checkout' >&2
+    exit 1
+fi
+slt=$(cd -- "$source_dir" && pwd -P)
+
+# Keep Cargo's package paths stable across builds in the usual checkout layout.
+work=$root
+if [[ ! $slt -ef "$root/../subline-terminal" ]]; then
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/slc-build.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    ln -s "$slt" "$stage/subline-terminal"
+    work="$stage/subline-code"
+    mkdir "$work"
+    cp "$root/Cargo.toml" "$root/Cargo.lock" "$work/"
+    ln -s "$root/src" "$work/src"
+    ln -s "$root/crates" "$work/crates"
+fi
+
+host=$(rustc -vV | awk '/^host: / {print $2}')
+target=${CARGO_TARGET_DIR:-"$root/target"}
+build=(cargo build --locked --release --target "$host" --target-dir "$target")
+"${build[@]}" --manifest-path "$work/Cargo.toml" --bin subline-code >&2
+if [[ $dest == --client-only ]]; then
+    printf '%s/subline-code\n' "$(cd -- "$target/$host/release" && pwd -P)"
+    exit 0
+fi
+"${build[@]}" --manifest-path "$slt/Cargo.toml" --package subline-terminald --bin subline-terminald
+
+mkdir -p "$(dirname -- "$dest")"
+mkdir "$dest"
+mkdir "$dest/bin" "$dest/licenses"
+install -m 755 "$target/$host/release/subline-code" "$dest/bin/slc"
+install -m 755 "$target/$host/release/subline-terminald" "$dest/bin/"
+ln -s slc "$dest/bin/subline-code"
+cp "$slt/LICENSE" "$dest/licenses/subline-terminal.txt"
+cp "$slt/LICENSES/Apache-2.0.txt" "$dest/licenses/"
+echo "Built $dest/bin/slc"

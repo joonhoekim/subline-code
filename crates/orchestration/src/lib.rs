@@ -1,0 +1,381 @@
+//! Local task coordination. Only the successful claimant receives a launch ticket.
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::Path,
+    time::Duration,
+};
+
+mod read;
+pub use read::{Question, Run, Task};
+
+pub struct Store(Connection);
+pub struct Member<'a> {
+    pub run: i64,
+    pub session: &'a str,
+    pub token: &'a str,
+}
+pub struct Assignment<'a> {
+    pub root: &'a Path,
+    pub goal: &'a str,
+    pub owner: &'a str,
+    pub files: &'a str,
+    pub expected: &'a str,
+}
+pub struct Claim {
+    pub id: i64,
+    pub ticket: Option<String>,
+}
+
+pub fn random_key() -> Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("randomness: {e}"))?;
+    Ok(hex::encode(bytes))
+}
+
+fn hash(s: &str) -> String {
+    hex::encode(Sha256::digest(s.as_bytes()))
+}
+fn required(s: &str) -> Result<()> {
+    ensure!(
+        !s.trim().is_empty() && s.len() <= 65536,
+        "expected 1 to 65536 bytes of text"
+    );
+    Ok(())
+}
+
+const FILE: &str = "tasks.sqlite3";
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let meta = dir.symlink_metadata()?;
+        ensure!(
+            meta.is_dir() && meta.mode() & 0o077 == 0,
+            "use a private state directory (mode 0700): {}",
+            dir.display()
+        );
+        let mut db = Connection::open_with_flags(
+            dir.join(FILE),
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        // Serialize initialisation when two commands create the first database together.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 0 {
+            tx.execute_batch(include_str!("schema.sql"))?
+        } else {
+            ensure!(version == 1, "unsupported database version {version}")
+        }
+        tx.commit()?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        Ok(Self(db))
+    }
+    pub fn reader(dir: &Path) -> Result<Option<Self>> {
+        let path = dir.join(FILE);
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(25))?;
+        Ok(Some(Self(db)))
+    }
+
+    // The receipt and its effect commit together. A replay must never dispatch again.
+    fn write(
+        &mut self,
+        caller: Option<&Member<'_>>,
+        key: &str,
+        payload: serde_json::Value,
+        apply: impl FnOnce(&Transaction<'_>) -> Result<i64>,
+    ) -> Result<(i64, bool)> {
+        required(key)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let actor = if let Some(m) = caller {
+            m.check(&tx)?;
+            format!("run:{}", m.run)
+        } else {
+            "lead".to_owned()
+        };
+        let digest = hash(&payload.to_string());
+        let old = tx
+            .query_row(
+                "SELECT payload,response FROM requests WHERE actor=? AND key=?",
+                params![actor, key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        if let Some((prior, response)) = old {
+            ensure!(
+                prior == digest,
+                "request ID already used for different input"
+            );
+            return Ok((response, false));
+        }
+        let response = apply(&tx)?;
+        tx.execute(
+            "INSERT INTO requests VALUES(?,?,?,?)",
+            params![actor, key, digest, response],
+        )?;
+        tx.commit()?;
+        Ok((response, true))
+    }
+
+    pub fn create(&mut self, a: Assignment<'_>, key: &str) -> Result<i64> {
+        let root = a.root.canonicalize()?;
+        ensure!(root.is_dir(), "invalid worktree");
+        let path = root.to_str().context("expected UTF-8 worktree path")?;
+        let Assignment {
+            goal,
+            owner,
+            files,
+            expected,
+            ..
+        } = a;
+        for text in [goal, owner, files, expected] {
+            required(text)?
+        }
+        self.write(
+            None,
+            key,
+            json!(["create", path, goal, owner, files, expected]),
+            |tx| {
+                tx.execute(
+                    "INSERT INTO tasks(root,goal,owner,files,expected) VALUES(?,?,?,?,?)",
+                    params![path, goal, owner, files, expected],
+                )?;
+                Ok(tx.last_insert_rowid())
+            },
+        )
+        .map(|x| x.0)
+    }
+
+    pub fn claim(&mut self, task: i64, command: &[String], key: &str) -> Result<Claim> {
+        ensure!(!command.is_empty(), "missing member command");
+        let ticket = random_key()?;
+        let (id, fresh) = self.write(None, key, json!(["start", task, command]), |tx| {
+            let state = tx
+                .query_row(
+                    "SELECT coalesce(r.state,'pending') FROM tasks t
+                 LEFT JOIN runs r ON r.id=t.current_run WHERE t.id=?",
+                    [task],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .context("unknown task")?;
+            ensure!(
+                matches!(state.as_str(), "pending" | "stopped"),
+                "task is {state}, cannot start another run"
+            );
+            tx.execute(
+                "INSERT INTO runs(task,state,ticket) VALUES(?,'starting',?)",
+                params![task, hash(&ticket)],
+            )?;
+            let run = tx.last_insert_rowid();
+            tx.execute(
+                "UPDATE tasks SET current_run=? WHERE id=?",
+                params![run, task],
+            )?;
+            Ok(run)
+        })?;
+        if !fresh {
+            let state: String =
+                self.0
+                    .query_row("SELECT state FROM runs WHERE id=?", [id], |r| r.get(0))?;
+            ensure!(
+                state != "starting",
+                "R{id} launch unconfirmed. Check task show T{task} before retiring this run"
+            );
+            ensure!(
+                state != "stopped",
+                "R{id} stopped. Inspect task show T{task} before a new attempt"
+            );
+        }
+        Ok(Claim {
+            id,
+            ticket: fresh.then_some(ticket),
+        })
+    }
+
+    /// Consume the ticket before any member program starts. The member receives
+    /// a different credential, so a repeated bootstrap cannot take over.
+    pub fn register(&mut self, run: i64, ticket: &str, session: &str) -> Result<String> {
+        required(session)?;
+        let token = random_key()?;
+        let n = self.0.execute(
+            "UPDATE runs SET session=?,member=?,ticket=NULL,state='running'
+        WHERE id=? AND ticket=? AND state='starting' AND id IN (SELECT current_run FROM tasks)",
+            params![session, hash(&token), run, hash(ticket)],
+        )?;
+        ensure!(n == 1, "launch ticket expired or invalid");
+        Ok(token)
+    }
+
+    pub fn ask(&mut self, m: &Member<'_>, body: &str, key: &str) -> Result<i64> {
+        required(body)?;
+        self.write(Some(m), key, json!(["ask", body]), |tx| {
+            m.active(tx)?;
+            tx.execute(
+                "INSERT INTO questions(run,body) VALUES(?,?)",
+                params![m.run, body],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .map(|x| x.0)
+    }
+
+    pub fn reply(&mut self, q: i64, body: &str, key: &str) -> Result<i64> {
+        required(body)?;
+        self.write(None, key, json!(["reply", q, body]), |tx| {
+            let n = tx.execute(
+                "UPDATE questions SET answer=? WHERE id=? AND answer IS NULL AND run IN
+                 (SELECT r.id FROM runs r JOIN tasks t ON t.current_run=r.id
+                  WHERE r.state='running')",
+                params![body, q],
+            )?;
+            ensure!(n == 1, "question absent, answered or no longer active");
+            Ok(q)
+        })
+        .map(|x| x.0)
+    }
+
+    pub fn receive(&mut self, m: &Member<'_>, q: i64) -> Result<Option<String>> {
+        let tx = self.0.transaction()?;
+        m.check(&tx)?;
+        m.active(&tx)?;
+        let answer = tx
+            .query_row(
+                "SELECT answer FROM questions WHERE id=? AND run=?",
+                params![q, m.run],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .context("unknown question for this run")?;
+        tx.commit()?;
+        Ok(answer)
+    }
+
+    pub fn delivered(&mut self, m: &Member<'_>, q: i64) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        m.check(&tx)?;
+        m.active(&tx)?;
+        ensure!(
+            tx.execute(
+                "UPDATE questions SET delivered=1 WHERE id=? AND run=? AND answer IS NOT NULL",
+                params![q, m.run]
+            )? == 1,
+            "question not answered"
+        );
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Preserve a submitted report if the member exits during or after review.
+    pub fn exit(&mut self, run: i64, note: &str) -> Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE runs SET state='stopped',decision=?,ticket=NULL
+            WHERE id=? AND state IN ('starting','running')",
+            params![note, run],
+        )? == 1)
+    }
+
+    pub fn ack(&mut self, m: &Member<'_>, q: i64, key: &str) -> Result<i64> {
+        self.write(Some(m), key, json!(["ack", q]), |tx| {
+            m.active(tx)?;
+            ensure!(
+                tx.execute(
+                    "UPDATE questions SET acknowledged=1 WHERE id=? AND run=? AND delivered=1",
+                    params![q, m.run]
+                )? == 1,
+                "read the reply with wait before acknowledging it"
+            );
+            Ok(q)
+        })
+        .map(|x| x.0)
+    }
+
+    pub fn finish(
+        &mut self,
+        m: &Member<'_>,
+        result: &str,
+        evidence: &str,
+        key: &str,
+    ) -> Result<i64> {
+        required(result)?;
+        required(evidence)?;
+        self.write(Some(m), key, json!(["finish", result, evidence]), |tx| {
+            m.active(tx)?;
+            let n = tx.execute(
+                "UPDATE runs SET state='review',result=?,evidence=? WHERE id=?
+            AND NOT EXISTS(SELECT 1 FROM questions WHERE run=? AND acknowledged=0)",
+                params![result, evidence, m.run, m.run],
+            )?;
+            ensure!(n == 1, "outstanding decisions must be acknowledged");
+            Ok(m.run)
+        })
+        .map(|x| x.0)
+    }
+
+    pub fn decide(&mut self, run: i64, accept: bool, note: &str, key: &str) -> Result<i64> {
+        required(note)?;
+        self.write(None, key, json!(["decide", run, accept, note]), |tx| {
+            let next = if accept { "closed" } else { "stopped" };
+            let n = tx.execute(
+                "UPDATE runs SET state=?,decision=?,ticket=NULL
+                 WHERE id=? AND id IN (SELECT current_run FROM tasks)
+                 AND (state='review' OR (?=0 AND state IN ('starting','running')))",
+                params![next, note, run, accept],
+            )?;
+            ensure!(n == 1, "cannot apply decision to this run");
+            Ok(run)
+        })
+        .map(|x| x.0)
+    }
+}
+
+impl Member<'_> {
+    fn check(&self, db: &Connection) -> Result<()> {
+        let valid = db
+            .query_row(
+                "SELECT 1 FROM runs r JOIN tasks t ON t.current_run=r.id
+             WHERE r.id=? AND r.member=? AND r.session=? AND r.state!='stopped'",
+                params![self.run, hash(self.token), self.session],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if valid.is_none() {
+            bail!("invalid or superseded member binding")
+        }
+        Ok(())
+    }
+    fn active(&self, db: &Connection) -> Result<()> {
+        ensure!(
+            db.query_row(
+                "SELECT state='running' FROM runs WHERE id=?",
+                [self.run],
+                |r| r.get::<_, bool>(0)
+            )?,
+            "run is no longer active"
+        );
+        Ok(())
+    }
+}
