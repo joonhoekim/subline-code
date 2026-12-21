@@ -103,7 +103,7 @@ fn paint(f: &mut Frame, a: Rect, bg: Color) {
     let palette = theme::get();
     f.render_widget(Block::new().fg(palette.text).bg(bg), a)
 }
-fn row(f: &mut Frame, a: Rect, n: u16, line: impl Into<Line<'static>>) {
+fn row<'a>(f: &mut Frame, a: Rect, n: u16, line: impl Into<Line<'a>>) {
     if n < a.height {
         f.render_widget(line.into(), Rect::new(a.x, a.y + n, a.width, 1))
     }
@@ -119,6 +119,7 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 
 #[derive(Default)]
 pub struct Layout {
+    pub screen: Rect,
     pub picker_list: Rect,
     pub tabs: Rect,
     pub geometry: Geometry,
@@ -355,7 +356,11 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree) {
     {
         let r = cut(a, 4 + inset + slot as u16 * width, width);
         let active = w.active == Some(index);
-        if active {
+        let marked = w.marked.contains(&index);
+        if marked {
+            paint(f, r, palette.selected);
+            row(f, cut(r, 0, 1), 0, "✓".fg(palette.mint));
+        } else if active {
             paint(f, r, palette.rule)
         } else if w.active.is_some() && w.dock.as_ref().is_some_and(|tree| tree.contains(index)) {
             paint(f, r, palette.selected)
@@ -365,7 +370,11 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree) {
             f,
             cut(r, 1, width.saturating_sub(if active { 4 } else { 2 })),
             0,
-            name.fg(if active { palette.mint } else { palette.text }),
+            if active {
+                name.fg(palette.mint).bold()
+            } else {
+                name.fg(palette.text)
+            },
         );
         layout.add(r, Action::Tab(index));
         if active {
@@ -546,10 +555,10 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
     }
 }
 
-fn help(f: &mut Frame, a: Rect) {
+fn help(f: &mut Frame, a: Rect, has_tools: bool) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(24);
+    let h = a.height.min(25);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -570,14 +579,20 @@ fn help(f: &mut Frame, a: Rect) {
         ("o / Backspace", "List or tree / fold parent in Changes"),
         ("Enter", "Open or focus the terminal"),
         ("F6", "Move focus back to the workbench"),
-        ("[  ]  /  x", "Previous tab, next tab / close"),
+        ("[ ] / Ctrl+W", "Previous, next / close selected tabs"),
+        ("Shift click/←→", "Select range · Ctrl or Alt click toggles"),
+        ("Right click", "Context menu · Esc dismisses"),
         ("v  /  s  /  u", "Split right, below / unsplit"),
         ("Drag tab", "Reorder or dock at a pane edge"),
         ("Drag border", "Resize a pane or sidebar"),
         ("e", "Edit the current file"),
         ("t", "Switch slt / terminal colours"),
         ("PgUp PgDn", "Scroll file or diff"),
-        ("n  /  r", "New shell / refresh worktree"),
+        if has_tools {
+            ("n  /  r  /  b", "New shell / refresh / first tool")
+        } else {
+            ("n  /  r", "New shell / refresh")
+        },
         ("Space", "Toggle full width"),
         ("Esc  /  q", "Overview / quit"),
     ]
@@ -641,7 +656,10 @@ fn usage_line(usage: crate::usage::Usage, available: u16) -> Line<'static> {
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let palette = theme::get();
     let a = f.area();
-    let mut layout = Layout::default();
+    let mut layout = Layout {
+        screen: a,
+        ..Default::default()
+    };
     paint(f, a, palette.base);
     if app.interrupted {
         row(f, a, 0, "Terminal input stopped".fg(palette.gold));
@@ -869,10 +887,14 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let usage = usage_line(app.usage, bottom.width.saturating_sub(48));
     let button_end = bottom.width - usage.width() as u16;
     row(f, bottom, 0, usage);
+    let count;
     let (mode, color) = if app.starting.is_some() || app.pending.is_some() {
         (" STARTING ", palette.gold)
     } else if app.attached {
         (" Terminal ", palette.mint)
+    } else if !w.marked.is_empty() {
+        count = format!(" {} selected ", w.marked.len());
+        (count.as_str(), palette.mint)
     } else if app.terminal().is_some() {
         (" Workbench ", palette.blue)
     } else if app.offline {
@@ -901,6 +923,11 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
         }
     }
     buttons.extend([("? Keys", Action::Help), ("n Shell", Action::New)]);
+    let tool_label;
+    if let Some(tool) = app.tools.first() {
+        tool_label = format!("b {}", tool.name);
+        buttons.push((tool_label.as_str(), Action::Tool(0)));
+    }
     if !app.wide {
         buttons.push(("Space Focus", Action::Wide));
     }
@@ -939,13 +966,16 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
         row(f, line, 0, format!(" {error}").fg(palette.red))
     }
     if app.help {
-        help(f, a)
+        help(f, a, !app.tools.is_empty())
     }
     if let Some(form) = &app.form {
         layout.targets.clear();
         add_dialog(f, &mut layout, a, form);
     }
     project_dialog(f, &mut layout, a, app);
+    if let Some(menu) = &app.menu {
+        menu.draw(f);
+    }
     layout
 }
 

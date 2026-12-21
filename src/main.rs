@@ -2,6 +2,7 @@ mod add;
 mod catalog;
 mod changes;
 mod cli;
+mod context_menu;
 mod create;
 mod daemon;
 mod discovery;
@@ -21,6 +22,7 @@ mod sessions;
 mod sync;
 mod tasks;
 mod theme;
+mod tools;
 mod tree;
 mod ui;
 mod usage;
@@ -65,6 +67,7 @@ enum Action {
     Edit(usize),
     Tab(usize),
     Close,
+    Tool(usize),
     Split(dock::Edge),
     Unsplit,
     Theme,
@@ -107,6 +110,9 @@ struct App {
     diff: Vec<String>,
     layout: ui::Layout,
     drag: Option<pointer::Drag>,
+    menu: Option<context_menu::Menu>,
+    tools: Vec<tools::Tool>,
+    running_tools: tools::Running,
     passive: std::collections::HashMap<usize, panes::Passive>,
     widths: [Option<u16>; 2],
 }
@@ -153,6 +159,11 @@ impl App {
             diff: vec![],
             layout: ui::Layout::default(),
             drag: None,
+            menu: None,
+            running_tools: tools::Running::default(),
+            tools: config_dir()
+                .map(|dir| tools::discover(&dir.join("tools")))
+                .unwrap_or_default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -365,6 +376,10 @@ impl App {
         changed
     }
     fn tick(&mut self) -> bool {
+        if let Some(error) = self.running_tools.poll() {
+            self.error = Some(error);
+            return true;
+        }
         if self.poll_picker() {
             return true;
         }
@@ -581,6 +596,7 @@ impl App {
             Action::ToggleChanges(_)
                 | Action::ChangeTree(_)
                 | Action::Toggle(_)
+                | Action::Tool(_)
                 | Action::Theme
                 | Action::Wide
                 | Action::Unsplit
@@ -741,13 +757,15 @@ impl App {
                 self.current_mut().dock = self.current().active.map(dock::Dock::Tab);
                 self.prepare_panes();
             }
+            Action::Tool(index) => {
+                self.error = None;
+                self.running_tools
+                    .launch(&self.tools[index], &self.trees[self.selected].tree.root)?;
+            }
             Action::Close => {
-                let terminal = self.terminal().is_some();
-                self.current_mut().close();
-                if terminal {
-                    self.regroup();
+                if let Some(index) = self.current().active {
+                    self.close_tabs(index, context_menu::Close::Selected)?;
                 }
-                self.load()?;
             }
             Action::Connect => {
                 self.request_focus();
@@ -768,6 +786,7 @@ impl App {
                 self.remember();
                 self.wide = false;
                 self.focus_right = false;
+                self.current_mut().clear_marks();
                 self.current_mut().active = None;
                 self.load()?;
             }
@@ -842,6 +861,7 @@ impl App {
             self.drag = None;
         }
         if matches!(e, Event::Resize(..)) {
+            self.menu = None;
             self.preview_at = Instant::now();
             return Ok(true);
         }
@@ -849,6 +869,9 @@ impl App {
             && k.kind == KeyEventKind::Release
         {
             return Ok(true);
+        }
+        if self.menu.is_some() {
+            return self.menu_event(e);
         }
         if self.interrupted {
             if matches!(e,Event::Key(k) if k.code==Key::Esc)
@@ -940,11 +963,30 @@ impl App {
             Key::Char('v') => Action::Split(dock::Edge::Right),
             Key::Char('s') => Action::Split(dock::Edge::Bottom),
             Key::Char('u') => Action::Unsplit,
+            Key::Char('w' | 'W') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                if k.kind == KeyEventKind::Repeat {
+                    return Ok(true);
+                }
+                Action::Close
+            }
+            Key::Char('b') if !self.tools.is_empty() && k.kind != KeyEventKind::Repeat => {
+                Action::Tool(0)
+            }
             Key::Char('w' | '+') => Action::Add(self.selected),
             Key::Char(' ') => Action::Wide,
             Key::Tab | Key::BackTab => {
                 self.wide = false;
                 self.focus_right = !self.focus_right;
+                return Ok(true);
+            }
+            Key::Left | Key::Right if k.modifiers == KeyModifiers::SHIFT => {
+                if let Some(i) = self.current().active {
+                    let step = if k.code == Key::Left { -1 } else { 1 };
+                    let next = i.saturating_add_signed(step);
+                    if next != i && next < self.current().tabs.len() {
+                        self.mark_tab(next, true)?;
+                    }
+                }
                 return Ok(true);
             }
             Key::Left | Key::Char('h') => {
@@ -979,6 +1021,10 @@ impl App {
             Key::Char('[') => Action::Cycle(-1),
             Key::Char(']') => Action::Cycle(1),
             Key::Char('x') => Action::Close,
+            Key::Esc if !self.current().marked.is_empty() => {
+                self.current_mut().clear_marks();
+                return Ok(true);
+            }
             Key::Esc => Action::Home,
             Key::Enter if self.focus_right => {
                 if self.current().panel == Panel::Agents
@@ -1077,10 +1123,11 @@ fn run(
         if event::poll(Duration::from_millis(wait))? {
             let e = event::read()?;
             let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
-            if motion && !app.attached {
+            if motion && !app.attached && app.menu.is_none() {
                 continue;
             }
-            dirty |= !motion && (!app.attached || matches!(e, Event::Resize(..) | Event::Mouse(_)));
+            dirty |= app.menu.is_some()
+                || !motion && (!app.attached || matches!(e, Event::Resize(..) | Event::Mouse(_)));
             match app.handle(e) {
                 Ok(false) => {
                     if let Some(layout) = &mut store {
@@ -1108,13 +1155,20 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-fn setting(name: &str) -> Result<Option<String>, String> {
-    let base = env::var_os("XDG_CONFIG_HOME")
+fn config_dir() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".config")));
-    let Some(dir) = base else { return Ok(None) };
-    match std::fs::read_to_string(dir.join("slc").join(name)) {
+        .or_else(|| env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".config")))
+        .filter(|dir| dir.is_absolute())
+        .map(|d| d.join("slc"))
+}
+
+fn setting(name: &str) -> Result<Option<String>, String> {
+    let Some(dir) = config_dir() else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(dir.join(name)) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Cannot read slc/{name} · {e}")),

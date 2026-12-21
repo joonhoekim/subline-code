@@ -1,6 +1,7 @@
 use crate::{Action, App, panes::Divider};
 use crossterm::event::{
-    MouseButton::Left,
+    KeyModifiers,
+    MouseButton::{Left, Right},
     MouseEvent,
     MouseEventKind::{Down, Drag as Dragging, ScrollDown, ScrollUp, Up},
 };
@@ -27,10 +28,20 @@ impl App {
             }
         }
         match m.kind {
+            Down(Right) => {
+                self.drag = None;
+                self.open_menu(p);
+            }
             Down(Left) => {
                 self.drag = None;
                 if let Some(action) = self.layout.hit(p) {
                     if let Action::Tab(index) = action {
+                        if m.modifiers.intersects(
+                            KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
+                        ) {
+                            self.mark_tab(index, m.modifiers.contains(KeyModifiers::SHIFT))?;
+                            return Ok(true);
+                        }
                         self.drag = Some(Drag::Tab { index, at: None });
                     } else {
                         return self.act(action);

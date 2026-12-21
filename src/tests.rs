@@ -1235,3 +1235,211 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     assert!(visible(&app, panel, Action::Open(1)));
     assert!(app.current().tabs.is_empty());
 }
+
+fn tab_fixture(root: &Path) -> App {
+    for file in ["first", "second", "third", "z-last"] {
+        fs::write(root.join(file), file).unwrap();
+    }
+    let mut app = App::new(vec![root.into()]).unwrap();
+    draw(&mut app, 150, 24);
+    for i in 0..4 {
+        app.act(Action::Open(i)).unwrap();
+    }
+    draw(&mut app, 150, 24);
+    app
+}
+
+fn select_tab(app: &mut App, i: usize, modifiers: KeyModifiers) {
+    let (column, row) = tab_at(app, i);
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle(Event::Mouse(MouseEvent {
+            column,
+            row,
+            kind,
+            modifiers,
+        }))
+        .unwrap();
+    }
+    draw(app, 150, 24);
+}
+
+fn rendered_point(app: &mut App, label: &str, width: u16, height: u16) -> (u16, u16) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let frame = terminal
+        .draw(|frame| app.layout = ui::draw(frame, app))
+        .unwrap();
+    for y in 0..height {
+        let line: String = (0..width).map(|x| frame.buffer[(x, y)].symbol()).collect();
+        if let Some((before, _)) = line.split_once(label) {
+            return (unicode_width::UnicodeWidthStr::width(before) as u16, y);
+        }
+    }
+    panic!("Missing {label}");
+}
+
+#[test]
+fn tab_range_shrinks_around_its_anchor_and_ctrl_w_closes_exactly_the_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    select_tab(&mut app, 1, KeyModifiers::NONE);
+    select_tab(&mut app, 3, KeyModifiers::SHIFT);
+    assert_eq!(app.current().marked, [1, 2, 3].into());
+    rendered_point(&mut app, "✓", 150, 24);
+    rendered_point(&mut app, "3 selected", 150, 24);
+    select_tab(&mut app, 2, KeyModifiers::SHIFT);
+    assert_eq!(app.current().marked, [1, 2].into());
+    select_tab(&mut app, 0, KeyModifiers::CONTROL);
+    assert_eq!(app.current().marked, [0, 1, 2].into());
+    select_tab(&mut app, 1, KeyModifiers::ALT);
+    assert_eq!(app.current().marked, [0, 2].into());
+    let second = app.current().tabs[1].page.clone();
+    let last = app.current().tabs[3].page.clone();
+    app.handle(Event::Key(KeyEvent::new(
+        Key::Char('w'),
+        KeyModifiers::CONTROL,
+    )))
+    .unwrap();
+    assert_eq!(
+        app.current()
+            .tabs
+            .iter()
+            .map(|t| t.page.clone())
+            .collect::<Vec<_>>(),
+        [second, last]
+    );
+    assert!(app.form.is_none() && app.current().marked.is_empty());
+    assert!(
+        app.current()
+            .dock
+            .as_ref()
+            .unwrap()
+            .contains(app.current().active.unwrap())
+    );
+}
+
+#[test]
+fn tab_context_menu_handles_range_close_and_dismissal_without_click_through() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    let point = tab_at(&app, 1);
+    pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
+    assert_eq!(app.current().active, Some(3));
+    let range = rendered_point(&mut app, "Select range to here", 150, 24);
+    pointer_event(&mut app, range, MouseEventKind::Down(MouseButton::Left));
+    assert_eq!(app.current().marked, [1, 2, 3].into());
+    draw(&mut app, 150, 24);
+    let point = tab_at(&app, 2);
+    pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
+    rendered_point(&mut app, "Close 3 selected tabs", 150, 24);
+    pointer_event(&mut app, (0, 0), MouseEventKind::Down(MouseButton::Left));
+    assert!(app.menu.is_none());
+    assert_eq!(app.current().marked.len(), 3);
+    pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Enter);
+    assert_eq!(app.current().tabs.len(), 1);
+    assert_eq!(
+        app.current().page(),
+        Some(&Page::File(
+            tmp.path().canonicalize().unwrap().join("first")
+        ))
+    );
+}
+
+#[test]
+fn compact_menu_fits_and_stale_targets_cannot_close_another_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    app.wide = true;
+    draw(&mut app, 44, 10);
+    let point = tab_at(&app, 3);
+    pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
+    let close = rendered_point(&mut app, "Close tab", 44, 10);
+    app.current_mut().close_at(0);
+    draw(&mut app, 44, 10);
+    pointer_event(&mut app, close, MouseEventKind::Down(MouseButton::Left));
+    assert_eq!(app.current().tabs.len(), 3);
+    assert!(app.menu.is_none());
+    app.handle(Event::Key(KeyEvent::new(Key::Left, KeyModifiers::SHIFT)))
+        .unwrap();
+    assert_eq!(app.current().marked, [1, 2].into());
+    key(&mut app, Key::Esc);
+    assert!(app.current().marked.is_empty());
+    assert_eq!(app.current().active, Some(1));
+}
+
+#[test]
+fn files_menu_targets_the_clicked_file_and_does_not_activate_it_on_cancel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    let at = (app.layout.right.right() - 1, app.layout.right.y + 2);
+    pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
+    rendered_point(&mut app, "Copy path", 150, 24);
+    key(&mut app, Key::Esc);
+    assert_eq!(app.current().active, Some(3));
+    pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
+    let edit = rendered_point(&mut app, "Edit file", 150, 24);
+    pointer_event(&mut app, edit, MouseEventKind::Down(MouseButton::Left));
+    assert!(app.edit.as_ref().unwrap().path.ends_with("first"));
+}
+
+#[test]
+fn background_tab_menu_keeps_the_active_terminal_and_split_mapping() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    app.current_mut().open(Page::Terminal(71));
+    app.current_mut()
+        .place(2, 4, Some(dock::Edge::Right))
+        .unwrap();
+    app.current_mut().select(4);
+    app.attached = true;
+    draw(&mut app, 150, 24);
+    let first = tab_at(&app, 0);
+    pointer_event(&mut app, first, MouseEventKind::Down(MouseButton::Right));
+    let close = rendered_point(&mut app, "Close tab", 150, 24);
+    pointer_event(&mut app, close, MouseEventKind::Down(MouseButton::Left));
+    assert!(app.attached);
+    assert_eq!(app.terminal(), Some(71));
+    let dock = app.current().dock.as_ref().unwrap();
+    assert!(dock.contains(1) && dock.contains(3));
+    app.close_tabs(1, context_menu::Close::Right).unwrap();
+    assert!(!app.attached);
+    assert_eq!(app.current().tabs.len(), 2);
+    assert_eq!(app.current().active, Some(1));
+}
+
+#[test]
+fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "hello").unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    app.current_mut().panel = Panel::Changes;
+    app.current_mut().set_changes(changes::scan(&root, None));
+    draw(&mut app, 120, 24);
+    let row = (0..24)
+        .find(|&y| app.layout.hit((119, y).into()) == Some(Action::Open(0)))
+        .unwrap();
+    pointer_event(
+        &mut app,
+        (119, row),
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    let tree = rendered_point(&mut app, "Show tree", 120, 24);
+    pointer_event(&mut app, tree, MouseEventKind::Down(MouseButton::Left));
+    assert!(app.current().change_tree);
+    draw(&mut app, 120, 24);
+    let at = (0..24)
+        .flat_map(|y| (0..20).map(move |x| (x, y)))
+        .find(|&p| app.layout.hit(p.into()) == Some(Action::Switch(0)))
+        .unwrap();
+    pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
+    rendered_point(&mut app, "New shell here", 120, 24);
+    app.handle(Event::Resize(50, 15)).unwrap();
+    assert!(app.menu.is_none());
+}

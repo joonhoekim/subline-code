@@ -157,6 +157,11 @@ impl Files {
             .min(self.entries.len().saturating_sub(1));
     }
 
+    pub fn entry_at(&self, row: usize) -> Option<(&Path, bool, bool)> {
+        let entry = self.entries.get(self.tree_view.first() + row)?;
+        Some((&entry.path, entry.directory, entry.expanded))
+    }
+
     pub fn select_row(&mut self, row: usize) -> bool {
         let index = self.tree_view.first() + row;
         if index >= self.entries.len() {

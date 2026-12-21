@@ -291,8 +291,8 @@ fn replacement_reads_earlier_decisions_and_rejects_late_reports() {
 fn browser_origins_are_canonical_and_local_only_is_opt_in() {
     use subline_core::{browser_origin, tab_origin};
     assert_eq!(
-        tab_origin("HTTPS://Board.Example:443/page?q=1").unwrap(),
-        "https://board.example"
+        tab_origin("HTTPS://Preview.Example:443/page?q=1").unwrap(),
+        "https://preview.example"
     );
     assert_eq!(
         tab_origin("https://bücher.example/경로").unwrap(),
@@ -307,7 +307,7 @@ fn browser_origins_are_canonical_and_local_only_is_opt_in() {
     }
     for url in [
         "http://localhost.example",
-        "https://board.example:8443",
+        "https://preview.example:8443",
         "http://127.0.0.10",
     ] {
         assert_eq!(browser_origin(url, false).unwrap(), url);
@@ -387,7 +387,7 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
         session: "1",
         token: &token,
     };
-    let url = "https://Board.Example:443/form?items[]=sensitive#private";
+    let url = "https://Preview.Example:443/form?items[]=sensitive#private";
     let instance = subline_core::random_key()?;
     let finish =
         |db: &mut Store, tab| db.finish_with_tab(&worker, "ready", "passed", url, tab, "done");
@@ -415,7 +415,7 @@ fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> 
     );
     assert!(matches!(&db.inbox(None)?[0].kind, InboxKind::Review {
         tab: Some(tab), preview: Some(link), ..
-    } if *tab == instance && link == "https://board.example"));
+    } if *tab == instance && link == "https://preview.example"));
     db.decide(id, false, "revise", "decision")?;
     run(&mut db, task, "retry", "2");
     let history = db.task(task)?.runs;
@@ -438,7 +438,7 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
     };
     let finish =
         |db: &mut Store, url| db.finish_with_preview(&worker, "ready", "passed", Some(url), "done");
-    let url = "https://board.example:4000/test?view=1#ok";
+    let url = "https://preview.example:4000/test?view=1#ok";
     assert!(finish(&mut db, "https://user@example.org").is_err());
     let sql = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
     sql.execute_batch(

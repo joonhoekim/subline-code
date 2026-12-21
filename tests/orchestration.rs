@@ -99,7 +99,7 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     let start_url = format!("http://{}/start", server.local_addr().unwrap());
     // Chromium resolves *.localhost to loopback, outside the local-only host list.
     let url = format!(
-        "http://board.localhost:{}/",
+        "http://preview.localhost:{}/",
         server.local_addr().unwrap().port()
     );
     server.set_nonblocking(true).unwrap();
@@ -732,7 +732,7 @@ socket=$(printf '%s\n' "$brief" | awk -F"'" '/ --via / {print $4;exit}')
 test -n "$socket"
 test "$SUBLINE_CODE_BROWSER_LOCAL_ONLY" = 1
 printf '%s' "$brief" | grep -q 'Local-only mode'
-if env -i "$s" --via "$socket" finish unsafe --evidence skip --preview https://board.example 2> "blocked-$level"; then exit 2; fi
+if env -i "$s" --via "$socket" finish unsafe --evidence skip --preview https://preview.example 2> "blocked-$level"; then exit 2; fi
 grep -q local-only "blocked-$level"
 if "$s" task inbox; then exit 4; fi
 if [ "$level" = 3 ]; then

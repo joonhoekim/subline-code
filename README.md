@@ -152,6 +152,28 @@ The Committed heading names the comparison branch. The workbench checks local re
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
+## Tabs and context menus
+
+Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
+
+Click one tab and Shift-click another to select the range. Ctrl-click or Alt-click toggles individual tabs. Check marks show which tabs are selected and the footer counts them, including tabs scrolled out of view. Some terminals reserve Shift for text selection. In that case right-click the last tab and choose **Select range to here**, or press Shift+Left or Shift+Right with workbench focus.
+
+Right-click a selected tab to close the group, close the other tabs or close everything to its right. Right-click an unselected tab to act on it separately. The **×** on the active tab, Ctrl+W and `x` close the selection. Closing tabs leaves terminal sessions running. Esc clears the selection first.
+
+Press F6 to return to the workbench before using its keyboard shortcuts. In terminal input mode Ctrl+W goes to the running program. Ctrl+Shift+W belongs to the host terminal and may close a pane or window.
+
+## Pictures in a terminal
+
+Inside SLT, connect to a session and try `subline-terminal image preview.png` with a PNG. The session can also use Kitty, iTerm2 inline files or Sixel. Disconnected previews and sessions with colour disabled in SLC show a marker instead. Ordinary image paths in output remain text.
+
+With terminal input focused, paste a picture using Cmd+V on macOS or Ctrl+Shift+V elsewhere. Check the thumbnail and the path before pressing Enter. Whether that path attaches an image depends on the receiving program.
+
+## External tools
+
+Put an executable or a symlink to it in `$XDG_CONFIG_HOME/slc/tools/` (default `~/.config/slc/tools/`) and restart SLC. Right-click the empty tab strip to open a tool. The footer and **b** open the first tool in filename order. Only install tools you trust.
+
+A tool runs in the selected worktree, without a shell or arguments. It owns its window, server and storage. Standard output and error are discarded. A long-running tool can stop when its standard input reaches EOF. No tool receives a transcript or sends anything to a session automatically.
+
 ## Docking
 
 Open two tabs. Drag a tab to the left, right, top or bottom of a pane and release inside the highlighted outline. Drop in the middle to replace the target or swap two visible tabs. Drag along the tab strip to reorder tabs. Click a pane to focus it. Only the focused pane can attach to a session.
@@ -195,8 +217,10 @@ gold=215
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |
 | u | Keep only the focused pane visible |
-| x | Close the active tab |
-| Esc | Show the worktree overview and retain open tabs |
+| Shift+Left / Shift+Right | Extend or shrink a tab selection |
+| Ctrl+W / x | Close the selected tabs |
+| b | Open the first configured tool |
+| Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |

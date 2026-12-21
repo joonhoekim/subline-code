@@ -40,6 +40,9 @@ pub struct Worktree {
     pub tree: Tree,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
+    // An empty set means only the active tab. A range keeps its original anchor.
+    pub marked: std::collections::BTreeSet<usize>,
+    pub anchor: Option<usize>,
     pub dock: Option<Dock>,
     pub panel: Panel,
     pub tab_view: Viewport,
@@ -85,6 +88,8 @@ impl Worktree {
             tree,
             tabs: vec![],
             active: None,
+            marked: Default::default(),
+            anchor: None,
             dock: None,
             panel: Panel::Files,
             tab_view: Default::default(),
@@ -124,7 +129,36 @@ impl Worktree {
             });
         self.select(index);
     }
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
+        self.anchor = None;
+    }
+    pub fn mark(&mut self, index: usize, range: bool) {
+        let current = self.active.unwrap_or(index);
+        let anchor = self.anchor.unwrap_or(current);
+        let mut marked = std::mem::take(&mut self.marked);
+        let mut focus = index;
+        if range {
+            marked = (anchor.min(index)..=anchor.max(index)).collect();
+        } else {
+            marked.insert(current);
+            if !marked.insert(index) && marked.len() > 1 {
+                marked.remove(&index);
+                focus = if current != index {
+                    current
+                } else {
+                    *marked.first().unwrap()
+                };
+            }
+        }
+        self.select(focus);
+        if marked.len() > 1 {
+            self.marked = marked;
+            self.anchor = Some(if range { anchor } else { focus });
+        }
+    }
     pub fn select(&mut self, index: usize) {
+        self.clear_marks();
         self.tab_view.follow();
         let tree = self.dock.get_or_insert(Dock::Tab(index));
         if !tree.contains(index) {
@@ -164,6 +198,7 @@ impl Worktree {
                 }
             });
         }
+        self.clear_marks();
         self.active = Some(index);
         self.tab_view.follow();
         Ok(())
@@ -186,13 +221,11 @@ impl Worktree {
             root.map(remap);
         }
         self.active = self.active.map(remap);
-    }
-    pub fn close(&mut self) {
-        if let Some(index) = self.active {
-            self.close_at(index);
-        }
+        self.marked = self.marked.iter().copied().map(remap).collect();
+        self.anchor = self.anchor.map(remap);
     }
     pub fn close_at(&mut self, index: usize) {
+        self.clear_marks();
         self.tab_view.follow();
         if let Page::Terminal(id) = self.tabs.remove(index).page {
             self.disconnected.remove(&id);

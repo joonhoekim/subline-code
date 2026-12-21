@@ -53,7 +53,7 @@ Bound workers can query their own assignment and the state and accepted results 
 
 A model can often choose a better way to use a tool as its capabilities improve. A hard-coded sequence or a list of approved sites freezes assumptions about today's tasks. Give agents general operations within the user's assignment. Keep restrictions explicit, tied to the reason for them and easy to revisit. The lead handles routine decisions and brings consequential choices to the user.
 
-A development server, a staging deployment and a shared drawing board can all be part of one task. The same browser commands work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
+A task can span a local development server and a staging deployment. The same browser commands work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
 
 ## Recursive delegation
 
@@ -72,6 +72,20 @@ A browser preview belongs to one report. Plain links use the desktop opener afte
 A worker may still be running an older executable when a lead upgrades. An immediate transaction adds dependency and event tables to the version 1 database. Older readers keep their existing queries. A trigger checks dependencies on run insertion even for earlier launchers. Only a new task may add prerequisites, and each prerequisite has a lower task ID. This prevents cycles without a separate graph traversal.
 
 SQLite triggers append identifiers and the transition kind in the same transaction as each task change. A rolled-back update or replayed request leaves no extra event. Each observer keeps its own cursor. Missing terminal output and an observer's absence do not affect the task record.
+
+## Tab selection and menus
+
+A terminal normally reserves Shift+drag for text selection. Subline-terminal forwards Shift+left click on the first row of an SLC workbench. Other hosts can use the same range operation through the tab menu or keyboard. Multi-selection belongs to the worktree and stays separate from the dock layout. A modified click gives the workbench focus so the next group action cannot type into a shell. Ctrl+W still reaches an attached program.
+
+A menu can remain visible while a session ends or a watched folder changes. Rebuild its choices from the original pointer position before invoking a command. If the underlying paths, tabs or actions have changed, dismiss the menu. Remove tabs in descending index order and refresh the pane mapping once after the batch.
+
+## External tools
+
+A user opts in by placing executables in their configuration directory. The launcher starts one on a user action with the selected worktree as its working directory. The worktree cannot register tools. The launcher has no knowledge of their storage, file formats or agent capabilities.
+
+## Pictures in a live session
+
+The terminal daemon decodes the program's image output. On an SLT host, the attached pane uses the terminal protocol crate to relay visible pixels and position the cells inside the pane. An inactive snapshot has no attachment for requesting pixels. It shows a marker at the start of a picture. Input follows the usual paste path.
 
 ## File views and editing
 

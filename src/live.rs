@@ -1,5 +1,5 @@
 use std::{
-    io,
+    io::{self, IsTerminal},
     net::Shutdown,
     sync::mpsc::{self, Receiver, SyncSender},
     thread,
@@ -37,6 +37,7 @@ pub struct Live {
     link: Option<Link>,
     pointer: mouse::Pointer,
     scroll_target: Option<usize>,
+    relay: Option<wire::relay::Relay>,
 }
 
 struct Link {
@@ -225,6 +226,13 @@ impl Live {
             }
         }
         self.link = Some(Link::start(socket, size)?);
+        // Kitty placeholders carry their image id in the foreground colour.
+        if io::stdout().is_terminal()
+            && !crossterm::style::Colored::ansi_color_disabled_memoized()
+            && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal")
+        {
+            self.relay = Some(wire::relay::Relay::default());
+        }
         self.screen = screen;
         Ok(())
     }
@@ -238,6 +246,13 @@ impl Live {
         for _ in 0..64 {
             match link.events.try_recv() {
                 Ok(Ok(Notice::Exited(_))) => return Err(Failure::Exited),
+                Ok(Ok(notice @ Notice::Image { .. })) => {
+                    if let (Some(relay), Some(screen)) = (&mut self.relay, &self.screen) {
+                        changed |= relay
+                            .receive(screen, &notice, io::BufWriter::new(io::stdout().lock()))
+                            .map_err(error)?;
+                    }
+                }
                 Ok(event) => {
                     changed |= update(&mut self.screen, event?)?;
                     if !self.screen.as_ref().is_some_and(|s| s.modes.mouse) {
@@ -249,6 +264,9 @@ impl Live {
                     return Err(Failure::Interrupted("Disconnected".into()));
                 }
             }
+        }
+        if let (Some(relay), Some(screen)) = (&mut self.relay, &self.screen) {
+            relay.request(screen, |request| link.requests.try_send(request).is_ok());
         }
         let next = size(area);
         if next != link.size && !area.is_empty() {
@@ -325,6 +343,27 @@ impl Live {
         frame.render_widget(Clear, area);
         let top = s.above.max(s.rows.saturating_sub(area.height));
         let rows = s.cells.chunks(s.cols.max(1) as usize).skip(top as usize);
+        if !s.images.is_empty() {
+            for (idx, place) in wire::image::places(s) {
+                let col = (idx % s.cols.max(1) as usize) as u16;
+                let row = (idx / s.cols.max(1) as usize) as u16;
+                if row < top
+                    || row - top >= area.height
+                    || col >= area.width
+                    || s.cells[idx].flags & flags::HIDDEN != 0
+                {
+                    continue;
+                }
+                let out = &mut frame.buffer_mut()[(area.x + col, area.y + (row - top))];
+                if let Some((symbol, fg)) = self.relay.as_ref().and_then(|r| r.cell(place)) {
+                    out.set_symbol(&symbol)
+                        .set_fg(color(fg))
+                        .set_bg(color(s.cells[idx].bg));
+                } else if place.row == 0 && place.col == 0 {
+                    out.set_symbol("▧");
+                }
+            }
+        }
         let mut symbol = String::new();
         for (y, row) in (area.top()..area.bottom()).zip(rows) {
             for (x, cell) in (area.left()..area.right()).zip(row) {
@@ -503,6 +542,57 @@ mod tests {
     }
 
     #[test]
+    fn an_attached_picture_is_clipped_to_its_pane_and_never_replays_child_text() {
+        let area = Rect::new(2, 1, 1, 1);
+        let mut s = screen(Rect::new(0, 0, 2, 1));
+        s.images.push(wire::ImageRef {
+            id: 7,
+            version: 1,
+            width: 1,
+            height: 1,
+            cols: 2,
+            rows: 1,
+        });
+        s.cells = vec![
+            wire::Cell {
+                c: wire::IMAGE_CELL,
+                extra: Some("\u{305}\u{305}\x1b]".into()),
+                fg: wire::Color::Indexed(7),
+                bg: wire::Color::Background,
+                flags: 0,
+                underline: None,
+                link: None
+            };
+            2
+        ];
+        let mut live = Live {
+            screen: Some(s),
+            ..Live::default()
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(5, 3)).unwrap();
+        terminal.draw(|frame| live.draw(frame, area)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "▧");
+        let relay = live.relay.insert(wire::relay::Relay::default());
+        let s = live.screen.as_ref().unwrap();
+        relay.request(s, |_| true);
+        let mut output = vec![];
+        let notice = Notice::Image {
+            id: 7,
+            version: 1,
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        assert!(relay.receive(s, &notice, &mut output).unwrap());
+        terminal.draw(|frame| live.draw(frame, area)).unwrap();
+        let b = terminal.backend().buffer();
+        assert_eq!(b[(2, 1)].symbol(), "\u{10eeee}\u{305}\u{305}");
+        assert_eq!(b[(3, 1)].symbol(), " ");
+        assert!(matches!(b[(2, 1)].fg, Color::Rgb(..)));
+    }
+
+    #[test]
     fn shifting_a_wide_glyph_repaints_the_exposed_blank() {
         let area = Rect::new(0, 0, 4, 1);
         let mut terminal =
@@ -603,6 +693,8 @@ mod tests {
         assert_eq!(key(KeyCode::Up, Mod::NONE), "\x1bOA");
         assert_eq!(key(KeyCode::Left, Mod::CONTROL), "\x1b[1;5D");
         assert_eq!(key(KeyCode::Char('C'), Mod::CONTROL), "\x03");
+        assert_eq!(key(KeyCode::Char('w'), Mod::CONTROL), "\x17");
+        assert_eq!(key(KeyCode::Char('v'), Mod::CONTROL), "\x16");
         assert_eq!(key(KeyCode::Char(']'), Mod::CONTROL), "\x1d");
         assert_eq!(key(KeyCode::Char('5'), Mod::CONTROL), "\x1d");
         assert_eq!(key(KeyCode::Char('/'), Mod::CONTROL), "\x1f");
