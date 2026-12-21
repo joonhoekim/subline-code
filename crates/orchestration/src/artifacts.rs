@@ -160,9 +160,20 @@ impl Library {
             "missing project or worktree"
         );
         let hash = hex::encode(Sha256::digest(bytes));
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The cleanup record must survive a rollback after publication.
+        // A collector can run between these two transactions. Only publish
+        // after claiming a record under the same lock as the index change.
+        let tx = loop {
+            self.db
+                .execute("INSERT OR IGNORE INTO garbage VALUES (?1)", [&hash])?;
+            let tx = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if tx.execute("DELETE FROM garbage WHERE sha256=?1", [&hash])? == 1 {
+                break tx;
+            }
+        };
+        discard(&staging_path(&self.dir, &hash))?;
         if let Some(id) = new.parent {
             lookup(&tx, new.project, id).context("invalid parent")?;
         }
@@ -245,17 +256,18 @@ impl Library {
         let mut unlinked = false;
         {
             let mut stmt = tx.prepare(
-                "SELECT sha256 FROM garbage g WHERE NOT EXISTS
-                    (SELECT 1 FROM artifacts a WHERE a.sha256=g.sha256)",
+                "SELECT sha256, NOT EXISTS
+                    (SELECT 1 FROM artifacts a WHERE a.sha256=g.sha256)
+                 FROM garbage g",
             )?;
-            for hash in stmt.query_map([], |r| r.get::<_, String>(0))? {
-                let path = blob_path(&self.dir, &hash?)?;
-                match fs::remove_file(path) {
-                    Err(e) if e.kind() == ErrorKind::NotFound => (),
-                    result => {
-                        result?;
-                        unlinked = true;
-                    }
+            for pair in
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
+            {
+                let (hash, unreferenced) = pair?;
+                let path = blob_path(&self.dir, &hash)?;
+                unlinked |= discard(&staging_path(&self.dir, &hash))?;
+                if unreferenced {
+                    unlinked |= discard(&path)?;
                 }
             }
         }
@@ -282,6 +294,18 @@ fn blob_path(dir: &Path, hash: &str) -> Result<PathBuf> {
         "invalid blob hash"
     );
     Ok(dir.join(format!("artifact-{hash}")))
+}
+
+fn staging_path(dir: &Path, hash: &str) -> PathBuf {
+    dir.join(format!(".artifact-{hash}"))
+}
+
+fn discard(path: &Path) -> Result<bool> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn open_blob(path: &Path) -> std::io::Result<File> {
@@ -313,7 +337,7 @@ fn publish(dir: &Path, saved: &Entry, bytes: &[u8]) -> Result<()> {
         Err(e) if e.kind() == ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
     }
-    let temp = dir.join(format!(".artifact-{}", crate::random_key()?));
+    let temp = staging_path(dir, &saved.sha256);
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -471,6 +495,30 @@ mod tests {
         let lib = Library::open(&dir)?;
         assert!(!blob_path(&dir, &old.sha256)?.exists());
         assert_eq!(lib.read(project, replacement.id)?, b"reused");
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_publication_recovers_partial_and_linked_bytes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("library");
+        let project = Path::new("/a");
+        let mut lib = Library::open(&dir)?;
+        let saved = lib.save(new(project), b"keep")?;
+        let orphan = hex::encode(Sha256::digest(b"orphan"));
+        let partial = hex::encode(Sha256::digest(b"partial"));
+        for hash in [&partial, &orphan, &saved.sha256] {
+            lib.db.execute("INSERT INTO garbage VALUES (?1)", [hash])?;
+        }
+        fs::write(staging_path(&dir, &partial), b"part")?;
+        fs::write(staging_path(&dir, &orphan), b"orphan")?;
+        fs::hard_link(staging_path(&dir, &orphan), blob_path(&dir, &orphan)?)?;
+        drop(lib);
+        let lib = Library::open(&dir)?;
+        assert!(!staging_path(&dir, &partial).exists());
+        assert!(!staging_path(&dir, &orphan).exists());
+        assert!(!blob_path(&dir, &orphan)?.exists());
+        assert_eq!(lib.read(project, saved.id)?, b"keep");
         Ok(())
     }
 
