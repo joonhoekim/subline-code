@@ -86,6 +86,33 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 
 Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. There is no automatic wake-up or terminal input injection.
 
+## Delegating from a worker
+
+A worker can start another worker when a separate assignment will improve the result or shorten the critical path. For example, one worker implementing tab navigation might delegate a focused regression test. The new worker can make the same choice. Both keep the original lead.
+
+The lead sets a shared limit when starting the first worker.
+
+```sh
+slc task start T1 --max-workers 4 -- PROGRAM ARG
+```
+
+The default is eight workers including the first. A limit of one disables delegation. Each new task in that tree uses one slot, even after it ends. The lead can retry a stopped child in its existing slot. The limit applies across all branches, so different workers can see the same remaining slot before one of them claims it. When no slots remain, complete the work locally.
+
+Use the command prefix from the worker brief. For example, in a shell that preserves the binding, replace `PROGRAM ARG` with a trusted worker program and arguments.
+
+```sh
+"$SUBLINE_CODE_BIN" children
+"$SUBLINE_CODE_BIN" delegate 'Test tab focus after closing a neighbour' \
+  --owner tests --files 'src/tests.rs' --expect 'Regression test and result' \
+  --request focus-test -- PROGRAM ARG
+"$SUBLINE_CODE_BIN" children --timeout 30
+```
+
+- `delegate` creates and starts one task in the same worktree and prints its task and run IDs. The child inherits the file scope and expected evidence unless you specify them. Narrow the scope to prevent conflicting edits. Use the same request key after an uncertain launch. Check `children` before trying anything else.
+- `children` shows remaining slots and direct assignments. With a timeout it waits until all are accepted, one stops or the timeout expires. Check the returned states. A timeout still prints the current snapshot. Only accepted results and evidence appear. Questions, answers and review decisions stay with the lead.
+- The lead uses the usual inbox and watch commands for the whole tree. `task show` identifies the delegating run and lists each run’s child tasks. Review the leaves first. A worker can `finish` once the lead has accepted every child and the worker has integrated the results.
+- If a child stops, ask the lead to check the old process and retry that task. Stopping a parent or losing it before submission retires every unfinished descendant. This revokes their credentials and launch tickets. Processes can still run and change files. Check all affected sessions before retrying. A new parent attempt starts a fresh subtree.
+
 ## Local browser previews
 
 A worker with a running development server can attach a URL to its report.
@@ -128,7 +155,7 @@ Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLIN
 - `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a worker registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
 - A known launch failure or an observed exit without a report leaves the run `stopped`. An explicit rejection invalidates an unused launch ticket. A lost response leaves registration possible even after the three-second check. Silent sessions never trigger automatic retries.
 - Check the **Worker process** line in `task show` before reassigning. An active supervisor has yet to confirm exit. An ended direct command can still have background jobs. Older sessions, missing evidence and a lost supervisor can leave the status unknown. Verify the session and any remaining jobs separately.
-- Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
+- Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. For a delegated task, the parent run must still be active. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
 
 ## Storage and trust
 

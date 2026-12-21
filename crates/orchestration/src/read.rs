@@ -43,6 +43,7 @@ pub struct Task {
     pub expected: String,
     pub dependencies: Vec<Dependency>,
     pub follow_up: Option<i64>,
+    pub parent_run: Option<i64>,
     pub runs: Vec<Run>,
 }
 #[derive(Debug)]
@@ -58,6 +59,7 @@ pub struct Run {
     pub tab: Option<String>,
     pub decision: Option<String>,
     pub questions: Vec<Question>,
+    pub children: Vec<i64>,
 }
 #[derive(Debug)]
 pub struct Question {
@@ -236,6 +238,7 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                     expected: r.get(4)?,
                     dependencies: vec![],
                     follow_up: None,
+                    parent_run: None,
                     runs: vec![],
                 })
             },
@@ -262,9 +265,24 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                     .get::<_, Option<String>>(8)?
                     .map(|worker| super::hash(&format!("process:{worker}"))),
                 questions: vec![],
+                children: vec![],
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    if db.table_exists(None, "delegations")? {
+        task.parent_run = db.query_row(
+            "SELECT (SELECT parent_run FROM delegations WHERE task=?)",
+            [id],
+            |r| r.get(0),
+        )?;
+        let mut children =
+            db.prepare_cached("SELECT task FROM delegations WHERE parent_run=? ORDER BY task")?;
+        for run in &mut task.runs {
+            run.children = children
+                .query_map([run.id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+        }
+    }
     let mut questions = db.prepare_cached(
         "SELECT id,body,answer,delivered,acknowledged FROM questions WHERE run=? ORDER BY id",
     )?;

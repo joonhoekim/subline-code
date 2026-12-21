@@ -45,7 +45,15 @@ Workspace lists projects and worktrees. Agents opens sessions and conversation r
 
 A waiting worker can change the lead’s displayed state before the first row is drawn. The subscriber removes worker sessions and their descendants before port discovery, activity projection, conversation grouping and layout restoration. The launcher reserves `slc-worker-R<digits>` with an optional numeric suffix added by the daemon. It also recognises the older `slc-member-R` prefix. The subscriber remembers those IDs for as long as they remain present on that connection. A fresh connection cannot infer membership from a renamed session alone. Access controls remain the responsibility of the task commands and the daemon.
 
-Bound workers can query their own assignment. The lead commands remain available to an unbound CLI. Routing questions to the lead is a collaboration rule in the assignment brief. It does not restrict a program’s access to other communication tools.
+Bound workers can query their own assignment and the state and accepted results of their direct children. The lead commands remain available to an unbound CLI. Routing questions to the lead is a collaboration rule in the assignment brief. It does not restrict a program’s access to other communication tools.
+
+## Recursive delegation
+
+A worker may discover independent work after the lead has divided the original task. A depth limit alone allows a wide tree to consume many sessions. Each root run instead has a shared limit on the number of worker assignments. The worker chooses the shape of the tree. The lead retains every question and review, and the workbench sees the same conversation at every depth.
+
+A delegation associates a new task with the specific parent run and the original root run. The store checks capacity, creates the assignment, issues its first ticket and records the caller’s request in one immediate transaction. A retry of a child task retains its parent and slot. A replacement parent has a new run ID and cannot take over its predecessor’s children.
+
+A parent could otherwise submit a stale result while a child was still editing files. SQLite triggers require accepted children before submission and retire outstanding descendants when a parent stops. The existing watch stream records these transitions. An observed exit without a report counts as a stop. A lost supervisor alone still requires the lead to check the process.
 
 ## Coordination across restarts
 

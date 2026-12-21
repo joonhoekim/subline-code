@@ -100,7 +100,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. [Worker sessions and their messages](docs/orchestration.md) stay out of the workbench.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared limit. Their sessions and messages stay out of the workbench.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 

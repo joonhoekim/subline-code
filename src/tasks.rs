@@ -25,13 +25,15 @@ slc task inbox [--repo DIR]
 slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
 slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
-slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
+slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
 slc task accept RUN NOTE
 slc task stop RUN REASON
 
 Worker commands (bound session only)
 slc context [--run RUN]
+slc delegate GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--request KEY] -- PROGRAM [ARG ...]
+slc children [--timeout SECONDS]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
@@ -39,6 +41,9 @@ slc browser open URL | url | close
 slc browser fill SELECTOR TEXT | click SELECTOR | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
+Workers may delegate independent work in the same checkout. The whole tree
+shares a limit of 8 workers including the first. Use --max-workers 1 to disable
+delegation. Only the lead reviews child reports. Check children before finish.
 Workers send questions and results to the lead. The lead checks task inbox,
 answers questions and reviews evidence. Only the lead asks the user, using the
 existing conversation when a decision needs user input. Offer choices and a
@@ -53,7 +58,7 @@ Preview prints the pending URL. --open activates the submitted tab or opens a pl
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
-Stop retires a run in the database only. Check the session before reassigning.";
+Stop retires a run and its unfinished descendants in the database. Check all affected processes before reassigning.";
 
 struct Card {
     id: i64,
@@ -77,6 +82,9 @@ fn card(task: Task, lead: bool, dir: &Path) -> Card {
         format!("Files  {}", task.files),
         format!("Expected  {}", task.expected),
     ];
+    if let Some(parent) = task.parent_run {
+        detail.push(format!("Delegated by R{parent}"));
+    }
     if let Some(run) = task.follow_up {
         detail.push(format!("Follow-up to R{run}"));
     }
@@ -95,6 +103,14 @@ fn card(task: Task, lead: bool, dir: &Path) -> Card {
             .unwrap_or_default();
         detail.push(String::new());
         detail.push(format!("R{}  {}{session}", run.id, run.state));
+        if !run.children.is_empty() {
+            let ids = run
+                .children
+                .iter()
+                .map(|t| format!("T{t}"))
+                .collect::<Vec<_>>();
+            detail.push(format!("Delegated tasks  {}", ids.join(", ")));
+        }
         if lead
             && run.session.is_some()
             && (current || run.state == "stopped")
@@ -290,16 +306,20 @@ Expected evidence  {}
 
 Use these exact command prefixes in this session. Replace placeholders with actual values.
 {prefix} context --run R{run}
+{prefix} delegate 'GOAL' --files 'SCOPE' --expect 'CHECKS' --request unique-child-id -- PROGRAM ARG
+{prefix} children --timeout 30
 {prefix} ask 'QUESTION' --request unique-question-id
 {prefix} wait Q_NUMBER --timeout 60
 {prefix} ack Q_NUMBER
 {prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
 
+Delegate only when an independent subtask improves quality or saves time. Use a trusted program in this checkout and keep scopes separate. Check children for the shared number of remaining slots. If none remain, do the work yourself. The lead answers and reviews every worker. Wait for all your children to be closed, verify their accepted results and integrate them before finish. Ask the lead about stopped or unconfirmed runs.
+
 For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. To submit a live tab, use the same prefix with browser open URL, browser fill SELECTOR TEXT, browser click SELECTOR or browser screenshot PATH. Add --tab to finish to hand off the original tab. Omit credentials and private tokens.
 
-Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Do not contact the user or other workers directly.
+Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Use delegate for assignments and avoid direct messages to other workers.
 
-Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
+Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Never share session credentials.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
 }
 
@@ -478,6 +498,30 @@ fn worktree(path: &str) -> Result<PathBuf> {
     Ok(trees[i].root.clone())
 }
 
+fn dispatch(
+    db: &mut Store,
+    dir: &Path,
+    root: &Path,
+    task: i64,
+    claim: &subline_core::Claim,
+    command: &[String],
+    parent: Option<(&Path, wire::SessionId)>,
+) -> Result<()> {
+    let Some(ticket) = &claim.ticket else {
+        return Ok(());
+    };
+    match launch::launch(root, dir, claim.id, ticket, command, parent) {
+        Ok(()) => Ok(()),
+        Err(launch::LaunchError::Rejected(e)) => {
+            if db.reject_launch(claim.id, &format!("Launch failed: {}", clean(&e)))? {
+                bail!("R{} could not launch: {}", claim.id, clean(&e))
+            }
+            confirm_start(db, task, claim.id, &e)
+        }
+        Err(launch::LaunchError::Unconfirmed(e)) => confirm_start(db, task, claim.id, &e),
+    }
+}
+
 // The worker can register even if the daemon's attachment reply was lost.
 // Reconcile just this attempt, without issuing another creation request.
 fn confirm_start(db: &Store, task: i64, run: i64, error: &str) -> Result<()> {
@@ -535,7 +579,7 @@ pub fn handles(args: &[OsString]) -> bool {
     match args.first().and_then(|s| s.to_str()) {
         Some(
             "task" | "ask" | "wait" | "ack" | "finish" | "__worker" | "__member" | "__tab_owner"
-            | "--via" | "browser",
+            | "--via" | "browser" | "delegate" | "children",
         ) => true,
         Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
         _ => false,
@@ -562,7 +606,14 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             a.len() >= 3
                 && matches!(
                     a[2].as_str(),
-                    "context" | "ask" | "wait" | "ack" | "finish" | "browser"
+                    "context"
+                        | "ask"
+                        | "wait"
+                        | "ack"
+                        | "finish"
+                        | "browser"
+                        | "delegate"
+                        | "children"
                 ),
             "expected a worker command"
         );
@@ -611,13 +662,13 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         "use worker commands inside an assigned session"
     );
     let n = match op {
-        "list" | "inbox" | "watch" | "context" => 0,
+        "list" | "inbox" | "watch" | "context" | "children" => 0,
         "reply" | "accept" | "stop" | "follow-up" => 2,
         _ => 1,
     };
     ensure!(a.len() > n, "missing arguments, see slc task --help");
     let (pos, rest) = a.split_at(n + 1);
-    let (opts, command) = if op == "start" {
+    let (opts, command) = if matches!(op, "start" | "delegate") {
         let i = rest
             .iter()
             .position(|s| s == "--")
@@ -655,6 +706,67 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 println!("{}", brief(&t, m.run, &prefix));
                 handoff(&db, &t)?;
                 print_card(card(t, false, &dir))
+            }
+            "delegate" => {
+                let parent = db.context(&m)?;
+                let owner = options.take("--owner")?.unwrap_or_else(|| "worker".into());
+                let files = options.take("--files")?.unwrap_or(parent.files);
+                let expected = options.take("--expect")?.unwrap_or(parent.expected);
+                options.done()?;
+                let session = wire::SessionId(binding.session.parse()?);
+                let (task, claim) = db.delegate(
+                    &m,
+                    Assignment {
+                        root: &parent.root,
+                        goal: &pos[1],
+                        owner: &owner,
+                        files: &files,
+                        expected: &expected,
+                    },
+                    command,
+                    &key,
+                )?;
+                let caller = Some((binding.daemon.as_path(), session));
+                dispatch(&mut db, &dir, &parent.root, task, &claim, command, caller)
+                    .with_context(|| {
+                        format!("T{task} R{} delegation failed. Check children and ask the lead before retrying", claim.id)
+                    })?;
+                println!("T{task} R{}", claim.id);
+            }
+            "children" => {
+                let timeout = options
+                    .take("--timeout")?
+                    .unwrap_or_else(|| "0".into())
+                    .parse()?;
+                options.done()?;
+                let start = Instant::now();
+                loop {
+                    let (remaining, children) = db.children(&m)?;
+                    if start.elapsed() >= Duration::from_secs(timeout)
+                        || children.iter().all(|c| c.state == "closed")
+                        || children.iter().any(|c| c.state == "stopped")
+                    {
+                        println!("Remaining worker slots  {remaining}");
+                        for child in children {
+                            println!(
+                                "T{}  R{}  {}  {}",
+                                child.task,
+                                child.run,
+                                child.state,
+                                clean(&child.goal)
+                            );
+                            if let (Some(result), Some(evidence)) = (child.result, child.evidence) {
+                                println!(
+                                    "  Result  {}\n  Evidence  {}",
+                                    clean(&result),
+                                    clean(&evidence)
+                                );
+                            }
+                        }
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(300));
+                }
             }
             "ask" => {
                 options.done()?;
@@ -793,24 +905,15 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             print_card(card(db.task(id(&pos[1], 'T')?)?, true, &dir))
         }
         "start" => {
+            let limit = options
+                .take("--max-workers")?
+                .map(|n| n.parse())
+                .transpose()?;
             options.done()?;
             let task = id(&pos[1], 'T')?;
             let root = db.task(task)?.root;
-            let claim = db.claim(task, command, &key)?;
-            if let Some(ticket) = claim.ticket {
-                match launch::launch(&root, &dir, claim.id, &ticket, command) {
-                    Ok(()) => (),
-                    Err(launch::LaunchError::Rejected(e)) => {
-                        if db.reject_launch(claim.id, &format!("Launch failed: {}", clean(&e)))? {
-                            bail!("R{} could not launch: {}", claim.id, clean(&e))
-                        }
-                        confirm_start(&db, task, claim.id, &e)?
-                    }
-                    Err(launch::LaunchError::Unconfirmed(e)) => {
-                        confirm_start(&db, task, claim.id, &e)?
-                    }
-                }
-            }
+            let claim = db.claim_with_limit(task, command, limit, &key)?;
+            dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
             println!("R{}", claim.id)
         }
         "reply" => {
@@ -827,7 +930,9 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 {
                     eprintln!("{}", process_note(&dir, attempt));
                 }
-                eprintln!("Run retired. Check the old process before reassigning.")
+                eprintln!(
+                    "Run and unfinished descendants retired. Check the old processes before reassigning."
+                )
             }
         }
         _ => bail!("unknown task command"),

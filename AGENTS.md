@@ -13,6 +13,7 @@ Keep documentation, interface text and code comments in English. Read [the archi
 
 The lead owns coordination and quality. Assign independent work, monitor `slc task inbox` and `slc task watch`, resolve routine questions, check evidence and request corrections before acceptance. Keep the lead running while workers wait for decisions.
 
+- A worker may use `delegate` for an independent part of its own assignment when that improves quality or saves time. Keep edits separate. Check `children` for shared capacity and integrate the accepted results before reporting. Only the lead can answer questions, review work and retry stopped assignments at any depth.
 - Workers send questions, blockers and results to the lead through the task commands. Keep questions free-form. Include enough context for the lead to decide.
 - Only the lead asks the user. Use the existing conversation or the agent’s native question control when a user preference, missing information or approval is essential. Where useful, give the user concrete choices, identify the recommended one and explain why. Leave room for a different answer.
 - Use the lead conversation to explain outcomes, checks, remaining risks and decisions that affect the user. Combine related findings. Resolve retries, handoffs and routine blockers internally. Never ask the user to monitor an inbox or piece together worker reports.

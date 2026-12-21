@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+mod delegation;
+pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;
 pub mod events;
 mod preview;
@@ -91,6 +93,9 @@ impl Store {
         }
         if !tx.table_exists(None, "task_events")? {
             tx.execute_batch(include_str!("events.sql"))?;
+        }
+        if !tx.table_exists(None, "delegations")? {
+            tx.execute_batch(include_str!("delegation.sql"))?;
         }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (
@@ -208,9 +213,28 @@ impl Store {
     }
 
     pub fn claim(&mut self, task: i64, command: &[String], key: &str) -> Result<Claim> {
+        self.claim_with_limit(task, command, None, key)
+    }
+
+    pub fn claim_with_limit(
+        &mut self,
+        task: i64,
+        command: &[String],
+        max_workers: Option<u32>,
+        key: &str,
+    ) -> Result<Claim> {
         ensure!(!command.is_empty(), "missing worker command");
         let ticket = random_key()?;
-        let (id, fresh) = self.write(None, key, json!(["start", task, command]), |tx| {
+        let payload = if let Some(limit) = max_workers {
+            ensure!(
+                limit > 0,
+                "max-workers must include at least the initial worker"
+            );
+            json!(["start", task, command, limit])
+        } else {
+            json!(["start", task, command])
+        };
+        let (id, fresh) = self.write(None, key, payload, |tx| {
             let state = tx
                 .query_row(
                     "SELECT coalesce(r.state,'pending') FROM tasks t
@@ -225,17 +249,40 @@ impl Store {
                 "task is {state}, cannot start another run"
             );
             dependencies::check(tx, task)?;
-            tx.execute(
-                "INSERT INTO runs(task,state,ticket) VALUES(?,'starting',?)",
-                params![task, hash(&ticket)],
-            )?;
-            let run = tx.last_insert_rowid();
-            tx.execute(
-                "UPDATE tasks SET current_run=? WHERE id=?",
-                params![run, task],
-            )?;
+            let run = Self::start_run(tx, task, &ticket)?;
+            if let Some(limit) = max_workers {
+                ensure!(
+                    tx.query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM delegations WHERE task=?)",
+                        [task],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    "a delegated task inherits its root limit"
+                );
+                tx.execute(
+                    "INSERT INTO worker_limits(root_run,max_workers) VALUES(?,?)",
+                    params![run, limit],
+                )?;
+            }
             Ok(run)
         })?;
+        self.launch_claim(task, id, ticket, fresh)
+    }
+
+    fn start_run(tx: &Transaction<'_>, task: i64, ticket: &str) -> Result<i64> {
+        tx.execute(
+            "INSERT INTO runs(task,state,ticket) VALUES(?,'starting',?)",
+            params![task, hash(ticket)],
+        )?;
+        let run = tx.last_insert_rowid();
+        tx.execute(
+            "UPDATE tasks SET current_run=? WHERE id=?",
+            params![run, task],
+        )?;
+        Ok(run)
+    }
+
+    fn launch_claim(&self, task: i64, id: i64, ticket: String, fresh: bool) -> Result<Claim> {
         if !fresh {
             let state: String =
                 self.0

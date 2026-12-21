@@ -688,3 +688,65 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
         until(|| ok(root, &["task", "show", &task]).contains("  stopped  "));
     }
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn workers_delegate_recursively_while_the_lead_answers_and_reviews() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
+    until(|| root.join("daemon.sock").exists());
+    fs::write(root.join("delegate.sh"), r#"set -eu
+s=$SUBLINE_CODE_BIN
+level=$1
+brief=$2
+socket=$(printf '%s\n' "$brief" | awk -F"'" '/ --via / {print $4;exit}')
+test -n "$socket"
+if "$s" task inbox; then exit 4; fi
+if [ "$level" = 3 ]; then
+    if "$s" delegate extra -- /bin/false; then exit 5; fi
+    q=$("$s" ask 'leaf question')
+    answer=$("$s" wait "$q" --timeout 15)
+    test "$answer" = 'leaf answer'
+    "$s" ack "$q"
+else
+    next=$((level+1))
+    if [ "$level" = 1 ]; then
+        env -i "$s" --via "$socket" delegate "part $next" --request sub -- /bin/sh delegate.sh "$next"
+    else
+        "$s" delegate "part $next" --request sub -- /bin/sh delegate.sh "$next"
+    fi
+    if "$s" finish early --evidence none; then exit 6; fi
+    "$s" children --timeout 15 > "children-$level"
+    grep -q "Result  verified $next" "children-$level"
+    if grep -q 'leaf question\|leaf answer' "children-$level"; then exit 7; fi
+fi
+"$s" finish "verified $level" --evidence "checked $level"
+"#).unwrap();
+    ok(root, &["task", "new", "root"]);
+    ok(
+        root,
+        &[
+            "task",
+            "start",
+            "T1",
+            "--max-workers",
+            "3",
+            "--",
+            "/bin/sh",
+            "delegate.sh",
+            "1",
+        ],
+    );
+    until(|| ok(root, &["task", "inbox"]).contains("leaf question"));
+    assert_eq!(worker_states(root).len(), 3);
+    assert!(ok(root, &["task", "show", "T2"]).contains("Delegated by R1"));
+    assert!(ok(root, &["task", "show", "T2"]).contains("Delegated tasks  T3"));
+    ok(root, &["task", "reply", "Q1", "leaf answer"]);
+    for level in [3, 2, 1] {
+        until(|| ok(root, &["task", "inbox"]).contains(&format!("review  verified {level}")));
+        ok(root, &["task", "accept", &format!("R{level}"), "verified"]);
+    }
+    assert!(ok(root, &["task", "inbox"]).is_empty());
+    assert_eq!(ok(root, &["task", "list"]).matches("closed").count(), 3);
+}

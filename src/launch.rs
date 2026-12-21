@@ -22,6 +22,7 @@ pub fn launch(
     run: i64,
     ticket: &str,
     command: &[String],
+    parent: Option<(&Path, wire::SessionId)>,
 ) -> Result<(), LaunchError> {
     let error = |e: io::Error| e.to_string();
     let root = path::absolute(root).map_err(error)?;
@@ -60,13 +61,23 @@ pub fn launch(
     vars.push(state);
     vars.push(format!("SUBLINE_CODE_RUN={run}").into_bytes());
     vars.push(format!("SUBLINE_CODE_TICKET={ticket}").into_bytes());
-    if wire::remote::host().is_none()
-        && let Some(parent) = wire::env::own_session()
-    {
-        vars.push(format!("SUBLINE_CODE_PARENT={parent}").into_bytes());
-    }
-
-    let mut socket = sessions::connect_for_creation().map_err(error)?;
+    // The worker bridge supplies the original daemon and session even when
+    // the agent drops terminal environment variables in its command shell.
+    let mut socket = if let Some((daemon, id)) = parent {
+        vars.retain(|v| !v.starts_with(b"SUBLINE_TERMINAL_SOCKET="));
+        let mut target = b"SUBLINE_TERMINAL_SOCKET=".to_vec();
+        target.extend(wire::env::os_bytes(daemon.as_os_str()));
+        vars.push(target);
+        vars.push(format!("SUBLINE_CODE_PARENT={id}").into_bytes());
+        sessions::hello(wire::Stream::connect(daemon).map_err(error)?).map_err(error)?
+    } else {
+        if wire::remote::host().is_none()
+            && let Some(id) = wire::env::own_session()
+        {
+            vars.push(format!("SUBLINE_CODE_PARENT={id}").into_bytes());
+        }
+        sessions::connect_for_creation().map_err(error)?
+    };
     wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;
     let request = Request::New {
         name: Some(format!("{}{run}", sessions::WORKER_PREFIX)),
