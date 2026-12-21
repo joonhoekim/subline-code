@@ -164,7 +164,7 @@ Press F6 to return to the workbench before using its keyboard shortcuts. In term
 
 ## Pictures in a terminal
 
-In a connected SLT session, run `subline-terminal web --title "Report" report.html` or `subline-terminal web http://localhost:3000`. Click **Open web** for a self-contained HTML snapshot or a live page. SLT opens a sheet on macOS and the system browser on Linux and Windows. Reattaching leaves the page closed. Disconnected previews show plain text.
+In a connected SLT session, run `subline-terminal web --title "Report" report.html` or `subline-terminal web http://localhost:3000`. Click **Open web** for a self-contained HTML snapshot or a live page. For a page between the surrounding lines of output, run `subline-terminal web --inline --height 20 report.html` and click **Open inline**. SLT uses WebKit on macOS, WebView2 on Windows and Chromium or Chrome on Linux. The desktop can open the page if the viewer is unavailable. Reattaching leaves the page closed. Disconnected previews show plain text.
 
 Inside SLT, connect to a session and try `subline-terminal image preview.png` with a PNG. The session can also use Kitty, iTerm2 inline files or Sixel. Disconnected previews and sessions with colour disabled in SLC show a marker instead. Ordinary image paths in output remain text.
 

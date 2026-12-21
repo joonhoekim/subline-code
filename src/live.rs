@@ -391,19 +391,15 @@ impl Live {
                 // A diff can start or end anywhere in a button. Rebuild a
                 // complete OSC 8 span per cell using only a validated cache key.
                 if self.web_buttons
-                    && let Some(key) = cell
+                    && let Some(link) = cell
                         .link
                         .and_then(|i| s.links.get(i as usize))
-                        .and_then(|link| wire::web_key(link))
+                        .filter(|link| wire::web_key(link).is_some())
                 {
-                    out.set_symbol(&format!(
-                        "\x1b]8;;slt-web:{key}\x1b\\{symbol}\x1b]8;;\x1b\\"
-                    ))
-                    .set_diff_option(
-                        ratatui::buffer::CellDiffOption::ForcedWidth(
+                    out.set_symbol(&format!("\x1b]8;;{link}\x1b\\{symbol}\x1b]8;;\x1b\\"))
+                        .set_diff_option(ratatui::buffer::CellDiffOption::ForcedWidth(
                             std::num::NonZeroU16::new(width as u16).unwrap(),
-                        ),
-                    );
+                        ));
                 }
                 for (flag, modifier) in [
                     (flags::BOLD, Modifier::BOLD),
@@ -613,7 +609,7 @@ mod tests {
     fn web_buttons_keep_their_width_and_never_relay_arbitrary_control_bytes() {
         let area = Rect::new(0, 0, 4, 1);
         let mut s = screen(area);
-        let link = "slt-web:abcdefghijklmnopqrstuvwx.html";
+        let link = "slt-web:abcdefghijklmnopqrstuvwx.html#2/16";
         s.links = vec![
             link.into(),
             format!("{link}\x07"),
