@@ -1,8 +1,7 @@
 //! Refresh only the visible resources. The workers send contents back, never
 //! selection, scroll offsets or focus. Slow Git operations cannot stall file reads.
 use crate::{
-    App, Page, Panel,
-    changes::{self, Change},
+    App, Page, Panel, changes,
     files::{FileStamp, Listing, Preview, TreeWatch},
     panes::Passive,
     sessions::clean,
@@ -31,6 +30,9 @@ impl Updates {
             return false;
         }
         let files = self.files.tick(app, FileJob::visible, FileUpdate::apply);
+        if app.current().changes_requested && self.git.next.is_some() {
+            self.git.next = Some(Instant::now());
+        }
         let git = self.git.tick(app, GitJob::visible, GitUpdate::apply);
         files || git
     }
@@ -191,21 +193,20 @@ impl FileUpdate {
 struct GitJob {
     generation: u64,
     root: PathBuf,
-    diffs: Vec<(usize, PathBuf)>,
+    children: Option<Vec<PathBuf>>,
+    diffs: Vec<(usize, changes::Key)>,
 }
 
 struct GitUpdate {
     generation: u64,
-    changes: Result<Vec<Change>, String>,
-    diffs: Vec<(usize, PathBuf, Vec<String>)>,
+    children: Option<Vec<PathBuf>>,
+    changes: changes::Report,
+    diffs: Vec<(usize, changes::Key, Vec<String>)>,
 }
 
 impl GitJob {
     fn visible(app: &App) -> Option<Self> {
         let w = app.current();
-        if !w.tree.git {
-            return None;
-        }
         let diffs: Vec<_> = panes(app)
             .filter_map(|(i, page)| match page {
                 Page::Diff(path) => Some((i, path.clone())),
@@ -215,29 +216,38 @@ impl GitJob {
         (visible(app, Panel::Changes) || !diffs.is_empty()).then(|| Self {
             generation: w.files.generation(),
             root: w.tree.root.clone(),
+            children: (!w.tree.git).then(|| {
+                // Only checkouts in this folder belong in the combined diff.
+                // A project's linked worktrees can live elsewhere.
+                app.trees
+                    .iter()
+                    .filter(|child| {
+                        child.tree.git
+                            && child.tree.folder.is_some()
+                            && child.tree.root.parent() == Some(w.tree.root.as_path())
+                    })
+                    .filter_map(|child| child.tree.root.file_name().map(PathBuf::from))
+                    .collect()
+            }),
             diffs,
         })
     }
 
     fn read(self) -> GitUpdate {
-        let changes = changes::list(&self.root);
-        let diffs =
-            self.diffs
-                .into_iter()
-                .map(|(i, path)| {
-                    let lines = match &changes {
-                        Err(e) => vec![clean(e)],
-                        Ok(items) => match items.iter().find(|c| c.path == path) {
-                            Some(change) => changes::diff(&self.root, change)
-                                .unwrap_or_else(|e| vec![clean(&e)]),
-                            None => vec!["No remaining changes".into()],
-                        },
-                    };
-                    (i, path, lines)
-                })
-                .collect();
+        let changes = changes::scan(&self.root, self.children.as_deref());
+        let diffs = self
+            .diffs
+            .into_iter()
+            .map(|(i, path)| {
+                let lines = changes
+                    .diff(&self.root, &path)
+                    .unwrap_or_else(|e| vec![clean(&e)]);
+                (i, path, lines)
+            })
+            .collect();
         GitUpdate {
             generation: self.generation,
+            children: self.children,
             changes,
             diffs,
         }
@@ -246,24 +256,12 @@ impl GitJob {
 
 impl GitUpdate {
     fn apply(self, app: &mut App) -> bool {
-        if app.current().files.generation() != self.generation || GitJob::visible(app).is_none() {
+        if app.current().files.generation() != self.generation
+            || !GitJob::visible(app).is_some_and(|job| job.children == self.children)
+        {
             return false;
         }
-        let (changes, error) = match self.changes {
-            Ok(items) => (items, None),
-            Err(error) => (vec![], Some(clean(&error))),
-        };
-        let w = app.current_mut();
-        let mut changed = w.changes != changes || w.git_error != error;
-        if changed {
-            let selected = w.changes.get(w.change).map(|c| &c.path);
-            w.change = changes
-                .iter()
-                .position(|c| Some(&c.path) == selected)
-                .unwrap_or(w.change.min(changes.len().saturating_sub(1)));
-            w.changes = changes;
-            w.git_error = error;
-        }
+        let mut changed = app.current_mut().set_changes(self.changes);
         for (index, path, lines) in self.diffs {
             if !panes(app)
                 .any(|(i, page)| i == index && matches!(page, Page::Diff(p) if p == &path))
@@ -337,6 +335,51 @@ mod tests {
         app.load().unwrap();
         assert!(!late.apply(&mut app));
         assert!(Preview::changed(&b, app.current().files.preview_stamp()).is_none());
+    }
+
+    #[test]
+    fn folder_refresh_keeps_repository_identity_in_selection_and_split_diffs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let init = |name| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(["init", "-q", name])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        init("alpha");
+        init("beta");
+        fs::write(root.join("alpha/file"), "first").unwrap();
+        fs::write(root.join("beta/file"), "second").unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        app.current_mut().panel = Panel::Changes;
+        app.layout.right = Rect::new(0, 0, 24, 15);
+        let read = |app: &App| GitJob::visible(app).unwrap().read();
+        assert!(read(&app).apply(&mut app));
+        app.current_mut().change = 1;
+        app.current_mut().open(Page::Diff("alpha/file".into()));
+        app.current_mut().open(Page::Diff("beta/file".into()));
+        app.layout.geometry.panes.extend([pane(0), pane(1)]);
+        fs::write(root.join("alpha/another"), "new").unwrap();
+        fs::write(root.join("beta/file"), "updated").unwrap();
+        assert!(read(&app).apply(&mut app));
+        assert_eq!(app.current().change, 2);
+        assert!(
+            matches!(app.passive.get(&0),Some(Passive::Diff(d)) if d.iter().any(|s| s == "+first"))
+        );
+        assert!(app.diff.iter().any(|s| s == "+updated"));
+        let stale = read(&app);
+        init("gamma");
+        app.rediscover().unwrap();
+        assert!(!stale.apply(&mut app));
+        fs::remove_file(root.join("beta/file")).unwrap();
+        assert!(read(&app).apply(&mut app));
+        assert_eq!(app.current().changes.groups.len(), 3);
+        assert_eq!(app.diff, ["No remaining changes"]);
     }
 
     #[test]

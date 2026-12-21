@@ -1,3 +1,5 @@
+mod highlight;
+
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -112,6 +114,7 @@ impl TreeWatch {
 pub struct Preview {
     path: PathBuf,
     lines: Vec<String>,
+    highlight: highlight::Highlight,
     truncated: bool,
     top: Cell<usize>,
     height: Cell<usize>,
@@ -123,7 +126,7 @@ pub struct Files {
     root: PathBuf,
     entries: Vec<Entry>,
     selected: usize,
-    first: Cell<usize>,
+    pub tree_view: crate::viewport::Viewport,
     preview: Option<Preview>,
     error: Option<String>,
     stamps: Vec<Stamp>,
@@ -136,7 +139,7 @@ impl Files {
             root: root.canonicalize().unwrap_or_else(|_| root.to_owned()),
             entries: Vec::new(),
             selected: 0,
-            first: Cell::new(0),
+            tree_view: Default::default(),
             preview: None,
             error: None,
             stamps: vec![],
@@ -154,7 +157,7 @@ impl Files {
     }
 
     pub fn select_row(&mut self, row: usize) -> bool {
-        let index = self.first.get() + row;
+        let index = self.tree_view.first() + row;
         if index >= self.entries.len() {
             return false;
         }
@@ -248,7 +251,7 @@ impl Files {
                 .unwrap_or(index.min(listing.entries.len().saturating_sub(1)))
         };
         self.selected = restore(self.selected);
-        self.first.set(restore(self.first.get()));
+        self.tree_view.restore(restore(self.tree_view.first()));
         self.entries = listing.entries;
         self.error = listing.error;
         true
@@ -306,12 +309,8 @@ impl Files {
         }
         let height = usize::from(area.height);
         let first = self
-            .first
-            .get()
-            .min(self.selected)
-            .max((self.selected + 1).saturating_sub(height))
-            .min(self.entries.len().saturating_sub(height));
-        self.first.set(first);
+            .tree_view
+            .layout(self.entries.len(), height, self.selected);
 
         for (row, (index, entry)) in area.rows().zip(self.entries.iter().enumerate().skip(first)) {
             let selected = self.selected == index;
@@ -385,6 +384,7 @@ impl Preview {
         Some(Self::read(path).unwrap_or_else(|error| Self {
             path: path.to_owned(),
             lines: vec![],
+            highlight: Default::default(),
             truncated: false,
             top: Cell::new(0),
             height: Cell::new(1),
@@ -445,14 +445,17 @@ impl Preview {
                 }
                 break;
             };
-            let line = Line::from(vec![
-                Span::styled(
-                    format!(" {:>digits$}  ", index + 1),
-                    Style::new().fg(theme.muted),
-                ),
-                Span::styled(text.as_str(), Style::new().fg(theme.text)),
-            ]);
-            frame.buffer_mut().set_line(row.x, row.y, &line, row.width);
+            let buffer = frame.buffer_mut();
+            let (x, _) = buffer.set_stringn(
+                row.x,
+                row.y,
+                format!(" {:>digits$}  ", index + 1),
+                row.width.into(),
+                theme.muted,
+            );
+            let (end, _) = buffer.set_stringn(x, row.y, text, (row.right() - x).into(), theme.text);
+            self.highlight
+                .paint(buffer, Rect::new(x, row.y, end - x, 1), index, text);
         }
     }
 }
@@ -556,6 +559,7 @@ impl Preview {
         }
         Ok(Self {
             path: path.to_owned(),
+            highlight: highlight::Highlight::new(path, &lines),
             lines,
             truncated,
             top: Cell::new(0),
@@ -569,6 +573,81 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn foreground(terminal: &Terminal<TestBackend>, symbol: &str) -> ratatui::style::Color {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .find(|cell| cell.symbol() == symbol)
+            .unwrap()
+            .fg
+    }
+
+    #[test]
+    fn previews_recolour_in_both_panes_and_on_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("example.rs");
+        fs::write(&path, "fn main() { /*\ncontinued\n*/ }").unwrap();
+        let mut files = Files::new(&root);
+        files.show(Some(&path), 0).unwrap();
+        let passive = Preview::load(&path, 1).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
+        let draw = |terminal: &mut Terminal<TestBackend>, files: &Files, passive: &Preview| {
+            terminal
+                .draw(|frame| {
+                    files.draw_file(frame, Rect::new(0, 0, 20, 1));
+                    passive.draw(frame, Rect::new(20, 0, 20, 1));
+                })
+                .unwrap();
+        };
+        for _ in 0..2 {
+            draw(&mut terminal, &files, &passive);
+            let palette = theme::get();
+            assert_eq!(foreground(&terminal, "f"), palette.blue);
+            assert_eq!(foreground(&terminal, "c"), palette.muted);
+            theme::toggle();
+        }
+
+        fs::write(&path, "let x = 42;\n\"new\"").unwrap();
+        files.refresh();
+        let updated = Preview::changed(&path, Some(passive.stamp())).unwrap();
+        updated.set_top(passive.top());
+        draw(&mut terminal, &files, &updated);
+        assert_eq!(foreground(&terminal, "4"), theme::get().gold);
+        assert_eq!(foreground(&terminal, "w"), theme::get().mint);
+    }
+
+    #[test]
+    fn syntax_preserves_plain_text_clipping_and_sanitization() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(32, 1)).unwrap();
+        let palette = theme::get();
+        for (name, expected) in [
+            ("source.rs", palette.mint),
+            ("source.unknown", palette.text),
+        ] {
+            let path = root.join(name);
+            fs::write(&path, "\tlet a = \"\x1b界\";").unwrap();
+            let preview = Preview::load(&path, 0).unwrap();
+            terminal
+                .draw(|frame| preview.draw(frame, Rect::new(0, 0, 20, 1)))
+                .unwrap();
+            let row: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert_eq!(row.trim_end(), "  1      let a = \"�");
+            assert_eq!(foreground(&terminal, "�"), expected);
+        }
+    }
 
     #[test]
     fn tree_scan_keeps_expanded_directories_and_current_selection() {
@@ -649,7 +728,6 @@ mod tests {
 
     #[test]
     fn panes_scroll_and_fit_the_same_file_independently() {
-        use ratatui::{Terminal, backend::TestBackend};
         let root = tempfile::tempdir().unwrap();
         let path = root.path().canonicalize().unwrap().join("text");
         fs::write(&path, "one\ntwo\nthree\nfour\nfive").unwrap();

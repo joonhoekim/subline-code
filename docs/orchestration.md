@@ -2,6 +2,10 @@
 
 A task belongs to a worktree. Each attempt is a run in a fresh subline-terminal session. Multiple tasks can share a worktree. A task can have only one current run awaiting launch, working or under review.
 
+When started inside a local terminal session, the member appears under the calling session. It reports working at launch, waiting for an unanswered question, working again when the member receives the answer and done on submission for review. The session note contains the task number. Questions and evidence stay in the task view. A missing terminal connection does not undo a task update.
+
+The workbench resolves the member's task number to its goal locally. The member brief asks for a short working title when the work changes. An explicit status note takes the place of the goal in the tab and workspace until the next report.
+
 Open **Agents** with `2` to see the active worktree's tasks above its sessions. Tasks with unanswered questions come first. Open a task in a centre tab to read its questions, delivery status, evidence and earlier attempts. The view is read-only. Use the CLI for decisions, even with the TUI closed.
 
 ![A question and a report awaiting review in one worktree](images/tasks.png)

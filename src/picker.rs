@@ -52,7 +52,7 @@ pub struct Picker {
     pub folders: Vec<PathBuf>,
     pub view: View,
     pub index: usize,
-    offset: usize,
+    viewport: crate::viewport::Viewport,
     pub hidden: bool,
 }
 
@@ -75,7 +75,7 @@ impl Picker {
             folder: PathBuf::new(),
             folders: Vec::new(),
             index: 0,
-            offset: 0,
+            viewport: Default::default(),
             hidden: false,
             view: View::Folders,
         };
@@ -97,7 +97,7 @@ impl Picker {
             .collect();
         rows.sort_by_cached_key(|p| p.file_name().unwrap().to_string_lossy().to_lowercase());
         self.index = rows.iter().position(|p| *p == self.folder).unwrap_or(0);
-        self.offset = 0;
+        self.viewport = Default::default();
         self.folder = path;
         self.folders = rows;
         self.view = View::Folders;
@@ -140,7 +140,7 @@ impl Picker {
                 .collect(),
         );
         self.index = 0;
-        self.offset = 0;
+        self.viewport = Default::default();
         Ok(true)
     }
 
@@ -153,12 +153,11 @@ impl Picker {
     }
 
     pub fn first(&self, visible: usize) -> usize {
-        self.offset
-            .min(self.len().saturating_sub(visible))
-            .clamp((self.index + 1).saturating_sub(visible.max(1)), self.index)
+        self.viewport.layout(self.len(), visible, self.index)
     }
 
     fn move_by(&mut self, delta: isize) {
+        self.viewport.follow();
         self.index = self
             .index
             .saturating_add_signed(delta)
@@ -191,7 +190,6 @@ impl Picker {
         use Command::*;
         use Outcome::*;
         let visible = visible.max(1);
-        self.offset = self.first(visible);
         let action = match event {
             Event::Mouse(m) => match m.kind {
                 MouseEventKind::Down(MouseButton::Left) => hit,
@@ -201,11 +199,7 @@ impl Picker {
                     } else {
                         3
                     };
-                    self.offset = self
-                        .offset
-                        .saturating_add_signed(delta)
-                        .min(self.len().saturating_sub(visible));
-                    self.index = self.index.clamp(self.offset, self.offset + visible - 1);
+                    self.viewport.scroll(delta);
                     None
                 }
                 _ => None,

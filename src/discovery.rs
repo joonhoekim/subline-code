@@ -21,6 +21,23 @@ fn excluded(name: &OsStr) -> bool {
         )
 }
 
+fn has_marker(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_dir() || m.is_file())
+}
+
+/// Only inspect immediate children. Git validates these candidates on discovery.
+pub fn checkouts(root: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            !excluded(&entry.file_name()) && entry.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .map(|entry| entry.path())
+        .filter(|dir| has_marker(dir))
+}
+
 /// Git files can represent linked worktrees, submodules or a separate Git directory.
 /// Ask Git about the enclosing project before resolving the main checkout.
 fn project(dir: &Path) -> io::Result<Option<PathBuf>> {
@@ -40,7 +57,7 @@ fn project(dir: &Path) -> io::Result<Option<PathBuf>> {
     if !result.status.success() || result.stdout != b"true\n" {
         return Ok(None);
     }
-    Ok(projects::discover(&[dir.to_owned()])
+    Ok(projects::direct(&[dir.to_owned()])
         .into_iter()
         .find(|tree| tree.git && tree.root == dir)
         .map(|tree| tree.project))
@@ -58,7 +75,7 @@ pub fn scan(root: &Path, cancel: &AtomicBool) -> io::Result<Vec<PathBuf>> {
     };
     while let Some((dir, depth)) = pending.pop() {
         check()?;
-        if fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_dir() || m.is_file()) {
+        if has_marker(&dir) {
             if let Some(main) = project(&dir)? {
                 found.insert(main);
             }

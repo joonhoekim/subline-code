@@ -515,6 +515,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "limn-hl"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e0bdcfe437e59278f1fe44775934eb30ff4afd20282e754a411ebfad82437fe"
+
+[[package]]
 name = "line-clipping"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -788,6 +794,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ratatui-textarea"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81f352556099c227d581a48fc7791c8f8569ad9a472a85fa8e4910c33fe1b19a"
+dependencies = [
+ "ratatui-core",
+ "ratatui-crossterm",
+ "ratatui-widgets",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "ratatui-widgets"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,12 +1069,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crossterm",
+ "limn-hl",
  "nix",
  "ratatui",
+ "ratatui-textarea",
  "serde_json",
  "subline-core",
  "subline-terminal-proto",
  "tempfile",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

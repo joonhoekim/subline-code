@@ -18,7 +18,11 @@ Files, Git and saved tasks work offline. Shells and member launches use a compat
 
 ## Workspace
 
-Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project. A regular folder appears as a project with a single entry.
+Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project.
+
+Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
+
+Discovery leaves the shared project list unchanged. A separately added repository appears once under its parent and stays available if you remove the parent. Removing only the repository's registration leaves it visible through the parent. Press `r` to check for changes immediately, including in isolated mode.
 
 Run `slc` to reopen the shared project list. If the list is empty, it adds the current directory unless it is your home directory. The subline-terminal button uses `slc --window` to skip this initial addition. Press `-` to request removal of the current project from all windows. Its files, worktrees and sessions remain intact.
 
@@ -45,6 +49,22 @@ slc --isolated .
 
 Select a worktree on the left to restore its tabs, panes, scroll positions, expanded folders and right sidebar. Each window keeps these choices in memory. Two windows can view different worktrees or follow the same session. A change to the project list usually appears in under a second. Visible files and folder listings refresh about every 700 ms and visible Git changes about every three seconds. Press `r` for an immediate refresh.
 
+Use the wheel over a sidebar, the tab bar, the overview, a pane or the project picker to scroll that area. The selection and keyboard focus stay where they are, even if the selected item scrolls out of view. Arrow keys bring the selection back into view.
+
+### Activity in the workspace
+
+Press `n` or click **+** in the tab bar to open a shell. The terminal daemon chooses an unused name such as `hopper`, falling back to a number. Older `shell-` names with a random suffix appear as `Shell 12`, for example. This leaves the original session running under its existing name.
+
+An agent can update the tab and workspace label as its work changes. For example, run `subline-terminal status busy 'Check tab focus'` inside the session. A recognised agent's terminal title can also supply the label. The pane header keeps the session name alongside the task, and Agents and Overview keep the name on the first line. Clearing the report and title restores the name.
+
+Expand the activity row under a worktree to see live sessions and tasks in progress or awaiting review. Each session shows its name and state. A child appears under its parent, including when it works in another checkout (↗). Click a session to focus its terminal in the owning worktree, or a task to read its details. Expanding the list keeps input in the current terminal.
+
+The live count includes shells and sessions started outside `slc task`. Parent links come from the terminal daemon. Sessions without a reported parent appear separately. Work inside a single session shares its status. Task counts are separate because a running task may also have a live session.
+
+If a lead finishes while a member is still working, the lead shows `↳ working`. When only a detached child command remains, it shows `↳ monitoring`. A question takes priority over an error, then active work. Click the arrow and state to open the session responsible, or click the name to open the lead. Agents and Overview show the source name on the second line. A question counts once in each list.
+
+A leading `~` marks a state inferred from a notification, recent output from a recognised agent, or a detached child command. Only an explicit report shows `done` or `error`. Three seconds of silence can clear an inferred working state. It cannot complete a turn.
+
 ### Adding a worktree
 
 Click a project heading to fold or expand it. Click **+** on that heading to create a worktree for the project, or press `w` for the active project. The button in the tab bar still creates a shell.
@@ -70,25 +90,57 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 ### Files
 
-Select a directory to toggle it or a file to open a read-only tab. Text previews are limited to 512 KiB. The tree skips symbolic links and common build directories. Long lines are clipped.
+Select a directory to toggle it or a file to preview it. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB and clip long lines. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+
+Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
+
+The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
+
+For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
 
 ### Agents
 
 Press `2` to see [tasks and decisions](docs/orchestration.md) for this worktree above its sessions. Select a task to open the history and evidence in a centre tab. Use `slc task --help` for assignments and replies.
 
-The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The workbench does not read external transcripts or run resume commands.
+The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
 
-Live sessions belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
+An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 
-Choose a live session, click its tab or click its pane to type immediately. The click that takes focus stays in the workbench. Switching back to a worktree restores input to its selected terminal. With no open tabs, a worktree with exactly one reported top-level agent can open it directly. Press Ctrl+] or F6 to leave input and keep a preview. Closing a tab or quitting leaves sessions alive.
+Choose a live session, click its tab or click its pane to type immediately. The click that takes focus stays in the workbench. Click another pane or sidebar directly to change focus. With the keyboard, press F6 to focus the workbench and Enter to return to the terminal. Ctrl+] goes to the running program. Switching back to a worktree restores input to its selected terminal. With no open tabs, a worktree with exactly one reported top-level agent can open it directly. Closing a tab or quitting leaves sessions alive.
 
-All windows attached to a session send input to the same PTY and see the same output. Its size can change when another window attaches, resizes or types. If the connection fails or another window removes your project while you type, input pauses until you click or press Esc. After a daemon disconnect, reopen the session from Agents.
+All windows attached to a session send input to the same PTY and see the same output. Its size can change when another window attaches, resizes or types. When the shell exits, its tab closes. If it had focus, input returns to the workbench. Press Enter or click to type into another terminal. If the connection fails or another window removes your project while you type, input pauses until you click or press Esc. After a daemon disconnect, reopen the session from Agents.
 
-Inside the attached pane, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Other panes and the sidebars keep their own controls. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
+Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
+
+### CLI usage
+
+The bottom right shows the percentage used in each available five-hour (`5h`) and weekly (`7d`) window. At smaller widths it shows the higher percentage for each CLI or hides the figures to leave room for controls. Run `SLC_USAGE=0 slc` to disable usage reads and the display.
+
+The workbench checks local reports every 30 seconds. A percentage can lag behind the service until the CLI reports again. Each figure disappears after its reset time. Values are shared across projects and reflect the last local report, including after a change of account. The workbench never signs in or makes a usage request.
+
+- Codex usage comes from rate limit events near the end of recent session files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
+- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages and reset times in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
+
+  ```bash
+  exec < <(tee >(slc usage claude))
+  ```
 
 ### Changes
 
-The source control panel lists staged, unstaged and untracked paths with Git's two-column status. Select a path to open its unified diff in the centre. Staged changes appear before unstaged changes. A diff and the file itself can both be open. Patches are read-only and limited to 256 KiB and 8,192 lines each.
+Select a non-Git folder in **Workspace** and press `3` to see changes grouped by checkout. The panel includes the same immediate child repositories as the workspace and skips linked worktrees outside the folder. Each heading shows the number of entries, **Clean** or **Unavailable**. Click a repository name to fold or expand its files. The name stays visible while its files scroll. Arrow keys navigate the list and Enter opens a diff or expands a folded group.
+
+Paths under a heading are relative to that checkout. Diff tabs include the checkout name so that two repositories can have the same file open at once. Selecting a single Git worktree shows just its sections.
+
+Each checkout shows only non-empty sections. A file can occur in several sections, each with its own read-only diff tab.
+
+| Section | Comparison |
+| --- | --- |
+| Conflicts | Unmerged paths |
+| Changes | Index to working tree, including untracked files |
+| Staged | HEAD to index |
+| Committed | Merge base of the comparison branch and HEAD to HEAD |
+
+The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. Each patch is limited to 256 KiB and 8,192 lines.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
@@ -102,10 +154,15 @@ Dragging a divider changes the split ratio. Drag the outside borders of the cent
 
 ## Colours
 
-Press `t` to toggle between the selected palette and the other preset. Use `SLC_THEME=terminal slc` to inherit the terminal background, foreground and ANSI colours. The default preset uses RGB colours. Set overrides in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`.
+Press `t` or click **Theme** to switch colours in this window. The footer shows the current source. Choose the starting preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`.
+
+- `slt` reads the configured subline-terminal foreground, background and palette on first use. This is the starting preset. If the command is unavailable, the workbench uses the bundled subline-terminal palette.
+- `terminal` uses the host terminal's foreground, background and ANSI colours. Try it with `SLC_THEME=terminal slc`.
+
+Existing configurations with `preset=default` keep the original workbench RGB palette and can still switch to `terminal`.
 
 ```ini
-preset=default
+preset=slt
 base=#10141c
 side=#171c25
 mint=#77e0be
@@ -125,11 +182,12 @@ gold=215
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | Enter | Open the selection or attach to the selected terminal preview |
-| Ctrl+] or F6 | Detach from input mode. Other supported keys go to the session |
+| e | Edit the current file |
+| t | Switch the workbench palette |
+| F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |
 | u | Keep only the focused pane visible |
-| t | Toggle the palette |
 | x | Close the active tab |
 | Esc | Show the worktree overview and retain open tabs |
 | PgUp / PgDn | Scroll a file or diff |

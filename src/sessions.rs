@@ -1,12 +1,16 @@
 //! A view of the local daemon. All session lifetimes and activity reports belong to slt.
 use std::{
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use subline_terminal_proto::{self as wire, Activity, Notice, Request, Size, Stream};
+use subline_terminal_proto::{
+    self as wire, Notice, Request, Size, Stream,
+    activity::{self, Display, State},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
@@ -16,10 +20,45 @@ pub struct Session {
     pub agents: Vec<wire::Agent>,
     pub title: String,
     pub dir: Option<PathBuf>,
-    pub activity: Option<Activity>,
+    pub activity: Display,
     pub note: String,
     pub depth: usize,
     pub windows: u32,
+}
+
+// Older workbenches requested a random name. Keep existing sessions alive
+// under their original names and give them a short local label.
+fn display_name(s: &wire::SessionInfo) -> String {
+    if s.name
+        .strip_prefix("shell-")
+        .is_some_and(|key| key.len() == 12 && key.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        format!("Shell {}", s.id)
+    } else {
+        clean(&s.name)
+    }
+}
+
+fn work_title(s: &wire::SessionInfo) -> String {
+    let note = s.status.as_ref().map_or("", |a| a.note.trim());
+    let title = s.title.trim();
+    // Shell prompts often set a directory as the window title. Only promote
+    // a program title when the foreground agent is known.
+    let agent_title = s.program.as_deref().is_some_and(|program| {
+        activity::agent(program)
+            && !title.is_empty()
+            && !title.eq_ignore_ascii_case("Claude Code")
+            && !title.eq_ignore_ascii_case(program)
+    });
+    let hook = s.told.is_some_and(|t| t.by == wire::Teller::Hook);
+    let text = if agent_title && (note.is_empty() || hook) {
+        title
+    } else {
+        note
+    };
+    clean(text.lines().next().unwrap_or_default())
+        .trim()
+        .to_owned()
 }
 
 pub fn clean(s: &str) -> String {
@@ -34,12 +73,19 @@ pub(crate) fn connect_for_creation() -> io::Result<Stream> {
     hello(crate::daemon::connect_or_start()?)
 }
 
-fn hello(mut socket: Stream) -> io::Result<Stream> {
+pub(crate) fn hello(mut socket: Stream) -> io::Result<Stream> {
     let timeout = Some(Duration::from_secs(2));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
     handshake(&mut socket)?;
     Ok(socket)
+}
+
+pub(crate) fn act(socket: &mut Stream, id: wire::SessionId, action: wire::Act) -> io::Result<()> {
+    wire::write(socket, &Request::numbered(id, action))?;
+    wire::write(socket, &Request::List)?;
+    while !matches!(receive(socket)?, Notice::Sessions(_)) {}
+    Ok(())
 }
 
 fn handshake(socket: &mut (impl io::Read + io::Write)) -> io::Result<()> {
@@ -75,10 +121,6 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
             format!("Worktree unavailable: {}", root.display()),
         ));
     }
-    let requested = format!(
-        "shell-{}",
-        &subline_core::random_key().map_err(io::Error::other)?[..12]
-    );
     let mut socket = connect()?;
     wire::write(
         &mut socket,
@@ -87,7 +129,7 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
     wire::write(
         &mut socket,
         &Request::New {
-            name: Some(requested.clone()),
+            name: None,
             size: Size {
                 cols: 80,
                 rows: 24,
@@ -101,41 +143,136 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
     let Notice::Attached { name } = receive(&mut socket)? else {
         return Err(io::Error::other("Could not start shell"));
     };
-    if name != requested {
-        return Err(io::Error::other("Shell name changed. Select it in Agents."));
-    }
-    wire::write(&mut socket, &Request::Detach)?;
+    // Resolve the ID while attached so a rename or exit cannot silently
+    // redirect us to another session that took the same name.
     wire::write(&mut socket, &Request::List)?;
+    let id = attached_id(&mut socket, name)?;
+    wire::write(&mut socket, &Request::Detach)?;
+    Ok(id)
+}
+
+fn attached_id(socket: &mut impl io::Read, mut name: String) -> io::Result<u64> {
     loop {
-        if let Notice::Sessions(list) = receive(&mut socket)? {
-            return list
-                .into_iter()
-                .find(|s| s.name == name && s.ended.is_none())
-                .map(|s| s.id.0)
-                .ok_or_else(|| io::Error::other("Shell exited"));
+        match receive(socket)? {
+            Notice::Attached { name: new } => name = new,
+            Notice::Exited(_) => return Err(io::Error::other("Shell exited")),
+            Notice::Sessions(list) => {
+                return list
+                    .into_iter()
+                    .find(|s| s.name == name && s.ended.is_none() && s.attached > 0)
+                    .map(|s| s.id.0)
+                    .ok_or_else(|| io::Error::other("Shell unavailable"));
+            }
+            _ => {}
         }
     }
 }
 
-type Update = Result<Vec<Session>, String>;
-#[derive(Clone, Default)]
-pub struct Feed(Arc<Mutex<Option<Update>>>);
+type Snapshot = Vec<wire::SessionInfo>;
+
+#[derive(Default)]
+struct Inbox {
+    latest: Option<Result<Snapshot, String>>,
+    ended: HashSet<u64>,
+}
+
+impl Inbox {
+    fn publish(&mut self, mut list: Snapshot, own: Option<wire::SessionId>) {
+        // The daemon can publish an exit just once, then immediately drop the row.
+        list.retain(|s| {
+            if s.ended.is_some() {
+                self.ended.insert(s.id.0);
+                return false;
+            }
+            Some(s.id) != own && !is_workbench(&s.name, s.program.as_deref())
+        });
+        self.latest = Some(Ok(list));
+    }
+}
+
+pub struct Update {
+    pub rows: Vec<Session>,
+    pub ended: HashSet<u64>,
+}
+
+#[derive(Default)]
+pub struct Feed {
+    inbox: Arc<Mutex<Inbox>>,
+    expires: Option<(u64, Snapshot)>,
+}
 impl Feed {
     pub fn start() -> Self {
         let feed = Self::default();
-        let publisher = feed.clone();
+        let publisher = Self {
+            inbox: feed.inbox.clone(),
+            expires: None,
+        };
         thread::spawn(move || {
             loop {
                 if let Err(error) = publisher.subscribe() {
-                    *publisher.0.lock().unwrap() = Some(Err(clean(&error.to_string())));
+                    publisher.inbox.lock().unwrap().latest = Some(Err(clean(&error.to_string())));
                     thread::sleep(Duration::from_secs(3));
                 }
             }
         });
         feed
     }
-    pub fn latest(&self) -> Option<Update> {
-        self.0.lock().unwrap().take()
+    pub fn latest(&mut self) -> Option<Result<Update, String>> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.at(now)
+    }
+
+    fn at(&mut self, now: u64) -> Option<Result<Update, String>> {
+        let Inbox { latest, ended } = std::mem::take(&mut *self.inbox.lock().unwrap());
+        let list = match latest {
+            Some(Ok(list)) => list,
+            Some(Err(e)) => {
+                self.expires = None;
+                return Some(Err(e));
+            }
+            None if self.expires.as_ref()?.0 <= now => self.expires.take()?.1,
+            None => return None,
+        };
+        let display = activity::project(&list, Some(now));
+        let names: std::collections::HashMap<_, _> =
+            list.iter().map(|s| (s.id, display_name(s))).collect();
+        let mut deadline = None;
+        let rows = list
+            .iter()
+            .map(|s| {
+                let activity = display[&s.id];
+                if s.status.is_none() && activity.own == Some(State::Working) {
+                    let until = s.active_ms.saturating_add(activity::BUSY_MS);
+                    deadline = Some(deadline.map_or(until, |d: u64| d.min(until)));
+                }
+                let note = if activity.source != s.id {
+                    format!("← {}", names[&activity.source])
+                } else {
+                    s.status
+                        .as_ref()
+                        .map(|a| clean(&a.note))
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| clean(&s.title))
+                };
+                Session {
+                    id: s.id.0,
+                    parent: s.parent.map(|p| p.0),
+                    name: names[&s.id].clone(),
+                    agents: s.agents.clone(),
+                    title: work_title(s),
+                    dir: s.dir.as_ref().or(s.cwd.as_ref()).map(PathBuf::from),
+                    activity,
+                    note,
+                    windows: s.attached,
+                    depth: 0,
+                }
+            })
+            .collect();
+        self.expires = deadline.map(|d| (d, list));
+        Some(Ok(Update { rows, ended }))
     }
     fn subscribe(&self) -> io::Result<()> {
         let mut socket = connect()?;
@@ -146,27 +283,7 @@ impl Feed {
             let Notice::Sessions(list) = receive(&mut socket)? else {
                 continue;
             };
-            let rows = list
-                .into_iter()
-                .filter(|s| {
-                    s.ended.is_none()
-                        && Some(s.id) != own
-                        && !is_workbench(&s.name, s.program.as_deref())
-                })
-                .map(|s| Session {
-                    id: s.id.0,
-                    parent: s.parent.map(|p| p.0),
-                    name: clean(&s.name),
-                    agents: s.agents,
-                    title: clean(&s.title),
-                    dir: s.dir.or(s.cwd).map(PathBuf::from),
-                    activity: s.status.as_ref().map(|a| a.state),
-                    note: s.status.map(|a| clean(&a.note)).unwrap_or_default(),
-                    windows: s.attached,
-                    depth: 0,
-                })
-                .collect();
-            *self.0.lock().unwrap() = Some(Ok(rows));
+            self.inbox.lock().unwrap().publish(list, own);
         }
     }
 }
@@ -180,12 +297,19 @@ pub fn is_workbench(name: &str, program: Option<&str>) -> bool {
             })
 }
 
-// Choose the most specific project root. Follow slt parent links only if no root matches.
-pub fn group(roots: &[PathBuf], sessions: &[Session]) -> Vec<Vec<Session>> {
-    use std::collections::{HashMap, HashSet};
+// Open tabs keep their owner across directory changes in this window.
+pub fn group(
+    roots: &[PathBuf],
+    sessions: &[Session],
+    tabs: impl Iterator<Item = (u64, usize)>,
+) -> Vec<Vec<Session>> {
+    let pinned: HashMap<_, _> = tabs.collect();
     let owners: HashMap<_, _> = sessions
         .iter()
         .filter_map(|s| {
+            if let Some(&owner) = pinned.get(&s.id) {
+                return Some((s.id, owner));
+            }
             let dir = s.dir.as_ref()?;
             roots
                 .iter()
@@ -273,6 +397,191 @@ mod tests {
         assert!(peer.is_empty());
     }
 
+    fn entry(
+        id: u64,
+        parent: Option<u64>,
+        program: Option<&str>,
+        reported: Option<wire::Activity>,
+    ) -> wire::SessionInfo {
+        wire::SessionInfo {
+            id: wire::SessionId(id),
+            name: format!("job-{id}"),
+            parent: parent.map(wire::SessionId),
+            title: String::new(),
+            program: program.map(str::to_owned),
+            status: reported.map(|state| wire::Status {
+                state,
+                note: "own report".into(),
+                since_ms: 100,
+            }),
+            active_ms: 1000,
+            used_ms: 0,
+            notified_ms: 0,
+            attached: 0,
+            ended: None,
+            unseen: false,
+            bell: false,
+            cwd: None,
+            progress: None,
+            tail: vec![],
+            folded: false,
+            pid: None,
+            dir: None,
+            said_ms: None,
+            told: None,
+            hook_ms: None,
+            agents: vec![],
+            locks: vec![],
+        }
+    }
+
+    #[test]
+    fn creation_follows_rename_and_refuses_a_reused_name_after_exit() {
+        let mut original = entry(5, None, None, None);
+        original.attached = 1;
+        let mut replacement = entry(9, None, None, None);
+        replacement.attached = 1;
+        replacement.name = "abel".into();
+        for exited in [true, false] {
+            let mut peer = std::collections::VecDeque::new();
+            let change = if exited {
+                Notice::Exited(wire::Exit { code: Some(0) })
+            } else {
+                Notice::Attached {
+                    name: original.name.clone(),
+                }
+            };
+            wire::write(&mut peer, &change).unwrap();
+            wire::write(
+                &mut peer,
+                &Notice::Sessions(vec![replacement.clone(), original.clone()]),
+            )
+            .unwrap();
+            let id = attached_id(&mut peer, "abel".into());
+            if exited {
+                assert!(id.is_err());
+            } else {
+                assert_eq!(id.unwrap(), 5);
+            }
+        }
+    }
+
+    #[test]
+    fn titles_use_the_sessions_own_work_and_ignore_shell_prompts() {
+        let mut lead = entry(1, None, None, None);
+        lead.name = "shell-012345abcdef".into();
+        lead.title = "user@host: ~/src".into();
+        assert_eq!(display_name(&lead), "Shell 1");
+        assert!(work_title(&lead).is_empty());
+        lead.name = "shell-tests".into();
+        assert_eq!(display_name(&lead), "shell-tests");
+        lead.program = Some("aider".into());
+        lead.title = "Review tabs".into();
+        assert_eq!(work_title(&lead), "Review tabs");
+        lead.status = Some(wire::Status {
+            state: wire::Activity::Busy,
+            note: "  탭 수정\nsecond line".into(),
+            since_ms: 1,
+        });
+        let mut feed = Feed::default();
+        feed.inbox.lock().unwrap().latest = Some(Ok(vec![
+            lead,
+            entry(2, Some(1), None, Some(wire::Activity::Waiting)),
+        ]));
+        let rows = feed.at(1000).unwrap().unwrap().rows;
+        assert_eq!(rows[0].title, "탭 수정");
+        assert_eq!(rows[0].note, "← job-2");
+    }
+
+    #[test]
+    fn terminal_exit_survives_coalescing_and_filters_do_not_imply_exit() {
+        let mut feed = Feed::default();
+        let mut old = entry(1, None, None, None);
+        old.ended = Some(wire::Exit { code: Some(0) });
+        let mut replacement = entry(2, None, None, None);
+        replacement.name = old.name.clone();
+        let workbench = entry(3, None, Some("slc"), None);
+        let mut inbox = feed.inbox.lock().unwrap();
+        inbox.publish(vec![old], None);
+        inbox.publish(vec![replacement, workbench], None);
+        drop(inbox);
+        let update = feed.at(1000).unwrap().unwrap();
+        assert_eq!(update.ended, [1].into());
+        assert_eq!(update.rows.len(), 1);
+        assert_eq!(update.rows[0].id, 2);
+    }
+
+    #[test]
+    fn a_quiet_agent_expires_even_without_another_daemon_update() {
+        let mut feed = Feed::default();
+        let lead = entry(1, None, None, Some(wire::Activity::Done));
+        let agent = entry(2, Some(1), Some("aider"), None);
+        feed.inbox.lock().unwrap().latest = Some(Ok(vec![lead, agent]));
+        let rows = feed.at(1000).unwrap().unwrap().rows;
+        assert_eq!(rows[0].activity.state, Some(State::Working));
+        assert_eq!(rows[0].note, "← job-2");
+        assert_eq!(rows[0].activity.counted(), None);
+        assert_eq!(rows[1].activity.counted(), Some(State::Working));
+        assert!(feed.at(3999).is_none());
+        let quiet = feed.at(4000).unwrap().unwrap().rows;
+        assert_eq!(quiet[0].activity.state, Some(State::Done));
+        assert_eq!(quiet[0].note, "own report");
+        assert_eq!(quiet[1].activity.state, Some(State::Idle));
+        assert!(feed.at(5000).is_none());
+    }
+
+    #[test]
+    fn waiting_has_one_owner_and_lingers_only_while_its_source_is_live() {
+        use wire::Activity::*;
+        let mut feed = Feed::default();
+        let lead = entry(1, None, None, Some(Done));
+        let worker = entry(2, Some(1), None, Some(Busy));
+        let question = entry(3, Some(2), None, Some(Waiting));
+        let monitor = entry(4, Some(1), Some("make"), None);
+        let failed = entry(5, Some(1), None, Some(Error));
+        let mut show = |list| {
+            feed.inbox.lock().unwrap().latest = Some(Ok(list));
+            feed.at(1000).unwrap().unwrap().rows
+        };
+        let rows = show(vec![
+            lead.clone(),
+            worker.clone(),
+            question,
+            monitor.clone(),
+            failed.clone(),
+        ]);
+        assert_eq!(rows[0].note, "← job-3");
+        assert_eq!(rows[0].activity.state, Some(State::Waiting));
+        assert_eq!(
+            rows.iter()
+                .filter(|s| s.activity.counted() == Some(State::Waiting))
+                .count(),
+            1
+        );
+        assert_eq!(
+            show(vec![lead.clone(), failed, worker.clone()])[0]
+                .activity
+                .state,
+            Some(State::Error)
+        );
+        assert_eq!(
+            show(vec![lead.clone(), worker, monitor.clone()])[0]
+                .activity
+                .state,
+            Some(State::Working)
+        );
+        assert_eq!(
+            show(vec![lead.clone(), monitor])[0].activity.state,
+            Some(State::Monitoring)
+        );
+        assert_eq!(
+            show(vec![lead, entry(2, Some(1), None, None)])[0]
+                .activity
+                .state,
+            Some(State::Done)
+        );
+    }
+
     fn row(id: u64, parent: Option<u64>, dir: &str) -> Session {
         Session {
             id,
@@ -282,7 +591,7 @@ mod tests {
             agents: vec![],
             title: String::new(),
             note: String::new(),
-            activity: None,
+            activity: Display::direct(wire::SessionId(id), None),
             windows: 0,
             depth: 0,
         }
@@ -297,6 +606,7 @@ mod tests {
                 row(2, Some(1), "/dev/a/lib/src"),
                 row(4, None, "/dev/ab"),
             ],
+            std::iter::empty(),
         );
         assert_eq!(g[0].len(), 1);
         assert_eq!(

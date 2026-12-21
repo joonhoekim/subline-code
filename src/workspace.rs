@@ -1,10 +1,11 @@
 use crate::{
-    changes::{self, Change},
+    changes,
     dock::{Dock, Edge},
     files::Files,
     projects::Tree,
     sessions::{Session, clean},
     tasks::Card,
+    viewport::Viewport,
 };
 use std::{
     path::{Path, PathBuf},
@@ -24,7 +25,7 @@ pub enum Page {
     File(PathBuf),
     Task(i64),
     Terminal(u64),
-    Diff(PathBuf),
+    Diff(changes::Key),
     Conversation(Record),
 }
 
@@ -46,6 +47,11 @@ pub struct Worktree {
     pub active: Option<usize>,
     pub dock: Option<Dock>,
     pub panel: Panel,
+    pub tab_view: Viewport,
+    pub overview: Viewport,
+    pub show_activity: bool,
+    pub agent_view: Viewport,
+    pub change_view: Viewport,
     pub files: Files,
     pub tasks: Vec<Card>,
     pub task_error: Option<String>,
@@ -54,9 +60,10 @@ pub struct Worktree {
     pub disconnected: std::collections::HashSet<u64>,
     pub history: Vec<Record>,
     pub agent: usize,
-    pub changes: Vec<Change>,
+    pub changes: changes::Report,
+    pub folded_changes: std::collections::HashSet<PathBuf>,
     pub change: usize,
-    pub git_error: Option<String>,
+    pub changes_requested: bool,
 }
 
 impl Worktree {
@@ -68,6 +75,11 @@ impl Worktree {
             active: None,
             dock: None,
             panel: Panel::Files,
+            tab_view: Default::default(),
+            overview: Default::default(),
+            show_activity: false,
+            agent_view: Default::default(),
+            change_view: Default::default(),
             tasks: vec![],
             task_error: None,
             next_board: None,
@@ -75,9 +87,10 @@ impl Worktree {
             disconnected: Default::default(),
             history: vec![],
             agent: 0,
-            changes: vec![],
+            changes: Default::default(),
+            folded_changes: Default::default(),
             change: 0,
-            git_error: None,
+            changes_requested: false,
         }
     }
     pub fn page(&self) -> Option<&Page> {
@@ -98,6 +111,7 @@ impl Worktree {
         self.select(index);
     }
     pub fn select(&mut self, index: usize) {
+        self.tab_view.follow();
         let tree = self.dock.get_or_insert(Dock::Tab(index));
         if !tree.contains(index) {
             let old = self.active.unwrap_or_else(|| tree.first());
@@ -137,6 +151,7 @@ impl Worktree {
             });
         }
         self.active = Some(index);
+        self.tab_view.follow();
         Ok(())
     }
     pub fn reorder(&mut self, from: usize, to: usize) {
@@ -160,16 +175,27 @@ impl Worktree {
     }
     pub fn close(&mut self) {
         if let Some(index) = self.active {
-            self.tabs.remove(index);
-            self.dock = self.dock.take().and_then(|root| root.remove(index));
-            if let Some(tree) = &mut self.dock {
-                tree.map(|n| if n > index { n - 1 } else { n });
-                self.active = Some(tree.first());
-            } else {
-                self.active = None;
-                if let Some(last) = self.tabs.len().checked_sub(1) {
-                    self.select(index.min(last));
-                }
+            self.close_at(index);
+        }
+    }
+    pub fn close_at(&mut self, index: usize) {
+        self.tab_view.follow();
+        if let Page::Terminal(id) = self.tabs.remove(index).page {
+            self.disconnected.remove(&id);
+        }
+        self.dock = self.dock.take().and_then(|root| root.remove(index));
+        let remap = |n| if n > index { n - 1 } else { n };
+        if let Some(tree) = &mut self.dock {
+            tree.map(remap);
+        }
+        if self.active != Some(index) {
+            self.active = self.active.map(remap);
+        } else {
+            self.active = self.dock.as_ref().map(Dock::first);
+            if self.active.is_none()
+                && let Some(last) = self.tabs.len().checked_sub(1)
+            {
+                self.select(index.min(last));
             }
         }
     }
@@ -178,6 +204,23 @@ impl Worktree {
             return None;
         }
         self.sessions.iter().find(|s| s.id == id)
+    }
+    pub fn session_label<'a>(&'a self, s: &'a Session) -> &'a str {
+        // Resolve the supervisor's short task reference locally. The goal
+        // stays in the task store, outside the daemon's public session list.
+        if s.name.starts_with("slc-member-R")
+            && let Some(task) = self.tasks.iter().find(|t| t.session == Some(s.id))
+            && (s.title.is_empty()
+                || s.title == format!("T{}", task.id)
+                || s.title == format!("T{} · question", task.id))
+        {
+            return &task.title;
+        }
+        if s.title.is_empty() {
+            &s.name
+        } else {
+            &s.title
+        }
     }
     /// Only auto-select an unambiguous top-level conversation on first entry.
     pub fn lead(&self) -> Option<u64> {
@@ -233,19 +276,61 @@ impl Worktree {
     }
 
     pub fn refresh_changes(&mut self) {
-        let path = self.changes.get(self.change).map(|c| c.path.clone());
-        self.git_error = None;
-        self.changes = changes::list(&self.tree.root).unwrap_or_else(|e| {
-            self.git_error = Some(clean(&e));
-            vec![]
-        });
-        self.change = self
-            .changes
-            .iter()
-            .position(|c| Some(&c.path) == path.as_ref())
-            .unwrap_or(self.change.min(self.changes.len().saturating_sub(1)));
+        // A folder can have many checkouts. Let the Git worker scan them.
+        if self.tree.git {
+            self.set_changes(changes::scan(&self.tree.root, None));
+        } else {
+            self.changes_requested = true;
+        }
     }
+    pub fn set_changes(&mut self, report: changes::Report) -> bool {
+        let requested = std::mem::take(&mut self.changes_requested);
+        if self.changes == report {
+            return requested;
+        }
+        let key = self.changes.items.get(self.change).map(|c| &c.key);
+        self.change = report
+            .items
+            .iter()
+            .position(|c| Some(&c.key) == key)
+            .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
+        self.changes = report;
+        true
+    }
+    pub fn folded_group(&self, index: usize) -> Option<usize> {
+        self.changes
+            .groups
+            .iter()
+            .position(|g| g.range.contains(&index) && self.folded_changes.contains(&g.dir))
+    }
+    pub fn toggle_changes(&mut self, index: usize) {
+        let Some(group) = self.changes.groups.get(index) else {
+            return;
+        };
+        if !self.folded_changes.remove(&group.dir) {
+            self.folded_changes.insert(group.dir.clone());
+            // A pinned header can be far above the first visible file.
+            let header = index
+                + self.changes.groups[..index]
+                    .iter()
+                    .filter(|g| !self.folded_changes.contains(&g.dir))
+                    .map(|g| g.range.len() + self.changes.sections(g.range.clone()).count())
+                    .sum::<usize>();
+            if header < self.change_view.first() {
+                self.change_view.restore(header);
+            }
+        }
+    }
+    pub fn panel_view(&mut self) -> &mut Viewport {
+        match self.panel {
+            Panel::Files => &mut self.files.tree_view,
+            Panel::Changes => &mut self.change_view,
+            Panel::Agents => &mut self.agent_view,
+        }
+    }
+
     pub fn move_selection(&mut self, delta: i32) {
+        self.panel_view().follow();
         let step = |index: usize, n: usize| {
             index
                 .saturating_add_signed(delta as isize)
@@ -253,7 +338,20 @@ impl Worktree {
         };
         match self.panel {
             Panel::Files => self.files.navigate(delta),
-            Panel::Changes => self.change = step(self.change, self.changes.len()),
+            Panel::Changes => {
+                let mut next = step(self.change, self.changes.items.len());
+                if let Some(i) = self.folded_group(self.change) {
+                    let range = &self.changes.groups[i].range;
+                    // A folded section is a single stop. Enter reopens it.
+                    next = if delta < 0 {
+                        range.start.checked_sub(1)
+                    } else {
+                        (range.end < self.changes.items.len()).then_some(range.end)
+                    }
+                    .unwrap_or(self.change);
+                }
+                self.change = next;
+            }
             Panel::Agents => self.agent = step(self.agent, self.agent_count()),
         }
     }

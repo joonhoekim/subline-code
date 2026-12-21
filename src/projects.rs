@@ -1,40 +1,87 @@
+use crate::discovery;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
+    /// The containing folder in the workspace, independent of Git ownership.
+    pub folder: Option<PathBuf>,
     pub project: PathBuf,
     pub root: PathBuf,
     pub git: bool,
     pub branch: String,
 }
 
-/// Expand each directory in argument order, keeping Git's main-first ordering.
+/// A folder remains a selectable root even when it contains Git checkouts.
 pub fn discover(paths: &[PathBuf]) -> Vec<Tree> {
+    let mut trees = direct(paths);
+    let candidates: BTreeSet<_> = trees
+        .iter()
+        .filter(|t| !t.git)
+        .flat_map(|t| discovery::checkouts(&t.root))
+        .collect();
+    if candidates.is_empty() {
+        return trees;
+    }
+
+    let mut seen: HashSet<_> = trees.iter().map(|t| t.root.clone()).collect();
+    for path in &candidates {
+        if !seen.contains(path) {
+            let group = git_worktrees(path);
+            if group.iter().any(|t| &t.root == path) {
+                trees.extend(group.into_iter().filter(|t| seen.insert(t.root.clone())));
+            }
+        }
+    }
+
+    // A linked checkout may be the only child here. Prefer the main checkout's
+    // folder when both are visible, and keep all its worktrees together.
+    let mut owners = HashMap::new();
+    for tree in &trees {
+        if tree.git && candidates.contains(&tree.root) {
+            owners
+                .entry(tree.project.clone())
+                .or_insert_with(|| tree.root.parent().unwrap().to_owned());
+        }
+    }
+    let mut children = HashMap::<_, Vec<_>>::new();
+    let mut top = Vec::new();
+    for mut tree in trees {
+        if let Some(folder) = owners.get(&tree.project) {
+            tree.folder = Some(folder.clone());
+            children.entry(folder).or_default().push(tree);
+        } else {
+            top.push(tree);
+        }
+    }
+    let mut result = Vec::new();
+    for tree in top {
+        let group = children.remove(&tree.root);
+        result.push(tree);
+        if let Some(mut group) = group {
+            group.sort_by(|a, b| a.project.cmp(&b.project));
+            result.extend(group);
+        }
+    }
+    result
+}
+
+/// Resolve only the given directories, keeping Git's main-first ordering.
+pub fn direct(paths: &[PathBuf]) -> Vec<Tree> {
     let mut trees = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
         if seen.contains(path) || !path.is_dir() {
             continue;
         }
-        let listing = Command::new("git")
-            .current_dir(path)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .args(["worktree", "list", "--porcelain", "-z"])
-            .output();
-        let group = listing
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| worktrees(&output.stdout))
-            .unwrap_or_default();
+        let group = git_worktrees(path);
         if group.is_empty() {
             seen.insert(path.clone());
             trees.push(Tree {
+                folder: None,
                 project: path.clone(),
                 root: path.clone(),
                 git: false,
@@ -49,6 +96,27 @@ pub fn discover(paths: &[PathBuf]) -> Vec<Tree> {
         }
     }
     trees
+}
+
+fn git_worktrees(path: &Path) -> Vec<Tree> {
+    Command::new("git")
+        .current_dir(path)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| worktrees(&output.stdout))
+        .unwrap_or_default()
 }
 
 fn worktrees(listing: &[u8]) -> Vec<Tree> {
@@ -81,6 +149,7 @@ fn worktrees(listing: &[u8]) -> Vec<Tree> {
         }
         if let Some(label) = branch.or(head) {
             trees.push(Tree {
+                folder: None,
                 project: project.clone(),
                 root,
                 git: true,
@@ -123,6 +192,81 @@ mod tests {
     }
 
     #[test]
+    fn folder_groups_each_project_once_including_external_and_sibling_worktrees() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let folder = base.join("workspace");
+        let main = folder.join("backend");
+        let linked = folder.join("a-topic");
+        let external = base.join("outside");
+        let other = folder.join("frontend");
+        git(&base, &["init", "-b", "main", "workspace/backend"]);
+        git(&base, &["init", "workspace/frontend"]);
+        git(
+            &main,
+            &["commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial"],
+        );
+        git(&main, &["worktree", "add", "--detach", "../a-topic"]);
+        git(&main, &["worktree", "add", "--detach", "../../outside"]);
+
+        let trees = discover(std::slice::from_ref(&folder));
+        assert_eq!(trees.len(), 5);
+        assert_eq!(trees[0].root, folder);
+        assert!(!trees[0].git);
+        assert_eq!(trees[0].folder, None);
+        assert_eq!(trees[1].root, main);
+        assert!(trees[1..4].iter().all(|t| t.project == main));
+        assert!(trees.iter().any(|t| t.root == linked));
+        assert!(trees.iter().any(|t| t.root == external));
+        assert_eq!(trees[4].root, other);
+        assert!(
+            trees[1..]
+                .iter()
+                .all(|t| t.folder.as_ref() == Some(&folder))
+        );
+        assert_eq!(discover(&[other, linked, folder.clone(), main]), trees);
+        assert_eq!(direct(&[folder]), trees[..1]);
+    }
+
+    #[test]
+    fn linked_child_alone_brings_in_its_main_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let folder = base.join("folder");
+        let main = base.join("main");
+        git(&base, &["init", "-b", "main", "main"]);
+        git(
+            &main,
+            &["commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial"],
+        );
+        git(&main, &["worktree", "add", "--detach", "../folder/topic"]);
+        let trees = discover(&[folder.clone(), main.clone()]);
+        assert_eq!(trees.len(), 3);
+        assert_eq!(trees[1].root, main);
+        assert_eq!(trees[2].root, folder.join("topic"));
+        assert!(
+            trees[1..]
+                .iter()
+                .all(|t| t.folder.as_ref() == Some(&folder))
+        );
+    }
+
+    #[test]
+    fn folder_only_includes_valid_immediate_checkouts() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let folder = base.join("workspace");
+        for name in ["visible", "visible/inner", ".hidden", "build", "deep/child"] {
+            git(&base, &["init", &format!("workspace/{name}")]);
+        }
+        fs::create_dir_all(folder.join("invalid/.git")).unwrap();
+        std::os::unix::fs::symlink(folder.join("deep/child"), folder.join("alias")).unwrap();
+        let trees = discover(std::slice::from_ref(&folder));
+        assert_eq!(trees.len(), 2);
+        assert_eq!(trees[1].root, folder.join("visible"));
+    }
+
+    #[test]
     fn groups_nested_and_repeated_arguments_in_first_seen_order() {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
@@ -162,24 +306,28 @@ mod tests {
             trees,
             vec![
                 Tree {
+                    folder: None,
                     project: main.clone(),
                     root: main.clone(),
                     git: true,
                     branch: "trunk".into()
                 },
                 Tree {
+                    folder: None,
                     project: main,
                     root: linked,
                     git: true,
                     branch: "topic/one".into()
                 },
                 Tree {
+                    folder: None,
                     project: folder.clone(),
                     root: folder,
                     git: false,
                     branch: "folder".into()
                 },
                 Tree {
+                    folder: None,
                     project: other.clone(),
                     root: other,
                     git: true,

@@ -1,7 +1,7 @@
 //! Convert a saved dock tree to cell rectangles. A temporary screen resize
 //! never rewrites the worktree's layout or closes a tab.
 use crate::{
-    App, Live, Page, changes,
+    App, Live, Page,
     dock::{Dock, Edge},
     files::Preview,
     sessions::clean,
@@ -193,13 +193,7 @@ impl App {
             }
             let result = match &tab.page {
                 Page::File(path) => Preview::load(path, tab.top).map(Passive::File),
-                Page::Diff(path) => w
-                    .changes
-                    .iter()
-                    .find(|c| &c.path == path)
-                    .ok_or_else(|| "No remaining changes".to_owned())
-                    .and_then(|c| changes::diff(&w.tree.root, c))
-                    .map(Passive::Diff),
+                Page::Diff(path) => w.changes.diff(&w.tree.root, path).map(Passive::Diff),
                 Page::Terminal(_) => Ok(Passive::Terminal(Box::default())),
                 _ => continue,
             };
@@ -210,6 +204,25 @@ impl App {
     }
 
     pub fn scroll_pane(&mut self, pane: Pane, delta: i32) {
+        if matches!(self.current().tabs[pane.tab].page, Page::Terminal(_)) {
+            let history = if self.current().active == Some(pane.tab) {
+                if self.attached {
+                    return;
+                }
+                self.live.history()
+            } else if let Some(Passive::Terminal(live)) = self.passive.get(&pane.tab) {
+                live.history()
+            } else {
+                return;
+            };
+            let tab = &mut self.current_mut().tabs[pane.tab];
+            tab.top = tab
+                .top
+                .saturating_add_signed(-(delta as isize))
+                .min(history);
+            self.preview_at = Instant::now();
+            return;
+        }
         if self.current().active == Some(pane.tab) {
             self.scroll(delta);
             return;
@@ -238,6 +251,7 @@ use std::sync::mpsc;
 use subline_terminal_proto::Screen;
 struct Peek {
     tab: usize,
+    offset: usize,
     session: u64,
     rows: u16,
 }
@@ -252,7 +266,7 @@ impl Previews {
         std::thread::spawn(move || {
             for batch in jobs {
                 for peek in batch {
-                    let result = Live::preview(peek.session, peek.rows);
+                    let result = Live::preview(peek.session, peek.rows, peek.offset);
                     let failed = result.is_err();
                     if publish.send((peek, result)).is_err() {
                         return;
@@ -278,6 +292,7 @@ impl Previews {
             {
                 jobs.push(Peek {
                     tab: p.tab,
+                    offset: w.tabs[p.tab].top,
                     session: id,
                     rows: p.body().height,
                 });
@@ -292,9 +307,9 @@ impl Previews {
         for (peek, result) in self.answers.try_iter() {
             let w = app.current();
             if w.session(peek.session).is_none()
-                || w.tabs
-                    .get(peek.tab)
-                    .is_none_or(|tab| tab.page != Page::Terminal(peek.session))
+                || w.tabs.get(peek.tab).is_none_or(|tab| {
+                    tab.page != Page::Terminal(peek.session) || tab.top != peek.offset
+                })
             {
                 continue;
             }
@@ -313,6 +328,7 @@ impl Previews {
                     continue;
                 }
             };
+            app.current_mut().tabs[peek.tab].top = screen.offset;
             if active {
                 dirty |= app.live.set_preview(screen)
             } else if let Some(Passive::Terminal(live)) = app.passive.get_mut(&peek.tab) {

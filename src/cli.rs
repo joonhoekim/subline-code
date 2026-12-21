@@ -19,6 +19,7 @@ const USAGE: &str = "Usage: slc [--window] [FOLDER ...]
        slc project remove FOLDER
        slc project list
        slc context [FOLDER]
+       slc usage claude
        slc task --help
        slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
 
@@ -26,9 +27,10 @@ Folders join the shared project list. With no folder, reopen that list.
 If empty, slc adds the current directory unless it is home or --window
 was given. --isolated uses only the supplied folders or the current directory.
 Removing a project only changes the list. Use ./ before a folder whose name
-matches a command. Press w for a worktree, ? for keys and Ctrl+] or F6 to detach.
+matches a command. Press w for a worktree, ? for keys and F6 for workbench focus.
 
 context prints the current checkout, related worktrees and available actions.
+usage claude reads status line JSON on stdin and saves usage percentages and reset times.
 worktree add starts at HEAD by default. Relative paths resolve inside the
 source checkout. With no --path the target is a sibling of the main checkout
 named PROJECT-BRANCH with slashes replaced by hyphens. Success prints its path.";
@@ -49,6 +51,10 @@ pub fn run(args: Vec<OsString>) -> io::Result<Option<Startup>> {
         return Ok(None);
     }
     match args.first().and_then(|s| s.to_str()) {
+        Some("usage") if args.len() == 2 && args[1] == "claude" => {
+            crate::usage::status_line()?;
+            return Ok(None);
+        }
         Some("project") => match &args[1..] {
             [cmd] if cmd == "list" => {
                 for path in registry::read()? {
@@ -168,7 +174,7 @@ fn startup(args: &[OsString]) -> io::Result<Startup> {
 
 pub(crate) fn discover(path: &Path) -> io::Result<(usize, Vec<Tree>)> {
     let path = path.canonicalize()?;
-    let trees = projects::discover(std::slice::from_ref(&path));
+    let trees = projects::direct(std::slice::from_ref(&path));
     let active = trees
         .iter()
         .enumerate()

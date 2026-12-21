@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subline_core::{Assignment, Member, Store, Task, random_key};
+use subline_terminal_proto::{self as wire, Act, Activity, Told};
 
 const HELP: &str = "slc task new GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
 slc task list [--repo DIR]
@@ -36,6 +37,7 @@ Stop retires a run in the database only. Check the session before reassigning.";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     pub id: i64,
+    pub session: Option<u64>,
     pub title: String,
     pub state: String,
     pub detail: Vec<String>,
@@ -105,6 +107,10 @@ fn card(task: Task, lead: bool) -> Card {
         .collect();
     Card {
         id: task.id,
+        session: task
+            .runs
+            .first()
+            .and_then(|r| r.session.as_ref()?.parse().ok()),
         title: clean(&task.goal.replace('\n', " ")),
         state,
         detail,
@@ -180,6 +186,7 @@ struct Binding {
     run: i64,
     session: String,
     token: String,
+    daemon: PathBuf,
 }
 impl Binding {
     fn load() -> Result<Self> {
@@ -189,6 +196,7 @@ impl Binding {
                 .parse()?,
             session: session()?,
             token: env::var("SUBLINE_CODE_TOKEN").context("no member binding")?,
+            daemon: wire::paths::local_socket_path(),
         })
     }
     fn member(&self) -> Member<'_> {
@@ -197,6 +205,26 @@ impl Binding {
             session: &self.session,
             token: &self.token,
         }
+    }
+
+    // Only publish the current database state. A retried ask may already have
+    // been answered. The session list needs no question or evidence text.
+    fn publish(&self, db: &Store) -> Result<()> {
+        let task = db.context(&self.member())?;
+        let (state, note) = match task.state() {
+            "waiting" => (Activity::Waiting, format!("T{} · question", task.id)),
+            "review" | "closed" => (Activity::Done, format!("T{}", task.id)),
+            "running" | "answered" => (Activity::Busy, format!("T{}", task.id)),
+            _ => return Ok(()),
+        };
+        let id = wire::SessionId(self.session.parse()?);
+        let mut socket = crate::sessions::hello(wire::Stream::connect(&self.daemon)?)?;
+        crate::sessions::act(
+            &mut socket,
+            id,
+            Act::SetStatus(Told::status(Some((state, note)))),
+        )?;
+        Ok(())
     }
 }
 
@@ -213,6 +241,10 @@ Owner  {}
 Files  {}
 Expected evidence  {}
 {handover}
+
+If SUBLINE_TERMINAL_ID identifies this session and subline-terminal is available, use
+subline-terminal status busy 'SHORT TASK TITLE'
+when starting work or changing focus. Describe the current work in a few words. Keep private details out of the title.
 
 Use these exact command prefixes in this session. Replace placeholders with actual values.
 {prefix} context --run R{run}
@@ -239,6 +271,22 @@ fn bootstrap(command: &[String]) -> Result<()> {
         })?;
         ensure!(env::current_dir()? == task.root, "member worktree mismatch");
         let bridge = bridge::Bridge::start(&state_dir()?, run, &session, &token)?;
+        // The launch has already succeeded. Losing the list connection must
+        // never restart a member or invalidate a recorded task transition.
+        if let Ok(parent) = env::var("SUBLINE_CODE_PARENT")
+            && let Ok(parent) = parent.parse()
+            && let Some(id) = wire::env::own_session()
+            && let Ok(mut socket) = crate::sessions::connect()
+        {
+            let _ = crate::sessions::act(&mut socket, id, Act::SetParent(Some(parent)));
+        }
+        let binding = Binding {
+            run,
+            session: session.clone(),
+            token: token.clone(),
+            daemon: wire::paths::local_socket_path(),
+        };
+        let _ = binding.publish(&db);
         let text = brief(&task, run, &bridge::prefix(&bridge.path)?);
         let mut cmd = Command::new(program);
         let mut inserted = false;
@@ -254,6 +302,7 @@ fn bootstrap(command: &[String]) -> Result<()> {
             cmd.arg(text);
         }
         cmd.env_remove("SUBLINE_CODE_TICKET")
+            .env_remove("SUBLINE_CODE_PARENT")
             .env("SUBLINE_CODE_TOKEN", token)
             .env("SUBLINE_CODE_BIN", env::current_exe()?)
             .env("SUBLINE_CODE_TASK", task.id.to_string());
@@ -451,6 +500,9 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
                 println!("R{}", db.finish(&m, &pos[1], &evidence, &key)?)
             }
             _ => bail!("unknown member command"),
+        }
+        if matches!(op, "ask" | "ack" | "wait" | "finish") {
+            let _ = binding.publish(&db);
         }
         return Ok(());
     }

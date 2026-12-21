@@ -16,18 +16,43 @@ use ratatui::{
     widgets::{Block, Clear},
 };
 use std::path::Path;
-use subline_terminal_proto::Activity;
+use subline_terminal_proto::activity::State;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-fn status(s: &Session) -> (Color, &'static str) {
+fn status(s: &Session) -> (Color, String) {
     let palette = theme::get();
-    match s.activity {
-        Some(Activity::Busy) => (palette.blue, "working"),
-        Some(Activity::Waiting) => (palette.gold, "waiting"),
-        Some(Activity::Done) => (palette.mint, "done"),
-        Some(Activity::Error) => (palette.red, "error"),
-        Some(Activity::Idle) => (palette.muted, "idle"),
-        None => (palette.muted, "session"),
+    let Some(state) = s.activity.state else {
+        return (palette.muted, "session".into());
+    };
+    let ink = match state {
+        State::Working | State::Monitoring => palette.blue,
+        State::Waiting => palette.gold,
+        State::Done => palette.mint,
+        State::Error => palette.red,
+        State::Idle => palette.muted,
+    };
+    let prefix = if s.activity.source.0 != s.id {
+        "↳ "
+    } else if s.activity.inferred {
+        "~"
+    } else {
+        ""
+    };
+    (ink, format!("{prefix}{}", state.word()))
+}
+
+fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
+    if s.activity.source.0 != s.id {
+        let width = s
+            .activity
+            .state
+            .map_or(0, |state| state.word().width() as u16 + 2);
+        let target = cut(
+            strip(area, 0),
+            area.width.saturating_sub(width),
+            width.min(area.width),
+        );
+        layout.add(target, Action::Session(s.activity.source.0));
     }
 }
 fn task_color(card: &Card) -> Color {
@@ -68,7 +93,9 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 
 #[derive(Default)]
 pub struct Layout {
-    pub picker_rows: usize,
+    pub visible_trees: Vec<usize>,
+    pub picker_list: Rect,
+    pub tabs: Rect,
     pub geometry: Geometry,
     pub grips: [Rect; 2],
     pub body: Rect,
@@ -114,116 +141,8 @@ fn cut(a: Rect, x: u16, w: u16) -> Rect {
         a.height,
     )
 }
-fn sidebar(f: &mut Frame, layout: &mut Layout, app: &App) {
-    let palette = theme::get();
-    let a = layout.left;
-    paint(f, a, palette.side);
-    row(
-        f,
-        a,
-        0,
-        "  WORKSPACE"
-            .fg(if !app.focus_right {
-                palette.mint
-            } else {
-                palette.muted
-            })
-            .bold(),
-    );
-    if app.shared {
-        layout.button(
-            f,
-            cut(strip(a, 0), a.width - 4, 4),
-            "+",
-            false,
-            Action::Project,
-        );
-    }
-    let mut items = Vec::new();
-    let mut project = None;
-    let mut active = 0;
-    for (i, w) in app.trees.iter().enumerate() {
-        if project != Some(&w.tree.project) {
-            project = Some(&w.tree.project);
-            items.push(None);
-            items.push(Some((i, true)))
-        }
-        if i == app.selected {
-            active = items.len()
-        }
-        if !app.collapsed.contains(&w.tree.project) {
-            items.push(Some((i, false)));
-        } else if i == app.selected {
-            active = items.len() - 1;
-        }
-    }
-    let first = (active + 2).saturating_sub(a.height as usize);
-    for (r, entry) in a.rows().skip(1).zip(items.iter().skip(first)) {
-        let Some(&(i, header)) = entry.as_ref() else {
-            continue;
-        };
-        let w = &app.trees[i];
-        if header {
-            let collapsed = app.collapsed.contains(&w.tree.project);
-            let git = w.tree.git;
-            let end = r.width - if git { 4 } else { 0 };
-            let header = cut(r, 0, end - if app.shared { 3 } else { 0 });
-            if app.shared {
-                layout.button(f, cut(r, end - 3, 3), "−", false, Action::RemoveProject(i))
-            }
-            row(
-                f,
-                header,
-                0,
-                Line::from(vec![
-                    if collapsed { "  ▸ " } else { "  ▾ " }.fg(palette.muted),
-                    label(&w.tree.project).fg(palette.text).bold(),
-                ]),
-            );
-            layout.add(header, Action::Toggle(i));
-            if git {
-                let button = cut(r, r.width - 4, 4);
-                row(f, button, 0, Line::from(" +  ".fg(palette.mint).bold()));
-                layout.add(button, Action::Add(i));
-            }
-        } else {
-            let selected = i == app.selected;
-            if selected {
-                paint(f, r, palette.selected)
-            }
-            let mark = if selected { "  ›  " } else { "     " };
-            let color = if selected { palette.mint } else { palette.text };
-            let mut name = r;
-            name.width -= 4;
-            row(
-                f,
-                name,
-                0,
-                format!("{mark}{}", clean(&w.tree.branch)).fg(color),
-            );
-            if !w.sessions.is_empty() {
-                let waiting = w
-                    .sessions
-                    .iter()
-                    .any(|s| s.activity == Some(Activity::Waiting));
-                row(
-                    f,
-                    r,
-                    0,
-                    Line::from(format!("{}  ", w.sessions.len()).fg(if waiting {
-                        palette.gold
-                    } else {
-                        palette.muted
-                    }))
-                    .right_aligned(),
-                )
-            }
-        }
-        if !header {
-            layout.add(r, Action::Switch(i))
-        }
-    }
-}
+mod sidebar;
+mod source_control;
 
 fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
@@ -282,10 +201,9 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         }
         Panel::Agents if app.offline => "slt offline",
         Panel::Agents => "No sessions",
-        Panel::Changes => w.git_error.as_deref().unwrap_or("Working tree clean"),
+        Panel::Changes => return source_control::draw(f, layout, app, body),
     };
-    let agents = w.panel == Panel::Agents;
-    if agents && let Some(error) = &w.task_error {
+    if let Some(error) = &w.task_error {
         row(
             f,
             a,
@@ -293,17 +211,13 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             format!("  Tasks unavailable  {error}").fg(palette.red),
         );
     }
-    let (count, index, step) = if agents {
-        (w.agent_count(), w.agent, 2)
-    } else {
-        (w.changes.len(), w.change, 1)
-    };
+    let (count, index, step, view) = (w.agent_count(), w.agent, 2, &w.agent_view);
     if count == 0 {
         row(f, body, 0, format!("  {message}").fg(palette.muted));
         return;
     }
     let height = body.height as usize / step;
-    let first = (index + 1).saturating_sub(height);
+    let first = view.layout(count, height, index);
     for (n, i) in (first..count).take(height).enumerate() {
         let r = Rect::new(body.x, body.y + (n * step) as u16, body.width, step as u16);
         let marked = app.focus_right && i == index;
@@ -312,24 +226,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         }
         let color = if marked { palette.mint } else { palette.text };
         let marker = if marked { "› " } else { "  " };
-        if !agents {
-            let c = &w.changes[i];
-            let state = match c.status.trim() {
-                "D" => palette.red,
-                "A" | "??" => palette.mint,
-                _ => palette.gold,
-            };
-            row(
-                f,
-                r,
-                0,
-                Line::from(vec![
-                    marker.fg(color),
-                    format!("{}  ", c.status).fg(state),
-                    clean(&c.path.to_string_lossy()).fg(color),
-                ]),
-            );
-        } else if let Some(card) = w.tasks.get(i) {
+        if let Some(card) = w.tasks.get(i) {
             row(
                 f,
                 r,
@@ -353,21 +250,26 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 &s.title
             } else if !s.agents.is_empty() {
                 "Conversation"
+            } else if s.windows > 0 {
+                "Attached"
             } else {
-                state
+                "Detached"
             };
             row(
                 f,
-                r,
+                cut(r, 0, r.width.saturating_sub(state.width() as u16 + 1)),
                 0,
                 Line::from(vec![
                     marker.fg(color),
                     "● ".fg(tone),
                     s.name.clone().fg(color).bold(),
-                    format!("  #{}", s.id).fg(palette.muted),
                 ]),
             );
+            row(f, r, 0, Line::from(state.fg(tone)).right_aligned());
             row(f, r, 1, format!("    {detail}").fg(palette.muted));
+            layout.add(r, Action::Open(i));
+            link_source(layout, r, s);
+            continue;
         } else {
             let rec = &w.history[i - w.tasks.len() - w.sessions.len()];
             row(
@@ -390,15 +292,30 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
 fn tab_name(w: &Worktree, page: &Page) -> String {
     match page {
         Page::Task(id) => format!("Task T{id}"),
-        Page::Terminal(id) => w
-            .session(*id)
-            .map_or_else(|| format!("#{}", id), |s| format!("> {}", s.name)),
+        Page::Terminal(id) => w.session(*id).map_or_else(
+            || format!("#{}", id),
+            |s| format!("> {}", w.session_label(s)),
+        ),
         Page::File(p) => label(p),
-        Page::Diff(p) => format!("± {}", label(p)),
+        Page::Diff(key) => {
+            let path = if w.tree.git {
+                label(&key.path)
+            } else {
+                clean(&key.path.to_string_lossy())
+            };
+            let prefix = match key.kind {
+                crate::changes::Kind::Changes => "±",
+                crate::changes::Kind::Staged => "Staged",
+                crate::changes::Kind::Committed => "Committed",
+                crate::changes::Kind::Conflicts => "Conflict",
+            };
+            format!("{prefix} {path}")
+        }
         Page::Conversation(r) => format!("○ {}", r.session),
     }
 }
 fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree) {
+    layout.tabs = a;
     let palette = theme::get();
     paint(f, a, palette.side);
     layout.button(f, cut(a, 0, 4), "⌂", w.active.is_none(), Action::Home);
@@ -412,7 +329,9 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree) {
     let inset = if overflow { 3 } else { 0 };
     let space = room - 2 * inset;
     let capacity = (space as usize / 11).max(1).min(w.tabs.len());
-    let first = (w.active.unwrap_or(0) + 1).saturating_sub(capacity);
+    let first = w
+        .tab_view
+        .layout(w.tabs.len(), capacity, w.active.unwrap_or(0));
     let width = (space / capacity as u16).min(22);
     for (slot, (index, tab)) in w
         .tabs
@@ -497,28 +416,33 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
     let total = |state| {
         w.sessions
             .iter()
-            .filter(|s| s.activity == Some(state))
+            .filter(|s| s.activity.counted() == Some(state))
             .count()
     };
-    row(
-        f,
-        inner,
-        3,
-        Line::from(vec![
-            format!("{} open", w.sessions.len()).fg(palette.text),
-            "   /   ".fg(palette.rule),
-            format!("{} working", total(Activity::Busy)).fg(palette.blue),
-            "   /   ".fg(palette.rule),
-            format!("{} waiting", total(Activity::Waiting)).fg(palette.gold),
-        ]),
-    );
+    let mut totals = vec![format!("{} open", w.sessions.len()).fg(palette.text)];
+    for (state, ink) in [
+        (State::Waiting, palette.gold),
+        (State::Error, palette.red),
+        (State::Working, palette.blue),
+        (State::Monitoring, palette.blue),
+        (State::Done, palette.mint),
+    ] {
+        let count = total(state);
+        if count > 0 {
+            totals.push("  /  ".fg(palette.rule));
+            totals.push(format!("{count} {}", state.word()).fg(ink));
+        }
+    }
+    row(f, inner, 3, Line::from(totals));
     row(
         f,
         inner,
         4,
         "─".repeat(inner.width as usize).fg(palette.rule),
     );
-    for (i, s) in w.sessions.iter().enumerate() {
+    let capacity = inner.height.saturating_sub(5) as usize / 3;
+    let first = w.overview.layout(w.sessions.len(), capacity, 0);
+    for (i, s) in w.sessions.iter().skip(first).enumerate() {
         let y = 6 + 3 * i;
         if y + 1 >= inner.height as usize {
             break;
@@ -527,13 +451,9 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         let (color, state) = status(s);
         row(
             f,
-            cut(r, 0, r.width.saturating_sub(9)),
+            cut(r, 0, r.width.saturating_sub(state.width() as u16 + 1)),
             0,
-            Line::from(vec![
-                "● ".fg(color),
-                s.name.clone().bold(),
-                format!("  #{}", s.id).fg(palette.muted),
-            ]),
+            Line::from(vec!["● ".fg(color), s.name.clone().bold()]),
         );
         row(f, r, 0, Line::from(state.fg(color)).right_aligned());
         let detail = if !s.note.is_empty() {
@@ -545,6 +465,7 @@ fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         };
         row(f, r, 1, format!("  {detail}").fg(palette.muted));
         layout.add(r, Action::Session(s.id));
+        link_source(layout, r, s);
     }
 }
 
@@ -717,13 +638,14 @@ fn help(f: &mut Frame, a: Rect) {
         ("← →  /  h l", "Switch worktree"),
         ("Tab", "Switch sidebar"),
         ("1  2  3", "Files, Agents, Changes"),
-        ("Enter", "Open or attach and resize a preview"),
-        ("Ctrl+]  /  F6", "Detach without ending the session"),
+        ("Enter", "Open or focus the terminal"),
+        ("F6", "Move focus back to the workbench"),
         ("[  ]  /  x", "Previous tab, next tab / close"),
         ("v  /  s  /  u", "Split right, below / unsplit"),
         ("Drag tab", "Reorder or dock at a pane edge"),
         ("Drag border", "Resize a pane or sidebar"),
-        ("t", "Toggle workbench palette"),
+        ("e", "Edit the current file"),
+        ("t", "Switch slt / terminal colours"),
         ("PgUp PgDn", "Scroll task, file or diff"),
         ("n  /  r", "New shell / refresh worktree"),
         ("Space", "Toggle full width"),
@@ -744,6 +666,48 @@ fn help(f: &mut Frame, a: Rect) {
     }
 }
 
+// Keep complete labels together. In a narrow window show the more heavily
+// used limit for each CLI, retaining the period even when only one fits.
+fn usage_line(usage: crate::usage::Usage, available: u16) -> Line<'static> {
+    let p = theme::get();
+    for compact in [false, true] {
+        let mut parts = vec![];
+        for (name, limits) in [("Codex", usage.codex), ("Claude", usage.claude)] {
+            let windows = [("5h", limits.short), ("7d", limits.week)];
+            let mut visible = windows
+                .into_iter()
+                .filter_map(|(period, value)| value.map(|w| (period, w.used)))
+                .collect::<Vec<_>>();
+            if visible.is_empty() {
+                continue;
+            }
+            if compact {
+                visible.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
+                visible.truncate(1);
+            }
+            parts.push(format!("  {name}").fg(p.text));
+            for (period, used) in visible {
+                let ink = match used {
+                    100 => p.red,
+                    80.. => p.gold,
+                    _ => p.mint,
+                };
+                parts.push(format!(" {period} ").fg(p.muted));
+                parts.push(format!("{used}%").fg(ink).bold());
+            }
+        }
+        if parts.is_empty() {
+            break;
+        }
+        parts.push(Span::raw(" "));
+        let line = Line::from(parts);
+        if line.width() <= available as usize {
+            return line.right_aligned();
+        }
+    }
+    Line::default()
+}
+
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let palette = theme::get();
     let a = f.area();
@@ -758,7 +722,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     if a.width < 44 || a.height < 10 {
         row(f, a, 0, "Resize to 44 × 10 or larger".fg(palette.gold));
         if app.attached {
-            row(f, a, 1, "Input paused. F6 to detach.".fg(palette.muted))
+            row(f, a, 1, "Input paused. F6 for workbench.".fg(palette.muted))
         }
         return layout;
     }
@@ -784,6 +748,12 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             strip(a, a.height - 1),
             0,
             "  p Open project    q Quit".fg(palette.muted),
+        );
+        row(
+            f,
+            strip(a, a.height - 1),
+            0,
+            usage_line(app.usage, a.width.saturating_sub(27)),
         );
         if let Some(e) = &app.error {
             row(f, a, a.height - 2, e.clone().fg(palette.red))
@@ -814,7 +784,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let main = cut(area, left, a.width - left - right);
     if left > 0 {
         layout.left = cut(area, 0, left);
-        sidebar(f, &mut layout, app)
+        sidebar::draw(f, &mut layout, app)
     }
     if right > 0 {
         layout.right = cut(area, a.width - right, right);
@@ -837,8 +807,18 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                         .unwrap_or(path)
                         .to_string_lossy(),
                 ),
-                Page::Diff(path) => format!("± {}", clean(&path.to_string_lossy())),
+                Page::Diff(key) => format!(
+                    "{}  /  {}",
+                    key.kind.label(),
+                    clean(&key.path.to_string_lossy())
+                ),
                 Page::Task(id) => format!("T{id}  ·  Read only"),
+                Page::Terminal(id)
+                    if let Some(s) = w.session(*id)
+                        && w.session_label(s) != s.name =>
+                {
+                    format!("> {}  ·  {}", s.name, w.session_label(s))
+                }
                 _ => tab_name(w, page),
             };
             let crumb = strip(pane.area, 0);
@@ -851,9 +831,23 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             } else {
                 format!("  {}  /  {name}", clean(&w.tree.branch))
             };
+            let title = if matches!(page, Page::File(_)) {
+                let width = if crumb.width >= 24 { 9 } else { 6 };
+                let edit = cut(crumb, crumb.width - width, width);
+                layout.button(
+                    f,
+                    edit,
+                    if width == 9 { "e Edit" } else { "Edit" },
+                    true,
+                    Action::Edit(pane.tab),
+                );
+                cut(crumb, 0, crumb.width - width)
+            } else {
+                crumb
+            };
             row(
                 f,
-                crumb,
+                title,
                 0,
                 detail.fg(if selected {
                     palette.mint
@@ -932,12 +926,15 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     }
     let bottom = strip(a, a.height - 1);
     paint(f, bottom, palette.rule);
+    let usage = usage_line(app.usage, bottom.width.saturating_sub(48));
+    let button_end = bottom.width - usage.width() as u16;
+    row(f, bottom, 0, usage);
     let (mode, color) = if app.starting.is_some() || app.pending.is_some() {
         (" STARTING ", palette.gold)
     } else if app.attached {
-        (" INPUT ", palette.mint)
+        (" Terminal ", palette.mint)
     } else if app.terminal().is_some() {
-        (" PREVIEW ", palette.blue)
+        (" Workbench ", palette.blue)
     } else if app.offline {
         (" OFFLINE ", palette.gold)
     } else {
@@ -946,17 +943,8 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     let mut x = mode.chars().count() as u16;
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
     let mut buttons = vec![];
-    if app.attached {
-        buttons.push(("Ctrl+] Detach", Action::Detach));
-    } else if app.terminal().is_some() {
-        buttons.push((
-            if a.width < 65 {
-                "Attach"
-            } else {
-                "Enter Attach + resize"
-            },
-            Action::Connect,
-        ))
+    if !app.attached && app.terminal().is_some() {
+        buttons.push(("Enter Terminal", Action::Connect))
     }
     if app.wide {
         buttons.push(("Restore", Action::Wide))
@@ -972,28 +960,34 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             buttons.push(("3 Changes", Action::Select(Panel::Changes)))
         }
     }
-    if !app.attached {
-        buttons.extend([
-            ("? Keys", Action::Help),
-            ("n Shell", Action::New),
-            ("Space Focus", Action::Wide),
-        ]);
-        if w.active.is_some()
-            && let Some(tree) = &w.dock
-        {
-            if matches!(tree, crate::dock::Dock::Split { .. }) {
-                buttons.push(("u Unsplit", Action::Unsplit));
-            }
-            if (0..w.tabs.len()).any(|i| !tree.contains(i)) {
-                buttons.push(("v Right", Action::Split(crate::dock::Edge::Right)));
-                buttons.push(("s Below", Action::Split(crate::dock::Edge::Bottom)));
-            }
-        }
-        buttons.extend([("t Theme", Action::Theme), ("q Quit", Action::Quit)]);
+    buttons.extend([("? Keys", Action::Help), ("n Shell", Action::New)]);
+    if !app.wide {
+        buttons.push(("Space Focus", Action::Wide));
     }
+    if w.active.is_some()
+        && let Some(tree) = &w.dock
+    {
+        if matches!(tree, crate::dock::Dock::Split { .. }) {
+            buttons.push(("u Unsplit", Action::Unsplit));
+        }
+        if (0..w.tabs.len()).any(|i| !tree.contains(i)) {
+            buttons.push(("v Right", Action::Split(crate::dock::Edge::Right)));
+            buttons.push(("s Below", Action::Split(crate::dock::Edge::Bottom)));
+        }
+    }
+    let theme_label = format!("t Theme · {}", theme::source());
+    buttons.extend([
+        (theme_label.as_str(), Action::Theme),
+        ("q Quit", Action::Quit),
+    ]);
     for (title, action) in buttons {
+        let title = if app.attached {
+            title.split_once(' ').map_or(title, |(_, label)| label)
+        } else {
+            title
+        };
         let len = title.chars().count() as u16 + 3;
-        if x + len > bottom.width {
+        if x + len > button_end {
             break;
         }
         layout.button(f, cut(bottom, x, len), title, false, action);
@@ -1064,17 +1058,32 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
     match prompt {
         Prompt::Importing(..) => row(f, r, 2, "Adding repositories…".fg(palette.mint)),
         Prompt::Remove(path) => {
+            let grouped = app
+                .trees
+                .iter()
+                .any(|w| w.tree.project == *path && w.tree.folder.is_some());
             row(
                 f,
                 r,
                 0,
-                "Remove project from all windows?".fg(palette.mint).bold(),
+                if grouped {
+                    "Remove separate registration?"
+                } else {
+                    "Remove project from all windows?"
+                }
+                .fg(palette.mint)
+                .bold(),
             );
             row(
                 f,
                 r,
                 2,
-                "Files and sessions stay available.".fg(palette.muted),
+                if grouped {
+                    "Still visible under its parent folder."
+                } else {
+                    "Files and sessions stay available."
+                }
+                .fg(palette.muted),
             );
             row(
                 f,
@@ -1126,7 +1135,7 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                 .fg(palette.text),
             );
             let visible = usize::from(r.height - 5);
-            layout.picker_rows = visible;
+            layout.picker_list = Rect::new(r.x, r.y + 3, r.width, visible as u16);
             let start = p.first(visible);
             let draw_entry = |f: &mut Frame,
                               layout: &mut Layout,

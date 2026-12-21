@@ -103,7 +103,7 @@ fn extend_in(dir: &Path, paths: &[PathBuf], only_if_empty: bool) -> io::Result<V
 // A checkout may disappear between scanning and confirmation. Never replace
 // a selected repository with a plain folder or a newly enclosing project.
 pub fn import(selected: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
-    let found = projects::discover(selected);
+    let found = projects::direct(selected);
     for path in selected {
         if !found.iter().any(|t| t.git && &t.project == path) {
             return Err(io::Error::other(format!(
@@ -191,6 +191,39 @@ mod tests {
         assert_eq!(load(&dir).unwrap(), paths);
         edit(&dir, Vec::clear).unwrap();
         assert!(load(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn discovered_checkouts_and_registrations_have_independent_lifetimes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let dir = base.join("state");
+        let parent = base.join("parent");
+        let child = parent.join("project");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&child)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let only_parent = std::slice::from_ref(&parent);
+        let initial = extend_in(&dir, only_parent, false).unwrap();
+        let trees = projects::discover(&initial);
+        assert_eq!(trees.len(), 2);
+        assert_eq!(load(&dir).unwrap(), only_parent);
+        let both = extend_in(&dir, std::slice::from_ref(&child), false).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_eq!(projects::discover(&both), trees);
+        assert_eq!(remove_in(&dir, &child).unwrap(), only_parent);
+        assert_eq!(projects::discover(&load(&dir).unwrap()), trees);
+        extend_in(&dir, std::slice::from_ref(&child), false).unwrap();
+        let remaining = remove_in(&dir, &parent).unwrap();
+        assert_eq!(remaining, [child]);
+        let single = projects::discover(&remaining);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].folder, None);
     }
 
     #[test]

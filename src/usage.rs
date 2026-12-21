@@ -1,0 +1,172 @@
+//! Local usage snapshots. Only the displayed percentages and reset times persist.
+mod rollout;
+
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    pub used: u8,
+    pub reset: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub short: Option<Window>,
+    pub week: Option<Window>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub codex: Limits,
+    pub claude: Limits,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn window(used: f64, reset: u64, now: u64) -> Option<Window> {
+    ((0.0..=100.0).contains(&used) && reset > now).then(|| Window {
+        used: used.round() as u8,
+        reset,
+    })
+}
+
+pub fn start() -> mpsc::Receiver<Usage> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    if env::var_os("SLC_USAGE").is_some_and(|v| v == "0") {
+        return rx;
+    }
+    let home = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".codex")))
+        .filter(|dir| dir.is_absolute());
+    let state = crate::tasks::state_dir().ok();
+    thread::spawn(move || {
+        loop {
+            let time = now();
+            let snapshot = Usage {
+                codex: home
+                    .as_deref()
+                    .and_then(|p| rollout::read(p, time))
+                    .unwrap_or_default(),
+                claude: state
+                    .as_deref()
+                    .and_then(|p| cached(p, time))
+                    .unwrap_or_default(),
+            };
+            if tx.send(snapshot).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_secs(30));
+        }
+    });
+    rx
+}
+
+const CACHE: &str = "claude-usage";
+
+fn limits(json: &Value, now: u64) -> Limits {
+    let parse = |w: &Value| {
+        window(
+            w["used_percentage"].as_f64()?,
+            w["resets_at"].as_u64()?,
+            now,
+        )
+    };
+    Limits {
+        short: parse(&json["five_hour"]),
+        week: parse(&json["seven_day"]),
+    }
+}
+
+fn cached(dir: &Path, now: u64) -> Option<Limits> {
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(dir.join(CACHE))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let data: Value = serde_json::from_reader(file.take(1024)).ok()?;
+    Some(limits(&data, now))
+}
+
+pub fn status_line() -> io::Result<()> {
+    use io::IsTerminal;
+    if io::stdin().is_terminal() {
+        return Err(io::Error::other("Expected status line JSON on stdin"));
+    }
+    let dir = crate::tasks::state_dir().map_err(io::Error::other)?;
+    record(io::stdin().lock(), &dir, now())
+}
+
+fn record(input: impl Read, dir: &Path, time: u64) -> io::Result<()> {
+    let payload: Value = serde_json::from_reader(input.take(256 * 1024))
+        .map_err(|_| io::Error::other("Invalid status line JSON"))?;
+    let current = limits(&payload["rate_limits"], time);
+    if current == Limits::default() || cached(dir, time) == Some(current) {
+        return Ok(());
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Use a private state directory (mode 0700)",
+        ));
+    }
+    let encode = |w: Window| json!({"used_percentage": w.used, "resets_at": w.reset});
+    let data =
+        json!({"five_hour": current.short.map(encode), "seven_day": current.week.map(encode)});
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut tmp, &data)?;
+    tmp.persist(dir.join(CACHE))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_line_keeps_only_valid_windows_and_expires_them_independently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        let input = br#"{"cwd":"private","context_window":{"used_percentage":13},"rate_limits":{"five_hour":{"used_percentage":0,"resets_at":120},"seven_day":{"used_percentage":82.7,"resets_at":200,"extra":"private"}}}"#;
+        record(&input[..], &dir, 100).unwrap();
+        let data = fs::read_to_string(dir.join(CACHE)).unwrap();
+        assert!(!data.contains("private"));
+        let both = cached(&dir, 100).unwrap();
+        assert_eq!(both.short.unwrap().used, 0);
+        assert_eq!(both.week.unwrap().used, 83);
+        assert_eq!(cached(&dir, 120).unwrap().short, None);
+        assert_eq!(cached(&dir, 120).unwrap().week, both.week);
+        assert_eq!(cached(&dir, 200), Some(Limits::default()));
+    }
+
+    #[test]
+    fn invalid_or_missing_limits_do_not_create_a_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        let input = br#"{"rate_limits":{"five_hour":{"used_percentage":101,"resets_at":200},"seven_day":{"used_percentage":12}}}"#;
+        record(&input[..], &dir, 100).unwrap();
+        record(&b"{}"[..], &dir, 100).unwrap();
+        assert!(!dir.exists());
+    }
+}

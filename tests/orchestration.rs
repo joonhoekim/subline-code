@@ -57,6 +57,33 @@ fn until(mut test: impl FnMut() -> bool) {
     }
 }
 
+fn member_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
+    use subline_terminal_proto::{self as wire, Notice, Request};
+    let mut socket = wire::Stream::connect(root.join("daemon.sock")).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    wire::write(
+        &mut socket,
+        &Request::Hello {
+            version: wire::VERSION,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        wire::read(&mut socket).unwrap(),
+        Some(Notice::Hello { .. })
+    ));
+    wire::write(&mut socket, &Request::List).unwrap();
+    let Some(Notice::Sessions(rows)) = wire::read(&mut socket).unwrap() else {
+        panic!("expected sessions")
+    };
+    rows.into_iter()
+        .filter(|s| s.ended.is_none() && s.name.starts_with("slc-member-"))
+        .filter_map(|s| s.status.map(|report| report.state))
+        .collect()
+}
+
 #[test]
 fn failed_launch_and_retry_do_not_claim_success() {
     let dir = tempfile::tempdir().unwrap();
@@ -95,12 +122,14 @@ printf '%s' "$socket" > "socket-$SUBLINE_CODE_RUN"
 env -i "$SUBLINE_CODE_BIN" --via "$socket" context --run "$SUBLINE_CODE_RUN" > "brief-$SUBLINE_CODE_RUN"
 if env -i "$SUBLINE_CODE_BIN" --via "$socket" task list; then exit 8; fi
 if "$SUBLINE_CODE_BIN" task list; then exit 4; fi
-q=$("$SUBLINE_CODE_BIN" ask 'Which panel?' --request ask1)
+q=$(env -i "$SUBLINE_CODE_BIN" --via "$socket" ask 'Which panel?' --request ask1)
 if "$SUBLINE_CODE_BIN" wait "$q" --timeout 0; then exit 5; fi
 echo "$q" > "question-$SUBLINE_CODE_RUN"
 a=$("$SUBLINE_CODE_BIN" wait "$q" --timeout 15)
 "$SUBLINE_CODE_BIN" ack "$q"
+while [ ! -e allow-finish ]; do sleep 0.05; done
 "$SUBLINE_CODE_BIN" finish "Panel $a" --evidence "verified $a" --request report
+while [ ! -e allow-exit ]; do sleep 0.05; done
 "#,
     )
     .unwrap();
@@ -128,6 +157,8 @@ a=$("$SUBLINE_CODE_BIN" wait "$q" --timeout 15)
             .into_iter()
             .all(|i| root.join(format!("question-{i}")).exists())
     });
+    use subline_terminal_proto::Activity;
+    assert_eq!(member_states(root), [Activity::Waiting; 2]);
     let socket = fs::read_to_string(root.join("socket-1")).unwrap();
     let outside = cli(root, &["--via", &socket, "context"]);
     assert!(!outside.status.success());
@@ -160,6 +191,10 @@ a=$("$SUBLINE_CODE_BIN" wait "$q" --timeout 15)
             );
         }
     }
+    until(|| member_states(root) == [Activity::Busy; 2]);
+    fs::write(root.join("allow-finish"), "").unwrap();
+    until(|| member_states(root) == [Activity::Done; 2]);
+    fs::write(root.join("allow-exit"), "").unwrap();
     until(|| ok(root, &["task", "list"]).matches("  review  ").count() == 2);
     for (task, run, answer) in [("T1", "R1", "left"), ("T2", "R2", "right")] {
         let report = ok(root, &["task", "show", task]);

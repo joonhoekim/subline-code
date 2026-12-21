@@ -7,13 +7,16 @@ publish = false
 [dependencies]
 subline-core = {path = "crates/orchestration"}
 anyhow = "1"
+limn-hl = { version = "0.10.1", default-features = false, features = ["all-langs"] }
 nix = {version = "0.31", default-features = false, features = ["socket"]}
 serde_json = "1"
 tempfile = "3"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 crossterm = "0.29"
 subline-terminal-proto = {path = "../subline-terminal/crates/proto"}
+unicode-segmentation = "1"
 unicode-width = "0.2"
+ratatui-textarea = "0.9.5"
 
 [profile.release]
 strip = true

@@ -1,6 +1,6 @@
 //! Shared project membership, with selection and tabs owned by the window.
 use crate::{
-    Action, App,
+    Action, App, discovery,
     picker::{Outcome, Picker},
     projects::{self, Tree},
     registry,
@@ -8,6 +8,7 @@ use crate::{
 };
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use std::{
+    collections::BTreeSet,
     env, fs, io,
     path::{Path, PathBuf},
     sync::mpsc,
@@ -75,6 +76,14 @@ impl App {
 
     pub fn project_event(&mut self, event: Event) -> Result<bool, String> {
         let hit = match &event {
+            Event::Mouse(m)
+                if matches!(
+                    m.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                ) && !self.layout.picker_list.contains((m.column, m.row).into()) =>
+            {
+                return Ok(true);
+            }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 self.layout.hit((m.column, m.row).into())
             }
@@ -83,9 +92,10 @@ impl App {
         if hit.is_some() || matches!(event, Event::Key(_) | Event::Paste(_)) {
             self.error = None;
         }
+        let visible = self.layout.picker_list.height as usize;
         let (paths, preferred) = match self.project.as_mut().unwrap() {
             Prompt::Importing(..) => return Ok(true),
-            Prompt::Open(picker) => match picker.event(event, hit, self.layout.picker_rows)? {
+            Prompt::Open(picker) => match picker.event(event, hit, visible)? {
                 Outcome::Cancel => {
                     self.project = None;
                     return Ok(true);
@@ -155,6 +165,10 @@ impl App {
         self.drag = None;
         self.remember();
         let selected = self.roots.get(self.selected).cloned();
+        let folder = self
+            .trees
+            .get(self.selected)
+            .and_then(|w| w.tree.folder.clone());
         let mut old: std::collections::HashMap<_, _> = self
             .trees
             .drain(..)
@@ -171,8 +185,11 @@ impl App {
         }
         self.roots = self.trees.iter().map(|w| w.tree.root.clone()).collect();
         let previous = selected.and_then(|p| self.roots.iter().position(|root| root == &p));
-        self.selected = previous.unwrap_or_default();
+        self.selected = previous
+            .or_else(|| folder.and_then(|p| self.roots.iter().position(|root| root == &p)))
+            .unwrap_or_default();
         if previous.is_none() {
+            self.workspace_view.follow();
             self.interrupted |= self.attached;
             self.detach();
             self.pending = None;
@@ -201,7 +218,6 @@ fn stamps(paths: &[PathBuf], roots: &[PathBuf]) -> Vec<Option<SystemTime>> {
     for root in paths {
         let git = root.join(".git");
         record(&git.join("HEAD"));
-        record(&git.join("worktrees"));
         record(&root.join("worktrees"));
         if !git.exists() {
             record(root)
@@ -216,10 +232,22 @@ fn stamps(paths: &[PathBuf], roots: &[PathBuf]) -> Vec<Option<SystemTime>> {
                 record(&root.join(dir).join("HEAD"));
             }
         } else {
-            record(&dot.join("HEAD"))
+            record(&dot.join("HEAD"));
+            // A discovered project may gain a worktree outside its parent.
+            record(&dot.join("worktrees"));
         }
     }
     times
+}
+
+// Initialising Git in an existing directory leaves the parent's mtime alone.
+// Check direct children less often, without running Git on unchanged folders.
+fn child_checkouts(paths: &[PathBuf]) -> BTreeSet<PathBuf> {
+    paths
+        .iter()
+        .filter(|path| !path.join(".git").exists())
+        .flat_map(|path| discovery::checkouts(path))
+        .collect()
 }
 
 struct Snapshot {
@@ -241,16 +269,24 @@ impl Watch {
         let (send, results) = mpsc::channel();
         std::thread::spawn(move || {
             let mut last = None;
+            let mut children = BTreeSet::new();
+            let mut next_scan = Instant::now();
             let mut full = Instant::now();
             for before in receive {
                 let result = registry::read().map(|paths| {
                     let current = stamps(&paths, &before.roots);
-                    if paths == before.paths
-                        && last.as_ref() == Some(&current)
-                        && full > Instant::now()
-                    {
+                    let now = Instant::now();
+                    let unchanged =
+                        paths == before.paths && last.as_ref() == Some(&current) && full > now;
+                    if unchanged && next_scan > now {
                         return None;
                     }
+                    next_scan = now + Duration::from_secs(4);
+                    let found = child_checkouts(&paths);
+                    if unchanged && children == found {
+                        return None;
+                    }
+                    children = found;
                     last = Some(current);
                     full = Instant::now() + Duration::from_secs(60);
                     let trees = projects::discover(&paths);
@@ -302,5 +338,55 @@ impl Watch {
             self.next = Instant::now() + Duration::from_millis(800)
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_git_init_and_external_worktree_changes_under_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let folder = base.join("workspace");
+        let repo = folder.join("project");
+        fs::create_dir_all(&repo).unwrap();
+        let other = base.join("other");
+        fs::create_dir(&other).unwrap();
+        let paths = vec![other, folder.clone()];
+        assert!(child_checkouts(&paths).is_empty());
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-b", "main"]);
+        git(&["commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial"]);
+        assert_eq!(child_checkouts(&paths), BTreeSet::from([repo.clone()]));
+        let mut app = App::new(paths.clone()).unwrap();
+        app.switch(app.index_at(&repo).unwrap()).unwrap();
+        app.current_mut().show_activity = true;
+        let before = stamps(&paths, &app.roots);
+        git(&["worktree", "add", "--detach", "../../external"]);
+        assert_ne!(stamps(&paths, &app.roots), before);
+        app.replace_catalog(paths.clone(), projects::discover(&paths))
+            .unwrap();
+        assert!(app.roots.contains(&base.join("external")));
+        assert_eq!(app.current().tree.root, repo);
+        assert!(app.current().show_activity);
+        fs::remove_dir_all(repo.join(".git")).unwrap();
+        assert!(child_checkouts(&paths).is_empty());
+        app.replace_catalog(paths.clone(), projects::discover(&paths))
+            .unwrap();
+        assert_eq!(app.current().tree.root, folder);
     }
 }

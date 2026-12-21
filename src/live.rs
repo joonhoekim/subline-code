@@ -19,11 +19,24 @@ use unicode_width::UnicodeWidthStr;
 
 mod mouse;
 
+#[derive(Debug)]
+pub enum Failure {
+    Exited,
+    Interrupted(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Interrupted(message)
+    }
+}
+
 #[derive(Default)]
 pub struct Live {
     screen: Option<Screen>,
     link: Option<Link>,
     pointer: mouse::Pointer,
+    scroll_target: Option<usize>,
 }
 
 struct Link {
@@ -46,7 +59,6 @@ fn error(e: io::Error) -> String {
 fn receive(socket: &mut Stream) -> Result<Notice, String> {
     match wire::read(socket).map_err(error)? {
         Some(Notice::Error(e)) => Err(e.chars().filter(|c| !c.is_control()).collect()),
-        Some(Notice::Exited(_)) => Err("Session ended".into()),
         Some(n) => Ok(n),
         None => Err("Disconnected".into()),
     }
@@ -54,6 +66,20 @@ fn receive(socket: &mut Stream) -> Result<Notice, String> {
 
 fn connect() -> Result<Stream, String> {
     crate::sessions::connect().map_err(error)
+}
+
+fn session_name(list: Vec<wire::SessionInfo>, id: u64) -> Result<String, Failure> {
+    let session = list
+        .into_iter()
+        .find(|s| s.id == SessionId(id))
+        .ok_or_else(|| Failure::Interrupted("Session unavailable".into()))?;
+    if session.ended.is_some() {
+        return Err(Failure::Exited);
+    }
+    if crate::sessions::is_workbench(&session.name, session.program.as_deref()) {
+        return Err(Failure::Interrupted("Session unavailable".into()));
+    }
+    Ok(session.name)
 }
 
 fn size(area: Rect) -> Size {
@@ -75,8 +101,8 @@ impl Link {
         thread::spawn(move || {
             loop {
                 let event = receive(&mut reader);
-                let failed = event.is_err();
-                if tx.send(event).is_err() || failed {
+                let finished = matches!(event, Err(_) | Ok(Notice::Exited(_)));
+                if tx.send(event).is_err() || finished {
                     break;
                 }
             }
@@ -120,9 +146,9 @@ impl Live {
         *self = Self::default();
     }
 
-    pub fn preview(id: u64, rows: u16) -> Result<Screen, String> {
+    pub fn preview(id: u64, rows: u16, offset: usize) -> Result<Screen, String> {
         let mut socket = connect()?;
-        let peek = Request::Session(Target::Id(SessionId(id)), Act::Peek { offset: 0, rows });
+        let peek = Request::Session(Target::Id(SessionId(id)), Act::Peek { offset, rows });
         wire::write(&mut socket, &peek).map_err(error)?;
         match receive(&mut socket)? {
             Notice::Peek {
@@ -141,23 +167,15 @@ impl Live {
         true
     }
 
-    pub fn attach(&mut self, id: u64, area: Rect) -> Result<(), String> {
+    pub fn attach(&mut self, id: u64, area: Rect) -> Result<(), Failure> {
         self.disconnect();
         let mut socket = connect()?;
         let size = size(area);
         wire::write(&mut socket, &Request::List).map_err(error)?;
         let Notice::Sessions(list) = receive(&mut socket)? else {
-            return Err("Missing session list".into());
+            return Err(Failure::Interrupted("Missing session list".into()));
         };
-        let name = list
-            .into_iter()
-            .find(|s| {
-                s.id == SessionId(id)
-                    && s.ended.is_none()
-                    && !crate::sessions::is_workbench(&s.name, s.program.as_deref())
-            })
-            .ok_or("Session unavailable")?
-            .name;
+        let name = session_name(list, id)?;
         wire::write(
             &mut socket,
             &Request::Attach {
@@ -167,7 +185,7 @@ impl Live {
         )
         .map_err(error)?;
         if !matches!(receive(&mut socket)?, Notice::Attached { name: actual } if actual == name) {
-            return Err("Attach failed".into());
+            return Err(Failure::Interrupted("Attach failed".into()));
         }
 
         // Attach takes a name. Recheck its ID before making input available.
@@ -176,16 +194,14 @@ impl Live {
         loop {
             match receive(&mut socket)? {
                 Notice::Sessions(list) => {
-                    if !list.iter().any(|s| {
-                        s.id == SessionId(id)
-                            && s.name == name
-                            && s.ended.is_none()
-                            && !crate::sessions::is_workbench(&s.name, s.program.as_deref())
-                    }) {
-                        return Err("Session changed while attaching".into());
+                    if session_name(list, id)? != name {
+                        return Err(Failure::Interrupted(
+                            "Session changed while attaching".into(),
+                        ));
                     }
                     break;
                 }
+                Notice::Exited(_) => return Err(Failure::Exited),
                 notice => {
                     update(&mut screen, notice)?;
                 }
@@ -196,19 +212,15 @@ impl Live {
         Ok(())
     }
 
-    pub fn poll(&mut self, area: Rect) -> Result<bool, String> {
+    pub fn poll(&mut self, area: Rect) -> Result<bool, Failure> {
         let Some(link) = &mut self.link else {
             return Ok(false);
         };
-        let next = size(area);
-        if next != link.size && !area.is_empty() {
-            link.send(Request::Resize(next))?;
-            link.size = next;
-        }
         let mut changed = false;
         // Bound each pass even when the program continuously redraws.
         for _ in 0..64 {
             match link.events.try_recv() {
+                Ok(Ok(Notice::Exited(_))) => return Err(Failure::Exited),
                 Ok(event) => {
                     changed |= update(&mut self.screen, event?)?;
                     if !self.screen.as_ref().is_some_and(|s| s.modes.mouse) {
@@ -216,10 +228,29 @@ impl Live {
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return Err("Disconnected".into()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(Failure::Interrupted("Disconnected".into()));
+                }
             }
         }
+        let next = size(area);
+        if next != link.size && !area.is_empty() {
+            link.send(Request::Resize(next))?;
+            link.size = next;
+        }
+        if changed
+            && let Some(screen) = &self.screen
+            && self.scroll_target.is_some_and(|offset| {
+                offset.min(screen.history) == screen.offset || screen.scrolled > 0
+            })
+        {
+            self.scroll_target = None;
+        }
         Ok(changed)
+    }
+
+    pub fn history(&self) -> usize {
+        self.screen.as_ref().map_or(0, |s| s.history)
     }
 
     pub fn mouse(&mut self, event: MouseEvent, area: Rect) -> Result<bool, String> {
@@ -227,13 +258,27 @@ impl Live {
             return Ok(false);
         };
         let rows = screen.rows.saturating_sub(screen.above);
-        let Some(bytes) = self
+        if let Some(bytes) = self
             .pointer
             .encode(event, area, screen.cols, rows, screen.modes)
-        else {
+        {
+            link.send(Request::Input(bytes))?;
+            return Ok(true);
+        }
+        if screen.modes.mouse || !area.contains((event.column, event.row).into()) {
             return Ok(false);
+        }
+        let delta = match event.kind {
+            crossterm::event::MouseEventKind::ScrollUp => 3,
+            crossterm::event::MouseEventKind::ScrollDown => -3,
+            _ => return Ok(false),
         };
-        link.send(Request::Input(bytes))?;
+        let current = self.scroll_target.unwrap_or(screen.offset);
+        let offset = current.saturating_add_signed(delta).min(screen.history);
+        if offset != current {
+            link.send(Request::Scroll { offset, above: 0 })?;
+            self.scroll_target = Some(offset);
+        }
         Ok(true)
     }
 
@@ -241,6 +286,17 @@ impl Live {
         let link = self.link.as_ref().ok_or("Not attached")?;
         let modes = self.screen.as_ref().map(|s| s.modes).unwrap_or_default();
         if let Some(text) = encode(event, modes) {
+            if self
+                .scroll_target
+                .unwrap_or_else(|| self.screen.as_ref().map_or(0, |s| s.offset))
+                > 0
+            {
+                link.send(Request::Scroll {
+                    offset: 0,
+                    above: 0,
+                })?;
+                self.scroll_target = Some(0);
+            }
             link.send(Request::Input(text.into_bytes()))?;
         }
         Ok(())
@@ -294,6 +350,12 @@ impl Live {
                     if cell.flags & flag != 0 {
                         out.modifier.insert(modifier);
                     }
+                }
+                if width == 2 {
+                    // A new wide glyph can cover the old lead cell. Keep the
+                    // spacer's style so the diff also repaints an exposed blank.
+                    let style = out.style();
+                    frame.buffer_mut()[(x + 1, y)].set_style(style);
                 }
             }
         }
@@ -393,6 +455,127 @@ mod tests {
     use crossterm::event::KeyEvent;
 
     #[test]
+    fn terminal_exit_is_distinct_from_losing_the_socket() {
+        let (mut socket, mut peer) = Stream::pair().unwrap();
+        wire::write(&mut peer, &Notice::Exited(wire::Exit { code: Some(0) })).unwrap();
+        drop(peer);
+        assert!(matches!(receive(&mut socket), Ok(Notice::Exited(_))));
+        assert!(receive(&mut socket).is_err());
+    }
+
+    fn screen(area: Rect) -> Screen {
+        Screen {
+            cols: area.width,
+            rows: area.height,
+            cells: vec![],
+            cursor: wire::Cursor {
+                col: 0,
+                row: 0,
+                shape: wire::CursorShape::Block,
+                visible: false,
+                blinking: false,
+            },
+            modes: Modes::default(),
+            offset: 0,
+            history: 0,
+            above: 0,
+            links: vec![],
+            scrolled: 0,
+            images: vec![],
+        }
+    }
+
+    #[test]
+    fn shifting_a_wide_glyph_repaints_the_exposed_blank() {
+        let area = Rect::new(0, 0, 4, 1);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
+        let draw = |start, bg| {
+            let mut s = screen(area);
+            let blank = wire::Cell {
+                c: ' ',
+                extra: None,
+                fg: wire::Color::Foreground,
+                bg: wire::Color::Background,
+                flags: 0,
+                underline: None,
+                link: None,
+            };
+            s.cells = vec![blank.clone(); 4];
+            s.cells[start] = wire::Cell {
+                c: '한',
+                flags: flags::WIDE,
+                bg,
+                ..blank.clone()
+            };
+            s.cells[start + 1] = wire::Cell {
+                flags: flags::WIDE_SPACER,
+                bg,
+                ..blank
+            };
+            s.cells[3].bg = wire::Color::Indexed(3);
+            Live {
+                screen: Some(s),
+                ..Live::default()
+            }
+        };
+        let first = draw(1, wire::Color::Indexed(4));
+        let second = draw(0, wire::Color::Background);
+        let before = terminal
+            .draw(|f| first.draw(f, area))
+            .unwrap()
+            .buffer
+            .clone();
+        let after = terminal.draw(|f| second.draw(f, area)).unwrap().buffer;
+        let updates = before.diff(after);
+        assert!(
+            updates
+                .iter()
+                .any(|(x, _, cell)| *x == 2 && cell.bg == Color::Reset)
+        );
+        assert!(updates.iter().all(|(x, _, _)| *x != 3));
+    }
+
+    #[test]
+    fn wheel_accumulates_before_repaint_and_input_returns_to_live_output() {
+        let (socket, _peer) = Stream::pair().unwrap();
+        let (requests, read) = mpsc::sync_channel(8);
+        let (_send, events) = mpsc::sync_channel(1);
+        let area = Rect::new(20, 2, 80, 24);
+        let mut live = Live {
+            link: Some(Link {
+                socket,
+                size: size(area),
+                requests,
+                events,
+            }),
+            screen: Some(Screen {
+                history: 5,
+                ..screen(area)
+            }),
+            ..Default::default()
+        };
+        let wheel = MouseEvent {
+            kind: crossterm::event::MouseEventKind::ScrollUp,
+            column: area.x,
+            row: area.y,
+            modifiers: Mod::NONE,
+        };
+        assert!(!live.mouse(MouseEvent { column: 0, ..wheel }, area).unwrap());
+        for _ in 0..3 {
+            assert!(live.mouse(wheel, area).unwrap());
+        }
+        live.input(Event::Key(KeyEvent::new(KeyCode::Char(']'), Mod::CONTROL)))
+            .unwrap();
+        for expected in [3, 5, 0] {
+            assert!(
+                matches!(read.try_recv(), Ok(Request::Scroll {offset, above: 0}) if offset == expected)
+            );
+        }
+        assert!(matches!(read.try_recv(), Ok(Request::Input(bytes)) if bytes == [0x1d]));
+    }
+
+    #[test]
     fn keys_and_paste_respect_terminal_modes() {
         let modes = Modes {
             app_cursor: true,
@@ -403,6 +586,8 @@ mod tests {
         assert_eq!(key(KeyCode::Up, Mod::NONE), "\x1bOA");
         assert_eq!(key(KeyCode::Left, Mod::CONTROL), "\x1b[1;5D");
         assert_eq!(key(KeyCode::Char('C'), Mod::CONTROL), "\x03");
+        assert_eq!(key(KeyCode::Char(']'), Mod::CONTROL), "\x1d");
+        assert_eq!(key(KeyCode::Char('5'), Mod::CONTROL), "\x1d");
         assert_eq!(key(KeyCode::Char('/'), Mod::CONTROL), "\x1f");
         assert_eq!(key(KeyCode::Null, Mod::NONE), "\0");
         assert_eq!(key(KeyCode::Char('가'), Mod::ALT), "\x1b가");

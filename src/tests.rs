@@ -9,6 +9,47 @@ fn draw(app: &mut App, width: u16, height: u16) {
         .draw(|frame| app.layout = ui::draw(frame, app))
         .unwrap();
 }
+
+#[test]
+fn usage_fits_beside_buttons_and_keeps_the_period_in_compact_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    let window = |used| {
+        Some(usage::Window {
+            used,
+            reset: u64::MAX,
+        })
+    };
+    app.usage.codex = usage::Limits {
+        short: window(0),
+        week: window(81),
+    };
+    app.usage.claude = usage::Limits {
+        short: window(100),
+        week: window(40),
+    };
+    for (width, expected) in [
+        (140, "Codex 5h 0% 7d 81%  Claude 5h 100% 7d 40%"),
+        (82, "Codex 7d 81%  Claude 5h 100%"),
+        (44, ""),
+    ] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal
+            .draw(|frame| app.layout = ui::draw(frame, &app))
+            .unwrap();
+        let footer: String = (0..width)
+            .map(|x| terminal.backend().buffer()[(x, 23)].symbol())
+            .collect();
+        if expected.is_empty() {
+            assert!(!footer.contains('%'));
+        } else {
+            assert!(footer.trim_end().ends_with(expected), "{footer}");
+            for x in width - expected.len() as u16 - 1..width {
+                assert_eq!(app.layout.hit((x, 23).into()), None);
+            }
+        }
+    }
+}
 fn key(app: &mut App, code: Key) {
     assert!(
         app.handle(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
@@ -46,6 +87,160 @@ fn git(root: &Path, args: &[&str]) {
         "{:?}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn changes_staged_and_committed_open_three_different_patches_for_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    for value in ["initial", "branch", "index", "working"] {
+        fs::write(root.join("shared"), format!("{value}\n")).unwrap();
+        if value != "working" {
+            git(&root, &["add", "shared"]);
+        }
+        if matches!(value, "initial" | "branch") {
+            git(&root, &["commit", "--no-gpg-sign", "-m", value]);
+        }
+        if value == "initial" {
+            git(&root, &["checkout", "-b", "topic"]);
+        }
+    }
+    let mut app = App::new(vec![root]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Select(Panel::Changes));
+    for (i, (old, new)) in [
+        ("index", "working"),
+        ("branch", "index"),
+        ("initial", "branch"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        click(&mut app, Action::Open(i));
+        assert_eq!(app.current().tabs.len(), i + 1);
+        assert!(app.diff.contains(&format!("-{old}")));
+        assert!(app.diff.contains(&format!("+{new}")));
+    }
+    click(&mut app, Action::Tab(0));
+    assert!(app.diff.contains(&"+working".to_string()));
+}
+
+#[test]
+fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let folder = root.join("space");
+    for name in ["alpha", "clean", "omega"] {
+        git(
+            &root,
+            &["init", "-q", "-b", "main", &format!("space/{name}")],
+        );
+    }
+    let alpha = folder.join("alpha");
+    git(
+        &alpha,
+        &["commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial"],
+    );
+    git(&alpha, &["worktree", "add", "--detach", "../../outside"]);
+    fs::write(root.join("outside/shared.rs"), "external\n").unwrap();
+    fs::write(alpha.join("shared.rs"), "first\n").unwrap();
+    git(&alpha, &["add", "shared.rs"]);
+    fs::write(folder.join("omega/shared.rs"), "last\n").unwrap();
+    let mut app = App::new(vec![folder]).unwrap();
+    let mut worker = sync::Updates::start();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Select(Panel::Changes));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.current().changes_requested {
+        worker.tick(&mut app);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let report = &app.current().changes;
+    assert_eq!(report.groups.len(), 3);
+    assert_eq!(report.items.len(), 2);
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    terminal.draw(|f| app.layout = ui::draw(f, &app)).unwrap();
+    let panel = app.layout.right;
+    let line = |y| {
+        (panel.x..panel.right())
+            .map(|x| terminal.backend().buffer()[(x, panel.y + y)].symbol())
+            .collect::<String>()
+    };
+    assert!(line(3).contains("alpha"));
+    assert!(line(4).contains("Staged"));
+    assert!(line(5).contains("shared.rs"));
+    assert!(line(6).contains("Clean"));
+    assert!(line(7).contains("omega"));
+    assert!(line(8).contains("Changes"));
+    assert_eq!(app.layout.hit((panel.x + 3, panel.y + 6).into()), None);
+    click(&mut app, Action::ToggleChanges(0));
+    assert!(!visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(app.current().tabs.is_empty());
+    key(&mut app, Key::Enter);
+    draw(&mut app, 120, 24);
+    assert!(visible(&app, panel, Action::Open(0)));
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Enter);
+    assert_eq!(
+        app.current().page(),
+        Some(&Page::Diff("omega/shared.rs".into()))
+    );
+    assert!(app.diff.iter().any(|s| s == "+last"));
+    click(&mut app, Action::Open(0));
+    assert_eq!(
+        app.current().page(),
+        Some(&Page::Diff(changes::Key {
+            path: "alpha/shared.rs".into(),
+            kind: changes::Kind::Staged
+        }))
+    );
+    assert!(app.diff.iter().any(|s| s == "+first"));
+    assert_eq!(app.current().tabs.len(), 2);
+    assert_eq!(app.selected, 0);
+}
+
+#[test]
+fn scrolling_a_folder_keeps_the_repository_visible_and_folding_keeps_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for name in ["alpha", "beta"] {
+        git(&root, &["init", "-q", name]);
+        for i in 0..25 {
+            fs::write(root.join(name).join(format!("file-{i:02}")), "demo").unwrap();
+        }
+    }
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    let w = app.current_mut();
+    w.panel = Panel::Changes;
+    w.set_changes(changes::scan(&root, Some(&["alpha".into(), "beta".into()])));
+    app.attached = true;
+    draw(&mut app, 120, 24);
+    let panel = app.layout.right;
+    pointer_event(
+        &mut app,
+        (panel.x + 3, panel.y + 5),
+        MouseEventKind::ScrollDown,
+    );
+    draw(&mut app, 120, 24);
+    assert_eq!(app.current().change, 0);
+    assert_eq!(
+        app.layout.hit((panel.x + 3, panel.y + 2).into()),
+        Some(Action::ToggleChanges(0))
+    );
+    assert_eq!(
+        app.layout.hit((panel.x + 3, panel.y + 3).into()),
+        Some(Action::Open(1))
+    );
+    click(&mut app, Action::ToggleChanges(0));
+    assert!(app.attached);
+    assert_eq!(
+        app.layout.hit((panel.x + 3, panel.y + 4).into()),
+        Some(Action::ToggleChanges(1))
+    );
+    assert!(visible(&app, panel, Action::Open(25)));
 }
 
 #[test]
@@ -146,7 +341,10 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
         title: String::new(),
         dir: Some(a.clone()),
         agents: vec![agent(&a), agent(&b)],
-        activity: None,
+        activity: subline_terminal_proto::activity::Display::direct(
+            subline_terminal_proto::SessionId(7),
+            None,
+        ),
         note: String::new(),
         depth: 0,
         windows: 0,
@@ -219,13 +417,17 @@ fn agents_keep_tasks_sessions_and_history_distinct_across_updates() {
         title: String::new(),
         dir: Some(root),
         agents: vec![],
-        activity: None,
+        activity: subline_terminal_proto::activity::Display::direct(
+            subline_terminal_proto::SessionId(9),
+            None,
+        ),
         note: String::new(),
         depth: 0,
         windows: 0,
     }]));
     let card = |id, state: &str| tasks::Card {
         id,
+        session: None,
         title: format!("Goal {id}"),
         state: state.into(),
         detail: vec!["Which branch?".into()],
@@ -263,6 +465,7 @@ fn narrow_task_detail_wraps_and_scrolls_to_the_last_line_offline() {
     let mut app = App::new(vec![temp.path().to_owned()]).unwrap();
     let card = tasks::Card {
         id: 5,
+        session: None,
         title: "Measure".into(),
         state: "review".into(),
         detail: vec![
@@ -626,4 +829,393 @@ fn cancel_a_scan_and_jump_to_a_directory_with_a_pasted_path() {
     };
     assert!(matches!(p.view, View::Folders));
     assert_eq!(p.folder, root.join("next folder"));
+}
+
+fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
+    Session {
+        id,
+        parent,
+        name: format!("job-{id}"),
+        agents: vec![],
+        title: String::new(),
+        dir: Some(root.into()),
+        activity: subline_terminal_proto::activity::Display::direct(
+            subline_terminal_proto::SessionId(id),
+            Some(subline_terminal_proto::activity::State::Working),
+        ),
+        note: String::new(),
+        depth: 0,
+        windows: 0,
+    }
+}
+
+fn visible(app: &App, area: ratatui::layout::Rect, action: Action) -> bool {
+    area.positions().any(|p| app.layout.hit(p) == Some(action))
+}
+
+#[test]
+fn wheel_can_hide_the_active_worktree_without_moving_input() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = (0..12)
+        .map(|i| {
+            let path = temp.path().join(format!("project-{i}"));
+            fs::create_dir(&path).unwrap();
+            path
+        })
+        .collect();
+    let mut app = App::new(paths).unwrap();
+    app.attached = true;
+    app.focus_right = false;
+    draw(&mut app, 120, 12);
+    for _ in 0..20 {
+        pointer_event(&mut app, (2, 4), MouseEventKind::ScrollDown);
+    }
+    draw(&mut app, 120, 12);
+    assert!(app.attached && !app.focus_right);
+    assert_eq!(app.selected, 0);
+    assert!(!visible(&app, app.layout.left, Action::Switch(0)));
+    assert!(visible(&app, app.layout.left, Action::Switch(11)));
+    key(&mut app, Key::F(6));
+    key(&mut app, Key::Down);
+    draw(&mut app, 120, 12);
+    assert_eq!(app.selected, 1);
+    assert!(visible(&app, app.layout.left, Action::Switch(1)));
+}
+
+#[test]
+fn side_panels_scroll_independently_and_click_the_displayed_item() {
+    let temp = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        fs::write(temp.path().join(format!("file-{i:02}")), "").unwrap();
+    }
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    app.update(Ok((1..=40)
+        .map(|i| session_row(i, None, temp.path()))
+        .collect()));
+    app.current_mut().changes.items = (0..40)
+        .map(|i| changes::Change {
+            key: changes::Key {
+                path: format!("file-{i:02}").into(),
+                kind: changes::Kind::Changes,
+            },
+            status: "M".into(),
+            comparison: None,
+        })
+        .collect();
+    for panel in [Panel::Files, Panel::Agents, Panel::Changes] {
+        app.current_mut().panel = panel;
+        draw(&mut app, 120, 24);
+        let right = app.layout.right;
+        pointer_event(
+            &mut app,
+            (right.x + 2, right.y + 4),
+            MouseEventKind::ScrollDown,
+        );
+        draw(&mut app, 120, 24);
+        assert!(!app.focus_right);
+        assert_eq!(app.current_mut().panel_view().first(), 3);
+        if panel != Panel::Files {
+            let first = if panel == Panel::Changes { 2 } else { 3 };
+            assert!(visible(&app, right, Action::Open(first)));
+            assert!(!visible(&app, right, Action::Open(0)));
+        }
+    }
+    assert_eq!((app.current().agent, app.current().change), (0, 0));
+    app.current_mut().panel = Panel::Files;
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Open(0));
+    assert!(app.current().files.path().unwrap().ends_with("file-03"));
+    app.current_mut().panel = Panel::Agents;
+    app.focus_right = true;
+    key(&mut app, Key::Down);
+    draw(&mut app, 120, 24);
+    assert_eq!(app.current().agent, 1);
+    assert!(visible(&app, app.layout.right, Action::Open(1)));
+}
+
+#[test]
+fn wheel_over_tabs_and_overview_preserves_the_active_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    app.update(Ok((1..=12)
+        .map(|i| session_row(i, None, temp.path()))
+        .collect()));
+    draw(&mut app, 120, 24);
+    let body = app.layout.body;
+    pointer_event(
+        &mut app,
+        (body.x + 2, body.y + 8),
+        MouseEventKind::ScrollDown,
+    );
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, body, Action::Session(1)));
+    assert!(visible(&app, body, Action::Session(2)));
+    assert!(app.current().active.is_none());
+    for i in 1..=12 {
+        app.current_mut().open(Page::Terminal(i))
+    }
+    draw(&mut app, 120, 24);
+    let tabs = app.layout.tabs;
+    pointer_event(&mut app, (tabs.x + 9, tabs.y), MouseEventKind::ScrollUp);
+    draw(&mut app, 120, 24);
+    assert_eq!(app.terminal(), Some(12));
+    assert!(!visible(&app, tabs, Action::Tab(11)));
+    key(&mut app, Key::Char(']'));
+    draw(&mut app, 120, 24);
+    assert!(visible(&app, tabs, Action::Tab(0)));
+}
+
+#[test]
+fn picker_wheel_does_not_move_the_keyboard_selection() {
+    use picker::{Command::Row, Picker};
+    let temp = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        fs::create_dir(temp.path().join(format!("folder-{i:02}"))).unwrap();
+    }
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    app.project = Some(catalog::Prompt::Open(Picker::new(temp.path()).unwrap()));
+    draw(&mut app, 120, 24);
+    let list = app.layout.picker_list;
+    pointer_event(&mut app, (0, 0), MouseEventKind::ScrollDown);
+    draw(&mut app, 120, 24);
+    assert!(visible(&app, list, Action::Picker(Row(0))));
+    pointer_event(&mut app, (list.x + 1, list.y), MouseEventKind::ScrollDown);
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, list, Action::Picker(Row(0))));
+    key(&mut app, Key::Down);
+    draw(&mut app, 120, 24);
+    let Some(catalog::Prompt::Open(p)) = &app.project else {
+        panic!()
+    };
+    assert_eq!(p.index, 1);
+    assert!(visible(&app, list, Action::Picker(Row(1))));
+}
+
+#[test]
+fn task_titles_update_without_moving_focus_or_reopening_the_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![tmp.path().into()]).unwrap();
+    let mut member = session_row(7, None, tmp.path());
+    member.name = "slc-member-R3".into();
+    app.update(Ok(vec![member.clone()]));
+    app.current_mut().update_board(Ok(vec![tasks::Card {
+        id: 4,
+        session: Some(7),
+        title: "Fix tabs".into(),
+        state: "running".into(),
+        detail: vec![],
+    }]));
+    app.current_mut().show_activity = true;
+    app.current_mut().open(Page::Terminal(7));
+    app.attached = true;
+    for (note, expected) in [
+        ("T4", "Fix tabs"),
+        ("Test tabs", "Test tabs"),
+        ("T4 · question", "Fix tabs"),
+    ] {
+        member.title = note.into();
+        app.update(Ok(vec![member.clone()]));
+        let mut terminal = Terminal::new(TestBackend::new(164, 24)).unwrap();
+        terminal
+            .draw(|frame| app.layout = ui::draw(frame, &app))
+            .unwrap();
+        for area in [app.layout.left, app.layout.tabs] {
+            let text: String = area
+                .positions()
+                .map(|p| terminal.backend().buffer()[p].symbol())
+                .collect();
+            assert!(text.contains(expected), "{text}");
+        }
+        assert_eq!(app.terminal(), Some(7));
+        assert!(app.attached);
+        assert_eq!(app.current().tabs.len(), 1);
+    }
+}
+
+#[test]
+fn clicking_the_inherited_state_opens_the_member_in_its_own_checkout() {
+    use subline_terminal_proto::{
+        SessionId,
+        activity::{Display, State},
+    };
+    let lead = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![lead.path().into(), other.path().into()]).unwrap();
+    let mut parent = session_row(1, None, lead.path());
+    parent.activity = Display {
+        own: Some(State::Done),
+        state: Some(State::Waiting),
+        source: SessionId(2),
+        inferred: false,
+    };
+    let mut child = session_row(2, Some(1), other.path());
+    child.activity = Display::direct(SessionId(2), Some(State::Waiting));
+    app.update(Ok(vec![parent, child]));
+    app.current_mut().show_activity = true;
+    draw(&mut app, 120, 24);
+    let pos = app
+        .layout
+        .left
+        .positions()
+        .find(|&p| app.layout.hit(p) == Some(Action::Session(1)))
+        .unwrap();
+    assert!(
+        app.layout
+            .left
+            .positions()
+            .any(|p| p.y == pos.y && p.x > pos.x && app.layout.hit(p) == Some(Action::Session(2)))
+    );
+    click(&mut app, Action::Session(2));
+    assert_eq!(app.selected, 1);
+    assert_eq!(app.focus_session, Some(2));
+}
+
+#[test]
+fn workspace_shows_live_children_across_roots_and_routes_clicks_to_the_owner() {
+    let lead = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![lead.path().into(), other.path().into()]).unwrap();
+    let mut child = session_row(2, Some(1), other.path());
+    child.activity = subline_terminal_proto::activity::Display::direct(
+        subline_terminal_proto::SessionId(2),
+        Some(subline_terminal_proto::activity::State::Waiting),
+    );
+    app.update(Ok(vec![
+        session_row(1, None, lead.path()),
+        child,
+        session_row(3, None, lead.path()),
+    ]));
+    app.current_mut().update_board(Ok(vec![tasks::Card {
+        id: 42,
+        session: None,
+        title: "Check input".into(),
+        state: "review".into(),
+        detail: vec![],
+    }]));
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, app.layout.left, Action::Session(2)));
+    app.attached = true;
+    click(&mut app, Action::Activity(0));
+    assert!(app.attached);
+    for id in 1..=3 {
+        assert!(visible(&app, app.layout.left, Action::Session(id)));
+    }
+    click(&mut app, Action::Session(2));
+    assert_eq!(app.selected, 1);
+    assert_eq!(app.focus_session, Some(2));
+    assert_eq!(app.terminal(), Some(2));
+    click(&mut app, Action::Task(42));
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.current().page(), Some(&Page::Task(42)));
+    app.update(Ok(vec![session_row(1, None, lead.path())]));
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, app.layout.left, Action::Session(2)));
+}
+
+#[test]
+fn file_tab_offers_the_same_editor_by_keyboard_and_pointer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("hello.rs");
+    fs::write(&path, "fn main() {}\n").unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Open(0));
+    assert!(app.edit.is_none());
+    key(&mut app, Key::Char('e'));
+    assert_eq!(app.edit.take().unwrap().path, path);
+    draw(&mut app, 44, 10);
+    click(&mut app, Action::Edit(0));
+    assert_eq!(app.edit.take().unwrap().path, path);
+    assert_eq!(app.current().tabs.len(), 1);
+}
+
+#[test]
+fn terminal_created_outside_roots_stays_with_its_tab_until_closed() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![a.path().into(), b.path().into()]).unwrap();
+    app.update(Ok(vec![session_row(7, None, outside.path())]));
+    app.pending = Some((7, Instant::now()));
+    assert!(app.tick());
+    assert_eq!(app.focus_session, Some(7));
+    app.attached = true;
+    app.update(Ok(vec![session_row(7, None, b.path())]));
+    assert!(app.attached && !app.interrupted);
+    assert!(app.trees[1].sessions.is_empty());
+    app.act(Action::Switch(1)).unwrap();
+    app.update(Ok(vec![session_row(7, None, outside.path())]));
+    app.act(Action::Switch(0)).unwrap();
+    assert_eq!(app.focus_session, Some(7));
+    app.update(Ok(vec![session_row(7, None, b.path())]));
+    app.act(Action::Close).unwrap();
+    assert!(app.current().sessions.is_empty());
+    assert!(app.trees[1].session(7).is_some());
+}
+
+#[test]
+fn terminal_exit_removes_docked_tabs_without_redirecting_input() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    app.update(Ok((1..=3)
+        .map(|id| session_row(id, None, root.path()))
+        .collect()));
+    for id in 1..=3 {
+        app.current_mut().open(Page::Terminal(id));
+    }
+    app.current_mut()
+        .place(0, 2, Some(dock::Edge::Left))
+        .unwrap();
+    app.current_mut().select(2);
+    app.attached = true;
+    app.request_focus();
+    assert!(app.end_sessions(&[1].into()));
+    assert!(app.attached);
+    assert_eq!(app.terminal(), Some(3));
+    assert_eq!(app.current().active, Some(1));
+    assert!(app.current().dock.as_ref().unwrap().contains(1));
+    app.live_ended(3);
+    assert_eq!(app.terminal(), Some(2));
+    assert!(!app.attached && !app.interrupted);
+    assert_eq!(app.focus_session, None);
+    assert!(!app.focus_after_layout());
+}
+
+#[test]
+fn terminal_missing_without_exit_stops_input_even_if_name_is_reused() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    let mut row = session_row(7, None, root.path());
+    app.update(Ok(vec![row.clone()]));
+    app.act(Action::Session(7)).unwrap();
+    app.attached = true;
+    row.id = 8;
+    app.update(Ok(vec![row]));
+    assert!(app.interrupted && !app.attached);
+    assert_eq!(app.terminal(), Some(7));
+    assert_eq!(app.focus_session, None);
+    assert!(app.end_sessions(&[7].into()));
+    assert!(!app.interrupted && !app.attached);
+    assert!(app.current().tabs.is_empty());
+    assert!(app.current().session(8).is_some());
+}
+
+#[test]
+fn terminal_background_exit_keeps_the_other_worktree_attached() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![a.path().into(), b.path().into()]).unwrap();
+    app.update(Ok(vec![
+        session_row(1, None, a.path()),
+        session_row(2, None, b.path()),
+    ]));
+    app.act(Action::Session(1)).unwrap();
+    app.act(Action::Session(2)).unwrap();
+    app.focus_session = None;
+    app.attached = true;
+    assert!(app.end_sessions(&[1].into()));
+    assert!(app.trees[0].tabs.is_empty());
+    assert!(app.attached && !app.interrupted);
+    assert_eq!(app.terminal(), Some(2));
 }

@@ -73,7 +73,8 @@ impl Bridge {
             .tempdir_in("/tmp")?;
         let path = tmp.path().join("run");
         let listener = UnixListener::bind(&path)?;
-        let bytes = serde_json::to_vec(&(dir, run, session, token))?;
+        let daemon = subline_terminal_proto::paths::local_socket_path();
+        let bytes = serde_json::to_vec(&(dir, run, session, token, daemon))?;
         thread::Builder::new()
             .name("member-context".into())
             .spawn(move || {
@@ -98,13 +99,14 @@ pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
         !bytes.is_empty(),
         "command outside the assigned member process tree"
     );
-    let (dir, run, session, token) = serde_json::from_slice(&bytes)?;
+    let (dir, run, session, token, daemon) = serde_json::from_slice(&bytes)?;
     Ok((
         dir,
         Binding {
             run,
             session,
             token,
+            daemon,
         },
     ))
 }

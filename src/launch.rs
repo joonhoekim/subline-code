@@ -53,6 +53,11 @@ pub fn launch(
     vars.push(state);
     vars.push(format!("SUBLINE_CODE_RUN={run}").into_bytes());
     vars.push(format!("SUBLINE_CODE_TICKET={ticket}").into_bytes());
+    if wire::remote::host().is_none()
+        && let Some(parent) = wire::env::own_session()
+    {
+        vars.push(format!("SUBLINE_CODE_PARENT={parent}").into_bytes());
+    }
 
     let mut socket = sessions::connect_for_creation().map_err(error)?;
     wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;

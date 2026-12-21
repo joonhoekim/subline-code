@@ -53,6 +53,9 @@ impl App {
                     if !self.attached {
                         self.request_focus()
                     }
+                } else if self.layout.left.contains(p) || self.layout.right.contains(p) {
+                    self.detach();
+                    self.focus_right = self.layout.right.contains(p);
                 }
             }
             Dragging(Left) | Up(Left) => {
@@ -107,16 +110,15 @@ impl App {
             ScrollUp | ScrollDown if self.drag.is_none() => {
                 let by = if matches!(m.kind, ScrollUp) { -1 } else { 1 };
                 if self.layout.right.contains(p) {
-                    self.focus_right = !self.attached;
-                    self.current_mut().move_selection(by)
+                    self.current_mut().panel_view().scroll(by * 3)
+                } else if self.layout.left.contains(p) {
+                    self.workspace_view.scroll(by * 3)
+                } else if self.layout.tabs.contains(p) {
+                    self.current_mut().tab_view.scroll(by)
                 } else if let Some(pane) = self.layout.geometry.at(p) {
                     self.scroll_pane(pane, by * 3)
-                } else if self.layout.left.contains(p) && !self.attached {
-                    self.switch(
-                        self.selected
-                            .saturating_add_signed(by as isize)
-                            .min(self.trees.len() - 1),
-                    )?;
+                } else if self.current().active.is_none() && self.layout.body.contains(p) {
+                    self.current_mut().overview.scroll(by)
                 }
             }
             _ => (),
