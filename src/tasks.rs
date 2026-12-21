@@ -1,5 +1,6 @@
 //! Commands and views shared by the local operator and members.
 mod bridge;
+mod browser;
 mod preview;
 mod process;
 mod watch;
@@ -24,7 +25,7 @@ slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
 slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
 slc task show TASK
-slc task preview RUN [--open]
+slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
 slc task accept RUN NOTE
@@ -35,13 +36,16 @@ slc context [--run RUN]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
-slc finish SUMMARY --evidence TEXT [--preview URL]
+slc browser open URL | url | close
+slc browser fill SELECTOR TEXT | click SELECTOR | screenshot PATH
+slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
 Inbox and watch cover the task database unless --repo selects one worktree.
 Watch reads one batch of events after a sequence number. The default wait is zero.
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
-Preview prints the local HTTP(S) URL for a pending review. --open launches the browser.
+Preview prints the pending URL. --open activates the submitted tab or opens a plain link.
+--tab hands off the member's original browser tab until the lead accepts or stops the run.
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
@@ -125,7 +129,12 @@ fn card(task: Task, lead: bool, dir: &Path) -> Card {
             detail.push(format!("Evidence  {evidence}"))
         }
         if let Some(url) = &run.preview {
-            detail.push(format!("Preview  {url}"));
+            let label = if run.tab.is_some() {
+                "Live tab"
+            } else {
+                "Preview"
+            };
+            detail.push(format!("{label}  {url}"));
             if lead && current && run.state == "review" {
                 detail.push(format!("slc task preview R{} --open", run.id));
             }
@@ -316,7 +325,7 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 {prefix} ack Q_NUMBER
 {prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
 
-For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. Omit credentials and private tokens.
+For a local web preview, add --preview 'http://127.0.0.1:PORT/PATH' to finish. To submit a live tab, use the same prefix with browser open URL, browser fill SELECTOR TEXT, browser click SELECTOR or browser screenshot PATH. Add --tab to finish to hand off the original tab. Omit credentials and private tokens.
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Do not share session credentials or delegate further.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
@@ -466,11 +475,13 @@ fn print_inbox(item: InboxItem) {
             result,
             evidence,
             preview,
+            tab,
         } => {
             println!("  review  {}", line(&result));
             println!("  Evidence  {}", line(&evidence));
             if let Some(url) = preview {
-                println!("  Preview  {}", line(&url));
+                let label = if tab.is_some() { "Live tab" } else { "Preview" };
+                println!("  {label}  {}", line(&url));
             }
         }
         InboxKind::Undelivered {
@@ -550,7 +561,10 @@ impl Options {
 
 pub fn handles(args: &[OsString]) -> bool {
     match args.first().and_then(|s| s.to_str()) {
-        Some("task" | "ask" | "wait" | "ack" | "finish" | "__member" | "--via") => true,
+        Some(
+            "task" | "ask" | "wait" | "ack" | "finish" | "__member" | "__tab_owner" | "--via"
+            | "browser",
+        ) => true,
         Some("context") => is_member() || args.get(1).is_some_and(|a| a == "--run"),
         _ => false,
     }
@@ -568,9 +582,16 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     if a[0] == "__member" {
         return bootstrap(&a[1..]);
     }
+    if a[0] == "__tab_owner" {
+        return browser::serve();
+    }
     let via = if a[0] == "--via" {
         ensure!(
-            a.len() >= 3 && matches!(a[2].as_str(), "context" | "ask" | "wait" | "ack" | "finish"),
+            a.len() >= 3
+                && matches!(
+                    a[2].as_str(),
+                    "context" | "ask" | "wait" | "ack" | "finish" | "browser"
+                ),
             "expected a member command"
         );
         let path = &a[1];
@@ -588,6 +609,14 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         return Ok(());
     }
     let op = a[0].as_str();
+    if !lead && op == "browser" {
+        let (dir, binding) = match via {
+            Some(path) => bridge::connect(path)?,
+            None => (state_dir()?, Binding::load()?),
+        };
+        let db = Store::reader(&dir)?.context("task database unavailable")?;
+        return browser::command(&dir, &db, &binding.member(), &a[1..]);
+    }
     ensure!(
         lead == matches!(
             op,
@@ -689,11 +718,15 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             "finish" => {
                 let evidence = options.take("--evidence")?.context("missing --evidence")?;
                 let preview = options.take("--preview")?;
+                let tab = options.flag("--tab");
                 options.done()?;
-                println!(
-                    "R{}",
+                ensure!(!tab || preview.is_none(), "choose --preview or --tab");
+                let run = if tab {
+                    browser::finish(&mut db, &m, &pos[1], &evidence, &key)?
+                } else {
                     db.finish_with_preview(&m, &pos[1], &evidence, preview.as_deref(), &key)?
-                )
+                };
+                println!("R{run}")
             }
             _ => bail!("unknown member command"),
         }

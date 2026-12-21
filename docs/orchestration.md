@@ -103,6 +103,28 @@ From a lead shell, `slc task preview R1` prints the address for a pending review
 
 The browser connects from the lead's machine, using its own cookies and settings. Check that the intended server still owns the port. Another process can take the port, and a page can redirect elsewhere. Opening a URL can change local application state. The workbench reports immediate launcher errors. A successful handoff does not verify page loading. The workbench does not start servers, forward ports or retain a member's browser state.
 
+## Handing off a live tab
+
+Use a live tab when the reviewer needs the current page, including unsaved form values or scroll position. Start a local server independently if the page needs to keep making requests after the member exits. Use [session ports](ports.md) to find candidate ports and check which service owns them.
+
+The member runs these commands with its assigned prefix. Replace the URL and selectors with the page under review.
+
+```sh
+"$SUBLINE_CODE_BIN" browser open 'http://127.0.0.1:3000/form'
+"$SUBLINE_CODE_BIN" browser fill '#name' 'Review example'
+"$SUBLINE_CODE_BIN" browser click '#next'
+"$SUBLINE_CODE_BIN" browser screenshot member.png
+"$SUBLINE_CODE_BIN" finish 'Prepared step two' --evidence 'Checked initial values' --tab --request final
+```
+
+- Each run can have one live tab in its own temporary Chrome or Chromium profile. `browser url` prints its current URL. `browser close` ends the private browser before submission. Use only trusted local pages. A page can contact other servers and observe entered text. Keep secrets out of URLs, arguments, test fields and screenshots.
+- Selectors use the first matching element in the top document. Filling an input or textarea dispatches input and change events. A DOM click may have side effects. Pages requiring trusted physical input may ignore it. Screenshots save the visible viewport to a new PNG file and never replace an existing file.
+- Choose `--tab` or `--preview URL` at submission. After a successful `--tab`, member commands can no longer control the browser. The review records the origin (scheme, host and port) and a unique tab instance. Paths, query strings and fragments stay out of the stored address.
+- In the pending review, press `b` then `o`. The lead can also run `slc task preview R1 --open` or `slc task preview R1 --screenshot lead.png`. Without a flag the command prints the submitted origin. Activation asks the window manager to show the original tab. The page is live and may change. A closed tab, a different origin or a lost owner prevents handoff. There is no automatic navigation or replacement.
+- Accepting or stopping the run ends its private browser and removes the temporary profile on normal shutdown. Save any needed screenshots first. This feature cannot restore a tab after a reboot.
+
+Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the member for screenshot-only review without a visible window. The [driver](../src/tasks/browser/driver/README.md) uses a private pipe and opens no debugging port.
+
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.

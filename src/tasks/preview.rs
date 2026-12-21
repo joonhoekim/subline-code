@@ -21,13 +21,27 @@ fn url(item: &InboxItem) -> Result<&str> {
 
 pub(super) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
     let open = options.flag("--open");
+    let screenshot = options.take("--screenshot")?;
+    ensure!(
+        !open || screenshot.is_none(),
+        "choose --open or --screenshot"
+    );
     options.done()?;
     let item = db
         .inbox(None)?
         .into_iter()
         .find(|i| i.run == run && matches!(i.kind, InboxKind::Review { .. }))
         .with_context(|| format!("no pending review for R{run}"))?;
-    if open {
+    if let Some(path) = screenshot {
+        let InboxKind::Review {
+            tab: Some(instance),
+            ..
+        } = &item.kind
+        else {
+            bail!("no live tab for R{run}")
+        };
+        super::browser::review(db, run, instance, Some(&path))
+    } else if open {
         open_preview(&item)
     } else {
         println!("{}", url(&item)?);
@@ -45,6 +59,13 @@ pub(crate) fn open_preview(item: &InboxItem) -> Result<()> {
             .contains(item),
         "review changed, reopen the inbox"
     );
+    if let InboxKind::Review {
+        tab: Some(instance),
+        ..
+    } = &item.kind
+    {
+        return super::browser::review(&db, item.run, instance, None);
+    }
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {

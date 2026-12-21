@@ -23,6 +23,7 @@ pub enum InboxKind {
         result: String,
         evidence: String,
         preview: Option<String>,
+        tab: Option<String>,
     },
     Undelivered {
         id: i64,
@@ -54,6 +55,7 @@ pub struct Run {
     pub result: Option<String>,
     pub evidence: Option<String>,
     pub preview: Option<String>,
+    pub tab: Option<String>,
     pub decision: Option<String>,
     pub questions: Vec<Question>,
 }
@@ -121,6 +123,7 @@ impl Store {
                     result: row.get(6)?,
                     evidence: row.get(7)?,
                     preview: row.get(12)?,
+                    tab: row.get(13)?,
                 },
                 "stopped" => InboxKind::Undelivered {
                     id: row.get(8)?,
@@ -190,10 +193,14 @@ impl Store {
 
 // A reader can see a version 1 database before the first upgraded writer opens it.
 fn preview_column(db: &Connection) -> Result<&'static str> {
-    Ok(if db.table_exists(None, "run_previews")? {
-        "(SELECT url FROM run_previews WHERE run=r.id)"
+    Ok(if db.table_exists(None, "run_tabs")? {
+        "coalesce((SELECT url FROM run_tabs WHERE run=r.id),
+                  (SELECT url FROM run_previews WHERE run=r.id)),
+         (SELECT instance FROM run_tabs WHERE run=r.id)"
+    } else if db.table_exists(None, "run_previews")? {
+        "(SELECT url FROM run_previews WHERE run=r.id),NULL"
     } else {
-        "NULL"
+        "NULL,NULL"
     })
 }
 
@@ -250,8 +257,9 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                 evidence: r.get(4)?,
                 decision: r.get(5)?,
                 preview: r.get(6)?,
+                tab: r.get(7)?,
                 observation_key: r
-                    .get::<_, Option<String>>(7)?
+                    .get::<_, Option<String>>(8)?
                     .map(|member| super::hash(&format!("process:{member}"))),
                 questions: vec![],
             })

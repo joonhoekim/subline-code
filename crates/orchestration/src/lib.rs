@@ -18,7 +18,7 @@ pub mod events;
 mod preview;
 mod read;
 pub use dependencies::Dependency;
-pub use preview::validate_preview;
+pub use preview::{tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 
 pub struct Store(Connection);
@@ -96,6 +96,11 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS run_previews (
                 run INTEGER PRIMARY KEY REFERENCES runs(id),
                 url TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS run_tabs (
+                run INTEGER PRIMARY KEY REFERENCES runs(id),
+                url TEXT NOT NULL,
+                instance TEXT NOT NULL UNIQUE
             )",
         )?;
         tx.commit()?;
@@ -376,11 +381,48 @@ impl Store {
         preview: Option<&str>,
         key: &str,
     ) -> Result<i64> {
+        self.submit(m, result, evidence, preview.map(|url| (url, None)), key)
+    }
+
+    pub fn finish_with_tab(
+        &mut self,
+        m: &Member<'_>,
+        result: &str,
+        evidence: &str,
+        url: &str,
+        instance: &str,
+        key: &str,
+    ) -> Result<i64> {
+        ensure!(
+            instance.len() == 64 && instance.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid tab identity"
+        );
+        self.submit(
+            m,
+            result,
+            evidence,
+            Some((tab_origin(url)?, Some(instance))),
+            key,
+        )
+    }
+
+    fn submit(
+        &mut self,
+        m: &Member<'_>,
+        result: &str,
+        evidence: &str,
+        preview: Option<(&str, Option<&str>)>,
+        key: &str,
+    ) -> Result<i64> {
         required(result)?;
         required(evidence)?;
-        let payload = if let Some(url) = preview {
+        let payload = if let Some((url, tab)) = preview {
             validate_preview(url)?;
-            json!(["finish", result, evidence, url])
+            if let Some(instance) = tab {
+                json!(["finish", result, evidence, url, instance])
+            } else {
+                json!(["finish", result, evidence, url])
+            }
         } else {
             json!(["finish", result, evidence])
         };
@@ -392,7 +434,13 @@ impl Store {
                 params![result, evidence, m.run, m.run],
             )?;
             ensure!(n == 1, "outstanding decisions must be acknowledged");
-            if let Some(url) = preview {
+            // Older readers must never turn a missing live tab into a fresh navigation.
+            if let Some((url, Some(instance))) = preview {
+                tx.execute(
+                    "INSERT INTO run_tabs(run,url,instance) VALUES(?,?,?)",
+                    params![m.run, url, instance],
+                )?;
+            } else if let Some((url, None)) = preview {
                 tx.execute(
                     "INSERT INTO run_previews(run,url) VALUES(?,?)",
                     params![m.run, url],

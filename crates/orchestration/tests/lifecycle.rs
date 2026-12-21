@@ -78,6 +78,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
             result: "ready".into(),
             evidence: "checks passed".into(),
             preview: None,
+            tab: None,
         },
     };
     let all = reader.inbox(None).unwrap();
@@ -336,6 +337,55 @@ fn previews_require_an_exact_loopback_authority() {
 }
 
 #[test]
+fn a_live_tab_cannot_replay_as_a_link_or_as_another_tab() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("state");
+    let mut db = Store::open(&dir)?;
+    let task = new_task(&mut db, tmp.path(), "task");
+    let (id, token) = run(&mut db, task, "start", "1");
+    let member = Member {
+        run: id,
+        session: "1",
+        token: &token,
+    };
+    let url = "http://localhost:4321/form?items[]=sensitive#private";
+    let instance = subline_core::random_key()?;
+    let finish =
+        |db: &mut Store, tab| db.finish_with_tab(&member, "ready", "passed", url, tab, "done");
+    assert!(finish(&mut db, "invalid").is_err());
+    let q = db.ask(&member, "Which view?", "ask")?;
+    assert!(finish(&mut db, &instance).is_err());
+    assert_eq!(db.task(task)?.runs[0].tab, None);
+    db.reply(q, "left", "answer")?;
+    db.delivered(&member, q)?;
+    db.ack(&member, q, "ack")?;
+    assert_eq!(finish(&mut db, &instance)?, id);
+    drop(db);
+    let mut db = Store::open(&dir)?;
+    assert_eq!(finish(&mut db, &instance)?, id);
+    assert!(finish(&mut db, &subline_core::random_key()?).is_err());
+    assert!(
+        db.finish_with_preview(&member, "ready", "passed", Some(url), "done")
+            .is_err()
+    );
+    let legacy = rusqlite::Connection::open(dir.join("tasks.sqlite3"))?;
+    assert_eq!(
+        legacy.query_row("SELECT count(*) FROM run_previews", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    assert!(matches!(&db.inbox(None)?[0].kind, InboxKind::Review {
+        tab: Some(tab), preview: Some(link), ..
+    } if *tab == instance && link == "http://localhost:4321"));
+    db.decide(id, false, "revise", "decision")?;
+    run(&mut db, task, "retry", "2");
+    let history = db.task(task)?.runs;
+    assert_eq!(history[0].tab, None);
+    assert_eq!(history[1].tab.as_ref(), Some(&instance));
+    Ok(())
+}
+
+#[test]
 fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("state");
@@ -374,6 +424,7 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
             result: "ready".into(),
             evidence: "passed".into(),
             preview: Some(url.into()),
+            tab: None,
         }
     );
 

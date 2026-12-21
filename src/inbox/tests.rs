@@ -161,6 +161,7 @@ fn compact_review_decisions_are_explicit_and_reads_can_fail() {
         result: "result".into(),
         evidence: "evidence".into(),
         preview: None,
+        tab: None,
     };
     app.inbox.replace(vec![item]);
     app.inbox.show().unwrap();
@@ -194,6 +195,7 @@ fn preview_review(root: &std::path::Path, url: &str) -> App {
         result: "result".into(),
         evidence: "evidence".into(),
         preview: Some(url.into()),
+        tab: None,
     };
     app.inbox.replace(vec![item]);
     app.inbox.show().unwrap();
@@ -221,6 +223,24 @@ fn check_browser_result(app: &mut App) {
     }
     let text = screen(app, 44, 10);
     assert!(text.contains("Sent to external browser"), "{text}");
+}
+
+#[test]
+fn live_tab_confirmation_distinguishes_an_existing_page_from_a_fresh_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = preview_review(dir.path(), URL);
+    let mut item = app.inbox.items[0].clone();
+    if let Kind::Review { tab, .. } = &mut item.kind {
+        *tab = Some("original".into());
+    }
+    app.inbox.replace(vec![item]);
+    assert!(!screen(&mut app, 44, 16).contains("b Browser"));
+    press(&mut app, Key::Esc);
+    press(&mut app, Key::Enter);
+    assert!(screen(&mut app, 44, 16).contains("Live tab"));
+    press(&mut app, Key::Char('b'));
+    let confirmation = screen(&mut app, 44, 10);
+    assert!(confirmation.contains("original tab") && confirmation.contains(URL));
 }
 
 #[test]

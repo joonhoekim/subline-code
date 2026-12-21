@@ -61,11 +61,17 @@ struct Detail {
 }
 
 impl Detail {
-    fn preview(&self) -> Option<(&str, &str)> {
+    fn preview(&self) -> Option<(&str, &str, bool)> {
         match &self.item.kind {
             Kind::Review {
-                preview: Some(url), ..
-            } => Some((url, subline_core::validate_preview(url).ok()?)),
+                preview: Some(url),
+                tab,
+                ..
+            } => Some((
+                url,
+                subline_core::validate_preview(url).ok()?,
+                tab.is_some(),
+            )),
             _ => None,
         }
     }

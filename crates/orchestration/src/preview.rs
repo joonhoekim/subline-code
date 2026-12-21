@@ -6,6 +6,27 @@ pub fn validate_preview(url: &str) -> Result<&str> {
         url.len() <= 2048 && url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
         "preview URL must be at most 2048 visible ASCII characters without backslashes"
     );
+    let (authority, suffix) = split_local(url)?;
+    ensure!(
+        valid_suffix(suffix),
+        "invalid preview path, query or fragment"
+    );
+    Ok(authority)
+}
+
+/// Only the origin is needed to identify a live tab's server. Never persist its route.
+pub fn tab_origin(url: &str) -> Result<&str> {
+    ensure!(
+        url.len() <= 32768 && url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
+        "expected a visible ASCII tab URL up to 32768 bytes without backslashes"
+    );
+    let (_, suffix) = split_local(url)?;
+    let origin = &url[..url.len() - suffix.len()];
+    ensure!(origin.len() <= 2048, "invalid tab origin");
+    Ok(origin)
+}
+
+fn split_local(url: &str) -> Result<(&str, &str)> {
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
@@ -23,11 +44,7 @@ pub fn validate_preview(url: &str) -> Result<&str> {
             }),
         "expected a loopback host with an optional port from 1 to 65535"
     );
-    ensure!(
-        valid_suffix(suffix),
-        "invalid preview path, query or fragment"
-    );
-    Ok(authority)
+    Ok((authority, suffix))
 }
 
 fn valid_suffix(suffix: &str) -> bool {

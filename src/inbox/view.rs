@@ -302,7 +302,7 @@ impl Browser {
         f: &mut Frame,
         area: Rect,
         layout: &mut Layout,
-        (url, host): (&str, &str),
+        (url, host, live): (&str, &str, bool),
         current: bool,
     ) {
         let p = theme::get();
@@ -320,14 +320,35 @@ impl Browser {
                     ("Resize to show the full URL before opening", p.gold)
                 } else {
                     buttons.push(("o Open", Action::ConfirmBrowser));
-                    ("Open this URL in an external browser?", p.gold)
+                    (
+                        if live {
+                            "Show the member's original tab?"
+                        } else {
+                            "Open this URL in an external browser?"
+                        },
+                        p.gold,
+                    )
                 }
             }
             Self::Opening(_) => {
                 buttons.clear();
-                ("Opening in external browser…", p.blue)
+                (
+                    if live {
+                        "Activating the original tab…"
+                    } else {
+                        "Opening in external browser…"
+                    },
+                    p.blue,
+                )
             }
-            Self::Finished(Ok(())) => ("Sent to external browser", p.mint),
+            Self::Finished(Ok(())) => (
+                if live {
+                    "Activation requested for original tab"
+                } else {
+                    "Sent to external browser"
+                },
+                p.mint,
+            ),
             Self::Finished(Err(error)) => (error.as_str(), p.red),
         };
         f.render_widget(
@@ -369,12 +390,20 @@ impl Detail {
                 result,
                 evidence,
                 preview,
+                tab,
             } => {
                 add(result, p.text);
                 add("\nEvidence", p.mint);
                 add(evidence, p.text);
                 if let Some(url) = preview {
-                    add("\nPreview", p.mint);
+                    add(
+                        if tab.is_some() {
+                            "\nLive tab"
+                        } else {
+                            "\nPreview"
+                        },
+                        p.mint,
+                    );
                     add(url, p.text);
                 }
                 add(

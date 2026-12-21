@@ -85,6 +85,113 @@ fn member_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
 }
 
 #[test]
+#[ignore = "requires subline-terminald and Chrome or Chromium with sandbox support"]
+fn a_report_hands_the_same_live_tab_to_the_lead_after_member_exit() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
+    until(|| root.join("daemon.sock").exists());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    server.set_nonblocking(true).unwrap();
+    let fixture = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if let Ok((mut client, _)) = server.accept() {
+                client
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                if !matches!(client.read(&mut [0; 4096]), Ok(1..)) {
+                    continue;
+                }
+                client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<link rel=icon href='data:,'><input id=name><button onclick=\"if(document.querySelector('input').value==='kept') location.hash='filled'\">Submit</button>").unwrap();
+                return;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        panic!("no browser request");
+    });
+    ok(root, &["task", "new", "Handoff"]);
+    let start = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_BROWSER_HEADLESS", "1")
+        .args([
+            "task",
+            "start",
+            "T1",
+            "--",
+            "sh",
+            "-c",
+            r##"set -eu
+exec 2>errors
+s=$SUBLINE_CODE_BIN
+"$s" browser open "$0"
+"$s" browser fill '#name' kept
+"$s" browser click button
+"$s" browser url > page
+"$s" browser screenshot member.png
+"$s" finish done --evidence checked --tab --request final
+"$s" finish done --evidence checked --tab --request final
+if "$s" browser fill '#name' changed; then exit 7; fi
+if "$s" browser close; then exit 8; fi
+touch transferred"##,
+            &url,
+        ])
+        .output()
+        .unwrap();
+    assert!(start.status.success(), "{:?}", start.stderr);
+    let end = Instant::now() + Duration::from_secs(35);
+    loop {
+        let card = ok(root, &["task", "show", "T1"]);
+        if card.contains("direct command ended") || Instant::now() >= end {
+            assert!(
+                card.contains("R1  review") && root.join("transferred").exists(),
+                "{card}\n{}",
+                fs::read_to_string(root.join("errors")).unwrap_or_default()
+            );
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    fixture.join().unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("page")).unwrap().trim(),
+        format!("{url}#filled")
+    );
+    assert_eq!(
+        ok(root, &["task", "preview", "R1"]),
+        url.trim_end_matches('/')
+    );
+    assert!(ok(root, &["task", "inbox"]).contains("Live tab"));
+    ok(root, &["task", "preview", "R1", "--open"]);
+    ok(root, &["task", "preview", "R1", "--screenshot", "lead.png"]);
+    let original = fs::read(root.join("member.png")).unwrap();
+    assert!(original.starts_with(b"\x89PNG"));
+    assert_eq!(original, fs::read(root.join("lead.png")).unwrap());
+    assert!(
+        !cli(root, &["task", "preview", "R1", "--screenshot", "lead.png"])
+            .status
+            .success()
+    );
+    let db = subline_core::Store::reader(&root.join("state"))
+        .unwrap()
+        .unwrap();
+    let key = db.task(1).unwrap().runs.remove(0).observation_key.unwrap();
+    let endpoint = Path::new("/tmp").join(format!("slc-tab-{key}"));
+    assert!(endpoint.exists());
+    ok(root, &["task", "accept", "R1", "verified"]);
+    until(|| !endpoint.exists());
+    assert!(
+        !cli(root, &["task", "preview", "R1", "--open"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn lead_inbox_shows_worktrees_and_respects_repo_and_member_boundaries() {
     use subline_core::{Member, Store};
     let dir = tempfile::tempdir().unwrap();

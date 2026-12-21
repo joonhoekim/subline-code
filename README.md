@@ -108,7 +108,7 @@ Press `i` or click **Inbox** to see questions, reviews and replies that stopped 
 
 From a lead shell, use `slc task watch --after now --timeout 60` to wait for the next batch of task events. Pass the returned number to `--after` to resume. Use `task new GOAL --after T1,T2` to wait for two accepted tasks, `task list --ready` to find work you can start, and `task follow-up R1 GOAL` to give the next member an accepted report. See [dependencies and follow-up work](docs/orchestration.md#dependencies-and-follow-up-work).
 
-Members can attach a [local browser preview](docs/orchestration.md#local-browser-previews) with `finish --preview URL`. Press `b` in the inbox review to check the address before opening it. After requesting changes, check the old member's process status in the task tab before assigning another attempt.
+Members can submit a [local link](docs/orchestration.md#local-browser-previews) with `finish --preview URL`. To keep a form or other page state, use `browser open URL` and `finish --tab` to [hand off the original tab](docs/orchestration.md#handing-off-a-live-tab). Press `b` in the inbox review to check the destination and `o` to open it. After requesting changes, check the old member's process status in the task tab before assigning another attempt.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 

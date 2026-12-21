@@ -47,6 +47,13 @@ pub fn launch(
             && !v.starts_with(b"SUBLINE_TERMINAL_SESSION=")
             && !v.starts_with(b"SUBLINE_TERMINAL_REMOTE=")
     });
+    for name in ["SUBLINE_CODE_BROWSER", "SUBLINE_CODE_BROWSER_HEADLESS"] {
+        if let Some(value) = env::var_os(name) {
+            let mut setting = format!("{name}=").into_bytes();
+            setting.extend(wire::env::os_bytes(&value));
+            vars.push(setting);
+        }
+    }
     let state_dir = path::absolute(state_dir).map_err(error)?;
     let mut state = b"SUBLINE_CODE_STATE_DIR=".to_vec();
     state.extend(wire::env::os_bytes(state_dir.as_os_str()));
