@@ -873,8 +873,19 @@ fn one_message_follows_the_agent_and_its_button_stops_only_that_work() {
         let data = &edit["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
         data.as_str().unwrap().to_owned()
     };
+    // The button comes once the agent took the line, maybe after the first words.
+    let offered = |number: i64| {
+        let mut found = None;
+        until(|| {
+            let edits = telegram.calls("editMessageText").into_iter();
+            let mut edits = edits.filter(|e| e["message_id"] == number);
+            found = edits.find(|e| e["reply_markup"]["inline_keyboard"] != json!([]));
+            found.is_some()
+        });
+        button(&found.unwrap())
+    };
     tell_taken(root, "lead", Busy);
-    let stop = button(&telegram.wait_for_edit(number, "It works."));
+    let stop = offered(number);
     // Another chat, a guess, and a request that the key would answer.
     telegram.press(9, number, &stop);
     telegram.press(CHAT, number, "guess:stop");
@@ -907,14 +918,7 @@ fn one_message_follows_the_agent_and_its_button_stops_only_that_work() {
     let edit = telegram.wait_for_edit(number, "It works.");
     assert_eq!(edit["reply_markup"]["inline_keyboard"], json!([]));
     tell_taken(root, "lead", Busy);
-    let mut stop = None;
-    until(|| {
-        let edits = telegram.calls("editMessageText").into_iter();
-        let mut edits = edits.filter(|e| e["message_id"] == number);
-        stop = edits.find(|e| e["reply_markup"]["inline_keyboard"] != json!([]));
-        stop.is_some()
-    });
-    telegram.press(CHAT, number, &button(&stop.unwrap()));
+    telegram.press(CHAT, number, &offered(number));
     let over = telegram.wait_for_edit(number, "You stopped it after");
     assert_eq!(over["reply_markup"]["inline_keyboard"], json!([]));
     // The key came once and alone, before the next line.
@@ -930,8 +934,10 @@ fn one_message_follows_the_agent_and_its_button_stops_only_that_work() {
 
     // Somebody at the computer gave it other work: the old button is void.
     let number = about(3);
+    // It still works on what came before, so the first words have no button.
+    telegram.wait_for_edit(number, "It works.");
     tell_taken(root, "lead", Busy);
-    let stop = button(&telegram.wait_for_edit(number, "It works."));
+    let stop = offered(number);
     tell_taken(root, "lead", Busy);
     telegram.press(CHAT, number, &stop);
     telegram.wait_for_edit(number, "something else");
