@@ -6,13 +6,15 @@ mod conversation;
 mod diff;
 mod file;
 mod saved;
+mod search;
 mod terminal;
 
 pub use conversation::Record;
 pub use saved::Saved;
 
 use crate::{
-    App, Worktree, changes, panes::Passive, sessions::Session, ui::Layout, workspace::Tab,
+    App, Worktree, changes, find::Text, panes::Passive, sessions::Session, ui::Layout,
+    workspace::Tab,
 };
 use ratatui::{Frame, layout::Rect};
 use std::path::PathBuf;
@@ -27,6 +29,8 @@ pub enum Page {
     Conversation(Record),
     /// The checkout by its folder name, or empty for the worktree itself.
     Commit(PathBuf),
+    /// The search of the worktree, which has one.
+    Search,
 }
 
 impl Page {
@@ -38,6 +42,7 @@ impl Page {
             Self::Diff(key) => diff::title(w, key),
             Self::Commit(dir) => commit::title(dir),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => search::title(w),
         }
     }
 
@@ -49,6 +54,7 @@ impl Page {
             Self::Diff(key) => diff::heading(key),
             Self::Commit(dir) => commit::heading(w, dir),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => "Search in files".into(),
         }
     }
 
@@ -65,7 +71,7 @@ impl Page {
         match self {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
-            Self::Diff(_) | Self::Conversation(_) | Self::Commit(_) => line,
+            Self::Diff(_) | Self::Conversation(_) | Self::Commit(_) | Self::Search => line,
         }
     }
 
@@ -73,11 +79,12 @@ impl Page {
     pub fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
         let area = layout.body;
         match self {
-            Self::File(_) => file::draw(f, app, index, area),
+            Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
             Self::Commit(dir) => commit::draw(f, layout, app, index, dir, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
+            Self::Search => search::draw(f, layout, app, index, area),
         }
     }
 
@@ -91,7 +98,7 @@ impl Page {
                 app.show_commit(dir);
                 Ok(())
             }
-            Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
         }
     }
 
@@ -102,7 +109,19 @@ impl Page {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_) | Self::Commit(_) => None,
+            Self::Conversation(_) | Self::Commit(_) | Self::Search => None,
+        }
+    }
+
+    /// What a search in the page reads, when the page has text to search.
+    pub fn text<'a>(&self, app: &'a App, index: usize) -> Option<&'a dyn Text> {
+        match self {
+            Self::File(_) => file::text(app, index),
+            Self::Terminal(_)
+            | Self::Diff(_)
+            | Self::Conversation(_)
+            | Self::Commit(_)
+            | Self::Search => None,
         }
     }
 
@@ -114,6 +133,7 @@ impl Page {
             Self::Diff(_) => diff::scroll(app, index, height, delta),
             Self::Commit(dir) => commit::scroll(app, dir, delta),
             Self::Conversation(_) => {}
+            Self::Search => search::scroll(app, delta),
         }
     }
 
@@ -124,7 +144,7 @@ impl Page {
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
             Self::Commit(dir) => commit::save(dir),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Search => None,
         }
     }
 }

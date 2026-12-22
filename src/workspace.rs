@@ -9,6 +9,8 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
+const RECENT: usize = 50;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
     #[default]
@@ -40,6 +42,9 @@ pub struct Worktree {
     pub agent_view: Viewport,
     pub change_view: Viewport,
     pub files: Files,
+    /// Files shown in this window, the latest first.
+    pub recent: Vec<PathBuf>,
+    pub search: crate::search::Search,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -75,6 +80,8 @@ impl Worktree {
     pub fn new(tree: Tree) -> Self {
         Self {
             files: Files::new(&tree.root),
+            recent: vec![],
+            search: Default::default(),
             tree,
             tabs: vec![],
             active: None,
@@ -106,9 +113,10 @@ impl Worktree {
         self.active.map(|i| &self.tabs[i].page)
     }
     pub fn open(&mut self, page: Page) {
-        self.open_with_wrap(page, false)
+        self.open_as(page, Default::default())
     }
-    pub fn open_with_wrap(&mut self, page: Page, wrap_files: bool) {
+    /// Show a page. `text_view` is the first view of a file in a new tab.
+    pub fn open_as(&mut self, page: Page, text_view: crate::files::TextView) {
         if let Page::Terminal(id) = page {
             self.disconnected.remove(&id);
         }
@@ -121,14 +129,10 @@ impl Worktree {
                     .active
                     .or_else(|| self.dock.as_ref().map(Dock::first))
                     .unwrap_or(0);
-                let wrap = wrap_files && matches!(page, Page::File(_));
                 self.tabs.push(Tab {
                     page,
                     top: 0,
-                    text_view: crate::files::TextView {
-                        wrap,
-                        ..Default::default()
-                    },
+                    text_view,
                     group,
                     view: Default::default(),
                 });
@@ -213,6 +217,12 @@ impl Worktree {
         self.dock.get_or_insert(Dock::Tab(index));
         self.show_in_group(self.tabs[index].group, index);
         self.active = Some(index);
+        if let Page::File(path) = &self.tabs[index].page {
+            let path = path.clone();
+            self.recent.retain(|p| *p != path);
+            self.recent.insert(0, path);
+            self.recent.truncate(RECENT);
+        }
     }
 
     // Keep the pane until its last tab leaves. Prefer the next tab, then the previous.

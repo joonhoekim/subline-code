@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, CommitAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction,
-    ViewAction, WorktreeAction, command,
+    ChangeAction, CommitAction, FileAction, ProjectAction, SearchAction, SessionAction, TabAction,
+    ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -38,6 +38,7 @@ enum Item {
     Range(usize),
     EditFile(usize),
     Shell(usize),
+    SearchBelow(PathBuf),
     Copy(PathBuf),
     Save(PathBuf),
 }
@@ -216,6 +217,7 @@ impl App {
                             },
                             Run(Action::View(ViewAction::Open(i))),
                         );
+                        add("Search in folder", SearchBelow(path.into()));
                     } else {
                         add("Open file", Run(Action::View(ViewAction::Open(i))));
                         add(command::files::EDIT.name, EditFile(i));
@@ -293,6 +295,12 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::projects::SETTINGS.name,
+                        Run(Action::Projects(ProjectAction::Settings(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
                     add(
@@ -314,7 +322,19 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::worktrees::SETUP.name,
+                        Run(Action::Worktrees(WorktreeAction::Setup(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.root.clone()));
+                if command::worktrees::linked(tree) {
+                    add(
+                        command::worktrees::REMOVE.name,
+                        Run(Action::Worktrees(WorktreeAction::Remove(i))),
+                    );
+                }
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;
@@ -331,6 +351,14 @@ impl App {
                     Run(pane.map_or(Action::Sessions(SessionAction::New), |i| {
                         Action::Sessions(SessionAction::NewIn(i))
                     })),
+                );
+                add(
+                    command::files::OPEN.name,
+                    Run(Action::Files(FileAction::Open)),
+                );
+                add(
+                    command::search::SHOW.name,
+                    Run(Action::Search(SearchAction::Show)),
                 );
                 for (i, tool) in self.tools.list.iter().enumerate() {
                     add(
@@ -413,6 +441,7 @@ impl App {
                 crate::saved::Browser::capture(&self.current().tree, &path)
                     .map_err(|e| crate::sessions::clean(&e.to_string()))?,
             ),
+            Item::SearchBelow(path) => self.search_below(&path)?,
             Item::Copy(path) => copy_path(&path)?,
         }
         Ok(true)

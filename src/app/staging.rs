@@ -41,23 +41,24 @@ pub const TOGGLE: Command = Command {
     name: "Stage or unstage",
     key: "S",
     bindings: &[char('S').once()],
-    help: HelpRow::Group(|_| ("S / D", "Stage or unstage / discard in Changes")),
+    help: HelpRow::Group(|_| ("S / X", "Stage or unstage / discard in Changes")),
     action: |app| when(app, StagingAction::Toggle),
     available: |app| app.staging_verb().is_some(),
 };
+/// D removes the worktree on the same screen, so this is another key.
 pub const DISCARD: Command = Command {
     name: "Discard changes",
-    key: "D",
-    bindings: &[char('D').once()],
+    key: "X",
+    bindings: &[char('X').once()],
     help: HelpRow::Shared,
     action: |app| when(app, StagingAction::Run(Verb::Discard, Target::Selection)),
     available: |app| in_changes(app) && !app.targets(Verb::Discard, Target::Selection).is_empty(),
 };
 pub const MARK: Command = Command {
     name: "Select or deselect file",
-    key: "m",
-    bindings: &[char('m')],
-    help: HelpRow::Group(|_| ("m / Shift+↑↓", "Select several files in Changes")),
+    key: "V",
+    bindings: &[char('V')],
+    help: HelpRow::Group(|_| ("V / Shift+↑↓", "Select several files in Changes")),
     action: |app| when(app, StagingAction::Mark(app.current().change)),
     available: in_changes,
 };

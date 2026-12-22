@@ -85,10 +85,10 @@ pub fn run(
         if !app.trees.is_empty() {
             previews.schedule(&mut app);
         }
-        let wait = if app.attached || app.staging.busy() || app.commits.running() {
-            25
-        } else {
-            160
+        let wait = match (app.waits(), app.attached || app.commits.running()) {
+            (true, _) => 15,
+            (_, true) => 25,
+            _ => 160,
         };
         let mut timeout = app.feedback.timeout(Duration::from_millis(wait));
         if let Some(deadline) = app.layout.next_frame {

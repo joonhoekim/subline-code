@@ -152,7 +152,7 @@ fn several_files_are_marked_by_key_or_pointer_and_staged_together() {
     assert_eq!(w.selected(), "e");
     assert_eq!(w.app.marks().len(), 1);
     key(&mut w.app, Key::Up);
-    key(&mut w.app, Key::Char('m'));
+    key(&mut w.app, Key::Char('V'));
     key(&mut w.app, Key::Char('S'));
     w.settle();
     assert_eq!(w.paths(Kind::Staged), ["d", "e"]);
@@ -187,7 +187,10 @@ fn discarding_names_the_files_and_waits_for_the_answer() {
     }
     key(&mut w.app, Key::Esc);
     assert_eq!(fs::read(w.root.join("edit")).unwrap(), b"edited\n");
-    key(&mut w.app, Key::Char('D'));
+    // D asks about the whole worktree, wherever the focus is.
+    let removal = w.app.handle(Event::Key(Key::Char('D').into()));
+    assert!(removal.unwrap_err().contains("main checkout"));
+    key(&mut w.app, Key::Char('X'));
     assert!(w.shows("Discard changes in 1 file?"));
     key(&mut w.app, Key::Enter);
     w.settle();

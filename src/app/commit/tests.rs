@@ -347,3 +347,32 @@ fn typing_before_the_old_draft_is_read_does_not_replace_it() {
     let draft = drafts::load(&store, &root).unwrap().unwrap();
     assert_eq!(draft.message, "old\nnew");
 }
+
+#[test]
+fn a_worktree_stays_while_a_commit_runs_in_it() {
+    let mut w = window();
+    w.stage("file", "text");
+    git(&w.root, &["commit", "-q", "-m", "base"]);
+    let topic = w.root.with_file_name("topic");
+    let path = topic.to_str().unwrap();
+    git(&w.root, &["worktree", "add", "-q", "-b", "topic", path]);
+    fs::write(topic.join("new"), "text").unwrap();
+    git(&topic, &["add", "new"]);
+    w.hook("touch started; while [ ! -e go ]; do sleep 0.02; done");
+    let mut app = App::new(vec![w.root.clone()]).unwrap();
+    draw(&mut app, 120, 24);
+    app.switch(1).unwrap();
+    w.app = app;
+    w.root = topic.clone();
+    w.open();
+    w.write("message");
+    w.control('s').unwrap();
+    w.wait(|_| topic.join("started").exists());
+    let remove = Action::Worktrees(WorktreeAction::Remove(1));
+    let refused = w.app.act(remove).unwrap_err();
+    assert!(refused.contains("commit runs"), "{refused}");
+    fs::write(topic.join("go"), "").unwrap();
+    w.finish();
+    w.app.act(remove).unwrap();
+    assert!(w.app.overlay.is_open());
+}

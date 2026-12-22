@@ -1,11 +1,14 @@
 //! The project list in Workspace.
 use super::*;
 
+use crate::project_settings;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProjectAction {
     Open,
     Remove(usize),
     Fold(usize),
+    Settings(usize),
 }
 
 pub const OPEN: Command = Command {
@@ -23,6 +26,18 @@ pub const REMOVE: Command = Command {
     help: HelpRow::Shared,
     action: |app| Some(Action::Projects(ProjectAction::Remove(app.selected))),
     available: |app| app.shared,
+};
+pub const SETTINGS: Command = Command {
+    name: "Project settings…",
+    key: "P",
+    bindings: &[char('P')],
+    help: HelpRow::Group(|_| ("P", "Settings of this project")),
+    action: |app| {
+        let tree = &app.trees.get(app.selected)?.tree;
+        tree.git
+            .then_some(Action::Projects(ProjectAction::Settings(app.selected)))
+    },
+    available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
 };
 
 impl ProjectAction {
@@ -43,6 +58,11 @@ impl ProjectAction {
                 }
                 let ask = catalog::ask_to_remove(app, project.clone());
                 app.overlay.open(ask);
+            }
+            Self::Settings(i) => {
+                let project = &app.trees[i].tree.project;
+                let page = project_settings::page::Page::new(project, app.stores.clone());
+                app.overlay.open(page);
             }
             Self::Fold(i) => {
                 let p = &app.trees[i].tree.project;

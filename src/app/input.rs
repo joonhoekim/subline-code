@@ -71,6 +71,12 @@ impl App {
         if self.is_writing() && !self.layout.body.is_empty() {
             return self.commit_input(e);
         }
+        if let Some(result) = self.find_input(&e) {
+            return result;
+        }
+        if let Some(result) = self.search_input(&e) {
+            return result;
+        }
         match e {
             Event::Key(k) => self.key(k),
             _ => Ok(true),
