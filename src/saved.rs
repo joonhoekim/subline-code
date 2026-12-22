@@ -41,20 +41,56 @@ pub struct Detail {
     pub max_offset: std::cell::Cell<u16>,
 }
 
+// Re-serializing a Value can round numbers and discard repeated keys. Change
+// only whitespace outside strings, and bound the expansion from indentation.
+fn pretty_json(text: &str, limit: usize) -> Option<String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    let mut result = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        let after_open = result.ends_with(['[', '{']);
+        let closing = matches!(c, ']' | '}');
+        if closing {
+            depth = depth.checked_sub(1)?;
+        }
+        // Leave empty arrays and objects on one line.
+        if after_open != closing || result.ends_with(',') {
+            if result.len() + 1 + depth * 2 > limit {
+                return None;
+            }
+            result.push('\n');
+            result.extend(std::iter::repeat_n(' ', depth * 2));
+        }
+        result.push(c);
+        match c {
+            '[' | '{' => depth += 1,
+            ':' => result.push(' '),
+            '"' => loop {
+                let next = chars.next()?;
+                result.push(next);
+                match next {
+                    '\\' => result.push(chars.next()?),
+                    '"' => break,
+                    _ => (),
+                }
+            },
+            _ => (),
+        }
+        if result.len() > limit {
+            return None;
+        }
+    }
+    Some(result)
+}
+
 fn preview(text: &str, json: bool, id: i64) -> String {
     const LIMIT: usize = 32768;
-    // A small, deeply nested array can expand enormously with indentation.
-    // Bound both the parse tree and pretty-printed output before display.
     let pretty = (json && text.len() <= LIMIT)
-        .then(|| {
-            let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
-            let mut buf = vec![0; LIMIT];
-            let mut writer = buf.as_mut_slice();
-            serde_json::to_writer_pretty(&mut writer, &value).ok()?;
-            let used = LIMIT - writer.len();
-            buf.truncate(used);
-            String::from_utf8(buf).ok()
-        })
+        .then(|| pretty_json(text, LIMIT))
         .flatten();
     let mut chars = pretty
         .as_deref()
@@ -66,6 +102,21 @@ fn preview(text: &str, json: bool, id: i64) -> String {
         preview.push_str(&format!("\n… Read all with slc artifact read {id}"));
     }
     preview
+}
+
+#[test]
+fn json_preview_preserves_saved_numbers_keys_and_escapes() {
+    let raw = r#"{"z":18446744073709551617, "a":1.2300, "a":["한 \"},[\\", { }, [ ] ]}"#;
+    let expected = r#"{
+  "z": 18446744073709551617,
+  "a": 1.2300,
+  "a": [
+    "한 \"},[\\",
+    {},
+    []
+  ]
+}"#;
+    assert_eq!(preview(raw, true, 1), expected);
 }
 
 #[test]
