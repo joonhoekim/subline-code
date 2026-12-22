@@ -102,6 +102,19 @@ pub fn session(root: &Path, name: &str) -> SessionInfo {
     found.unwrap()
 }
 
+/// The members of an object are the promised ones, and the document has them.
+#[track_caller]
+pub fn members(value: &serde_json::Value, promised: &str) {
+    let found: std::collections::BTreeSet<_> = value.as_object().unwrap().keys().cloned().collect();
+    let promised: std::collections::BTreeSet<_> =
+        promised.split_whitespace().map(str::to_owned).collect();
+    assert_eq!(found, promised);
+    let document = include_str!("../../docs/orchestration.md");
+    for name in promised {
+        assert!(document.contains(&format!("`{name}`")), "{name}");
+    }
+}
+
 /// What an agent's hook tells about its session.
 pub fn tell(root: &Path, name: &str, state: Activity) {
     tell_with(root, name, state, None);

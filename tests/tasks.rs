@@ -3,7 +3,6 @@
 mod support;
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -23,18 +22,6 @@ fn refused(root: &Path, args: &[&str]) -> String {
     let output = cli(root, args);
     assert!(!output.status.success(), "{args:?} {output:?}");
     String::from_utf8(output.stderr).unwrap()
-}
-
-/// The members of an object are the promised ones, and the document has them.
-#[track_caller]
-fn members(value: &Value, promised: &str) {
-    let found: BTreeSet<_> = value.as_object().unwrap().keys().cloned().collect();
-    let promised: BTreeSet<_> = promised.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(found, promised);
-    let document = include_str!("../docs/orchestration.md");
-    for name in promised {
-        assert!(document.contains(&format!("`{name}`")), "{name}");
-    }
 }
 
 const TASK: &str = "task state worktree goal owner files expected after follow_up parent_run \
@@ -122,6 +109,7 @@ const WORKER: &str = r#"printf '%s' "$1" > "brief-$SUBLINE_CODE_RUN"
 slc() { "$SUBLINE_CODE_BIN" "$@"; }
 slc context > "context-$SUBLINE_CODE_RUN"
 slc progress 'half way'
+slc children --json > children
 touch said; until [ -e go ]; do sleep 0.05; done
 mkdir -p src; echo long > notes.md; echo x > 'src/a b.rs'
 slc finish --file - --evidence none --failed --changed 'src/a b.rs' src/gone.rs --report notes.md <<'END'
@@ -153,7 +141,23 @@ fn a_worker_says_where_it_is_and_that_it_failed() {
     assert!(context.contains("THE END"));
     assert!(ok(root, &["task", "list"]).contains("[half way, "));
     let workers = json(root, &["task", "workers", "--json"]);
+    members(
+        &workers,
+        "scope need_attention working stopped accepted workers",
+    );
+    members(
+        &workers["workers"][0],
+        "run task state worktree owner goal parent_run session unread outcome progress resets_ms \
+         process activity activity_seconds output_seconds background last_event needs",
+    );
+    members(&workers["workers"][0]["last_event"], "kind seconds");
     assert_eq!(workers["workers"][0]["progress"]["text"], "half way");
+    let children: Value =
+        serde_json::from_str(&fs::read_to_string(root.join("children")).unwrap()).unwrap();
+    members(&children, "remaining children");
+    let watch = json(root, &["task", "watch", "--json"]);
+    members(&watch, "cursor timed_out events");
+    members(&watch["events"][0], "seq kind task run question");
     let kinds = ok(root, &["task", "watch"]);
     assert!(!kinds.contains("progress"), "{kinds}");
 

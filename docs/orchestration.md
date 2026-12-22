@@ -418,7 +418,7 @@ Unlike the browser of a worktree, a worker's opens a window, so that the lead ca
 | `task read` | `run`, `agent`, `record` (a path), `cursor`, `more`, `earlier` and `untrusted_entries`, each with `role` (`user`, `agent`, `tool`, `error` or `note`), `text`, `tool` and `failed`. The last two are `null` except for a tool. `earlier` says that something before the first entry was left out. |
 | `task inbox` | `items` |
 | `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
-| `task workers` | `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` and `needs` (`kind`, `text`, `command`) |
+| `task workers` | `scope` (`own` for the runs of the asking session, else `all`), the counts `need_attention`, `working`, `stopped` and `accepted`, and `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` (`kind`, `seconds`) and `needs` (`kind`, `text`, `command`) |
 | `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice` and `stall` |
 | `task approvals` | A list, each with `id`, `run`, `session`, `agent`, `tool`, `untrusted_input`, `always`, `questions`, `since_ms` and `until_ms` |
 | `children` | `remaining` and `children`, each with `task`, `run`, `state`, `goal`, `result` and `evidence` |

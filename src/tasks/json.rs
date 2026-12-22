@@ -155,3 +155,25 @@ pub(crate) fn children(remaining: u32, children: &[Child]) -> Value {
     });
     json!({"remaining": remaining, "children": rows.collect::<Vec<_>>()})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delegated_task_has_the_promised_members() {
+        let child = Child {
+            task: 2,
+            run: 3,
+            goal: "part".into(),
+            state: "closed".into(),
+            result: Some("done".into()),
+            evidence: None,
+        };
+        let promised = json!([{
+            "task": 2, "run": 3, "state": "closed", "goal": "part",
+            "result": "done", "evidence": null,
+        }]);
+        assert_eq!(children(1, &[child])["children"], promised);
+    }
+}
