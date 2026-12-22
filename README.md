@@ -174,6 +174,17 @@ The list includes live sessions and the conversation records reported by subline
 
 Open a past conversation and click **Resume** or press `R` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
+#### Reading a conversation
+
+For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
+
+- Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
+- `{` and `}` go to your previous and next message. `y` copies the turn on screen, and **Copy** beside a message copies that turn.
+- **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.
+- At the end the view follows new messages. After scrolling up it stays where it is, and **↓ Latest** goes to the end.
+
+slc reads the file from its end and loads earlier parts as you scroll, so large records open quickly. It keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
+
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 
 Choose a live session, click its tab or click its pane to type immediately. The click that takes focus stays in the workbench. Click another pane or sidebar directly to change focus. With the keyboard, press F6 to focus the workbench and Enter to return to the terminal. Ctrl+] goes to the running program. Switching back to a worktree restores input to its selected terminal. With no open tabs, a worktree with exactly one reported top-level agent can open it directly. Closing a tab or quitting leaves sessions alive.

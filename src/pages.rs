@@ -72,7 +72,7 @@ impl Page {
             Self::File(_) => file::draw(f, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
-            Self::Conversation(record) => conversation::draw(f, record, area),
+            Self::Conversation(record) => conversation::draw(f, layout, app, index, record, area),
         }
     }
 
@@ -103,7 +103,7 @@ impl Page {
             Self::File(_) => file::scroll(app, index, delta),
             Self::Terminal(_) => terminal::scroll(app, index, delta),
             Self::Diff(_) => diff::scroll(app, index, height, delta),
-            Self::Conversation(_) => {}
+            Self::Conversation(record) => conversation::scroll(app, record, delta),
         }
     }
 

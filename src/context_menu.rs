@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    AgentAction, ChangeAction, FileAction, ProjectAction, QuickAction, SessionAction, TabAction,
-    ToolAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, FileAction, ProjectAction, QuickAction, ReadAction, SessionAction,
+    TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -241,6 +241,13 @@ impl App {
                 Panel::Agents => {
                     pages.push(w.agent_page(i)?);
                     add("Open conversation", Run(Action::View(ViewAction::Open(i))));
+                    let live = w.sessions.get(i).and_then(|s| s.record());
+                    if live.is_some_and(|r| r.readable().is_some()) {
+                        add(
+                            command::transcript::READ.name,
+                            Run(Action::Read(ReadAction::OpenRow(i))),
+                        );
+                    }
                     if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
                         add(
                             command::agents::RESUME.name,

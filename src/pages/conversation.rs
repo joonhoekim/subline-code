@@ -3,7 +3,7 @@ use super::Page;
 use crate::{
     Action, App,
     agents::resume,
-    app::{AgentAction, command},
+    app::{AgentAction, ReadAction, command},
     sessions::clean,
     theme,
     ui::{Layout, cut, row},
@@ -42,10 +42,41 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
     let button = cut(line, line.width.saturating_sub(width), width);
     let action = Action::Agents(AgentAction::Resume(index));
     layout.shortcut(f, button, key, title, true, action);
-    cut(line, 0, line.width.saturating_sub(width + 1))
+    let mut end = line.width.saturating_sub(width + 1);
+    if record.readable().is_some() && line.width >= 40 {
+        for (title, act) in [
+            ("›", ReadAction::User(false)),
+            ("‹", ReadAction::User(true)),
+            ("Copy", ReadAction::Copy),
+            ("Find", ReadAction::Search),
+        ] {
+            // These act on the active tab.
+            if app.current().active != Some(index) {
+                break;
+            }
+            let width = title.chars().count() as u16 + 2;
+            end = end.saturating_sub(width);
+            layout.button(f, cut(line, end, width), title, false, Action::Read(act));
+        }
+    }
+    cut(line, 0, end)
 }
 
-pub fn draw(f: &mut Frame, rec: &Record, a: Rect) {
+pub fn scroll(app: &mut App, record: &Record, delta: i32) {
+    let view = record.readable();
+    if let Some(view) = view.and_then(|(path, _)| app.transcripts.get_mut(&path)) {
+        view.scroll(delta);
+    }
+}
+
+pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, rec: &Record, a: Rect) {
+    if let Some((path, _)) = rec.readable() {
+        match app.transcripts.get(&path) {
+            Some(view) => view.draw(f, layout, a, index),
+            None => row(f, a, 1, "  Reading…".fg(theme::get().muted)),
+        }
+        return;
+    }
     let palette = theme::get();
     row(
         f,

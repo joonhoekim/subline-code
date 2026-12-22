@@ -37,6 +37,7 @@ mod tasks;
 mod testing;
 mod theme;
 mod tools;
+mod transcript;
 mod tree;
 mod ui;
 mod usage;

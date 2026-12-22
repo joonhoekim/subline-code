@@ -11,6 +11,7 @@ mod run;
 pub mod sessions;
 pub mod tabs;
 pub mod tools;
+pub mod transcript;
 pub mod view;
 pub mod worktrees;
 
@@ -24,13 +25,16 @@ pub use run::run;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
+pub use transcript::ReadAction;
 pub use view::ViewAction;
 pub use worktrees::WorktreeAction;
 
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{agents, files, projects, quick, sessions, tabs, tools, view, worktrees};
+    pub use super::{
+        agents, files, projects, quick, sessions, tabs, tools, transcript, view, worktrees,
+    };
 }
 
 use crate::{
@@ -60,6 +64,7 @@ pub enum Action {
     Sessions(SessionAction),
     Agents(AgentAction),
     Quick(QuickAction),
+    Read(ReadAction),
     Files(FileAction),
     Changes(ChangeAction),
     Tabs(TabAction),
@@ -135,6 +140,8 @@ pub struct App {
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
     pub launches: agents::Launches,
+    /// The loaded parts of the records in open tabs.
+    pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
     /// Text on its way into a session.
     pub sending: Option<Receiver<Result<(), String>>>,
     pub starting: Option<Receiver<Result<u64, String>>>,
@@ -198,6 +205,7 @@ impl App {
             attached: false,
             pending: None,
             launches: Default::default(),
+            transcripts: Default::default(),
             sending: None,
             starting: None,
             preview_at: Instant::now(),
@@ -238,6 +246,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Agents(a) => a.run(self)?,
             Action::Quick(a) => a.run(self)?,
+            Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Tabs(a) => a.run(self)?,
