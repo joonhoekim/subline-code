@@ -271,7 +271,7 @@ fn a_start_creates_the_worktree_and_runs_its_setup_first() {
     assert_eq!(fs::read_to_string(tree.join("prepared")).unwrap(), "one\n");
     let brief = fs::read_to_string(tree.join("brief")).unwrap();
     assert!(
-        brief.starts_with("--first=") && brief.contains("task T1"),
+        brief.starts_with("--first=") && brief.contains("for T1"),
         "{brief}"
     );
     let shown = json(root, &["task", "show", "T1", "--json"]);

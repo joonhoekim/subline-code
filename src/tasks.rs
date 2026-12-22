@@ -417,7 +417,9 @@ pub(crate) const SETUP: &str = "--setup";
 /// Run the setup command of a new worktree before its worker.
 fn set_up(root: &Path, text: &str) -> Result<()> {
     let trees = crate::projects::direct(&[root.to_owned()]);
-    let tree = trees.first().context("worktree unavailable")?;
+    // The main checkout comes first.
+    let tree = trees.iter().find(|tree| tree.root == root);
+    let tree = tree.context("worktree unavailable")?;
     let status = crate::setup::run_here(tree, text).context("could not run it")?;
     ensure!(status.success(), "{status}");
     println!("\nSetup finished.");
