@@ -55,6 +55,7 @@ fn element(v: &Value) -> String {
         .chars()
         .filter(|&c| super::shown(c))
         .collect();
+    let tag = if plain(&tag) { tag } else { quote(&tag) };
     match v["text"].as_str().filter(|s| !s.is_empty()) {
         Some(text) => format!("{tag} {}", quote(text)),
         None => tag,
@@ -68,6 +69,23 @@ fn number(target: &str) -> Option<Result<u64>> {
             .and_then(|n| n.parse().ok())
             .context("expected a reference such as @e3 from slc browser snapshot"),
     )
+}
+
+/// A reference whose element is certain to be gone.
+#[derive(Debug)]
+struct Gone(String);
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Gone {}
+
+/// Tags, IDs and classes are the page's words. Anything but a plain one is
+/// quoted, and never becomes part of a command to run.
+fn plain(tag: &str) -> bool {
+    tag.chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '#'))
 }
 
 /// Only trouble with the page itself. A dialog has its own answer.
@@ -193,7 +211,9 @@ impl Browser {
         const AGAIN: &str = "Nothing was done. Take a new snapshot";
         let known = match self.refs.get(number) {
             Lookup::Found(known) => known,
-            Lookup::Stale => bail!("@e{number} belongs to a page that is gone. {AGAIN}"),
+            Lookup::Stale => bail!(Gone(format!(
+                "@e{number} belongs to a page that is gone. {AGAIN}"
+            ))),
             Lookup::Unknown => {
                 bail!("@e{number} is not from a snapshot of this browser. {AGAIN}")
             }
@@ -204,15 +224,17 @@ impl Browser {
                     "@e{number} belongs to tab {0}. Nothing was done. Switch with slc browser tab {0}",
                     tab.number
                 ),
-                None => bail!("@e{number} belongs to a tab that has closed. {AGAIN}"),
+                None => bail!(Gone(format!(
+                    "@e{number} belongs to a tab that has closed. {AGAIN}"
+                ))),
             }
         }
         let label = format!("@e{number} {} {}", known.role, quote(&known.name));
-        let gone = || format!("{label} is no longer on the page. {AGAIN}");
+        let gone = || Gone(format!("{label} is no longer on the page. {AGAIN}"));
         let frame = frames
             .iter()
             .position(|f| f.id == known.frame && f.loader == known.loader)
-            .with_context(gone)?;
+            .ok_or_else(gone)?;
         let at = frames[frame].clone();
         let object = match self.resolve(&at, known.node, deadline) {
             Ok(object) => object,
@@ -255,7 +277,10 @@ impl Browser {
         match same(Tree::new(whole)) {
             Some((true, _)) => Ok(node),
             Some((_, (role, name))) => {
-                bail!("{label} is now {role} {}. {AGAIN}", quote(&name))
+                bail!(Gone(format!(
+                    "{label} is now {role} {}. {AGAIN}",
+                    quote(&name)
+                )))
             }
             None => bail!(gone()),
         }
@@ -527,11 +552,13 @@ impl Browser {
         }
         if problem["covered"].is_object() {
             let by = &problem["covered"];
+            let part = by["tag"].as_str().filter(|t| plain(t)).unwrap_or_default();
             return format!(
-                "{label} is covered by {}. Nothing was done. Close or move what covers it, for example after slc browser snapshot {}",
-                element(by),
-                quote(by["tag"].as_str().unwrap_or_default())
-            );
+                "{label} is covered by {}. Nothing was done. Close or move what covers it, for example after slc browser snapshot {part}",
+                element(by)
+            )
+            .trim_end()
+            .to_owned();
         }
         let why = problem["why"].as_str().unwrap_or("cannot be used");
         let by = if problem["by"].is_object() {
@@ -1211,8 +1238,8 @@ impl Browser {
                                 format!("{here}. {} is there but not visible", node.label),
                             )
                         }
-                        Err(e) if dialog(&e) || *there => return Err(e),
-                        Err(_) => (true, here),
+                        Err(e) if e.is::<Gone>() && !*there => (true, here),
+                        Err(e) => return Err(e),
                     }
                 } else {
                     let mut count = 0;

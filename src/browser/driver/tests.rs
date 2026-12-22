@@ -810,3 +810,29 @@ fn a_page_that_asks_or_hangs_can_be_left() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Chrome or Chromium with sandbox support"]
+fn words_of_a_page_stay_out_of_suggested_commands() -> Result<()> {
+    let site = Site::start(&[(
+        "/",
+        "<button id=b>Pay</button><div id='x$(touch pwned) now' style='position:fixed;inset:0'>Hi</div>",
+    )]);
+    let mut tab = site.open("/");
+    let covered = failure(tab.click("#b", "left", 1));
+    assert!(
+        covered.contains("covered by \"div#x$(touch pwned) now\" \"Hi\"")
+            && covered.ends_with("after slc browser snapshot"),
+        "{covered}"
+    );
+    // Only an element that was there can be gone.
+    tab.view(true);
+    let gone = |tab: &mut Browser, target: &str| tab.reached(&Wait::Selector(target.into(), false));
+    assert!(failure(gone(&mut tab, "@e99")).contains("not from a snapshot"));
+    let button = at(&tab.view(true), "Pay");
+    assert!(!gone(&mut tab, &button)?.0);
+    tab.open(&site.url("/"))?;
+    tab.view(true);
+    assert!(gone(&mut tab, &button)?.0);
+    Ok(())
+}
