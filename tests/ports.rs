@@ -64,32 +64,8 @@ fn listener_child() {
 
 fn entry(id: u64, name: &str, pid: Option<u32>) -> SessionInfo {
     SessionInfo {
-        id: wire::SessionId(id),
-        name: name.into(),
         pid,
-        parent: None,
-        title: String::new(),
-        program: None,
-        status: None,
-        active_ms: 0,
-        used_ms: 0,
-        notified_ms: 0,
-        attached: 0,
-        ended: None,
-        unseen: false,
-        bell: false,
-        cwd: None,
-        progress: None,
-        tail: vec![],
-        folded: false,
-        dir: None,
-        said_ms: None,
-        told: None,
-        hook_ms: None,
-        agents: vec![],
-        locks: vec![],
-        permissions: vec![],
-        taken_ms: None,
+        ..SessionInfo::named(wire::SessionId(id), name)
     }
 }
 
