@@ -1,4 +1,5 @@
 //! A pull request as the workbench shows it.
+use crate::issue::Which;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +135,36 @@ impl Change {
             }
         }
         parts.join(" · ")
+    }
+}
+
+/// Whose pull requests to list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Role {
+    #[default]
+    Any,
+    /// The user wrote them.
+    Author,
+    /// The user is asked for a review.
+    Reviewer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Query {
+    pub which: Which,
+    pub role: Role,
+    pub words: String,
+    pub limit: u32,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            which: Which::Open,
+            role: Role::Any,
+            words: String::new(),
+            limit: 30,
+        }
     }
 }
 

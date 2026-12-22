@@ -7,6 +7,7 @@ use super::{
         shape::{Shape, Unfolded},
     },
 };
+use crate::forge::requests::Address;
 use crate::transcript::turns::Turn;
 use std::{
     ffi::OsStr,
@@ -18,7 +19,8 @@ use std::{
 };
 
 const BYTES: u64 = 16 * 1024 * 1024;
-const LINES: usize = 200_000;
+/// Lines of one diff.
+pub const LINES: usize = 200_000;
 /// New files of one section. Each is opened by itself.
 const FILES: usize = 2000;
 /// The error for a file or section that has none.
@@ -52,6 +54,8 @@ pub enum Set {
     /// The commits of this branch since it left its base.
     Branch,
     Commit(String),
+    /// The files of a pull request, from the service that hosts it.
+    Pull(Address),
 }
 
 impl Set {
@@ -72,6 +76,7 @@ impl Set {
             Self::Staged => "All staged".into(),
             Self::Branch => "Branch".into(),
             Self::Commit(id) => format!("Commit {}", id.get(..9).unwrap_or(id)),
+            Self::Pull(address) => format!("Files of {}", address.short()),
         }
     }
 
@@ -81,6 +86,7 @@ impl Set {
             Self::Commit(id) => {
                 (7..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
             }
+            Self::Pull(address) => address.valid(),
             _ => true,
         }
     }
@@ -88,7 +94,7 @@ impl Set {
     fn has(&self, change: &Change) -> bool {
         match self {
             Self::Untracked => change.status == "??",
-            Self::Commit(_) => false,
+            Self::Commit(_) | Self::Pull(_) => false,
             set => *set == Self::of(change.key.kind),
         }
     }
@@ -103,6 +109,11 @@ pub struct Loaded {
 }
 
 impl Target {
+    /// Git cannot read it. The service has it.
+    pub fn is_pull(&self) -> bool {
+        matches!(self, Self::All(scope) if matches!(scope.set, Set::Pull(_)))
+    }
+
     /// Another read finds the same.
     pub fn fixed(&self) -> bool {
         matches!(self, Self::All(scope) if matches!(scope.set, Set::Commit(_)))
@@ -212,7 +223,7 @@ impl Report {
                 let range = range.ok_or("Comparison unavailable")?;
                 read.git(base, "diff", &[&range.base, &range.head], &ALL)?;
             }
-            Set::Untracked => {}
+            Set::Untracked | Set::Pull(_) => {}
         }
         if matches!(scope.set, Set::Changes | Set::Untracked) {
             let new = self.within(scope).filter(|c| c.status == "??");

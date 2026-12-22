@@ -175,6 +175,7 @@ impl App {
     pub fn prepare_panes(&mut self) {
         self.passive.clear();
         self.diffs.prune(&self.trees);
+        self.prune_requests();
         let w = &self.trees[self.selected];
         let (Some(active), Some(tree)) = (w.active, &w.dock) else {
             return;

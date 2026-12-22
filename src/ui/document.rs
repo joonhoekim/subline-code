@@ -21,11 +21,24 @@ pub struct DocumentRow {
     pub action: Option<Action>,
     /// A button at the end that takes the line away.
     pub remove: Option<Action>,
+    /// Buttons in the line, from the left.
+    pub buttons: Vec<Button>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    x: u16,
+    width: u16,
+    title: &'static str,
+    on: bool,
+    action: Action,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Document {
     pub rows: Vec<DocumentRow>,
+    /// What the keyboard is at.
+    pub cursor: Option<Action>,
     width: u16,
 }
 
@@ -33,6 +46,7 @@ impl Document {
     pub fn new(width: u16) -> Self {
         Self {
             rows: vec![],
+            cursor: None,
             width: width.max(1),
         }
     }
@@ -53,7 +67,78 @@ impl Document {
             ink,
             action: Some(action),
             remove: None,
+            buttons: vec![],
         });
+    }
+
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// Buttons beside each other, in as many rows as they need.
+    pub fn buttons(&mut self, indent: u16, all: &[(&'static str, bool, Action)]) {
+        let mut row: Vec<Button> = vec![];
+        let mut rows = vec![];
+        let mut x = indent;
+        for (title, on, action) in all {
+            let width = title.width() as u16 + 2;
+            if x + width > self.width && !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+                x = indent;
+            }
+            row.push(Button {
+                x,
+                width,
+                title,
+                on: *on,
+                action: *action,
+            });
+            x += width + 1;
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+        self.rows
+            .extend(rows.into_iter().map(|buttons| DocumentRow {
+                text: String::new(),
+                ink: Ink::Text,
+                action: None,
+                remove: None,
+                buttons,
+            }));
+    }
+
+    /// The lines of a text for this width, to keep and to add with `rows`.
+    pub fn wrapped(&self, text: &str) -> Vec<String> {
+        let lines = text.split('\n');
+        lines.flat_map(|line| wrap(line, self.width)).collect()
+    }
+
+    pub fn rows(&mut self, lines: &[String], ink: Ink) {
+        self.rows.extend(lines.iter().map(|text| DocumentRow {
+            text: text.clone(),
+            ink,
+            action: None,
+            remove: None,
+            buttons: vec![],
+        }));
+    }
+
+    /// A line of code. It is cut at the edge, since a break would change it.
+    pub fn code(&mut self, line: &str, ink: Ink) {
+        let text = format!("▏{}", line.replace('\t', "    "));
+        self.rows(&[beginning(&text, self.width)], ink);
+    }
+
+    /// Everything that can be pressed, with its row.
+    pub fn stops(&self) -> Vec<(usize, Action)> {
+        let rows = self.rows.iter().enumerate();
+        rows.flat_map(|(i, row)| {
+            let line = row.action.into_iter().chain(row.remove);
+            let buttons = row.buttons.iter().map(|b| b.action);
+            line.chain(buttons).map(move |action| (i, action))
+        })
+        .collect()
     }
 
     /// Give the last line a button that removes it.
@@ -72,6 +157,7 @@ impl Document {
                     ink,
                     action,
                     remove: None,
+                    buttons: vec![],
                 });
             }
         }
@@ -96,13 +182,27 @@ impl Document {
                 Ink::Warning => span.fg(p.gold),
                 Ink::Link => span.fg(p.blue),
             };
+            let here = |action: Action| self.cursor == Some(action);
+            if line.action.is_some_and(here) {
+                paint(f, r, p.selected);
+            }
             row(f, r, 0, span);
             if let Some(action) = line.action {
                 layout.add(r, action);
             }
+            for b in &line.buttons {
+                let place = cut(r, b.x, b.width);
+                layout.button(f, place, b.title, b.on, b.action);
+                if here(b.action) {
+                    f.buffer_mut().set_style(place, Style::new().reversed());
+                }
+            }
             if let Some(action) = line.remove {
                 let button = cut(r, r.width.saturating_sub(3), 3);
                 layout.button(f, button, "×", false, action);
+                if here(action) {
+                    f.buffer_mut().set_style(button, Style::new().reversed());
+                }
             }
         }
     }
