@@ -151,6 +151,14 @@ slc worktree add --from 12
 slc worktree add --from https://github.com/OWNER/NAME/pull/41
 ```
 
+### Jumping
+
+Press F8 or click **Jump** in the status bar for one list of projects, worktrees, sessions, open tabs, recent files, linked issues and pull requests, and commands. F8 works while a terminal has the keyboard, too, and Esc returns to it.
+
+The list opens with the places you were at in this window, the previous one selected. F8 and Enter go back to it, and once more returns. Sessions that wait for you come next. Type letters of a name in order, or several parts separated by spaces. What you used last comes first among similar matches, and a waiting session before others. The last row looks for a file in the worktree with what you typed.
+
+Issues and pull requests appear once the window has read them for the marks beside a worktree. Issues of another repository and other pages open in the browser.
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
@@ -454,6 +462,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | U | Show or hide usage details when available |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
+| F8 | Jump to a place, session, tab, file or command |
 | Ctrl+click | Open the file or address under the pointer in a focused terminal |
 | O | Go to what a command opened |
 | F6 | Move keyboard focus from the terminal to the workbench |

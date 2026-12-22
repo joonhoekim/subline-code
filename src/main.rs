@@ -19,6 +19,7 @@ mod files;
 mod find;
 mod forge;
 mod include;
+mod jump;
 mod launch;
 mod layout_store;
 mod links;

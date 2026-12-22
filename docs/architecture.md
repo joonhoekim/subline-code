@@ -192,6 +192,14 @@ Preview loading classifies sanitised text with limn-hl once. Drawing resolves to
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
+## Jumping
+
+`src/jump.rs` builds its list from what the window already holds when it opens and asks no disk, service or daemon. Commands come from the table that keys and menus use, so a new command appears there without another line. A command is offered only where its key would work.
+
+Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
+
+Names of all files are left to **Open file**, which reads them on a thread. The last row hands the query over.
+
 ## Links in a live session
 
 What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. Addresses are opened by whichever sees the click first.

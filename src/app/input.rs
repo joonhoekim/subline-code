@@ -57,6 +57,8 @@ impl App {
         if self.attached {
             if matches!(&e, Event::Key(k) if k.code == Key::F(6) && k.modifiers.is_empty()) {
                 self.detach()
+            } else if matches!(&e, Event::Key(k) if k.code == Key::F(8) && k.modifiers.is_empty()) {
+                return self.act(Action::Jump(JumpAction::Open));
             } else if !self.layout.body.is_empty() {
                 // Keep the order the user pressed them in.
                 let held = self.release_press();

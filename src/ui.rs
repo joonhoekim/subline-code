@@ -815,6 +815,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             buttons.push((command.key, title, action));
         }
     };
+    offer(&crate::jump::OPEN, "Jump");
     if app.wide {
         offer(&command::view::WIDE, "Restore");
     }
