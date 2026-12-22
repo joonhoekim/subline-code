@@ -398,3 +398,65 @@ fn a_filter_limits_the_list_and_what_a_heading_acts_on() {
     press(&mut app, Key::Esc, KeyModifiers::NONE);
     assert_eq!(names(&app).len(), 4);
 }
+
+/// A repository with one long file, and the Changes panel.
+fn renamed_window() -> (tempfile::TempDir, std::path::PathBuf, App) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let long = (0..20).map(|i| format!("line {i}\n")).collect::<String>();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("one"), long).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    git(&root, &["mv", "one", "two"]);
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    (tmp, root, app)
+}
+
+#[test]
+fn a_mark_ends_when_the_filter_does_not_find_the_file_any_more() {
+    let (_tmp, root, mut app) = renamed_window();
+    key(&mut app, Key::Char('V'));
+    let find = |app: &mut App, text: &str| {
+        app.act(Action::Changes(ChangeAction::Filter)).unwrap();
+        text.chars().for_each(|c| key(app, Key::Char(c)));
+        key(app, Key::Enter);
+    };
+    // The former name finds it.
+    find(&mut app, "one");
+    assert_eq!(app.marks().len(), 1);
+    // The same file is staged as a new one now, without a former name.
+    git(&root, &["reset", "-q", "--", "one"]);
+    crate::sync::read_git(&mut app);
+    let staged = |c: &crate::changes::Change| c.status == "A" && c.key.path.ends_with("two");
+    assert!(app.current().changes.items.iter().any(staged));
+    assert_eq!(app.marks(), []);
+    let verb = crate::changes::act::Verb::Unstage;
+    assert_eq!(
+        app.targets(verb, crate::app::staging::Target::Selection),
+        []
+    );
+}
+
+#[test]
+fn the_filter_has_a_control_in_every_panel() {
+    let (_tmp, _root, mut app) = renamed_window();
+    let filter = Action::Changes(ChangeAction::Filter);
+    let right = app.layout.right;
+    assert!(visible(&app, right, filter));
+    draw(&mut app, 80, 24);
+    let heading = Action::Changes(ChangeAction::Fold(0));
+    let mut targets = app.layout.targets.iter();
+    let (area, _) = targets.find(|(_, a)| *a == heading).unwrap();
+    let at = area.as_position();
+    app.open_menu(at);
+    let lines = screen(&mut app, 80, 24);
+    assert!(
+        lines.iter().any(|l| l.contains("Filter files")),
+        "{lines:?}"
+    );
+}

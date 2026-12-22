@@ -136,10 +136,6 @@ pub struct Staging {
 }
 
 impl Staging {
-    pub fn keep_marks(&mut self, keep: impl Fn(&changes::Key) -> bool) {
-        self.marks.retain(|key| keep(key));
-    }
-
     pub fn busy(&self) -> bool {
         !self.waiting.is_empty()
     }
@@ -240,17 +236,22 @@ impl App {
         Some(item.key.clone())
     }
 
-    /// The marked files that the list still has. A refresh or another program
-    /// may have taken some away.
+    /// The marked files that the list still shows. A refresh, another program
+    /// or the filter may have taken some away, and no action may reach a file
+    /// that is out of sight.
     pub fn marks(&self) -> Vec<changes::Key> {
         if self.trees.is_empty() || self.staging.marked_in != self.current().tree.root {
             return vec![];
         }
-        let items = self.current().changes.items.iter();
+        if self.staging.marks.is_empty() {
+            return vec![];
+        }
+        let w = self.current();
+        let rows = w.change_rows();
+        let items = w.changes.items.iter().enumerate();
         items
-            .map(|c| &c.key)
-            .filter(|key| self.staging.marks.contains(key))
-            .cloned()
+            .filter(|(i, c)| self.staging.marks.contains(&c.key) && rows.selected(*i).is_some())
+            .map(|(_, c)| c.key.clone())
             .collect()
     }
 

@@ -370,7 +370,7 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
 
 Open **Changes** and choose **List** for relative paths or **Tree** for folders. Click a section heading or a folder to fold or expand it. Each section remembers its own folders. Click a file to open its diff. Switching views preserves the selected file and open diffs. Deleted files appear under their original folders.
 
-Press Ctrl+F in **Changes** or click **⌕** to show only the files whose path has the words you type. The former name of a renamed file counts too. Stage, unstage and discard on a heading or folder then apply to the files shown. Esc shows all files again.
+Press Ctrl+F in **Changes** or click **⌕** (**Filter files…** in the menu of a heading in a narrow panel) to show only the files whose path has the words you type. The former name of a renamed file counts too. Stage, unstage and discard on a heading or folder then apply to the files shown. Esc shows all files again.
 
 With **Changes** focused, press `o` to switch views. Use ↑ and ↓ to move between visible files and folded headings. Backspace folds the enclosing folder, section or repository. Enter expands a folded heading or opens a diff.
 

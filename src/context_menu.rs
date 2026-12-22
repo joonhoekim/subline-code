@@ -316,6 +316,8 @@ impl App {
                 for (label, action) in self.staging_menu(line) {
                     add(&label, Run(action));
                 }
+                let filter = Action::Changes(ChangeAction::Filter);
+                add("Filter files…", Run(filter));
                 if let Some(group) = w.change_rows().repo(line) {
                     let open = CommitAction::Open(Some(group));
                     add("Write a commit", Run(Action::Commit(open)));

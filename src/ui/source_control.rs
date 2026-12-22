@@ -8,7 +8,10 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
     let bar = strip(layout.right, 1);
     let tree = app.current().change_tree;
     let review = if bar.width >= 32 { 10 } else { 8 };
-    let width = (bar.width.saturating_sub(review + 4) / 2).min(9);
+    let room = bar.width.saturating_sub(review + 4);
+    // The narrowest panel has the filter in the menu of a heading.
+    let filter = if room >= 15 { 3 } else { 0 };
+    let width = ((room - filter) / 2).min(9);
     for (i, name) in ["List", "Tree"].into_iter().enumerate() {
         let mode = i == 1;
         layout.button(

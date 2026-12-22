@@ -2,6 +2,7 @@
 //! on the input thread and never remove a lock another command holds.
 use super::{Checkout, Key, Report, checkout};
 use std::{
+    collections::HashSet,
     io::{self, Write},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -61,8 +62,9 @@ impl Report {
     /// The checkouts that hold these entries, with paths relative to each.
     pub fn split(&self, folder: &Path, mut keys: Vec<Key>) -> Vec<(Repo, Vec<Key>)> {
         // A rename is one row here and two paths in the index.
+        let named: HashSet<_> = keys.iter().collect();
         let renamed = self.items.iter().filter(|c| c.from.is_some());
-        let chosen: Vec<_> = renamed.filter(|c| keys.contains(&c.key)).collect();
+        let chosen: Vec<_> = renamed.filter(|c| named.contains(&c.key)).collect();
         keys.extend(chosen.into_iter().filter_map(|c| {
             Some(Key {
                 path: c.from.clone()?,

@@ -88,15 +88,7 @@ impl ChangeAction {
 impl App {
     fn filter_changes(&mut self) {
         self.current_mut().filter_changes();
-        // An action must not reach a marked file that is out of sight.
-        let w = &self.trees[self.selected];
-        let rows = w.change_rows();
-        let items = w.changes.items.iter().enumerate();
-        let shown: std::collections::HashSet<_> = items
-            .filter(|(i, _)| rows.selected(*i).is_some())
-            .map(|(_, c)| &c.key)
-            .collect();
-        self.staging.keep_marks(|key| shown.contains(key));
+        self.drop_old_marks();
     }
 
     /// Keys for the filter while it is typed. None leaves an event to the
