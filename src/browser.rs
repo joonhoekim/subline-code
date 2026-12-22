@@ -298,7 +298,7 @@ fn worktree_key(dir: &Path, root: &Path) -> String {
 impl Client {
     /// The browser of an assigned worker, until it submits.
     pub(crate) fn worker(dir: &Path, binding: &crate::tasks::Binding) -> Result<Self> {
-        let db = Store::reader(dir)?.context("task database unavailable")?;
+        let db = Store::patient_reader(dir)?.context("task database unavailable")?;
         let run = current(&db, &binding.worker())?;
         ensure!(run.state == "running", "browser input ends at submission");
         Ok(Self {

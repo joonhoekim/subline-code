@@ -114,7 +114,11 @@ struct Owner {
 
 impl Start {
     fn run(&self, id: i64) -> Result<Run> {
-        let db = Store::reader(&self.dir)?.context("task database missing")?;
+        self.find(id, Store::patient_reader(&self.dir)?)
+    }
+
+    fn find(&self, id: i64, db: Option<Store>) -> Result<Run> {
+        let db = db.context("task database missing")?;
         let task = db.task_for_run(id)?;
         task.runs
             .into_iter()
@@ -399,7 +403,8 @@ impl Owner {
         };
         let supervisor = process::status(&self.start.dir, &self.start.key);
         watch.supervisor_seen |= supervisor == Status::Observing;
-        match self.start.run(id) {
+        // This looks again soon, and a command may be waiting meanwhile.
+        match Store::reader(&self.start.dir).and_then(|db| self.start.find(id, db)) {
             Ok(r)
                 if r.state == "running"
                     && watch.supervisor_seen
