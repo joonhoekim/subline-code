@@ -63,6 +63,8 @@ pub struct Request {
     /// The issue or pull request it is for.
     pub origin: Option<forge::start::Origin>,
     pub program: Program,
+    /// Started from a phone, where no agent starts that never asks.
+    pub phone: bool,
     /// A worktree of this branch that is already there. Only the program
     /// starts in it.
     pub open: Option<PathBuf>,
@@ -83,6 +85,7 @@ impl Request {
             path: Default::default(),
             origin: None,
             program: Program::None,
+            phone: false,
             open: None,
             keep_shell: false,
             hold_setup: false,
@@ -103,7 +106,10 @@ impl Request {
         let command = match &self.program {
             Program::None => vec![],
             Program::Agent { name, prompt } => {
-                let launch = options::launch(name, prompt, &settings)?;
+                let launch = match self.phone {
+                    true => options::launch_asking(name, prompt, &settings)?,
+                    false => options::launch(name, prompt, &settings)?,
+                };
                 vars = launch.vars;
                 launch.command
             }

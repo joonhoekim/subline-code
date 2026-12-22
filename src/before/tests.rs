@@ -216,6 +216,11 @@ fn each_entry_says_what_it_runs_or_why_it_cannot() {
         .unwrap();
     let kept = "/bin/sh --resume c-1 --permission-mode=plan";
     assert_eq!(plan(&old).unwrap(), kept, "the conversation has its model");
+    let never = |o: &mut Options| o.set("permissions", Some(vec!["skip".into()]));
+    stores
+        .change_agent(&old.project, place, "claude", never)
+        .unwrap();
+    assert!(plan(&old).unwrap().starts_with("NEVER ASKS PERMISSION · "));
     let mut running = session_row(5, None, dir.path());
     running.agent_program = Some("claude".into());
     running.agents = vec![report("claude --resume c-1")];

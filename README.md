@@ -309,6 +309,7 @@ slc agent set claude permissions plan --project    # for this project
 slc agent set codex env.RUST_LOG debug
 slc agent unset claude model
 slc agent defaults claude                          # what applies here, and which file says so
+slc agent defaults claude --show-values            # with the values of variables
 slc agent models codex
 slc agent start claude --model sonnet --effort high ~/project
 ```
@@ -321,7 +322,7 @@ The defaults are the tables `[agents.NAME]` in `~/.config/slc/defaults.toml` and
 
 ### Checking the setup
 
-`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem.
+`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem. A hook that you never set is a note, and does not count as one. One that lacks events, or that calls a program that is gone or from another version, is a problem.
 
 The same list opens with **Setup** in the settings, or `s` there. Where a program can make the change, such as putting in a hook or updating a skill, the page has a button. It first shows the exact change to each file. Only the change you saw is made, so if a file has changed meanwhile, the page shows it again. `r` checks again. Both keys can be changed like any other.
 
@@ -375,9 +376,9 @@ When a lead delegates work, keep talking to the lead in the same conversation. T
 
 An agent can send you a message with `slc notify 'TEXT'` when nobody is at the window. It goes out through the command set as `push.command` in the settings of subline-terminal. A worker's message [goes to its lead](docs/orchestration.md#messages-to-the-user) unless the lead lets it through.
 
-[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
+[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line or a picture, follow and stop its work, and start an agent in a project you allowed. `slc telegram send FILE` sends files to the phone. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
 
-To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
+To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. A file that you edited is kept beside the new one, as `SKILL.md.before-subline-code`, then `-2` and so on, and the command names it. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
@@ -385,7 +386,7 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
-Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. Both say **NEVER ASKS PERMISSION** when your defaults, or the agent's command for this, let it continue without asking. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
 #### Context and usage limits
 

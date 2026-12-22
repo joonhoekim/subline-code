@@ -112,7 +112,7 @@ impl To {
                 format!("Another program runs in {name} now. Go back and choose again.")
             }
             Why::Workbench => "Choose a session that is not a workbench".into(),
-            Why::NoAgent | Why::NoKey | Why::NotInFront | Why::NoReport => format!(
+            Why::NoAgent | Why::NotInFront | Why::NoReport => format!(
                 "{name} runs no coding agent, and a shell would run the text as commands. Send without Enter."
             ),
             Why::Waiting => format!("{name} is waiting for an answer. Give it first."),
@@ -126,7 +126,12 @@ impl To {
             }
             Why::NotShown => format!("{name} did not show the text."),
             Why::Slow => format!("{name} was too slow."),
-            Why::InUse | Why::Working | Why::NotNeeded => format!("{name} is in use. Try again."),
+            Why::InUse
+            | Why::Working
+            | Why::NotNeeded
+            | Why::AtRest
+            | Why::OtherTurn
+            | Why::NoStop => format!("{name} is in use. Try again."),
         }
     }
 }

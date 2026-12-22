@@ -1,7 +1,7 @@
 //! Automations: agents and programs that start at set times.
 use super::{
     Command, terminal,
-    worktree::{one_line, read_text as read, value},
+    worktree::{one_line, read, value},
 };
 use crate::{
     agents::options::NEVER,

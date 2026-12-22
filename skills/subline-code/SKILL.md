@@ -81,6 +81,11 @@ for it. Details are in [the lead guide](references/lead.md).
 waits for a result or a problem stops you, not for progress. If it says that
 `push.command` is not set, tell the user in the conversation instead.
 
+`slc telegram send FILE --text 'TEXT'` sends a file the user asked for to their
+paired Telegram chat. It works only where the user turned it on with
+`slc telegram files on`. The file passes through Telegram's servers, so never
+send one with secrets in it.
+
 ## Worktrees
 
 - `slc worktree add BRANCH --repo FOLDER` prepares a checkout by the project's

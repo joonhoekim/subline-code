@@ -4,7 +4,7 @@ mod links;
 mod remove;
 mod setup;
 
-pub(crate) use add::read as read_text;
+pub(crate) use add::read;
 
 use super::Command;
 use anyhow::{Error, Result, ensure};

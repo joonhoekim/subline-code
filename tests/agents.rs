@@ -125,3 +125,27 @@ fn the_models_come_from_the_program() {
     let error = refused(root, &["agent", "models", "claude"]);
     assert!(error.contains("no command that lists"), "{error}");
 }
+
+#[test]
+fn values_of_variables_are_shown_only_on_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = &temp.path().canonicalize().unwrap();
+    done(root, &["agent", "set", "claude", "env.API_KEY", "hush-1"]);
+    done(root, &["agent", "set", "claude", "model", "opus"]);
+    for (args, names, value) in [
+        (&["agent", "defaults", "claude"][..], "API_KEY", "opus"),
+        (&["agent", "defaults", "--json"], "\"hidden\": true", "opus"),
+    ] {
+        let shown = done(root, args);
+        assert!(
+            shown.contains(names) && shown.contains("env.API_KEY") && shown.contains(value),
+            "{shown}"
+        );
+        assert!(!shown.contains("hush"), "{shown}");
+        let shown = done(root, &[args, &["--show-values"]].concat());
+        assert!(
+            shown.contains("hush-1") && !shown.contains("hidden"),
+            "{shown}"
+        );
+    }
+}

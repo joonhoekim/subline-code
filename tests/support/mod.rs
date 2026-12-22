@@ -117,34 +117,58 @@ pub fn members(value: &serde_json::Value, promised: &str) {
 
 /// What an agent's hook tells about its session.
 pub fn tell(root: &Path, name: &str, state: Activity) {
-    tell_with(root, name, state, None);
+    told(root, name, state, Told::status(None));
+}
+
+/// The hook of an agent that took a prompt.
+pub fn tell_taken(root: &Path, name: &str, state: Activity) {
+    let taken = true;
+    told(
+        root,
+        name,
+        state,
+        Told {
+            taken,
+            ..Told::status(None)
+        },
+    );
 }
 
 /// The same with the work that the agent left running.
 pub fn tell_with(root: &Path, name: &str, state: Activity, background: Option<&str>) {
-    let id = session(root, name).id;
-    let mut socket = connect(root);
-    let told = Told {
-        by: Teller::Hook,
-        background: background.map(str::to_owned),
-        ..Told::status(Some((state, String::new())))
-    };
-    wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
-    wire::write(&mut socket, &Request::List).unwrap();
-    assert!(matches!(
-        wire::read(&mut socket).unwrap(),
-        Some(Notice::Sessions(_))
-    ));
+    let background = background.map(str::to_owned);
+    told(
+        root,
+        name,
+        state,
+        Told {
+            background,
+            ..Told::status(None)
+        },
+    );
 }
 
 /// The conversation an agent's hook tells of.
 pub fn tell_agent(root: &Path, name: &str, state: Activity, record: &Path, resume: &str) {
+    let agent = Some((Some(record.to_str().unwrap().into()), Some(resume.into())));
+    told(
+        root,
+        name,
+        state,
+        Told {
+            agent,
+            ..Told::status(None)
+        },
+    );
+}
+
+fn told(root: &Path, name: &str, state: Activity, more: Told) {
     let id = session(root, name).id;
     let mut socket = connect(root);
     let told = Told {
         by: Teller::Hook,
-        agent: Some((Some(record.to_str().unwrap().into()), Some(resume.into()))),
-        ..Told::status(Some((state, String::new())))
+        status: Told::status(Some((state, String::new()))).status,
+        ..more
     };
     wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
     wire::write(&mut socket, &Request::List).unwrap();
@@ -189,7 +213,8 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
 
 /// Something like an agent at its prompt. It takes pasted text, shows it, and
 /// writes what Enter sends to the file `typed-NAME`. It ends with the file
-/// `done-NAME`. Escape alone adds a line to `stopped-NAME`. A `deaf` one shows nothing of what it gets.
+/// `done-NAME`. Escape alone adds a line to `stopped-NAME`. A `deaf` one shows
+/// nothing of what it gets.
 pub fn agent(name: &str, deaf: bool) -> String {
     let echo = if deaf { ":" } else { "printf '%s' \"$key\"" };
     format!(

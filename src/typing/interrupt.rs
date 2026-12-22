@@ -35,7 +35,7 @@ const ESCAPE: &[u8] = b"\x1b";
 const ESCAPE_APART: &[u8] = b"\x1b[27u";
 
 /// How often the agent wants its key, which is Escape for all of these.
-fn presses(program: &str) -> Option<usize> {
+pub(super) fn presses(program: &str) -> Option<usize> {
     match program {
         "claude" | "codex" | "gemini" => Some(1),
         "opencode" => Some(2),
@@ -74,7 +74,7 @@ fn rests(s: &SessionInfo, since_ms: u64) -> bool {
 
 pub fn interrupt(stream: &mut Stream, to: &Place, program: &str) -> Result<Interrupted> {
     let Some(presses) = presses(program) else {
-        return Ok(Interrupted::Refused(Why::NoKey));
+        return Ok(Interrupted::Refused(Why::NoStop));
     };
     let ask = |stream: &mut Stream| -> Result<_> {
         Ok(match look(stream, to)? {
@@ -132,14 +132,21 @@ fn press(
     session: &SessionInfo,
     presses: usize,
 ) -> Result<(u64, Option<Stopped>)> {
-    let screen = observe::peek(stream, keys.id, 1);
-    let apart = screen.is_some_and(|s| s.modes.kitty & kitty::DISAMBIGUATE != 0);
-    let key = if apart { ESCAPE_APART } else { ESCAPE };
     let record = record(session);
     let since = observe::now_ms();
+    escape(stream, keys, presses)?;
+    Ok((since, record))
+}
+
+/// Press Escape as the program in the session reads it.
+pub(super) fn escape(stream: &mut Stream, keys: &Typing<'_>, presses: usize) -> Result<()> {
+    let screen = observe::peek(stream, keys.id, 1);
+    let apart =
+        screen.is_some_and(|s| s.modes.kitty & (kitty::DISAMBIGUATE | kitty::ALL_AS_ESCAPES) != 0);
+    let key = if apart { ESCAPE_APART } else { ESCAPE };
     for _ in 0..presses {
         keys.send(stream, key.to_vec(), None)?;
         thread::sleep(KEYS_APART);
     }
-    Ok((since, record))
+    Ok(())
 }
