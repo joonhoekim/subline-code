@@ -215,7 +215,7 @@ impl App {
 
     pub fn scroll_pane(&mut self, pane: Pane, delta: i32) {
         let page = self.current().tabs[pane.tab].page.clone();
-        page.scroll(self, pane.tab, delta);
+        page.scroll(self, pane.tab, pane.body().height, delta);
     }
 }
 

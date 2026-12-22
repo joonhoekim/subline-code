@@ -128,6 +128,10 @@ fn step(app: &App, delta: i32) -> Action {
     if app.focus_right {
         return Action::View(ViewAction::Move(delta));
     }
+    let page = app.trees.get(app.selected).and_then(Worktree::page);
+    if let Some(action) = page.and_then(|page| page.step(delta)) {
+        return action;
+    }
     let next = app.selected.saturating_add_signed(delta as isize);
     let last = app.trees.len().saturating_sub(1);
     Action::Worktrees(WorktreeAction::Switch(next.min(last)))
@@ -135,6 +139,11 @@ fn step(app: &App, delta: i32) -> Action {
 
 fn enter(app: &App) -> Option<Action> {
     let w = app.trees.get(app.selected)?;
+    if !app.focus_right
+        && let Some(action) = w.page().and_then(|page| page.enter(app))
+    {
+        return Some(action);
+    }
     let terminal = app.terminal().is_some();
     let shown = w.panel == Panel::Agents && w.agent_page(w.agent).as_ref() == w.page();
     Some(if app.focus_right && !(terminal && shown) {
@@ -265,7 +274,7 @@ impl App {
             && self.terminal().is_none()
         {
             let page = self.current().tabs[i].page.clone();
-            page.scroll(self, i, delta);
+            page.scroll(self, i, self.layout.body.height, delta);
         }
     }
 }

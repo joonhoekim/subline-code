@@ -17,6 +17,7 @@ mod dock;
 mod editor;
 mod files;
 mod find;
+mod forge;
 mod include;
 mod launch;
 mod layout_store;

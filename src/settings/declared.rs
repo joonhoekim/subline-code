@@ -13,6 +13,7 @@ use std::fmt;
 
 /// Every declared setting, in the order of the page and the file.
 pub const DECLARED: &[&Setting] = &[
+    &crate::forge::PULLS,
     &crate::files::READ,
     &crate::files::WRAP,
     &crate::diff::SPLIT,

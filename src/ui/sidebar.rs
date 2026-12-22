@@ -153,6 +153,9 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                     "  "
                 };
                 let color = if selected { palette.mint } else { palette.text };
+                layout.add(r, Action::Worktrees(WorktreeAction::Switch(i)));
+                let end = pulls::beside(f, layout, app, i, content);
+                let content = cut(content, 0, content.width - end);
                 row(
                     f,
                     content,
@@ -163,7 +166,6 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                     )
                     .fg(color),
                 );
-                layout.add(r, Action::Worktrees(WorktreeAction::Switch(i)))
             }
             Item::Agent(member, _, count) => {
                 draw_agent(f, layout, app, content, member, count);

@@ -45,6 +45,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -157,6 +158,20 @@ A user opts in by placing executables in their configuration directory. The laun
 The terminal daemon decodes the program's image output. On an SLT host, the attached pane uses the terminal protocol crate to relay visible pixels and position the cells inside the pane. An inactive snapshot has no attachment for requesting pixels. It shows a marker at the start of a picture. Input follows the usual paste path.
 
 A command with captured stdout cannot draw on its PTY. After checking the attached session ID, SLC holds a lock naming it in the local host's private picture folder. The host can then collect a thumbnail directly from that session. Disconnecting drops the lock. The workbench never parses image paths in terminal output.
+
+## Issues and pull requests
+
+`crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
+
+One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so a new window has marks at once. Other windows look for a new answer ten seconds after the window that asked, and ask themselves only when there is none. A request limit stops all projects on that host until it ends.
+
+A branch name alone does not identify a pull request. Another fork can use the same name, and a name can be used again after a merge. A pull request belongs to a worktree when its source is one of the remotes or the fork that this branch follows. A merged or closed one also needs to contain the worktree's commit. When its own commit is not in the checkout, the worktree's has to be older than its last change. A stored link comes before both.
+
+A branch from a fork gets another local name when a remote has a branch of that name or when it starts with the name of a remote. A local `origin/main` would otherwise stand for the real one in every later Git command.
+
+Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
+
+`slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
 
 ## File views and editing
 

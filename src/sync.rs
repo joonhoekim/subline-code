@@ -7,6 +7,7 @@ use crate::{
     diff::{Document, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
+    forge::{issues::IssueJob, pulls::PullJob},
     notes::state::NotesJob,
     panes::Passive,
     sessions::clean,
@@ -27,6 +28,8 @@ impl Updates {
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
+            Reader::<PullJob>::start(),
+            Reader::<IssueJob>::start(),
         ])
     }
 

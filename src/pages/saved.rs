@@ -16,6 +16,11 @@ pub enum Saved {
         id: u64,
         identity: String,
     },
+    Issues {},
+    Issue {
+        number: u64,
+    },
+    Pull {},
     /// The folder of the checkout, or empty for the worktree itself.
     Commit(PathBuf),
     /// A kind this version does not have, retired or newer. It is kept as it
@@ -33,10 +38,15 @@ enum Known {
     Diff { path: PathBuf, section: String },
     Review(Scope),
     Terminal { id: u64, identity: String },
+    Issues {},
+    Issue { number: u64 },
+    Pull {},
     Commit(PathBuf),
 }
 
-const KNOWN: [&str; 5] = ["File", "Diff", "Review", "Terminal", "Commit"];
+const KNOWN: [&str; 8] = [
+    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Commit",
+];
 
 impl<'de> Deserialize<'de> for Saved {
     fn deserialize<D: de::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
@@ -55,6 +65,9 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Diff { path, section } => Self::Diff { path, section },
                 Known::Review(scope) => Self::Review(scope),
                 Known::Terminal { id, identity } => Self::Terminal { id, identity },
+                Known::Issues {} => Self::Issues {},
+                Known::Issue { number } => Self::Issue { number },
+                Known::Pull {} => Self::Pull {},
                 Known::Commit(dir) => Self::Commit(dir),
             },
         )
@@ -79,6 +92,9 @@ mod tests {
             r#"{"Review":{"dir":"","set":"Branch"}}"#,
             r#"{"Review":{"dir":"a","set":{"Commit":"0123abcd"}}}"#,
             r#"{"Terminal":{"id":7,"identity":"birth"}}"#,
+            r#"{"Issues":{}}"#,
+            r#"{"Issue":{"number":12}}"#,
+            r#"{"Pull":{}}"#,
         ] {
             let saved: Saved = serde_json::from_str(text).unwrap();
             assert!(!matches!(saved, Saved::Unknown(_)), "{text}");
@@ -93,6 +109,7 @@ mod tests {
             r#"{"File":3}"#,
             r#"{"Review":{"dir":"","set":"Other"}}"#,
             r#"{"Terminal":{"id":7}}"#,
+            r#"{"Issue":{}}"#,
             r#"{"Diff":{"path":"a","section":"Staged","more":1}}"#,
             r#"{"Task":1,"File":"a"}"#,
             r#""File""#,

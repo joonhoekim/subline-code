@@ -232,9 +232,9 @@ command!(
 command!(
     CHOOSE,
     "Review all changes…",
-    "R",
-    char('R'),
-    HelpRow::Group(|_| ("R", "Review a section, the branch or a commit")),
+    "A",
+    char('A'),
+    HelpRow::Group(|_| ("A", "Review a section, the branch or a commit")),
     |_| Some(Action::Review(ReviewAction::Choose)),
     |_| true
 );

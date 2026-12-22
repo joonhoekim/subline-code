@@ -294,7 +294,7 @@ fn the_choice_of_what_to_review_fills_in_while_it_is_open() {
     let (_temp, mut app) = window();
     // The Files panel is open, so nothing has read the changes yet.
     assert!(app.current().changes.items.is_empty());
-    key(&mut app, Key::Char('R'));
+    key(&mut app, Key::Char('A'));
     read_git(&mut app);
     let end = Instant::now() + Duration::from_secs(10);
     let screen = loop {
