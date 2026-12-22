@@ -235,12 +235,15 @@ fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect, copying: bool) 
     } else {
         ("New", ExplorerAction::New)
     };
-    let mut end = line.width.saturating_sub(4);
-    for (label, action) in [
+    let buttons = [
         ("Search", Action::Search(SearchAction::Show)),
         ("Open", Action::Files(FileAction::Open)),
         (label, Action::Explorer(action)),
-    ] {
+    ];
+    // The title tells how far the copy is, and needs their room.
+    let skipped = if copying { 2 } else { 0 };
+    let mut end = line.width.saturating_sub(4);
+    for (label, action) in buttons.into_iter().skip(skipped) {
         let width = label.len() as u16 + 2;
         end = end.saturating_sub(width);
         layout.button(f, cut(line, end, width), label, false, action);

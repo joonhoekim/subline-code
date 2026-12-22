@@ -113,7 +113,7 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
     } else {
         control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
     }
-    if !compact {
+    if !compact && !picture {
         let note = Action::Review(ReviewAction::Note(index));
         control(6, "Note", false, note);
     }

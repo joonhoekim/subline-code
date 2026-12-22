@@ -238,10 +238,13 @@ impl App {
                         command::files::EDIT.name,
                         Run(Action::Files(FileAction::Edit(i))),
                     );
-                    add(
-                        command::review::NOTE.name,
-                        Run(Action::Review(ReviewAction::Note(i))),
-                    );
+                    let picture = |file: &Preview| file.picture().is_some();
+                    if !self.file_preview(i).is_some_and(picture) {
+                        add(
+                            command::review::NOTE.name,
+                            Run(Action::Review(ReviewAction::Note(i))),
+                        );
+                    }
                     add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
                     add(

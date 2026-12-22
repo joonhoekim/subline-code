@@ -298,7 +298,8 @@ fn a_running_copy_has_a_button_that_ends_it() {
     let prompt = w.app.overlay.get_mut::<Prompt>().unwrap();
     prompt.field = TextField::from("b");
     key(&mut w.app, Key::Enter);
-    draw(&mut w.app, 120, 24);
+    let shown = screen(&mut w.app, 100, 24).join("\n");
+    assert!(shown.contains("Copying…"), "{shown}");
     click(&mut w.app, Action::Explorer(ExplorerAction::Stop));
     w.settle();
     assert_eq!(w.app.error.as_deref(), Some("Stopped. Nothing was copied"));

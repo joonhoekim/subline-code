@@ -592,7 +592,7 @@ impl Table {
         let more = if self.index.complete() { "" } else { "+" };
         let rows = if self.count() == 1 { "row" } else { "rows" };
         let columns = match self.columns() {
-            COLUMNS.. => format!("first {COLUMNS} columns"),
+            COLUMNS.. => format!("{COLUMNS}+ columns"),
             count => format!("{count} columns"),
         };
         format!("{}{more} {rows} · {columns}", self.count())
@@ -664,7 +664,7 @@ mod tests {
         let (_dir, path) = file("a.csv", &b"12,".repeat(3 << 20));
         let t = table(&path, 0);
         assert_eq!(t.heading.len(), COLUMNS);
-        assert_eq!(t.status(), "0 rows · first 1000 columns");
+        assert_eq!(t.status(), "0 rows · 1000+ columns");
         // One field of that size is cut like any other.
         let (_dir, path) = file("a.csv", &vec![b'x'; 9 << 20]);
         assert_eq!(table(&path, 0).heading[0].chars().count(), FIELD + 1);

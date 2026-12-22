@@ -213,6 +213,13 @@ fn a_picture_opens_with_its_facts_and_its_own_keys() {
     app.current_mut().open(Page::File(path.clone()));
     app.load().unwrap();
     rendered_point(&mut app, "PNG · 4000×1000", 120, 24);
+    // It has no lines to note or to name.
+    assert!(!screen(&mut app, 120, 24).join("\n").contains("Note"));
+    assert!((crate::app::command::files::COPY_PLACE.action)(&app).is_none());
+    assert!(
+        app.act(Action::Review(crate::app::ReviewAction::Note(0)))
+            .is_err()
+    );
     draw(&mut app, 120, 24);
     let fitted = app.file_preview(0).unwrap().picture_on_screen().unwrap();
     for _ in 0..20 {
