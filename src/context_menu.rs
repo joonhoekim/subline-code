@@ -1,9 +1,9 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    AgentAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, QuickAction,
-    ReadAction, ResourceAction, ReviewAction, SearchAction, SelectionAction, SessionAction,
-    TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    AgentAction, BranchAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction,
+    QuickAction, ReadAction, ResourceAction, ReviewAction, SearchAction, SelectionAction,
+    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -235,6 +235,12 @@ impl App {
                     let key = &w.changes.items.get(i)?.key;
                     pages.push(Page::Diff(key.clone()));
                     add("Open diff", Run(Action::View(ViewAction::Open(i))));
+                    if key.kind == crate::changes::Kind::Conflicts {
+                        add(
+                            "Resolve conflict",
+                            Run(Action::Branch(BranchAction::Conflict(i))),
+                        );
+                    }
                     let line = w.change_rows().selected(i)?;
                     for (label, action) in self.staging_menu(line) {
                         add(&label, Run(action));
@@ -331,6 +337,11 @@ impl App {
                 if let Some(group) = w.change_rows().repo(line) {
                     let open = CommitAction::Open(Some(group));
                     add("Write a commit", Run(Action::Commit(open)));
+                }
+                if command::branch::has_branch(w) {
+                    let group = w.change_rows().repo(line);
+                    let open = BranchAction::Open(group);
+                    add(command::branch::OPEN.name, Run(Action::Branch(open)));
                 }
                 add(
                     if w.change_tree {

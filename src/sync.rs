@@ -2,10 +2,12 @@
 use crate::{
     App, Page, Panel,
     app::{
+        branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
     },
     background::{Job, Pace, Reader, Source},
+    branch::fetch::FetchJob,
     changes::{self, load::Target},
     decisions::QuestionJob,
     diff::{Document, scope::Scopes},
@@ -32,6 +34,8 @@ impl Updates {
             Reader::<NotesJob>::start(),
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
+            Reader::<BranchJob>::start(),
+            Reader::<FetchJob>::start(),
             Reader::<find::Request>::start(),
             Reader::<crate::transcript::job::RecordJob>::start(),
             Reader::<crate::history::state::UpdateJob>::start(),

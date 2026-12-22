@@ -14,6 +14,7 @@ use std::fmt;
 /// Every declared setting, in the order of the page and the file.
 pub const DECLARED: &[&Setting] = &[
     &crate::forge::PULLS,
+    &crate::branch::fetch::EVERY,
     &crate::resources::alert::MEMORY,
     &crate::resources::alert::DISK,
     &crate::files::READ,

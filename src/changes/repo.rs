@@ -159,10 +159,15 @@ fn finish(mut command: Command, input: Option<&[u8]>) -> io::Result<Output> {
 }
 
 pub fn read(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    read_with(root, args, None)
+}
+
+/// Like `read`, for a command that takes its arguments from a list.
+pub fn read_with(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let mut command = command(root);
     command.args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
     command.args(args);
-    let out = finish(command, None).map_err(|e| format!("Could not run git: {e}"))?;
+    let out = finish(command, input).map_err(|e| format!("Could not run git: {e}"))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {

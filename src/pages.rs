@@ -1,6 +1,7 @@
 //! The kinds of tabs. A new kind is a variant of `Page`, a file under `pages`
 //! and one line in each match here. The compiler names a match that misses it.
 //! Keys and buttons on a tab are commands and actions of its area.
+mod branch;
 mod commit;
 mod conversation;
 mod diff;
@@ -55,6 +56,8 @@ pub enum Page {
     Pull,
     /// The checkout by its folder name, or empty for the worktree itself.
     Commit(PathBuf),
+    /// The branch of a checkout, named the same way.
+    Branch(PathBuf),
     /// The search of the worktree, which has one.
     Search,
     /// All conversations of the agents on this machine.
@@ -76,6 +79,7 @@ impl Page {
             | Self::Terminal(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Branch(_)
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
@@ -95,6 +99,7 @@ impl Page {
             Self::Review(scope) => diff::review_title(scope),
             Self::Turn(_) => "± Turn".into(),
             Self::Commit(dir) => commit::title(dir),
+            Self::Branch(dir) => branch::title(dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("#{number}"),
@@ -115,6 +120,7 @@ impl Page {
             Self::Review(scope) => diff::review_heading(w, scope),
             Self::Turn(turn) => format!("Edits of one turn · {}", turn.kind.name()),
             Self::Commit(dir) => commit::heading(w, dir),
+            Self::Branch(dir) => branch::heading(w, dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("Issue #{number}"),
@@ -143,7 +149,7 @@ impl Page {
             Self::Diff(_) | Self::Review(_) | Self::Turn(_) => {
                 diff::controls(f, layout, app, index, line)
             }
-            Self::Commit(_) | Self::Search => line,
+            Self::Commit(_) | Self::Branch(_) | Self::Search => line,
             Self::Past => past::controls(f, layout, line),
             Self::Tokens => tokens::controls(f, layout, line),
             Self::Issues => issues::controls(f, layout, app, line),
@@ -164,6 +170,7 @@ impl Page {
             }
             Self::Conversation(record) => conversation::draw(f, layout, app, index, record, area),
             Self::Commit(dir) => commit::draw(f, layout, app, index, dir, area),
+            Self::Branch(_) => branch::draw(f, layout, app, index, area),
             Self::Issues => issues::draw(f, layout, app, area),
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
@@ -184,6 +191,10 @@ impl Page {
                 app.show_commit(dir);
                 Ok(())
             }
+            Self::Branch(dir) => {
+                app.show_branch(dir);
+                Ok(())
+            }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
             Self::Past | Self::Tokens => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => Ok(()),
@@ -201,6 +212,7 @@ impl Page {
             | Self::Turn(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Branch(_)
             | Self::Search
             | Self::Past
             | Self::Tokens
@@ -221,6 +233,7 @@ impl Page {
             | Self::Turn(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Branch(_)
             | Self::Past
             | Self::Tokens
             | Self::Search => None,
@@ -236,6 +249,7 @@ impl Page {
             Self::Diff(_) | Self::Review(_) | Self::Turn(_) => diff::scroll(app, index, delta),
             Self::Conversation(record) => conversation::scroll(app, record, delta),
             Self::Commit(dir) => commit::scroll(app, dir, delta),
+            Self::Branch(_) => branch::scroll(app, index, delta),
             Self::Issues => issues::scroll(app, delta),
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
@@ -254,6 +268,7 @@ impl Page {
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
+            Self::Branch(dir) => branch::save(dir),
             Self::Past => Some(Saved::Past {}),
             Self::Tokens => Some(Saved::Tokens {}),
             Self::Conversation(_) | Self::Turn(_) | Self::Search | Self::Resources => None,
@@ -264,9 +279,10 @@ impl Page {
     }
 
     /// What ↑ and ↓ do on the page itself. None leaves them to the sidebar.
-    pub fn step(&self, delta: i32) -> Option<Action> {
+    pub fn step(&self, app: &App, delta: i32) -> Option<Action> {
         match self {
             Self::Issues => Some(Action::Forge(ForgeAction::Step(delta))),
+            Self::Branch(_) => branch::step(app, delta),
             Self::Resources => Some(Action::Resources(ResourceAction::Step(delta))),
             _ => None,
         }
@@ -275,6 +291,7 @@ impl Page {
     /// What Enter does on the page itself.
     pub fn enter(&self, app: &App) -> Option<Action> {
         match self {
+            Self::Branch(_) => branch::enter(app),
             Self::Issues => issues::selected(app).map(|n| Action::Forge(ForgeAction::Issue(n))),
             Self::Resources => Some(Action::Resources(ResourceAction::Enter)),
             _ => None,
@@ -296,6 +313,7 @@ impl Saved {
             Self::Past {} => Some(Page::Past),
             Self::Tokens {} => Some(Page::Tokens),
             Self::Commit(dir) => commit::restore(w, dir),
+            Self::Branch(dir) => branch::restore(w, dir),
             Self::Unknown(_) => None,
         }
     }
