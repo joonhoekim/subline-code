@@ -37,8 +37,11 @@ Run `slc` to reopen the shared project list. If the list is empty, it adds the c
 ### Adding projects
 
 1. Click **+** beside **WORKSPACE** or press `p`. Click a folder to enter it, or use the arrow keys and Enter. Backspace goes up. **Home** opens your home directory. Press F2 to enter a path or paste one directly.
-2. Choose **Find repos** (`s`) to search the current folder and its subfolders. Esc stops the search. To open a single folder, including one without Git, choose **Add folder** (`a`) instead.
-3. New repositories start checked. Click a row or press Space to toggle it. Use `a` to clear or select all. Confirm with Enter to add the selection in all windows and focus the first new project here. **Added** marks existing projects.
+2. Choose the action for the folder shown above the list.
+   - **Add folder** (`a`) opens that folder as a project.
+   - **New folder** (`n`) creates a project inside it. Type one folder name and click **Create & add** or press Enter. **Back** or Esc cancels before creation. The new folder starts empty, even inside a Git checkout. It remains a separate project when you reopen the workspace.
+   - **Find repos** (`s`) searches the folder and its subfolders. Esc stops the search.
+3. In the search results, new repositories start checked. Click a row or press Space to toggle it. Use `a` to clear or select all. Confirm with Enter to add the selection in all windows and focus the first new project here. **Added** marks existing projects.
 
 Search checks up to eight levels below the selected folder. It skips hidden folders, symbolic links, submodules and common build and dependency folders. It stops inside each repository found below the starting folder. To look inside a repository, start the search there. Linked worktrees appear under one project.
 

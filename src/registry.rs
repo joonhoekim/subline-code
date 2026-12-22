@@ -131,6 +131,24 @@ pub fn add(path: &Path) -> io::Result<Vec<PathBuf>> {
     extend(&[path.to_owned()], false)
 }
 
+/// The folder picker selects an exact directory, including within a checkout.
+/// A linked checkout still registers its main project as usual.
+pub fn add_folder(path: &Path) -> io::Result<Vec<PathBuf>> {
+    add_folder_in(&state()?, path)
+}
+
+fn add_folder_in(dir: &Path, path: &Path) -> io::Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Err(io::Error::other("Expected a project directory"));
+    }
+    let path = if projects::is_checkout(path) {
+        project(path)?
+    } else {
+        path.canonicalize()?
+    };
+    merge(dir, vec![path], false)
+}
+
 pub fn remove(path: &Path) -> io::Result<Vec<PathBuf>> {
     remove_in(&state()?, path)
 }
@@ -157,6 +175,35 @@ fn remove_in(dir: &Path, path: &Path) -> io::Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use std::{sync::Barrier, thread};
+
+    #[test]
+    fn a_folder_picked_inside_a_checkout_keeps_its_own_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let dir = root.join("state");
+        let repo = root.join("main");
+        let nested = repo.join("new");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir(&nested).unwrap();
+        add_folder_in(&dir, &repo).unwrap();
+        add_folder_in(&dir, &nested).unwrap();
+        add_folder_in(&dir, &nested).unwrap();
+        let saved = load(&dir).unwrap();
+        assert_eq!(saved, [repo.clone(), nested.clone()]);
+        let app = crate::App::from_paths(saved, true).unwrap();
+        let i = app.index_at(&nested).unwrap();
+        assert_eq!(app.trees[i].tree.root, nested);
+        assert!(!app.trees[i].tree.git);
+        assert_eq!(remove_in(&dir, &nested).unwrap(), [repo]);
+        assert!(nested.is_dir());
+    }
 
     #[test]
     fn independent_writers_keep_both_changes() {

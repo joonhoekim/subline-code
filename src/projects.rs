@@ -17,7 +17,16 @@ pub struct Tree {
 
 /// A folder remains a selectable root even when it contains Git checkouts.
 pub fn discover(paths: &[PathBuf]) -> Vec<Tree> {
-    let mut trees = direct(paths);
+    group(direct(paths))
+}
+
+/// Registered paths already identify project roots. A folder chosen inside a
+/// checkout must remain selectable when the workspace is reopened.
+pub fn registered(paths: &[PathBuf]) -> Vec<Tree> {
+    group(roots(paths, true))
+}
+
+fn group(mut trees: Vec<Tree>) -> Vec<Tree> {
     let candidates: BTreeSet<_> = trees
         .iter()
         .filter(|t| !t.git)
@@ -71,13 +80,25 @@ pub fn discover(paths: &[PathBuf]) -> Vec<Tree> {
 
 /// Resolve only the given directories, keeping Git's main-first ordering.
 pub fn direct(paths: &[PathBuf]) -> Vec<Tree> {
+    roots(paths, false)
+}
+
+pub fn is_checkout(path: &Path) -> bool {
+    path.join(".git").exists() || (path.join("HEAD").is_file() && path.join("objects").is_dir())
+}
+
+fn roots(paths: &[PathBuf], registered: bool) -> Vec<Tree> {
     let mut trees = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
         if seen.contains(path) || !path.is_dir() {
             continue;
         }
-        let group = git_worktrees(path);
+        let group = if registered && !is_checkout(path) {
+            Vec::new()
+        } else {
+            git_worktrees(path)
+        };
         if group.is_empty() {
             seen.insert(path.clone());
             trees.push(Tree {

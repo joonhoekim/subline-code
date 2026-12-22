@@ -142,11 +142,20 @@ struct App {
 }
 
 impl App {
+    #[cfg(test)]
     fn new(paths: Vec<PathBuf>) -> io::Result<Self> {
-        let trees: Vec<_> = projects::discover(&paths)
-            .into_iter()
-            .map(Worktree::new)
-            .collect();
+        Self::from_paths(paths, false)
+    }
+
+    fn from_paths(paths: Vec<PathBuf>, shared: bool) -> io::Result<Self> {
+        let trees: Vec<_> = if shared {
+            projects::registered(&paths)
+        } else {
+            projects::discover(&paths)
+        }
+        .into_iter()
+        .map(Worktree::new)
+        .collect();
         let roots: Vec<_> = trees.iter().map(|w| w.tree.root.clone()).collect();
         let selected = roots
             .iter()
@@ -160,7 +169,7 @@ impl App {
             preferences: Default::default(),
             settings: None,
             edit: None,
-            shared: false,
+            shared,
             project: None,
             interrupted: false,
             interrupted_session: None,
@@ -281,7 +290,11 @@ impl App {
         } else {
             self.paths.clone()
         };
-        let trees = projects::discover(&paths);
+        let trees = if self.shared {
+            projects::registered(&paths)
+        } else {
+            projects::discover(&paths)
+        };
         self.replace_catalog(paths, trees)
     }
     fn refresh(&mut self) -> Result<(), String> {
@@ -1394,8 +1407,7 @@ fn start() -> io::Result<()> {
     let Some(startup) = cli::run(env::args_os().skip(1).collect())? else {
         return Ok(());
     };
-    let mut app = App::new(startup.paths)?;
-    app.shared = startup.shared;
+    let mut app = App::from_paths(startup.paths, startup.shared)?;
     let preferred = startup.preferred.as_deref().and_then(|p| app.index_at(p));
     if let Some(i) = preferred {
         app.selected = i;

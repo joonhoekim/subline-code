@@ -17,6 +17,7 @@ pub enum Command {
     Up,
     Home,
     Edit,
+    NewFolder,
     Hidden,
     Scan,
     All,
@@ -43,6 +44,7 @@ impl Drop for Scan {
 pub enum View {
     Folders,
     Edit(String),
+    NewFolder(String),
     Searching(Scan),
     Review(Vec<Choice>),
 }
@@ -165,16 +167,20 @@ impl Picker {
     }
 
     fn edit(&mut self, input: &str) -> Result<(), String> {
-        if !matches!(self.view, View::Edit(_) | View::Folders) {
+        if !matches!(
+            self.view,
+            View::Edit(_) | View::NewFolder(_) | View::Folders
+        ) {
             return Ok(());
         }
         if input.chars().any(char::is_control) || input.len() > 4096 {
             return Err("Enter one folder path".into());
         }
-        if let View::Edit(text) = &mut self.view {
-            if text.len() + input.len() <= 4096 {
-                text.push_str(input)
+        if let View::Edit(text) | View::NewFolder(text) = &mut self.view {
+            if text.len() + input.len() > 4096 {
+                return Err("Input is too long".into());
             }
+            text.push_str(input)
         } else {
             self.view = View::Edit(input.into());
         }
@@ -215,8 +221,8 @@ impl Picker {
                     Some(Action::Picker(Row(self.index)))
                 }
                 Key::Enter => Some(Action::Submit),
-                key if matches!(self.view, View::Edit(_)) => {
-                    let View::Edit(text) = &mut self.view else {
+                key if matches!(self.view, View::Edit(_) | View::NewFolder(_)) => {
+                    let (View::Edit(text) | View::NewFolder(text)) = &mut self.view else {
                         unreachable!()
                     };
                     match key {
@@ -261,6 +267,7 @@ impl Picker {
                 Key::Right | Key::Char(' ') => Some(Action::Picker(Row(self.index))),
                 Key::Char('a') if matches!(self.view, View::Review(_)) => Some(Action::Picker(All)),
                 Key::Char('a') => Some(Action::Submit),
+                Key::Char('n') => Some(Action::Picker(NewFolder)),
                 Key::Char('s') => Some(Action::Picker(Scan)),
                 Key::Char('h') => Some(Action::Picker(Home)),
                 Key::Char('.') => Some(Action::Picker(Hidden)),
@@ -292,6 +299,27 @@ impl Picker {
                     return Err("Select at least one new repository".into());
                 }
                 return Ok(Import(paths));
+            }
+            (Some(Action::Picker(NewFolder)), View::Folders) => {
+                self.view = View::NewFolder(String::new());
+                None
+            }
+            (Some(Action::Submit), View::NewFolder(name)) => {
+                if name.trim().is_empty()
+                    || matches!(name.as_str(), "." | "..")
+                    || name.contains('/')
+                {
+                    return Err("Enter a single folder name".into());
+                }
+                let path = self.folder.join(name);
+                fs::create_dir(&path).map_err(|e| match e.kind() {
+                    io::ErrorKind::AlreadyExists => "That name is already in use".into(),
+                    _ => format!("Cannot create folder · {e}"),
+                })?;
+                // A failed registration can now be retried with Add folder.
+                self.navigate(&path)
+                    .map_err(|e| format!("Folder created but cannot open · {e}"))?;
+                return Ok(Add(path));
             }
             (Some(Action::Submit), View::Edit(text)) => {
                 let path = match text.as_str() {

@@ -101,13 +101,13 @@ impl App {
                     return Ok(true);
                 }
                 Outcome::Stay => return Ok(true),
-                Outcome::Add(path) => (registry::add(&path), Some(path)),
+                Outcome::Add(path) => (registry::add_folder(&path), Some(path)),
                 Outcome::Import(selected) => {
                     let first = selected[0].clone();
                     let (send, rx) = mpsc::channel();
                     std::thread::spawn(move || {
                         let _ = send.send(registry::import(&selected).map(|paths| {
-                            let trees = projects::discover(&paths);
+                            let trees = projects::registered(&paths);
                             (paths, trees)
                         }));
                     });
@@ -139,7 +139,7 @@ impl App {
         };
         let paths = paths.map_err(|e| clean(&e.to_string()))?;
         self.project = None;
-        self.replace_catalog(paths.clone(), projects::discover(&paths))?;
+        self.replace_catalog(paths.clone(), projects::registered(&paths))?;
         if let Some(path) = preferred
             && let Some(i) = self.index_at(&path)
         {
@@ -290,7 +290,7 @@ impl Watch {
                     children = found;
                     last = Some(current);
                     full = Instant::now() + Duration::from_secs(60);
-                    let trees = projects::discover(&paths);
+                    let trees = projects::registered(&paths);
                     Some((paths, trees))
                 });
                 if send.send(ResultSet { before, result }).is_err() {
@@ -379,14 +379,14 @@ mod tests {
         let before = stamps(&paths, &app.roots);
         git(&["worktree", "add", "--detach", "../../external"]);
         assert_ne!(stamps(&paths, &app.roots), before);
-        app.replace_catalog(paths.clone(), projects::discover(&paths))
+        app.replace_catalog(paths.clone(), projects::registered(&paths))
             .unwrap();
         assert!(app.roots.contains(&base.join("external")));
         assert_eq!(app.current().tree.root, repo);
         assert_eq!(app.current().panel, crate::Panel::Agents);
         fs::remove_dir_all(repo.join(".git")).unwrap();
         assert!(child_checkouts(&paths).is_empty());
-        app.replace_catalog(paths.clone(), projects::discover(&paths))
+        app.replace_catalog(paths.clone(), projects::registered(&paths))
             .unwrap();
         assert_eq!(app.current().tree.root, folder);
     }

@@ -1013,7 +1013,8 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
     layout.targets.clear();
     let palette = theme::get();
     let width = a.width.min(76);
-    let height = if matches!(prompt, Prompt::Open(_)) {
+    let height = if matches!(prompt, Prompt::Open(p) if matches!(p.view, View::Folders | View::Review(_)))
+    {
         a.height.saturating_sub(2).clamp(10, 24)
     } else {
         10
@@ -1086,7 +1087,9 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
             let title = match p.view {
                 View::Review(_) => "Select repositories",
                 View::Searching(_) => "Finding Git repositories",
-                _ => "Add projects",
+                View::NewFolder(_) => "New folder",
+                View::Edit(_) => "Go to folder",
+                View::Folders => "Add to Workspace",
             };
             row(f, r, 0, title.fg(palette.mint).bold());
             layout.shortcut(
@@ -1152,8 +1155,8 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                 View::Folders => {
                     layout.add(field, button(C::Edit));
                     let nav = strip(r, 2);
-                    layout.button(f, cut(nav, 0, 7), "↑ Up", false, button(C::Up));
-                    layout.button(f, cut(nav, 8, 7), "Home", false, button(C::Home));
+                    layout.button(f, cut(nav, 0, 7), "← Up", false, button(C::Up));
+                    layout.shortcut(f, cut(nav, 8, 7), "h", "Home", false, button(C::Home));
                     layout.shortcut(
                         f,
                         cut(nav, 16, 10),
@@ -1196,34 +1199,47 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                             Line::from(pos).right_aligned().fg(palette.muted),
                         );
                     }
-                    layout.shortcut(f, cut(bar, 0, 16), "a", "Add folder", false, Action::Submit);
-                    layout.shortcut(
-                        f,
-                        cut(bar, r.width - 18, 18),
-                        "s",
-                        "Find repos",
-                        true,
-                        button(C::Scan),
-                    );
+                    // Three equal actions fit in one row down to the minimum window.
+                    let width = (bar.width - 2) / 3;
+                    let actions = [
+                        ("a", "Add folder", Action::Submit),
+                        ("n", "New folder", button(C::NewFolder)),
+                        ("s", "Find repos", button(C::Scan)),
+                    ];
+                    for (slot, (key, label, action)) in actions.into_iter().enumerate() {
+                        let x = [0, (bar.width - width) / 2, bar.width - width][slot];
+                        let area = cut(bar, x, width);
+                        paint(f, area, palette.base);
+                        layout.shortcut(f, area, key, label, slot == 0, action);
+                    }
                 }
-                View::Edit(text) => {
+                View::Edit(text) | View::NewFolder(text) => {
+                    let create = matches!(p.view, View::NewFolder(_));
                     let input = strip(r, 4);
-                    row(
-                        f,
-                        r,
-                        3,
-                        "Go to folder · absolute, relative or ~/".fg(palette.muted),
-                    );
+                    let hint = if create {
+                        "Name of the new folder"
+                    } else {
+                        "Path · absolute, relative or ~/"
+                    };
+                    row(f, r, 3, hint.fg(palette.muted));
                     paint(f, input, palette.base);
                     let value = tail(text, input.width - 1);
                     f.set_cursor_position((input.x + value.width() as u16, input.y));
                     row(f, input, 0, value.fg(palette.text));
+                    if create {
+                        row(
+                            f,
+                            note,
+                            0,
+                            "Adds an empty folder to Workspace.".fg(palette.muted),
+                        );
+                    }
                     layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
                     layout.shortcut(
                         f,
-                        cut(bar, r.width - 14, 14),
+                        cut(bar, r.width - 22, 22),
                         "Enter",
-                        "Go",
+                        if create { "Create & add" } else { "Go" },
                         true,
                         Action::Submit,
                     );
@@ -1275,7 +1291,14 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                         draw_entry(f, layout, i, mark, clean(&path.to_string_lossy()), color);
                     }
                     layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
-                    if available > 0 {
+                    if available == 0 && !rows.is_empty() {
+                        row(
+                            f,
+                            note,
+                            0,
+                            "All repositories already added.".fg(palette.muted),
+                        );
+                    } else if available > 0 {
                         row(
                             f,
                             note,

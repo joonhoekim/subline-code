@@ -765,6 +765,100 @@ fn drag_cannot_cross_worktrees_or_steal_input_focus() {
 }
 
 #[test]
+fn workspace_folder_actions_fit_and_create_only_on_confirmation() {
+    use picker::{Command as C, Outcome, Picker};
+    for (width, height) in [(44, 10), (60, 15), (120, 24)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut app = App::new(Vec::new()).unwrap();
+        app.project = Some(catalog::Prompt::Open(Picker::new(&root).unwrap()));
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| app.layout = ui::draw(f, &app)).unwrap();
+        for (label, action) in [
+            ("Add folder", Action::Submit),
+            ("New folder", Action::Picker(C::NewFolder)),
+            ("Find repos", Action::Picker(C::Scan)),
+        ] {
+            let shown: String = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&pos| app.layout.hit(pos.into()) == Some(action))
+                .map(|pos| terminal.backend().buffer()[pos].symbol())
+                .collect();
+            assert!(shown.contains(label), "{width}: {shown}");
+        }
+        click(&mut app, Action::Picker(C::NewFolder));
+        app.handle(Event::Paste("cancel".into())).unwrap();
+        draw(&mut app, width, height);
+        click(&mut app, Action::Picker(C::Back));
+        assert!(!root.join("cancel").exists());
+        key(&mut app, Key::Char('n'));
+        app.handle(Event::Paste("새 프로젝트".into())).unwrap();
+        draw(&mut app, width, height);
+        let (column, row) = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .find(|&pos| app.layout.hit(pos.into()) == Some(Action::Submit))
+            .unwrap();
+        let event = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+        let Some(catalog::Prompt::Open(p)) = &mut app.project else {
+            panic!()
+        };
+        let Outcome::Add(path) = p.event(event, Some(Action::Submit), 1).unwrap() else {
+            panic!()
+        };
+        assert_eq!(path, root.join("새 프로젝트"));
+        assert_eq!(p.folder, path);
+        assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn new_folder_keeps_invalid_names_for_correction_and_preserves_existing_files() {
+    use picker::{Outcome, Picker, View};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("taken")).unwrap();
+    fs::write(root.join("file"), "original").unwrap();
+    std::os::unix::fs::symlink("missing", root.join("link")).unwrap();
+    let mut p = Picker::new(&root).unwrap();
+    let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    for name in [
+        "",
+        "  ",
+        ".",
+        "..",
+        "../escape",
+        "/absolute",
+        "a/b",
+        "taken",
+        "file",
+        "link",
+    ] {
+        p.event(press(Key::Char('n')), None, 1).unwrap();
+        p.event(Event::Paste(name.into()), None, 1).unwrap();
+        assert!(p.event(press(Key::Enter), None, 1).is_err(), "{name}");
+        assert!(matches!(&p.view, View::NewFolder(text) if text == name));
+        p.event(press(Key::Esc), None, 1).unwrap();
+    }
+    assert_eq!(fs::read_to_string(root.join("file")).unwrap(), "original");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    p.event(press(Key::Char('n')), None, 1).unwrap();
+    assert!(p.event(Event::Paste("one\ntwo".into()), None, 1).is_err());
+    for c in "ans".chars() {
+        p.event(press(Key::Char(c)), None, 1).unwrap();
+    }
+    let Outcome::Add(path) = p.event(press(Key::Enter), None, 1).unwrap() else {
+        panic!()
+    };
+    assert_eq!(path, root.join("ans"));
+    assert!(path.is_dir());
+}
+
+#[test]
 fn pick_a_folder_and_review_repositories_without_changing_the_workspace() {
     use picker::{Command as C, Outcome, Picker, View};
     let temp = tempfile::tempdir().unwrap();
