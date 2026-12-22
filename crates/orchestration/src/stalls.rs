@@ -72,7 +72,14 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let unreported = tx.execute(super::EXIT, params![note, run])? == 1;
         if unreported {
-            raise(&tx, run, "ended", note, screen)?;
+            // The trigger that serves earlier supervisors may have raised it.
+            let raised = tx.execute(
+                "UPDATE run_stalls SET screen=? WHERE run=? AND kind='ended' AND cleared_ms IS NULL",
+                params![screen, run],
+            )?;
+            if raised == 0 {
+                raise(&tx, run, "ended", note, screen)?;
+            }
         }
         tx.commit()?;
         Ok(unreported)

@@ -34,6 +34,13 @@ WHEN OLD.state != NEW.state BEGIN
     WHEN 'stopped' THEN 'stopped'
   END,NEW.task,NEW.id);
 
+  -- The supervisor of a worker launched before stalls were recorded writes only
+  -- this note when its worker ends.
+  INSERT INTO run_stalls(run,kind,reason,screen)
+  SELECT NEW.id,'ended',NEW.decision,''
+  WHERE NEW.state='stopped' AND (NEW.decision GLOB 'Exited without a report (*'
+                                 OR NEW.decision GLOB 'Worker setup failed: *');
+
   -- A worktree-scoped observer may not see the prerequisite's acceptance.
   INSERT INTO task_events(kind,task)
   SELECT 'ready',d.task FROM task_dependencies d

@@ -307,3 +307,24 @@ fn only_events_that_still_wait_for_this_lead_wake_it() {
     db.set_waking(lead, None, None).unwrap();
     assert_eq!(db.lead_to_wake(run).unwrap(), None);
 }
+
+#[test]
+fn a_supervisor_from_before_stalls_still_reports_its_end_as_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("state");
+    let mut db = Store::open(&dir).unwrap();
+    let (old, _) = launch(&mut db, tmp.path(), "one");
+    let (new, _) = launch(&mut db, tmp.path(), "two");
+    // This is all an earlier supervisor writes.
+    let note = "Exited without a report (exit status: 1)";
+    assert!(db.exit(old, note).unwrap());
+    assert!(db.ended(new, note, "last words").unwrap());
+    let stalls: Vec<_> = db
+        .events(0, None)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| Some((e.run?, e.stall?.screen)))
+        .collect();
+    assert_eq!(stalls, [(old, String::new()), (new, "last words".into())]);
+    assert_eq!(db.inbox(None).unwrap().len(), 2);
+}
