@@ -63,7 +63,7 @@ fn only_what_the_user_allowed_is_listed_and_an_old_word_starts_nothing() {
         start(root, &[id], "\u{200b}\n"),
         "write what the agent should do",
     );
-    refused(start(root, &[id], "x"), "no session service");
+    refused(start(root, &[id], "x"), "no session daemon");
     // A worker, and an agent of a test, cannot widen the list.
     let worker = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
         .env("SUBLINE_CODE_TOKEN", "x")

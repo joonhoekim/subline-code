@@ -87,7 +87,7 @@ fn run(args: &[OsString]) -> Result<()> {
 fn project(root: &Path) -> Result<(PathBuf, Vec<(PathBuf, String)>)> {
     let (i, trees) = super::discover(root)?;
     let here = &trees[i];
-    ensure!(here.git, "A Git checkout is required");
+    ensure!(here.git, crate::advice::no_checkout(root));
     let project = trees.iter().filter(|t| t.git && t.project == here.project);
     let all = project.map(|t| (t.root.clone(), t.branch.clone()));
     Ok((here.root.clone(), all.collect()))

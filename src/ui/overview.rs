@@ -80,7 +80,7 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
     heading(f, strip(area, top - 1), "Sessions", &summary);
     if count == 0 {
         let message = if app.offline {
-            "No session service connected"
+            "No session daemon"
         } else {
             "No active sessions"
         };

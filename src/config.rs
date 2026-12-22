@@ -20,3 +20,13 @@ pub fn setting(name: &str) -> Result<Option<String>, String> {
         Err(e) => Err(format!("Cannot read slc/{name} · {e}")),
     }
 }
+
+/// The program `name` on PATH. What a relative entry names changes with the
+/// folder, so those do not count.
+pub fn on_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    let mut files = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name));
+    files.find(|file| file.is_file())
+}

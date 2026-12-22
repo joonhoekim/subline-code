@@ -25,7 +25,7 @@ fn socket_path(explicit: Option<&OsStr>, path: PathBuf) -> io::Result<PathBuf> {
     if explicit.is_none() && !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Set an absolute XDG_STATE_HOME or HOME for the local session service",
+            "Set an absolute XDG_STATE_HOME or HOME for the session daemon",
         ));
     }
     Ok(path)

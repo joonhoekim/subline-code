@@ -1,4 +1,5 @@
 mod add;
+mod advice;
 mod after_limit;
 mod agents;
 mod app;
@@ -99,7 +100,7 @@ fn main() -> std::process::ExitCode {
     match start() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("slc: {error}");
+            eprintln!("slc: {}", advice::with(&error.to_string()));
             std::process::ExitCode::FAILURE
         }
     }
@@ -120,6 +121,10 @@ fn start() -> io::Result<()> {
     }
     if let Err(e) = theme::init(app.preferences.theme.preset()) {
         app.failed("Theme", &e);
+    }
+    if !advice::has_git() {
+        let text = "git is not installed or not on PATH. Projects show as plain folders";
+        app.error = Some(text.into());
     }
     let keys = keys::load();
     if let Some(problem) = keys.problems.first().filter(|_| app.error.is_none()) {

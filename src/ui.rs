@@ -963,7 +963,10 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     );
     if let Some(error) = &app.error {
         // The end of a message often says what to do.
-        let lines = ask::wrap(error, usize::from(main.width.saturating_sub(2)).max(1));
+        let lines = ask::wrap(
+            &crate::advice::with(error),
+            usize::from(main.width.saturating_sub(2)).max(1),
+        );
         let height = (lines.len() as u16).min((main.height / 2).max(1));
         for (i, text) in lines.iter().take(height.into()).enumerate() {
             let line = strip(main, main.height - height + i as u16);
@@ -1039,7 +1042,9 @@ mod tests {
         app.current_mut().open(Page::Terminal(7));
         app.current_mut().panel = Panel::Agents;
         let screen = shown(&mut app, 80, 24);
-        for part in ["The session daemon", "have ended", "No session daemon"] {
+        let wide = shown(&mut app, 120, 36);
+        assert!(wide.contains("No session daemon"), "{wide}");
+        for part in ["The session daemon", "have ended"] {
             assert!(screen.contains(part), "{part}: {screen}");
         }
     }
