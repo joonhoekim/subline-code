@@ -35,6 +35,8 @@ While the system terminal and this build speak the same protocol, `slt-dev` uses
 - `slt-dev daemon restart` hands the running sessions over to this build. They go on. Open windows of the system build close within ten seconds, and an slc of that build shows OFFLINE until you quit it and start the new one. Use `slt-dev` and the installed `slc` until the system has the same version.
 - `SUBLINE_TERMINAL_SOCKET="$XDG_RUNTIME_DIR/slt-dev.sock" slt-dev` tries this build with sessions of its own and leaves the running daemon alone.
 
+The hooks of agents call `subline-terminal` from PATH, which stays the system version. While its protocol differs from the daemon's, a hook reports nothing: agents show no status, and their permission requests stay in their own terminal. `slc doctor` names the two versions. Update the system version soon after such a change.
+
 To go back with the sessions kept, run `SUBLINE_TERMINALD=/run/current-system/sw/bin/subline-terminald slt-dev daemon restart`, then open windows with the system terminal.
 
 Run `slc` in any terminal or use the button in `slt-dev`. The existing `slt` command still starts the system version. Rerun the installer after changes to either checkout. Set `SLT_SOURCE` to use another checkout or `PREFIX` to change the default installation prefix of `~/.local`.
