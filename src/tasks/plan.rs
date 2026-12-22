@@ -168,7 +168,24 @@ pub(crate) fn list(db: &Store, mut options: Options) -> Result<()> {
     for t in &tasks {
         println!("{}", line(t));
     }
+    if tasks.is_empty() {
+        // Not on standard output, which a script may count.
+        eprintln!("{}", nothing(ready, &scope));
+    }
     Ok(())
+}
+
+/// A list looks at one worktree unless told otherwise, which is easy to forget.
+fn nothing(ready: bool, scope: &Scope) -> String {
+    let what = if ready {
+        "No task is ready"
+    } else {
+        "No tasks"
+    };
+    match scope.objective {
+        Some(id) => format!("{what} in O{id}"),
+        None => format!("{what} in this worktree. --repo DIR lists those of another"),
+    }
 }
 
 fn line(t: &Task) -> String {

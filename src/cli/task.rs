@@ -325,6 +325,9 @@ fn run(args: &[OsString]) -> Result<()> {
                 println!("{}", json::inbox(&items));
             } else {
                 items.iter().for_each(print_inbox);
+                if items.is_empty() {
+                    eprintln!("Nothing needs attention");
+                }
             }
             let notices: Vec<_> = items
                 .iter()
