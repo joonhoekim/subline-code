@@ -69,13 +69,47 @@ fn narrow_tcp_labels_keep_whole_port_numbers() {
     assert_eq!(tcp_label(&[8000, 8080], 14), "TCP 8000, 8080");
 }
 
-fn session_detail(s: &Session, detail: &str, width: u16) -> String {
-    let label = tcp_label(&s.ports, width);
-    if label.is_empty() {
-        detail.to_owned()
+fn session_labels(
+    f: &mut Frame,
+    layout: &mut Layout,
+    area: Rect,
+    indent: u16,
+    session: &Session,
+    (tone, state): (Color, String),
+    detail: &str,
+) {
+    let status_area = cut(
+        strip(area, 0),
+        area.width.saturating_sub(state.width() as u16),
+        area.width,
+    );
+    let report = !session.note.is_empty() && session.activity.source.0 == session.id;
+    let animated = session.activity.state;
+    let line = layout.indicators.label(
+        status_area,
+        if report { None } else { animated },
+        state,
+        tone,
+    );
+    row(f, status_area, 0, line.right_aligned());
+
+    let description = cut(strip(area, 1), indent, area.width);
+    let ports = tcp_label(&session.ports, description.width);
+    let prefix = if ports.is_empty() {
+        ports
     } else {
-        format!("{label}  ·  {detail}")
-    }
+        format!("{ports}  ·  ")
+    };
+    let ink = theme::get().muted;
+    let note = cut(description, prefix.width() as u16, description.width);
+    row(f, description, 0, prefix.fg(ink));
+    let line = layout.indicators.label(
+        note,
+        if report { animated } else { None },
+        detail.to_owned(),
+        ink,
+    );
+    row(f, note, 0, line);
 }
 
 fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
@@ -280,22 +314,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                     s.name.clone().fg(color).bold(),
                 ]),
             );
-            row(
-                f,
-                r,
-                0,
-                layout.indicators.label(s, state, tone).right_aligned(),
-            );
-            row(
-                f,
-                r,
-                1,
-                format!(
-                    "    {}",
-                    session_detail(s, detail, r.width.saturating_sub(4))
-                )
-                .fg(palette.muted),
-            );
+            session_labels(f, layout, r, 4, s, (tone, state), detail);
             layout.add(r, Action::Open(i));
             link_source(layout, r, s);
             continue;
@@ -399,26 +418,39 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             paint(f, r, palette.selected)
         }
         let text = cut(r, 1, width.saturating_sub(if shown { 4 } else { 2 }));
-        let mut name = crate::tree::fit(&name, text.width);
-        if let Page::Terminal(id) = w.tabs[index].page
+        let name = crate::tree::fit(&name, text.width);
+        let ink = if active {
+            palette.mint
+        } else if shown {
+            palette.text
+        } else {
+            palette.muted
+        };
+        let line = if let Page::Terminal(id) = w.tabs[index].page
             && let Some(session) = w.session(id)
-            && session.activity.state == Some(State::Working)
-            && name.starts_with('>')
+            && matches!(
+                session.activity.state,
+                Some(State::Working | State::Waiting)
+            )
+            && let Some(label) = name.strip_prefix("> ")
         {
-            name.replace_range(..1, layout.indicators.busy(text, ">"));
-        }
-        row(
-            f,
-            text,
-            0,
-            if active {
-                name.fg(palette.mint).bold()
-            } else if shown {
-                name.fg(palette.text).bold()
+            let mark = if session.activity.state == Some(State::Waiting) {
+                "? ".fg(palette.gold)
             } else {
-                name.fg(palette.muted)
-            },
-        );
+                format!("{} ", layout.indicators.busy(text, ">")).fg(ink)
+            };
+            let mut line = layout.indicators.label(
+                cut(text, 2, text.width),
+                session.activity.state,
+                label.to_owned(),
+                ink,
+            );
+            line.spans.insert(0, mark);
+            line
+        } else {
+            Line::from(name.fg(ink))
+        };
+        row(f, text, 0, if active || shown { line.bold() } else { line });
         layout.add(r, Action::Tab(index));
         if shown {
             let close = if active {
@@ -637,10 +669,11 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
 
 pub(crate) fn draw_at(f: &mut Frame, app: &App, now: Instant) -> Layout {
     let elapsed = now.saturating_duration_since(app.motion_start);
-    let motion = app
-        .preferences
-        .motion
-        .then(|| Motion::at(elapsed).with_style(app.preferences.activity_style));
+    let motion = app.preferences.motion.then(|| {
+        Motion::at(elapsed)
+            .with_style(app.preferences.activity_style)
+            .with_text(app.preferences.text_effect, app.preferences.waiting_effect)
+    });
     let mut layout = workbench(f, app, motion);
     if !app.interrupted && layout.screen.width >= 44 && layout.screen.height >= 10 {
         if app.usage_open {
@@ -1093,10 +1126,11 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
     let button = |c| Action::Picker(c);
     match prompt {
         Prompt::Importing(..) => {
-            let line = layout
-                .indicators
-                .progress(strip(r, 2), "Adding repositories…");
-            row(f, r, 2, line.fg(palette.mint));
+            let line =
+                layout
+                    .indicators
+                    .progress(strip(r, 2), "Adding repositories…", palette.mint);
+            row(f, r, 2, line);
         }
         Prompt::Remove(path) => {
             let grouped = app
@@ -1304,10 +1338,12 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                     );
                 }
                 View::Searching(_) => {
-                    let line = layout
-                        .indicators
-                        .progress(strip(r, 3), "Searching subfolders…");
-                    row(f, r, 3, line.fg(palette.text));
+                    let line = layout.indicators.progress(
+                        strip(r, 3),
+                        "Searching subfolders…",
+                        palette.text,
+                    );
+                    row(f, r, 3, line);
                     layout.shortcut(f, cut(bar, 0, 14), "Esc", "Stop", true, button(C::Back));
                 }
                 View::Review(rows) => {
@@ -1518,21 +1554,22 @@ fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
         inner.width,
         if h == 17 { 3 } else { 2 },
     );
-    let hint = if let Some(err) = &form.error {
-        err.clone().fg(palette.red)
+    let hint: Line = if let Some(err) = &form.error {
+        err.clone().fg(palette.red).into()
     } else if form.busy() {
         layout
             .indicators
-            .progress(message, "Creating worktree…")
-            .fg(palette.blue)
+            .progress(message, "Creating worktree…", palette.blue)
     } else if request.existing && request.path.is_empty() {
         "Already checked out? Open its worktree."
             .to_owned()
             .fg(palette.muted)
+            .into()
     } else {
         "Leave Folder blank for the suggested path."
             .to_owned()
             .fg(palette.muted)
+            .into()
     };
     f.render_widget(
         ratatui::widgets::Paragraph::new(hint).wrap(ratatui::widgets::Wrap { trim: false }),

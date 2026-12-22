@@ -88,12 +88,6 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
                 fit(&s.name, width).bold(),
             ]),
         );
-        row(
-            f,
-            r,
-            0,
-            layout.indicators.label(s, state, color).right_aligned(),
-        );
         let detail = if !s.note.is_empty() {
             &s.note
         } else if !s.title.is_empty() {
@@ -103,12 +97,7 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         } else {
             "Detached"
         };
-        row(
-            f,
-            r,
-            1,
-            format!("  {}", session_detail(s, detail, r.width - 2)).fg(palette.muted),
-        );
+        session_labels(f, layout, r, 2, s, (color, state), detail);
         layout.add(r, Action::Session(s.id));
         link_source(layout, r, s);
     }

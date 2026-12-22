@@ -1028,13 +1028,22 @@ fn working_moves_in_place_and_stops_when_hidden_or_finished() {
     assert!(app.layout.next_frame.is_none());
     assert_eq!(still, render(&mut app, 138, 24, start + step));
     app.preferences.motion = true;
-    for state in [
-        State::Waiting,
-        State::Monitoring,
-        State::Done,
-        State::Error,
-        State::Idle,
-    ] {
+    session.activity.state = Some(State::Waiting);
+    session.activity.own = Some(State::Waiting);
+    app.update(Ok(vec![session.clone()]));
+    let waiting = render(&mut app, 138, 24, start);
+    assert!(app.layout.next_frame.is_some());
+    assert!(
+        waiting
+            .iter()
+            .any(|(mark, hit)| mark == "?" && *hit == Some(Action::Tab(0)))
+    );
+    assert_eq!(waiting, render(&mut app, 138, 24, start + step * 12));
+    app.preferences.waiting_effect = subline_terminal_proto::activity::TextEffect::Off;
+    assert_eq!(waiting, render(&mut app, 138, 24, start + step));
+    assert!(app.layout.next_frame.is_none());
+    app.preferences.waiting_effect = subline_terminal_proto::activity::TextEffect::Breathe;
+    for state in [State::Monitoring, State::Done, State::Error, State::Idle] {
         session.activity.state = Some(state);
         session.activity.own = Some(state);
         app.update(Ok(vec![session.clone()]));
@@ -2136,6 +2145,67 @@ fn style_gallery_previews_every_option_and_preserves_choices_on_back() {
 }
 
 #[test]
+fn text_effects_preview_separately_and_keep_the_same_targets() {
+    use settings::{Control, Field};
+    use subline_terminal_proto::activity::TextEffect;
+    for (width, height) in [(44, 10), (76, 15), (120, 32)] {
+        let mut app = App::new(vec![]).unwrap();
+        app.open_settings();
+        draw(&mut app, width, height);
+        if height == 10 {
+            click(&mut app, Action::Preference(Control::Jump(Field::Wrap)));
+            draw(&mut app, width, height);
+        }
+        for field in [Field::TextEffect, Field::WaitingEffect] {
+            click(&mut app, Action::Preference(Control::Effects(field)));
+            for effect in TextEffect::ALL {
+                draw(&mut app, width, height);
+                assert!(app.layout.next_frame.is_some());
+                click(&mut app, Action::Preference(Control::Effect(effect)));
+                assert_eq!(field.selected(&app.preferences), effect as usize);
+                key(&mut app, Key::Char(' '));
+            }
+            key(&mut app, Key::Esc);
+            key(&mut app, Key::Right);
+            assert_eq!(
+                field.selected(&app.preferences),
+                TextEffect::Highlight as usize
+            );
+            key(&mut app, Key::Char(' '));
+            key(&mut app, Key::Down);
+            key(&mut app, Key::Enter);
+            assert_eq!(
+                field.selected(&app.preferences),
+                TextEffect::Aurora as usize
+            );
+            draw(&mut app, width, height);
+            click(&mut app, Action::Preference(Control::Choose(field, 0)));
+            assert_eq!(
+                field.selected(&app.preferences),
+                TextEffect::Highlight as usize
+            );
+            draw(&mut app, width, height);
+            if field == Field::TextEffect {
+                assert_eq!(app.preferences.waiting_effect, TextEffect::Breathe);
+            }
+        }
+        click(
+            &mut app,
+            Action::Preference(Control::Choose(Field::Motion, 0)),
+        );
+        click(
+            &mut app,
+            Action::Preference(Control::Effects(Field::WaitingEffect)),
+        );
+        draw(&mut app, width, height);
+        assert!(app.layout.next_frame.is_none());
+        click(&mut app, Action::Preference(Control::Back));
+        key(&mut app, Key::Esc);
+        assert_eq!(app.preferences, settings::Preferences::default());
+    }
+}
+
+#[test]
 fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
     use settings::{Control, Field};
     let root = tempfile::tempdir().unwrap();
@@ -2145,10 +2215,14 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             draw(&mut app, width, height);
             click(&mut app, Action::Settings);
             draw(&mut app, width, height);
-            for field in Field::visible(&app.preferences) {
+            let fields: Vec<_> = Field::visible(&app.preferences).collect();
+            for field in fields {
                 if field == Field::Theme {
                     continue;
                 }
+                key(&mut app, Key::Tab);
+                draw(&mut app, width, height);
+                assert_eq!(app.settings.as_ref().unwrap().focus, field);
                 for index in 0..field.options().len() {
                     let action = Action::Preference(Control::Choose(field, index));
                     assert!(
@@ -2168,6 +2242,8 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             }
             key(&mut app, Key::Char('q'));
             assert!(app.settings.is_some());
+            key(&mut app, Key::Home);
+            draw(&mut app, width, height);
             click(
                 &mut app,
                 Action::Preference(Control::Choose(Field::Shortcuts, 1)),

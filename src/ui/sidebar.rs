@@ -253,8 +253,14 @@ fn draw_agent(
     );
     width = width.saturating_sub(2);
     let name = tree::fit(&session.name, width);
+    let label = cut(r, r.width - width, width);
     width = width.saturating_sub(name.width() as u16);
-    spans.push(name.fg(color));
+    spans.extend(
+        layout
+            .indicators
+            .label(label, session.activity.state, name, color)
+            .spans,
+    );
     if let Some(program) = &session.agent_program
         && program != &session.name
         && program.width() < usize::from(width)

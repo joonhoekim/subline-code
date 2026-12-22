@@ -3,7 +3,7 @@ use crate::{Action, App, clean, config_dir, setting, theme};
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
-use subline_terminal_proto::activity::MotionStyle;
+use subline_terminal_proto::activity::{MotionStyle, State, TextEffect};
 
 const FILE: &str = "settings.json";
 
@@ -77,6 +77,8 @@ pub struct Preferences {
     pub usage: bool,
     pub motion: bool,
     pub activity_style: MotionStyle,
+    pub text_effect: TextEffect,
+    pub waiting_effect: TextEffect,
     pub wrap_files: bool,
 }
 
@@ -91,6 +93,8 @@ impl Default for Preferences {
             usage: true,
             motion: true,
             activity_style: MotionStyle::default(),
+            text_effect: TextEffect::Highlight,
+            waiting_effect: TextEffect::Breathe,
             wrap_files: false,
         }
     }
@@ -137,11 +141,13 @@ pub enum Field {
     Usage,
     Motion,
     ActivityStyle,
+    TextEffect,
+    WaitingEffect,
     Wrap,
 }
 
 impl Field {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Theme,
         Self::TerminalColors,
         Self::TerminalTheme,
@@ -150,6 +156,8 @@ impl Field {
         Self::Usage,
         Self::Motion,
         Self::ActivityStyle,
+        Self::TextEffect,
+        Self::WaitingEffect,
         Self::Wrap,
     ];
 
@@ -160,6 +168,14 @@ impl Field {
             .filter(move |f| *f != Self::TerminalTheme || custom)
     }
 
+    pub fn effect_state(self) -> Option<State> {
+        match self {
+            Self::TextEffect => Some(State::Working),
+            Self::WaitingEffect => Some(State::Waiting),
+            _ => None,
+        }
+    }
+
     pub fn options(self) -> &'static [&'static str] {
         match self {
             Self::Theme | Self::TerminalTheme => &[
@@ -167,7 +183,7 @@ impl Field {
                 "Sage",
             ],
             Self::TerminalColors => &["Follow workspace", "Original", "Custom"],
-            Self::ActivityStyle => &["‹", "›"],
+            Self::ActivityStyle | Self::TextEffect | Self::WaitingEffect => &["‹", "›"],
             Self::Motion | Self::Wrap => &["Off", "On"],
             _ => &["Hide", "Show"],
         }
@@ -183,11 +199,14 @@ impl Field {
             Self::Usage => p.usage as usize,
             Self::Motion => p.motion as usize,
             Self::ActivityStyle => p.activity_style as usize,
+            Self::TextEffect => p.text_effect as usize,
+            Self::WaitingEffect => p.waiting_effect as usize,
             Self::Wrap => p.wrap_files as usize,
         }
     }
 
     fn set(self, p: &mut Preferences, index: usize) {
+        let cycle = |len: usize| (self.selected(p) + if index == 0 { len - 1 } else { 1 }) % len;
         match self {
             Self::Theme => p.theme = Theme::ALL[index],
             Self::TerminalColors => {
@@ -203,10 +222,10 @@ impl Field {
             Self::Usage => p.usage = index != 0,
             Self::Motion => p.motion = index != 0,
             Self::ActivityStyle => {
-                let len = MotionStyle::ALL.len();
-                let step = if index == 0 { len - 1 } else { 1 };
-                p.activity_style = MotionStyle::ALL[(self.selected(p) + step) % len];
+                p.activity_style = MotionStyle::ALL[cycle(MotionStyle::ALL.len())]
             }
+            Self::TextEffect => p.text_effect = TextEffect::ALL[cycle(TextEffect::ALL.len())],
+            Self::WaitingEffect => p.waiting_effect = TextEffect::ALL[cycle(TextEffect::ALL.len())],
             Self::Wrap => p.wrap_files = index != 0,
         }
     }
@@ -220,6 +239,8 @@ pub enum Control {
     Jump(Field),
     Styles,
     Style(MotionStyle),
+    Effects(Field),
+    Effect(TextEffect),
     Back,
     Defaults,
     Cancel,
@@ -239,7 +260,6 @@ pub struct Dialog {
 impl Dialog {
     fn focus(&mut self, field: Field) {
         self.focus = field;
-        // Only the smallest window needs to scroll, by a single row.
         match field {
             Field::Theme => self.scrolled = false,
             Field::Wrap => self.scrolled = true,
@@ -327,8 +347,8 @@ impl App {
             Event::Mouse(m)
                 if dialog.picker.is_none()
                     && dialog.styles.is_none()
-                    && self.layout.screen.height == 10
-                    && self.preferences.terminal_colors == TerminalColors::Custom =>
+                    && self.layout.screen.height
+                        < Field::visible(&self.preferences).count() as u16 + 2 =>
             {
                 match m.kind {
                     MouseEventKind::ScrollUp => Jump(Field::Theme),
@@ -342,6 +362,25 @@ impl App {
                 };
                 action
             }
+            Event::Key(k)
+                if let Some(index) = dialog.styles
+                    && field.effect_state().is_some() =>
+            {
+                match k.code {
+                    Key::Esc => Back,
+                    Key::Enter | Key::Char(' ') => Effect(TextEffect::ALL[index]),
+                    key => {
+                        let len = TextEffect::ALL.len();
+                        let step = match key {
+                            Key::Up | Key::Left | Key::BackTab => len - 1,
+                            Key::Down | Key::Right | Key::Tab => 1,
+                            _ => return,
+                        };
+                        dialog.styles = Some((index + step) % len);
+                        return;
+                    }
+                }
+            }
             Event::Key(k) if let Some(index) = dialog.styles => match k.code {
                 Key::Esc => Back,
                 Key::Enter | Key::Char(' ') => Style(MotionStyle::ALL[index]),
@@ -354,6 +393,7 @@ impl App {
             },
             Event::Key(k) => match k.code {
                 Key::Char(' ') if field == Field::ActivityStyle => Styles,
+                Key::Char(' ') if field.effect_state().is_some() => Effects(field),
                 Key::Char(' ') if field == Field::Theme => Themes,
                 Key::Char(' ') if field == Field::TerminalTheme => TerminalThemes,
                 Key::Home | Key::PageUp => Jump(Field::Theme),
@@ -374,7 +414,7 @@ impl App {
                     return;
                 }
                 Key::Left | Key::Right | Key::Char(' ') => {
-                    if field == Field::ActivityStyle {
+                    if field == Field::ActivityStyle || field.effect_state().is_some() {
                         Choose(field, usize::from(k.code != Key::Left))
                     } else {
                         let len = field.options().len();
@@ -391,6 +431,19 @@ impl App {
             Jump(field) => {
                 dialog.focus(field);
                 return;
+            }
+            Effects(field) => {
+                dialog.focus(field);
+                dialog.styles = Some(field.selected(&next));
+                return;
+            }
+            Effect(effect) => {
+                match field {
+                    Field::TextEffect => next.text_effect = effect,
+                    Field::WaitingEffect => next.waiting_effect = effect,
+                    _ => return,
+                }
+                dialog.styles = None;
             }
             Styles => {
                 dialog.focus(Field::ActivityStyle);
@@ -459,9 +512,6 @@ impl App {
                 return;
             }
         }
-        if next.terminal_colors != TerminalColors::Custom {
-            dialog.scrolled = false;
-        }
         self.preferences = next;
     }
 }
@@ -483,6 +533,8 @@ mod tests {
             shortcuts: true,
             motion: false,
             activity_style: MotionStyle::ALL[1],
+            text_effect: TextEffect::Aurora,
+            waiting_effect: TextEffect::Off,
             wrap_files: true,
             ..initial
         };
@@ -506,5 +558,7 @@ mod tests {
         assert!(!prefs.usage);
         assert!(prefs.motion);
         assert_eq!(prefs.activity_style, MotionStyle::default());
+        assert_eq!(prefs.text_effect, TextEffect::Highlight);
+        assert_eq!(prefs.waiting_effect, TextEffect::Breathe);
     }
 }

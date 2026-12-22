@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::{Control, Dialog, Field, Theme, ThemePicker};
 use ratatui::widgets::Borders;
-use subline_terminal_proto::activity::MotionStyle;
+use subline_terminal_proto::activity::{MotionStyle, TextEffect};
 
 fn description(field: Field) -> (&'static str, &'static str) {
     match field {
@@ -25,11 +25,16 @@ fn description(field: Field) -> (&'static str, &'static str) {
         ),
         Field::Motion => (
             "Motion",
-            "Animate activity indicators while work is in progress.",
+            "Animate activity marks, status text and previews.",
         ),
         Field::ActivityStyle => (
             "Activity style",
             "Click the sample to compare all eight styles.",
+        ),
+        Field::TextEffect => ("Working text", "Preview text effects for work in progress."),
+        Field::WaitingEffect => (
+            "Waiting text",
+            "A steady ? and warm colours signal a request for input.",
         ),
         Field::Wrap => (
             "Word wrap",
@@ -157,7 +162,7 @@ fn hints(wide: bool, field: Field) -> Line<'static> {
         " Change  ".fg(p.muted),
     ];
     if wide {
-        if field == Field::ActivityStyle {
+        if field == Field::ActivityStyle || field.effect_state().is_some() {
             spans.extend([keycap("Space"), " Styles  ".fg(p.muted)]);
         }
         if matches!(field, Field::Theme | Field::TerminalTheme) {
@@ -248,9 +253,86 @@ fn styles(f: &mut Frame, layout: &mut Layout, inner: Rect, index: usize, playing
     );
 }
 
-fn activity_style(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect, focus: bool) {
+fn effects(
+    f: &mut Frame,
+    layout: &mut Layout,
+    inner: Rect,
+    index: usize,
+    state: State,
+    playing: bool,
+) {
     let p = theme::get();
-    let field = Field::ActivityStyle;
+    let title = if state == State::Waiting {
+        "Waiting text"
+    } else {
+        "Working text"
+    };
+    let suffix = if playing { "" } else { " · Motion off" };
+    row(f, inner, 0, format!("{title}{suffix}").fg(p.mint).bold());
+    layout.button(
+        f,
+        cut(strip(inner, 0), inner.width - 7, 7),
+        "Back",
+        false,
+        Action::Preference(Control::Back),
+    );
+    let count = TextEffect::ALL.len() as u16;
+    let step = ((inner.height - 2) / count).min(3);
+    let start = (inner.height - step * count) / 2;
+    let waiting = state == State::Waiting;
+    let message = if waiting {
+        "Waiting for your reply"
+    } else {
+        "Checking local changes"
+    };
+    for (i, effect) in TextEffect::ALL.into_iter().enumerate() {
+        let area = Rect::new(
+            inner.x,
+            inner.y + start + step * i as u16,
+            inner.width,
+            step,
+        );
+        let selected = i == index;
+        paint(f, area, if selected { p.selected } else { p.base });
+        let line = strip(area, (step - 1) / 2);
+        let marker = if selected { "›" } else { " " };
+        row(
+            f,
+            line,
+            0,
+            format!("{marker} {}", effect.name())
+                .fg(if selected { p.mint } else { p.text })
+                .bold(),
+        );
+        let text = cut(line, 14, line.width.saturating_sub(15));
+        let sample = layout.indicators.sample(text, state, message, effect);
+        row(f, text, 0, sample);
+        layout.add(area, Action::Preference(Control::Effect(effect)));
+    }
+    row(
+        f,
+        inner,
+        inner.height - 1,
+        Line::from(vec![
+            keycap("↑↓"),
+            " Move  ".fg(p.muted),
+            keycap("Enter"),
+            " Choose  ".fg(p.muted),
+            keycap("Esc"),
+            " Back".fg(p.muted),
+        ]),
+    );
+}
+
+fn activity_style(
+    f: &mut Frame,
+    layout: &mut Layout,
+    app: &App,
+    area: Rect,
+    focus: bool,
+    field: Field,
+) {
+    let p = theme::get();
     let (width, arrow) = if area.width >= 70 { (29, 5) } else { (23, 3) };
     let slot = cut(area, area.width - width, width);
     for (i, label) in field.options().iter().enumerate() {
@@ -264,8 +346,17 @@ fn activity_style(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect, foc
         );
     }
     let body = cut(slot, arrow, width - 2 * arrow);
-    layout.add(body, Action::Preference(Control::Styles));
     paint(f, body, if focus { p.selected } else { p.base });
+    if let Some(state) = field.effect_state() {
+        let effect = TextEffect::ALL[field.selected(&app.preferences)];
+        let text = cut(body, 2, body.width - 4);
+        let sample = layout.indicators.sample(text, state, effect.name(), effect);
+        row(f, text, 0, sample.bold());
+        row(f, cut(body, body.width - 2, 2), 0, "▾".fg(p.mint));
+        layout.add(body, Action::Preference(Control::Effects(field)));
+        return;
+    }
+    layout.add(body, Action::Preference(Control::Styles));
     let sample = cut(body, 1, 1);
     row(
         f,
@@ -293,14 +384,14 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
     let a = f.area();
     layout.targets.clear();
     let wide = a.width >= 76;
-    let detailed = wide && a.height >= 26;
+    let detailed = wide && a.height >= 27;
     let w = a.width.min(80);
     let h = a.height.min(if detailed { 32 } else { 22 });
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(ClearOverlay, r);
     f.render_widget(
         Block::bordered()
-            .borders(if h <= 12 {
+            .borders(if h <= 14 {
                 Borders::LEFT | Borders::RIGHT
             } else {
                 Borders::ALL
@@ -311,9 +402,13 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
             .fg(p.text),
         r,
     );
-    let inner = inset(r, if wide { 3 } else { 2 }, u16::from(h > 12));
+    let inner = inset(r, if wide { 3 } else { 2 }, u16::from(h > 14));
     if let Some(index) = dialog.styles {
-        styles(f, layout, inner, index, app.preferences.motion);
+        if let Some(state) = dialog.focus.effect_state() {
+            effects(f, layout, inner, index, state, app.preferences.motion);
+        } else {
+            styles(f, layout, inner, index, app.preferences.motion);
+        }
         return;
     }
     if let Some(picker) = &dialog.picker {
@@ -325,7 +420,14 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
     let bottom = inner.height - 1;
     let capacity = bottom - 1;
     let overflow = fields.saturating_sub(capacity);
-    let first = if dialog.scrolled { overflow } else { 0 };
+    let focus = Field::visible(&app.preferences)
+        .position(|field| field == dialog.focus)
+        .unwrap_or_default() as u16;
+    let first = if focus >= capacity || (dialog.scrolled && focus >= overflow) {
+        overflow
+    } else {
+        0
+    };
     let heading = cut(header, 0, inner.width - if overflow > 0 { 14 } else { 4 });
     let notice = if let Some(err) = &dialog.error {
         Some(Line::from(err.clone().fg(p.red)))
@@ -414,8 +516,8 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         if detailed {
             row(f, cut(inner, 2, inner.width), y + 1, hint.fg(p.muted));
         }
-        if field == Field::ActivityStyle {
-            activity_style(f, layout, app, area, focus);
+        if field == Field::ActivityStyle || field.effect_state().is_some() {
+            activity_style(f, layout, app, area, focus, field);
             continue;
         }
         if matches!(field, Field::Theme | Field::TerminalTheme) {
@@ -469,7 +571,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         }
     }
 
-    if detailed {
+    if detailed && start + rows <= bottom - 2 {
         row(
             f,
             inner,
@@ -730,6 +832,8 @@ mod tests {
         app.settings_event(Event::Key(KeyCode::End.into()));
         draw(&mut app);
         click(&mut app, Control::Choose(Field::Wrap, 1));
+        click(&mut app, Control::Jump(Field::Theme));
+        draw(&mut app);
         click(&mut app, Control::TerminalThemes);
         app.settings_event(Event::Key(KeyCode::Esc.into()));
         draw(&mut app);

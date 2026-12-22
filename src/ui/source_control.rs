@@ -23,7 +23,10 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     let rows = w.change_rows();
     if rows.lines.is_empty() {
         let message = if w.changes_requested {
-            layout.indicators.progress(body, "Checking repositories…")
+            format!(
+                "{} Checking repositories…",
+                layout.indicators.busy(body, " ")
+            )
         } else {
             format!(
                 "  {}",

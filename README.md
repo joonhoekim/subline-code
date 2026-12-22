@@ -265,8 +265,11 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Shortcut hints** shows shaded key labels beside actions while the workbench has focus. Shortcuts stay active when the hints are hidden. Click **Keys** or press `?` for the list.
 - **Tree guides** shows connecting lines in Workspace. Hiding them keeps the same indentation and click targets.
 - **Usage limits** shows the available usage reports in the status bar.
-- **Motion** animates working sessions, startup, folder searches, imports, worktree creation and repository checks. Turn it off for static indicators.
+- **Motion** animates session activity and operations in progress. Turn it off to keep both marks and text still, including previews.
 - **Activity style** defaults to Orbit. Click the sample or press Space on its row to compare all eight styles. Click a style or select it with the arrow keys and Enter. Use the arrows beside the sample to cycle through styles. Click **Apply** to save.
+- **Working text** defaults to Highlight. Colour travels across working session names and tab titles. In Overview and Agents it follows the session’s report, or the state label when there is no report. Folder searches, imports and worktree creation use the same effect.
+- **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
+- Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
