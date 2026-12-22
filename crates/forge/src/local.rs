@@ -268,20 +268,32 @@ impl Local {
     /// The repositories of the remotes on `host`. A pull request from any
     /// other one is somebody else's, even with the same branch name.
     pub fn repositories(&self, host: &str) -> HashSet<String> {
-        let mut found = HashSet::new();
-        let tracked = self.tracking.values().filter_map(|t| t.remote.as_deref());
-        let direct = tracked.filter_map(Address::parse);
-        for address in self
-            .remotes
-            .iter()
-            .filter_map(|r| r.address.clone())
-            .chain(direct)
-        {
-            if address.host == host {
-                found.insert(address.path.to_lowercase());
+        let addresses = self.remotes.iter().filter_map(|r| r.address.as_ref());
+        let here = addresses.filter(|a| a.host == host);
+        here.map(|a| a.path.to_lowercase()).collect()
+    }
+
+    /// The repository that `branch` alone follows by its address. That is how
+    /// a branch from a fork without a remote of its own is set up.
+    pub fn follows(&self, host: &str, branch: &str) -> Option<String> {
+        let remote = self.tracking.get(branch)?.remote.as_deref()?;
+        let address = Address::parse(remote)?;
+        // A name from the SSH configuration is known from the other remotes.
+        let known = self.remotes.iter().find_map(|r| {
+            let written = Address::parse(&r.url)?.host == address.host;
+            written.then_some(&r.address.as_ref()?.host)
+        });
+        let real = known.unwrap_or(&address.host);
+        (real == host).then(|| address.path.to_lowercase())
+    }
+
+    /// Use the name that the service gives a repository now.
+    pub fn rename(&mut self, host: &str, old: &str, new: &str) {
+        for address in self.remotes.iter_mut().filter_map(|r| r.address.as_mut()) {
+            if address.host == host && address.path.eq_ignore_ascii_case(old) {
+                new.clone_into(&mut address.path);
             }
         }
-        found
     }
 
     /// The remote that fetches `path`.
@@ -414,6 +426,20 @@ mod tests {
         assert_eq!(head(&number), Head::Number(12));
         let (_temp, root) = repo(&fork);
         let local = Local::read(&root).unwrap();
-        assert!(local.repositories("github.com").contains("them/fork"));
+        let followed = |branch| local.follows("github.com", branch);
+        assert_eq!(followed("a").as_deref(), Some("them/fork"));
+        let mut aliased = local.clone();
+        aliased.remotes = vec![Remote {
+            name: "origin".into(),
+            url: "git@work:o/r".into(),
+            address: Address::parse("git@github.com:o/r"),
+            resolved: None,
+        }];
+        aliased.configure("branch.b.remote", "git@work:Them/fork");
+        let followed_there = aliased.follows("github.com", "b");
+        assert_eq!(followed_there.as_deref(), Some("them/fork"));
+        // Other branches have nothing to do with that fork.
+        assert_eq!(followed("main"), None);
+        assert!(local.repositories("github.com").is_empty());
     }
 }

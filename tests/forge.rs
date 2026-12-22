@@ -237,3 +237,47 @@ esac"#,
             .success()
     );
 }
+
+#[test]
+fn a_branch_of_a_fork_never_takes_the_name_of_one_of_ours() {
+    let world = World::new();
+    let work = world.path("work");
+    let ours = world.git(&work, &["rev-parse", "HEAD"]);
+    world.git(&work, &["push", "-q", "origin", "HEAD:refs/heads/release"]);
+    world.git(&work, &["fetch", "-q", "origin"]);
+    let theirs = world.commit("from a fork");
+    world.git(&work, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
+    world.git(&work, &["reset", "-q", "--hard", "origin/main"]);
+    for (branch, local) in [
+        ("origin/main", "fork-origin/main"),
+        ("release", "fork-release"),
+        ("--force", "fork---force"),
+    ] {
+        world.pull(8, branch, &theirs, "fork/r");
+        let path = PathBuf::from(world.done(&["worktree", "add", "--from", "8"]));
+        assert_eq!(world.git(&path, &["branch", "--show-current"]), local);
+        assert_eq!(world.git(&path, &["rev-parse", "HEAD"]), theirs);
+        assert_eq!(world.git(&work, &["rev-parse", "origin/main"]), ours);
+        world.git(&work, &["worktree", "remove", path.to_str().unwrap()]);
+    }
+}
+
+#[test]
+fn a_repository_that_was_renamed_still_gives_its_pull_requests() {
+    let world = World::new();
+    let work = world.path("work");
+    let head = world.commit("their work");
+    let push = ["HEAD:refs/heads/fix", "HEAD:refs/pull/7/head"];
+    world.git(&work, &[&["push", "-q", "origin"][..], &push].concat());
+    world.git(&work, &["reset", "-q", "--hard", "origin/main"]);
+    // The remote says o/r, and the service calls it new/name.
+    world.pull(7, "fix", &head, "new/name");
+    let script = fs::read_to_string(world.temp.path().join("gh")).unwrap();
+    world.script(&script.replace(r#""nameWithOwner":"o/r""#, r#""nameWithOwner":"new/name""#));
+    let path = PathBuf::from(world.done(&["worktree", "add", "--from", "7"]));
+    assert_eq!(world.git(&path, &["branch", "--show-current"]), "fix");
+    assert_eq!(
+        world.git(&path, &["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/fix"
+    );
+}

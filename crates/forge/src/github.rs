@@ -122,12 +122,15 @@ impl Client {
 
 pub fn parent(client: &Client) -> Result<Option<String>, Problem> {
     let query = format!(
-        "query{{{}{{parent{{nameWithOwner}}}}}}",
+        "query{{{}{{nameWithOwner parent{{nameWithOwner}}}}}}",
         client.repository()
     );
     let answer = client.graphql(query)?;
-    let parent = string(&answer, "/data/repository/parent/nameWithOwner");
-    Ok(Some(parent).filter(|p| !p.is_empty()))
+    // Without a parent the name can still differ from the remote's, because
+    // the service keeps answering to the name before a change.
+    let names = ["/parent", ""].map(|p| format!("/data/repository{p}/nameWithOwner"));
+    let mut names = names.iter().map(|p| string(&answer, p));
+    Ok(names.find(|n| !n.is_empty()))
 }
 
 /// The fields of a pull request. The rollup lists every attempt of a check,
@@ -309,7 +312,7 @@ pub fn changes(client: &Client, wants: &[Want]) -> Result<Answers, Problem> {
         if !branches.is_empty() {
             // A fork's own pull requests are in its parent.
             query += &format!(
-                " repository({}){{{branches} parent{{{branches}}}}}",
+                " repository({}){{nameWithOwner{branches} parent{{{branches}}}}}",
                 Client::owner_and_name(&client.repo.path)
             );
         }
@@ -320,6 +323,8 @@ pub fn changes(client: &Client, wants: &[Want]) -> Result<Answers, Problem> {
         if !branches.is_empty() && data.get("repository").is_none_or(Value::is_null) {
             return Err(client.denied(&answer));
         }
+        let name = string(&data, "/repository/nameWithOwner");
+        answers.name = Some(name).filter(|n| !n.is_empty()).or(answers.name);
         for (i, want) in wants.iter().enumerate() {
             let mut found = vec![];
             if let Want::Number { .. } = want {

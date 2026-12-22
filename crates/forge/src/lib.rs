@@ -63,6 +63,9 @@ pub struct Answers {
     pub changes: Vec<Vec<Change>>,
     /// Requests left and when the count starts over, if the service says so.
     pub remaining: Option<(u64, u64)>,
+    /// What the service calls the repository now. A remote can still have the
+    /// name from before a change.
+    pub name: Option<String>,
 }
 
 type Parents = Mutex<HashMap<(String, String), String>>;
@@ -77,7 +80,8 @@ impl Client {
         Local::read(root)?.client(programs)
     }
 
-    /// Follow a fork to its parent, where issues and pull requests live.
+    /// Follow a fork to its parent, where issues and pull requests live, and a
+    /// repository that was renamed to its new name.
     pub fn settle(mut self) -> Result<Self, Problem> {
         if self.explicit {
             return Ok(self);

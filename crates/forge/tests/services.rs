@@ -106,6 +106,7 @@ fn github_answers_for_many_branches_in_one_request() {
     let answer = json!({"data": {
         "rateLimit": {"remaining": 4000, "resetAt": "2026-12-22T10:00:00Z"},
         "repository": {
+            "nameWithOwner": "me/renamed",
             "w0": {"nodes": [pull(7, "fix", "me/r")]},
             "w1": {"nodes": []},
             "parent": {"w0": {"nodes": [pull(9, "fix", "o/r")]}, "w1": {"nodes": []}}
@@ -133,6 +134,7 @@ fn github_answers_for_many_branches_in_one_request() {
     assert!(numbers(1).is_empty() && numbers(2).is_empty());
     assert_eq!(numbers(3), [12]);
     assert_eq!(answers.remaining.unwrap().0, 4000);
+    assert_eq!(answers.name.as_deref(), Some("me/renamed"));
     let change = &answers.changes[0][0];
     assert_eq!(change.title, "Fix [31mthe crash");
     assert_eq!(change.conflict, Some(true));
@@ -463,7 +465,7 @@ fn a_fork_stands_for_its_parent_and_status_explains_a_wrong_account() {
     let found = status::check(root.path(), &fake.programs());
     assert_eq!(found.problem, None);
     assert_eq!(found.repo.unwrap().path, "o/r");
-    assert_eq!(found.fork.as_deref(), Some("fork-test/r"));
+    assert_eq!(found.found.as_deref(), Some("fork-test/r"));
     let remote = ("origin".into(), "github.com/fork-test/r".into(), true);
     assert_eq!(found.remotes, [remote]);
 

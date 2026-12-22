@@ -40,7 +40,7 @@ fn run(args: &[OsString]) -> Result<()> {
         let value = json!({
             "ok": found.problem.is_none(),
             "repository": found.repo,
-            "fork": found.fork,
+            "found_from": found.found,
             "remotes": remotes.collect::<Vec<_>>(),
             "accounts": accounts.collect::<Vec<_>>(),
             "problem": found.problem.as_ref().map(problem_json),
@@ -56,8 +56,8 @@ fn run(args: &[OsString]) -> Result<()> {
         if let Some(repo) = &found.repo {
             println!("Repository  {repo}  ({})", repo.kind.name());
         }
-        if let Some(fork) = &found.fork {
-            println!("Found from  {fork}, a fork of it");
+        if let Some(name) = &found.found {
+            println!("Found from  {name}, its fork or its old name");
         }
         for account in &found.accounts {
             let mut notes = vec![];

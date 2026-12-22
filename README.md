@@ -101,7 +101,7 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token and changes nothing on the service. A GitLab merge request counts as a pull request below.
 
-Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
+Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. A repository that was renamed is found under its old name too. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
 
 A worktree can keep links to the issues and pull requests it is for. They stay in Git's private folder for that worktree, need no network and disappear with the worktree. Quote `#12` in a shell, or leave out the `#`. Write `!12` for a merge request.
 
@@ -139,7 +139,7 @@ slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
 ```
 
-To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. If a branch or worktree for it exists, that one is offered. The command prints the path.
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The command prints the path.
 
 ```sh
 slc worktree add --from 12

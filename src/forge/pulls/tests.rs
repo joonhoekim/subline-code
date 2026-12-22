@@ -31,7 +31,8 @@ fn found(root: &Path, nodes: &[serde_json::Value], links: &[Link]) -> Option<u64
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/gh");
     let answer = serde_json::json!({"data": {
         "rateLimit": {"remaining": 5000, "resetAt": "2026-12-22T10:00:00Z"},
-        "repository": {"w0": {"nodes": nodes}, "w1": {"nodes": nodes}},
+        "repository": {"nameWithOwner": "New/Name",
+                       "w0": {"nodes": nodes}, "w1": {"nodes": nodes}},
         "w0": {"n": node(40, "OPEN", "x", "z/z")}
     }});
     fs::write(
@@ -66,6 +67,9 @@ fn a_branch_gets_its_own_pull_request_and_not_one_that_only_shares_the_name() {
     let first = local::read(root, &["rev-parse", "HEAD"]).unwrap();
     let unknown = "0123456789012345678901234567890123456789";
     let merged = node(5, "MERGED", &first, "o/r");
+    // Another branch came from a fork, which has a branch of this name too.
+    let fork = "https://github.com/stranger/r";
+    git(root, &["config", "branch.other.remote", fork]);
     assert_eq!(
         found(root, &[node(9, "OPEN", unknown, "stranger/r")], &[]),
         None
@@ -76,6 +80,20 @@ fn a_branch_gets_its_own_pull_request_and_not_one_that_only_shares_the_name() {
     // New work under an old name does not belong to the merged request.
     git(root, &commit);
     assert_eq!(found(root, &[merged], &[]), None);
+    // The remote still has the name from before the repository was renamed.
+    let renamed = node(8, "OPEN", unknown, "New/Name");
+    assert_eq!(found(root, &[renamed], &[]), Some(8));
+    // Its commit was never here. The branch is newer than the merge.
+    let mut old = node(3, "MERGED", unknown, "o/r");
+    old["updatedAt"] = "2020-01-01T00:00:00Z".into();
+    assert_eq!(found(root, std::slice::from_ref(&old), &[]), None);
+    old["updatedAt"] = "2999-01-01T00:00:00Z".into();
+    assert_eq!(found(root, &[old], &[]), Some(3));
+    // This one is from the fork.
+    git(root, &["config", "branch.topic.remote", fork]);
+    let theirs = node(9, "OPEN", unknown, "stranger/r");
+    assert_eq!(found(root, &[theirs], &[]), Some(9));
+    git(root, &["config", "--unset", "branch.topic.remote"]);
     let link = Link::parse("https://github.com/z/z/pull/40").unwrap();
     assert_eq!(found(root, &[open], &[link]), Some(40));
 }

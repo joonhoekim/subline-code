@@ -23,6 +23,8 @@ use subline_forge::{Change, Client, Item, Kind, Link, Local, Programs, Reference
 pub struct Origin {
     pub link: Link,
     pull: Option<Change>,
+    /// The name in the remote and the one the service uses since a change.
+    renamed: Option<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -64,7 +66,7 @@ fn has_branch(root: &Path, branch: &str) -> bool {
 /// Look up `reference` and decide what to create. Changes nothing.
 pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
     let root = &source.root;
-    let local = Local::read(root).map_err(|e| e.to_string())?;
+    let mut local = Local::read(root).map_err(|e| e.to_string())?;
     let mut client = local
         .client(&Programs::default())
         .and_then(Client::settle)
@@ -82,7 +84,23 @@ pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
         Item::Issue(issue) => (link_to(&issue.url)?, issue.title, None),
         Item::Pull(change) => (link_to(&change.url)?, change.title.clone(), Some(*change)),
     };
-    let origin = Origin { link, pull };
+    // The service answers to an old name and tells the new one.
+    let asked = match reference {
+        Reference::Address(Link { repo: Some(r), .. }) => &r.path,
+        _ => &client.repo.path,
+    };
+    let renamed = pull
+        .as_ref()
+        .filter(|change| !change.repo.eq_ignore_ascii_case(asked))
+        .map(|change| (asked.clone(), change.repo.clone()));
+    if let Some((old, new)) = &renamed {
+        local.rename(&client.repo.host, old, new);
+    }
+    let origin = Origin {
+        link,
+        pull,
+        renamed,
+    };
     // Read now, because another window can have made one since.
     let trees = projects::direct(std::slice::from_ref(&source.project));
     let linked = trees.iter().find(|tree| {
@@ -97,7 +115,9 @@ pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
         }
         Some(change) => {
             let ours = local.repositories(&client.repo.host);
-            if !ours.contains(&change.repo.to_lowercase()) && client.repo.path != change.repo {
+            if !ours.contains(&change.repo.to_lowercase())
+                && !client.repo.path.eq_ignore_ascii_case(&change.repo)
+            {
                 return Err(format!(
                     "This pull request belongs to {}, and this checkout to {}",
                     change.repo, client.repo.path
@@ -143,8 +163,20 @@ fn branch_for(
     };
     let owner = change.source.as_deref().and_then(|s| s.split('/').next());
     let owner = owner.unwrap_or("fork");
-    // A fork's main is not the main of this repository.
-    let own = if foreign && change.branch == change.base {
+    // A fork's main is not the main of this repository, and its origin/main
+    // would stand for ours in every later command.
+    let shadows = |name: &str| {
+        name == change.base
+            || local.remotes.iter().any(|r| {
+                let theirs = format!("refs/remotes/{}/{name}", r.name);
+                name.starts_with(&format!("{}/", r.name))
+                    || local::read(root, &["show-ref", "--verify", "--quiet", &theirs]).is_ok()
+            })
+    };
+    // Git has these names, but refuses or misreads them for a local branch.
+    let odd =
+        |name: &str| name.starts_with(['-', '@']) || name == "HEAD" || name.starts_with("refs/");
+    let own = if odd(&change.branch) || foreign && shadows(&change.branch) {
         String::new()
     } else {
         change.branch.clone()
@@ -210,8 +242,11 @@ impl Origin {
                 &*request.branch
             ));
         }
-        let local = Local::read(root).map_err(|e| e.to_string())?;
+        let mut local = Local::read(root).map_err(|e| e.to_string())?;
         let host = self.link.repo.as_ref().map_or("", |r| &r.host);
+        if let Some((old, new)) = &self.renamed {
+            local.rename(host, old, new);
+        }
         // Reach every repository the way the user reaches one of them.
         let base = local.remote_of(host, &change.repo);
         let any = || {
@@ -221,9 +256,10 @@ impl Origin {
         let near = base
             .or_else(any)
             .ok_or("No remote reaches this repository")?;
-        let near_path = &near.address.as_ref().expect("matched by address").path;
+        // As written there, which can be an old name.
+        let near_path = remote::Address::parse(&near.url).map_or(String::new(), |a| a.path);
         let url_of = |path: &str| {
-            remote::sibling(&near.url, near_path, path)
+            remote::sibling(&near.url, &near_path, path)
                 .ok_or_else(|| format!("Cannot tell how to reach {path}"))
         };
         let from = match base {
@@ -431,6 +467,7 @@ mod tests {
             origin: Origin {
                 link: link.clone(),
                 pull: None,
+                renamed: None,
             },
             branch: "12-crash".into(),
             existing: false,

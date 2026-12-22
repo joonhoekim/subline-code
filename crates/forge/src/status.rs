@@ -19,8 +19,9 @@ pub struct Status {
     /// Name, address without credentials, and whether it is the one in use.
     pub remotes: Vec<(String, String, bool)>,
     pub repo: Option<Repo>,
-    /// The fork that `repo` was found through.
-    pub fork: Option<String>,
+    /// The name in the remote, when `repo` is the parent of that fork or its
+    /// newer name.
+    pub found: Option<String>,
     pub accounts: Vec<Account>,
     pub problem: Option<Problem>,
 }
@@ -91,7 +92,7 @@ fn examine(root: &Path, programs: &Programs, status: &mut Status) -> Result<(), 
     match client.settle_and_read() {
         Ok(repo) => {
             if repo.path != found {
-                status.fork = Some(found);
+                status.found = Some(found);
             }
             status.repo = Some(repo);
             Ok(())

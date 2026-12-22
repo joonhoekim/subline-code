@@ -269,11 +269,11 @@ impl PullJob {
     }
 }
 
-/// The commit of each branch that exists.
-fn commits(root: &Path, trees: &[(PathBuf, String)]) -> HashMap<String, String> {
+/// The commit of each branch that exists, and when it was made.
+fn commits(root: &Path, trees: &[(PathBuf, String)]) -> HashMap<String, (String, u64)> {
     let mut args = vec![
         "for-each-ref".to_owned(),
-        "--format=%(objectname) %(refname)".into(),
+        "--format=%(objectname) %(committerdate:unix) %(refname)".into(),
     ];
     args.extend(trees.iter().map(|(_, b)| format!("refs/heads/{b}")));
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -282,7 +282,10 @@ fn commits(root: &Path, trees: &[(PathBuf, String)]) -> HashMap<String, String> 
         .lines()
         .filter_map(|line| line.split_once(" refs/heads/"));
     lines
-        .map(|(id, name)| (name.to_owned(), id.to_owned()))
+        .filter_map(|(commit, name)| {
+            let (id, time) = commit.split_once(' ')?;
+            Some((name.to_owned(), (id.to_owned(), time.parse().ok()?)))
+        })
         .collect()
 }
 
@@ -292,13 +295,13 @@ pub fn look(
     trees: &[(PathBuf, String)],
 ) -> Result<(Client, HashMap<PathBuf, Change>), Problem> {
     let local = Local::read(root)?;
-    let client = local.client(&Programs::default())?.settle()?;
+    let client = local.client(&Programs::default())?;
     let links: Vec<_> = trees
         .iter()
         .map(|(root, _)| (root.clone(), links::read(root).unwrap_or_default()))
         .collect();
     let (changes, _) = find(&client, &local, root, trees, &links)?;
-    Ok((client, changes))
+    Ok((client.settle()?, changes))
 }
 
 type Found = (HashMap<PathBuf, Change>, Option<(u64, u64)>);
@@ -346,7 +349,8 @@ fn find(
         return Ok(Default::default());
     }
     let answers = client.changes(&wants)?;
-    let ours = local.repositories(&client.repo.host);
+    let mut ours = local.repositories(&client.repo.host);
+    ours.extend(answers.name.iter().map(|n| n.to_lowercase()));
     let default = default_branch(root, local);
     let mut changes: HashMap<PathBuf, Change> = HashMap::new();
     for (i, linked, want) in asked {
@@ -355,18 +359,24 @@ fn find(
             continue;
         }
         let at = wants.iter().position(|w| *w == want).expect("asked above");
-        let head = commits.get(branch).map_or("", String::as_str);
+        let (head, made) = commits
+            .get(branch)
+            .map_or(("", 0), |(id, time)| (id.as_str(), *time));
+        let followed = local.follows(&client.repo.host, branch);
         let mut candidates = answers.changes[at].iter().filter(|change| {
             linked
                 || match &change.source {
-                    Some(source) => ours.contains(&source.to_lowercase()),
+                    Some(source) => {
+                        let source = source.to_lowercase();
+                        ours.contains(&source) || followed.as_ref() == Some(&source)
+                    }
                     None => change.head == head,
                 }
         });
         let open = candidates.clone().find(|c| c.state.is_open());
         // The name of a branch can be used again after its request is merged.
         let chosen = open.or_else(|| {
-            candidates.find(|c| linked || *branch != default && holds(root, head, &c.head))
+            candidates.find(|c| linked || *branch != default && holds(root, head, made, c))
         });
         if let Some(change) = chosen {
             changes.insert(path.clone(), change.clone());
@@ -384,12 +394,18 @@ fn default_branch(root: &Path, local: &Local) -> String {
     branch.unwrap_or_else(|| "main".into())
 }
 
-/// Whether the pull request had all commits of the branch. When its commit is
-/// not here, somebody else added to it, and it still belongs to the branch.
-fn holds(root: &Path, head: &str, theirs: &str) -> bool {
-    head == theirs
-        || local::read(root, &["cat-file", "-e", &format!("{theirs}^{{commit}}")]).is_err()
-        || local::read(root, &["merge-base", "--is-ancestor", head, theirs]).is_ok()
+/// Whether the pull request had all commits of the branch, the newest of which
+/// is `head`. When its own commit is not here, somebody else added to it or it
+/// is an old one with the same name, and only the time tells them apart.
+fn holds(root: &Path, head: &str, made: u64, change: &Change) -> bool {
+    let theirs = change.head.as_str();
+    if head == theirs {
+        return true;
+    }
+    if local::read(root, &["cat-file", "-e", &format!("{theirs}^{{commit}}")]).is_err() {
+        return made <= change.updated;
+    }
+    local::read(root, &["merge-base", "--is-ancestor", head, theirs]).is_ok()
 }
 
 impl Pulls {
