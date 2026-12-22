@@ -443,7 +443,11 @@ mod tests {
         assert_eq!(changes[0].status, "??");
         let report = scan(root, None);
         let target = load::Target::File(changes[0].key.clone());
-        let patch = report.load(root, &target, None).unwrap().unwrap().patch;
+        let patch = report
+            .load(root, &target, &Default::default(), None)
+            .unwrap()
+            .unwrap()
+            .patch;
         let text = patch.text();
         assert!(text[0].starts_with("+hello"));
         assert!(text.iter().all(|s| !s.contains(char::is_control)));

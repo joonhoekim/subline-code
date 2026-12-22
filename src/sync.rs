@@ -3,8 +3,8 @@ use crate::{
     App, Page, Panel,
     app::commit::{CommitJob, drafts::SaveJob},
     background::{Job, Pace, Reader, Source},
-    changes::{self, load::Target},
-    diff::{Document, scope::Scopes},
+    changes::{self, load::Target, patch::shape::Shape},
+    diff::{Document, View, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
     forge::{issues::IssueJob, pulls::PullJob},
@@ -222,8 +222,8 @@ struct GitJob {
     generation: u64,
     root: PathBuf,
     children: Option<Vec<PathBuf>>,
-    /// Each with what it showed last.
-    diffs: Vec<(Target, Option<u64>)>,
+    /// Each with how to show it and what it showed last.
+    diffs: Vec<(Target, Shape, Option<u64>)>,
     asked: u64,
 }
 
@@ -237,12 +237,23 @@ struct GitUpdate {
 }
 
 /// The diffs on screen that can change or are not there yet.
-fn diffs(app: &App) -> impl Iterator<Item = (Target, Option<u64>)> {
-    let root = &app.current().tree.root;
-    panes(app).filter_map(move |(_, page)| {
+fn diffs(app: &App) -> impl Iterator<Item = (Target, Shape, Option<u64>)> {
+    let w = app.current();
+    let root = &w.tree.root;
+    panes(app).filter_map(move |(i, page)| {
         let target = page.target()?;
-        let old = app.diffs.get(root, &target).and_then(|view| view.raw());
-        (old.is_none() || !target.fixed()).then_some((target, old))
+        let view = app.diffs.get(root, &target);
+        let hide_space = w.tabs[i].text_view.hide_space;
+        let shape = match view {
+            Some(view) => view.shape(hide_space),
+            None => Shape {
+                hide_space,
+                ..Default::default()
+            },
+        };
+        let shown = view.filter(|v| v.document().is_some_and(|d| d.shape == shape));
+        let old = shown.and_then(View::raw);
+        (old.is_none() || !target.fixed()).then_some((target, shape, old))
     })
 }
 
@@ -251,9 +262,10 @@ impl App {
     pub fn is_waiting(&self) -> bool {
         self.notes.saving()
             || !self.trees.is_empty()
-                && diffs(self).any(|(target, _)| {
+                && diffs(self).any(|(target, shape, _)| {
                     let root = &self.current().tree.root;
-                    self.diffs.get(root, &target).is_none()
+                    let view = self.diffs.get(root, &target);
+                    view.is_none_or(|v| v.document().is_some_and(|d| d.shape != shape))
                 })
     }
 }
@@ -268,7 +280,7 @@ impl Job for GitJob {
         };
         let new = |t: &Target| app.diffs.get(&w.tree.root, t).is_none();
         w.changes_requested
-            || diffs(app).any(|(target, _)| app.diffs.is_requested() || new(&target))
+            || diffs(app).any(|(target, ..)| app.diffs.is_requested() || new(&target))
     }
 
     fn visible(app: &App) -> Option<Self> {
@@ -290,8 +302,8 @@ impl Job for GitJob {
         let diffs = self
             .diffs
             .into_iter()
-            .map(|(target, old)| {
-                let found = changes.load(&self.root, &target, old);
+            .map(|(target, shape, old)| {
+                let found = changes.load(&self.root, &target, &shape, old);
                 (target, found.map(|new| new.map(Document::new)))
             })
             .collect();

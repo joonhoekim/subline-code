@@ -292,7 +292,10 @@ Click **Review** in **Changes** or press `A` to read all files of a section, of 
 - **Viewed** or `m` marks a file as read and folds it. When its changes differ later, it opens again and says **Changed**.
 - A refresh keeps the text you are reading in place while files change around it.
 
-**Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window.
+- Click **↑ 20**, **↓ 20** or **All** between two parts of a file to show the unchanged lines there, or press Enter on that row. `Z` shows the whole file and folds it back.
+- `W` hides changes that are only white space. The diff then says how many lines that concerns, and **Space hidden** above it shows them again. Staging, notes, line counts and **Viewed** always go by the real changes.
+
+**Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window. The ways to show it are under **Diff view…**.
 
 Click a line or press Enter to move through a diff with ↑ and ↓. Side by side, ← and → choose the text. Drag, Shift-click or Shift+↑↓ selects lines. Esc drops the selection and then returns the keys to the workbench.
 

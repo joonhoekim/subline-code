@@ -81,6 +81,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
     } else if view.is_some() {
         control("Files", false, ReviewAction::Outline(index), 16);
     }
+    if text.hide_space {
+        control("Space hidden", true, ReviewAction::Space(index), 4);
+    }
     let open = app.book().open().count();
     if open > 0 {
         control(&format!("Notes {open}"), false, ReviewAction::AllNotes, 20);

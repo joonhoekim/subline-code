@@ -236,6 +236,8 @@ pub const ALL: &[&Command] = &[
     &review::FOLD,
     &review::VIEWED,
     &review::SPLIT,
+    &review::SPACE,
+    &review::WHOLE,
     &review::WRAP,
     &review::PAN_LEFT,
     &review::PAN_RIGHT,

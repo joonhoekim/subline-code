@@ -9,7 +9,7 @@ use crate::{
         patch::File as Changes,
         view::Node,
     },
-    diff::{Go, Row, SPLIT_WIDTH, Spot, View, outline, scope},
+    diff::{Go, Reach, Row, SPLIT_WIDTH, Spot, View, outline, scope},
     notes::{Note, Side, form, list, store::Op},
 };
 use std::path::Path;
@@ -43,6 +43,14 @@ pub enum ReviewAction {
     Wrap(usize),
     Split(usize),
     Pan(usize, i32),
+    /// Show or hide changes that are only white space.
+    Space(usize),
+    /// Unchanged lines above a hunk of a file, or below its last one.
+    Unfold(usize, usize, usize, Reach),
+    /// The whole file at the cursor, or only its changes.
+    Whole(usize),
+    /// How the diff is shown, as a list.
+    Look(usize),
     Outline(usize),
     Copy(usize),
     /// All actions of a diff, for the pointer.
@@ -310,6 +318,24 @@ command!(
     |app| diff(app).map(|i| Action::Review(ReviewAction::Split(i))),
     |app| diff(app).is_some()
 );
+command!(
+    SPACE,
+    "Hide white space changes",
+    "W",
+    char('W'),
+    HelpRow::Group(|_| ("W  /  Z", "Hide white space changes / whole file")),
+    |app| diff(app).map(|i| Action::Review(ReviewAction::Space(i))),
+    |app| diff(app).is_some()
+);
+command!(
+    WHOLE,
+    "Show the whole file",
+    "Z",
+    char('Z'),
+    HelpRow::Shared,
+    |app| diff(app).map(|i| Action::Review(ReviewAction::Whole(i))),
+    |app| diff(app).is_some()
+);
 pub const WRAP: Command = Command {
     name: "Toggle word wrap",
     key: "Ctrl+Shift+G",
@@ -368,6 +394,10 @@ impl ReviewAction {
                 | Self::Viewed(..)
                 | Self::Wrap(_)
                 | Self::Split(_)
+                | Self::Space(_)
+                | Self::Unfold(..)
+                | Self::Whole(_)
+                | Self::Look(_)
                 | Self::Pan(..)
                 | Self::Outline(_)
                 | Self::Menu(_)
@@ -418,6 +448,14 @@ impl ReviewAction {
                 match at {
                     Some(Spot::Note(_, id)) => app.edit_note(id),
                     Some(Spot::File(file)) => app.change_view(active, |v| v.fold(file, None)),
+                    Some(Spot::Hunk(file, hunk)) if app.has_gap(active, file, hunk) => {
+                        app.unfold(active, file, hunk, Reach::Up)
+                    }
+                    Some(Spot::Below(file)) => {
+                        let view = active.and_then(|i| app.view(i)).and_then(View::document);
+                        let hunks = view.and_then(|d| Some(d.files().get(file)?.hunks.len()));
+                        app.unfold(active, file, hunks.unwrap_or(0), Reach::Down);
+                    }
                     _ => app.look(active, |view| view.step(1, false)),
                 }
             }
@@ -464,6 +502,22 @@ impl ReviewAction {
                         "Side by side starts at {SPLIT_WIDTH} columns. Space gives the tab more room."
                     ));
                 }
+            }
+            Self::Space(tab) => {
+                let view = &mut app.current_mut().tabs[tab].text_view;
+                view.hide_space = !view.hide_space;
+                app.diffs.request();
+            }
+            Self::Unfold(tab, file, hunk, reach) => app.unfold(Some(tab), file, hunk, reach),
+            Self::Whole(tab) => {
+                let file = app.view(tab).and_then(View::file);
+                let file = file.ok_or("Move to a file first")?;
+                app.change_view(Some(tab), |view| view.toggle_whole(file));
+                app.diffs.request();
+            }
+            Self::Look(tab) => {
+                let dialog = app.look_dialog(tab);
+                app.overlay.open(dialog);
             }
             Self::Pan(tab, delta) => {
                 let last = app.view(tab).map_or(0, View::max_left);
@@ -547,6 +601,41 @@ impl App {
         {
             change(view);
         }
+    }
+
+    fn has_gap(&self, tab: Option<usize>, file: usize, hunk: usize) -> bool {
+        let document = tab.and_then(|i| self.view(i)).and_then(View::document);
+        let file = document.and_then(|d| d.files().get(file));
+        file.is_some_and(|f| f.hunks.len() > hunk && f.above(hunk) > 0)
+    }
+
+    fn unfold(&mut self, tab: Option<usize>, file: usize, hunk: usize, reach: Reach) {
+        self.change_view(tab, |view| view.unfold(file, hunk, reach));
+        self.diffs.request();
+    }
+
+    /// The ways to show a diff, with what each choice would do.
+    fn look_dialog(&self, tab: usize) -> outline::Files {
+        let text = self.current().tabs[tab].text_view;
+        let view = self.view(tab);
+        let whole = view.is_some_and(|v| v.file().is_some_and(|f| v.is_whole(f)));
+        let pick = |on: bool, yes: &str, no: &str| if on { yes } else { no }.to_owned();
+        let rows = vec![
+            pick(text.split, "Unified", SPLIT.name),
+            pick(text.wrap, "Do not wrap", "Wrap lines"),
+            pick(text.hide_space, "Show white space changes", SPACE.name),
+            pick(whole, "Show only the changes of this file", WHOLE.name),
+        ];
+        outline::Files::choose("Diff view", rows, move |app, row| {
+            let action = [
+                ReviewAction::Split,
+                ReviewAction::Wrap,
+                ReviewAction::Space,
+                ReviewAction::Whole,
+            ][row](tab);
+            action.run(app)?;
+            Ok(true)
+        })
     }
 
     /// Bring a tab of a pane to the front without losing the keyboard.
@@ -704,7 +793,7 @@ impl App {
     /// What the menu of a diff offers, at a row or for the whole tab.
     pub fn diff_menu(&self, tab: usize, row: Option<usize>) -> Vec<(&'static str, Action)> {
         use ReviewAction::{
-            All, AllNotes, Copy, Delete, Edit, FoldAll, Note, Outline, Resolve, Split, Viewed, Wrap,
+            All, AllNotes, Copy, Delete, Edit, FoldAll, Look, Note, Outline, Resolve, Viewed,
         };
         let Some(view) = self.view(tab) else {
             return vec![];
@@ -735,17 +824,9 @@ impl App {
             add(OUTLINE.name, Outline(tab));
             add("Fold or open all files", FoldAll(tab));
         }
-        let text = self.current().tabs[tab].text_view;
         // The smallest window has room for eight.
         if row.is_none() {
-            let split = if text.split { "Unified" } else { SPLIT.name };
-            add(split, Split(tab));
-            let wrap = if text.wrap {
-                "Do not wrap"
-            } else {
-                "Wrap lines"
-            };
-            add(wrap, Wrap(tab));
+            add("Diff view…", Look(tab));
         }
         items
     }

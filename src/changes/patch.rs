@@ -1,7 +1,9 @@
 //! A patch as files, hunks and lines with the numbers of both sides. The
 //! parser accepts what `git diff` and `git show` write, also when the output
 //! stops anywhere, and never fails: what it cannot read is left out.
-use crate::sessions::reorders;
+pub mod shape;
+
+use crate::{notes::Side, sessions::reorders};
 use std::{
     ffi::OsString,
     ops::Range,
@@ -47,6 +49,9 @@ pub struct Line {
     pub text: Box<str>,
     /// The text of the file, when it is not what is drawn.
     source: Option<Box<str>>,
+    /// The old text of a line whose white space changed, when such changes
+    /// are hidden.
+    before: Option<Box<str>>,
     /// The markers of a conflict, one for each parent.
     pub marks: Option<Box<str>>,
     /// False for the last line of a file that does not end in a newline.
@@ -58,6 +63,14 @@ pub struct Line {
 impl Line {
     pub fn code(&self) -> &str {
         self.source.as_deref().unwrap_or(&self.text)
+    }
+
+    /// The text of the file on one side.
+    pub fn on(&self, side: Side) -> &str {
+        match (&self.before, side) {
+            (Some(before), Side::Old) => before,
+            _ => self.code(),
+        }
     }
 }
 
@@ -85,6 +98,12 @@ pub struct File {
     pub lines: Vec<Line>,
     pub added: usize,
     pub removed: usize,
+    /// Lines whose change is only white space and is not shown.
+    pub hidden: usize,
+    /// Lines below the last hunk, once the whole file was read.
+    rest: Option<u32>,
+    /// More of the file was asked for than can be read.
+    pub too_large: bool,
     /// Changes when the reader would see something else.
     pub hash: u64,
 }
@@ -234,6 +253,9 @@ impl File {
             lines: vec![],
             added: 0,
             removed: 0,
+            hidden: 0,
+            rest: None,
+            too_large: false,
             hash: 0,
         }
     }
@@ -300,6 +322,13 @@ impl File {
         self.hash = hash.finish();
         let count = |change| self.lines.iter().filter(|l| l.change == change).count();
         (self.added, self.removed) = (count(Change::Added), count(Change::Removed));
+        self.pair();
+    }
+
+    fn pair(&mut self) {
+        for line in &mut self.lines {
+            line.pair = None;
+        }
         for hunk in &self.hunks {
             let mut at = hunk.lines.start;
             while at < hunk.lines.end {
@@ -365,6 +394,7 @@ impl Parser {
             new,
             text,
             source,
+            before: None,
             marks: (self.old.len() > 1).then(|| String::from_utf8_lossy(marks).into()),
             newline: true,
             pair: None,
