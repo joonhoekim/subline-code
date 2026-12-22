@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Barrier},
     thread,
 };
-use subline_core::{Assignment, InboxItem, InboxKind, Store, Worker, validate_preview};
+use subline_core::{Assignment, InboxItem, InboxKind, Outcome, Store, Worker, validate_preview};
 
 fn new_task(db: &mut Store, root: &Path, key: &str) -> i64 {
     db.create(
@@ -79,6 +79,7 @@ fn inbox_groups_open_questions_and_reviews_across_worktrees() {
             evidence: "checks passed".into(),
             preview: None,
             tab: None,
+            outcome: Outcome::default(),
         },
     };
     let all = reader.inbox(None).unwrap();
@@ -464,6 +465,7 @@ fn preview_is_bound_to_the_report_and_its_receipt_across_restarts() -> anyhow::R
             evidence: "passed".into(),
             preview: Some(url.into()),
             tab: None,
+            outcome: Outcome::default(),
         }
     );
 

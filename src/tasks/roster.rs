@@ -2,15 +2,12 @@
 use super::{
     Options,
     observe::{self, Doing, Seen, age},
-    place, worktree,
+    place, plan,
 };
 use crate::sessions::clean;
 use anyhow::Result;
 use serde_json::json;
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-};
+use std::io::{self, Write};
 use subline_core::{Assigned, Scope, Store};
 
 /// Something only the lead can move on, and the command that does.
@@ -69,7 +66,10 @@ fn needs(run: &Assigned, now: u64) -> Vec<Need> {
     if run.state == "review" {
         need(
             "review",
-            "sent its report".into(),
+            match run.failed {
+                true => "reports that it could not finish".into(),
+                false => "sent its report".into(),
+            },
             format!("slc task show T{}", run.task),
         );
     }
@@ -81,12 +81,14 @@ fn advice(run: &Assigned, kind: &str) -> String {
     let Assigned { run: r, task, .. } = run;
     match &run.session {
         _ if run.state == "stopped" => {
-            format!("slc task start T{task} -- PROGRAM, or slc task stop R{r} 'REASON' to leave it")
+            format!(
+                "slc task start T{task} --agent NAME, or slc task stop R{r} 'REASON' to leave it"
+            )
         }
         Some(session) if kind != "ended" => {
             format!("subline-terminal capture {} -n 40", clean(session))
         }
-        _ => format!("slc task stop R{r} 'REASON', then slc task start T{task} -- PROGRAM"),
+        _ => format!("slc task stop R{r} 'REASON', then slc task start T{task} --agent NAME"),
     }
 }
 
@@ -116,10 +118,10 @@ pub(crate) fn run(db: &mut Store, options: Options) -> Result<()> {
     // Before the tail, as the list shows what it finds.
     db.raise_unread(observe::now_ms() as i64)?;
     let tail = db.event_tail()?;
-    let (rows, root) = show(db, options)?;
+    let (rows, scope) = show(db, options)?;
     // Everything up to the start was in the list, and the stalls it found.
     if let Some(lead) = place::own_lead(db)? {
-        db.seen_until(lead, tail, root.as_deref())?;
+        db.seen_until(lead, tail, &scope)?;
         for row in &rows {
             if let Some((kind, _)) = &row.run.stall {
                 let events = db.stall_events(row.run.run, kind)?;
@@ -130,22 +132,18 @@ pub(crate) fn run(db: &mut Store, options: Options) -> Result<()> {
     Ok(())
 }
 
-fn show(db: &mut Store, mut options: Options) -> Result<(Vec<Row>, Option<PathBuf>)> {
+fn show(db: &mut Store, mut options: Options) -> Result<(Vec<Row>, Scope)> {
     let all = options.flag("--all");
     let finished = options.flag("--finished");
     let as_json = options.flag("--json");
-    let root = options
-        .take("--repo")?
-        .as_deref()
-        .map(worktree)
-        .transpose()?;
+    let within = plan::scope(db, &mut options)?;
     options.done()?;
     // Outside a session there is no tree of one's own to show.
     let own = !all && place::in_session();
     let lead = if own { place::own_lead(db)? } else { None };
     let scope = Scope {
         lead,
-        root: root.clone(),
+        ..within.clone()
     };
     let (seen, now) = if own && lead.is_none() {
         (Vec::new(), observe::now_ms())
@@ -183,7 +181,7 @@ fn show(db: &mut Store, mut options: Options) -> Result<(Vec<Row>, Option<PathBu
             })
         )?;
         out.flush()?;
-        return Ok((rows, root));
+        return Ok((rows, within));
     }
     write!(
         out,
@@ -210,7 +208,7 @@ fn show(db: &mut Store, mut options: Options) -> Result<(Vec<Row>, Option<PathBu
         )?;
     }
     out.flush()?;
-    Ok((rows, root))
+    Ok((rows, within))
 }
 
 fn is_open(run: &Assigned) -> bool {
@@ -249,6 +247,9 @@ fn print(out: &mut impl Write, row: &Row, now: u64) -> io::Result<()> {
         write!(out, "  under R{parent}")?;
     }
     writeln!(out, "  {}: {}", short(&run.owner, 20), short(&run.goal, 60))?;
+    if let Some((body, at)) = run.progress.as_ref().filter(|_| is_open(run)) {
+        writeln!(out, "    progress  {}", plan::said(body, *at))?;
+    }
     for need in needs {
         writeln!(out, "    {}  {}", need.kind, need.text)?;
         writeln!(out, "      {}", need.command)?;
@@ -264,6 +265,9 @@ fn to_json(row: &Row, now: u64) -> serde_json::Value {
         "worktree": run.root, "owner": run.owner, "goal": run.goal,
         "parent_run": run.parent_run, "session": run.session,
         "unread": run.unread,
+        "outcome": (run.state == "review").then_some(if run.failed { "failed" } else { "done" }),
+        "progress": run.progress.as_ref().map(|(text, at)| json!({"text": text, "at_ms": at})),
+        "resets_ms": run.resets_ms,
         "process": seen.life.word(),
         "activity": seen.doing.map(Doing::word),
         "activity_seconds": seconds(seen.since_ms),

@@ -270,7 +270,7 @@ pub(super) fn pass(db: &mut Store, scope: &Scope) -> Result<(Vec<(Assigned, Seen
         match judge(&run, &seen, open, now, idle) {
             Verdict::Stalled(kind, reason) if open != Some(kind.word()) => {
                 let screen = observer.last_lines(&run, kind);
-                if db.stall(run.run, &run.state, kind.word(), &reason, &screen)? {
+                if db.stall(run.run, &run.state, kind.word(), &reason, &screen, None)? {
                     run.stall = Some((kind.word().into(), reason));
                 }
             }
@@ -422,6 +422,9 @@ mod tests {
 
     fn run(state: &str) -> Assigned {
         Assigned {
+            progress: None,
+            failed: false,
+            resets_ms: None,
             task: 1,
             run: 1,
             root: "/repo".into(),

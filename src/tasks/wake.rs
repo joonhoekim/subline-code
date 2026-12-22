@@ -219,7 +219,7 @@ pub(crate) fn serve(dir: &Path, lead: i64) -> Result<()> {
 fn watch(db: &mut Store, lead: i64) -> Result<()> {
     let scope = Scope {
         lead: Some(lead),
-        root: None,
+        ..Scope::default()
     };
     let mut looked: Option<Instant> = None;
     let mut tail = db.event_tail()?;

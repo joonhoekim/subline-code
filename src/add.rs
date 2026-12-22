@@ -65,6 +65,8 @@ pub struct Request {
     pub open: Option<PathBuf>,
     /// Keep a shell after the setup command, for a person who watches it.
     pub keep_shell: bool,
+    /// Leave the setup command to the caller, in `Created::held`.
+    pub hold_setup: bool,
 }
 
 impl Request {
@@ -80,6 +82,7 @@ impl Request {
             program: Program::None,
             open: None,
             keep_shell: false,
+            hold_setup: false,
         }
     }
 
@@ -141,6 +144,8 @@ pub struct Created {
     pub notes: Vec<String>,
     /// The worktree is there, but something after it did not work.
     pub failure: Option<String>,
+    /// The setup command that the caller runs.
+    pub held: Option<String>,
 }
 
 impl Prepared {
@@ -284,7 +289,9 @@ impl Prepared {
                 .push("The repository's variables are not set".into());
         }
         let waits = self.settings.waits() && !self.command.is_empty();
-        if !text.is_empty() {
+        if request.hold_setup {
+            created.held = Some(text).filter(|t| !t.is_empty());
+        } else if !text.is_empty() {
             let after = if waits {
                 After::Run(std::mem::take(&mut self.command))
             } else if self.command.is_empty() && request.keep_shell {

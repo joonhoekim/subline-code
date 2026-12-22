@@ -2,7 +2,10 @@
 use crate::{
     browser, launch, notify,
     sessions::clean,
-    tasks::{Binding, Options, bridge, brief, card, dispatch, handoff, id, print_card, tell, wake},
+    tasks::{
+        Binding, Options, bridge, brief, card, dispatch, files, handoff, id, json, print_card,
+        tell, wake,
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -11,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::{Assignment, Store};
+use subline_core::{Assignment, Link, Report, Store};
 use subline_terminal_proto as wire;
 
 /// Each command with the number of words it needs before its options.
@@ -22,6 +25,7 @@ pub(super) const COMMANDS: &[(&str, usize)] = &[
     ("ack", 1),
     ("instructions", 0),
     ("notify", 1),
+    ("progress", 1),
     ("finish", 1),
     ("browser", 1),
     ("delegate", 1),
@@ -64,7 +68,7 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
                 Some(path) => bridge::prefix(Path::new(path))?,
                 None => "\"$SUBLINE_CODE_BIN\"".to_owned(),
             };
-            println!("{}", brief(&t, m.run, &prefix, binding.local_only));
+            println!("{}", brief(&t, m.run, &prefix, binding.local_only, true));
             handoff(db, &t)?;
             // Only what this card shows. One that arrives meanwhile stays unread.
             let current = t.runs.iter().find(|r| r.id == m.run);
@@ -114,14 +118,21 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
                 .take("--timeout")?
                 .unwrap_or_else(|| "0".into())
                 .parse()?;
+            let as_json = options.flag("--json");
             options.done()?;
             let start = Instant::now();
             loop {
                 let (remaining, children) = db.children(&m)?;
                 if start.elapsed() >= Duration::from_secs(timeout)
-                    || children.iter().all(|c| c.state == "closed")
+                    || children
+                        .iter()
+                        .all(|c| matches!(c.state.as_str(), "closed" | "cancelled"))
                     || children.iter().any(|c| c.state == "stopped")
                 {
+                    if as_json {
+                        println!("{}", json::children(remaining, &children));
+                        break;
+                    }
                     println!("Remaining worker slots  {remaining}");
                     for child in children {
                         println!(
@@ -161,6 +172,11 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
                 println!("N{} to the lead", db.notice(&m, &text, &key)?);
             }
         }
+        "progress" => {
+            options.done()?;
+            let body = clean(pos[1].trim());
+            db.progress(&m, &body)?;
+        }
         "ask" => {
             options.done()?;
             println!("Q{}", db.ask(&m, &pos[1], &key)?)
@@ -195,20 +211,45 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
             println!("Q{}", db.ack(&m, id(&pos[1], 'Q')?, &key)?)
         }
         "finish" => {
-            let evidence = options.take("--evidence")?.context("missing --evidence")?;
+            let failed = options.flag("--failed");
+            let evidence = match (
+                options.take("--evidence")?,
+                options.take("--evidence-file")?,
+            ) {
+                (Some(text), None) => text,
+                (None, Some(file)) => files::text(&file)?,
+                (Some(_), Some(_)) => bail!("choose --evidence or --evidence-file"),
+                (None, None) if failed => "None given".into(),
+                (None, None) => bail!("missing --evidence"),
+            };
+            let file = options.take("--report")?;
+            let file = file.as_deref().map(files::report).transpose()?;
             let preview = options.take("--preview")?;
             let tab = options.flag("--tab");
+            let changed = options.take_words("--changed")?;
             options.done()?;
+            let changed = match changed.is_empty() {
+                true => vec![],
+                false => files::all_changed(&db.context(&m)?.root, &changed)?,
+            };
             ensure!(!tab || preview.is_none(), "choose --preview or --tab");
             if binding.local_only
                 && let Some(url) = &preview
             {
                 subline_core::browser_origin(url, true)?;
             }
+            let report = Report {
+                result: &pos[1],
+                evidence: &evidence,
+                failed,
+                files: &changed,
+                file: file.as_deref(),
+                link: preview.as_deref().map_or(Link::None, Link::Page),
+            };
             let run = if tab {
-                browser::finish(db, &m, &pos[1], &evidence, &key)?
+                browser::finish(db, &m, &report, &key)?
             } else {
-                db.finish_with_preview(&m, &pos[1], &evidence, preview.as_deref(), &key)?
+                db.report(&m, &report, &key)?
             };
             println!("R{run}")
         }

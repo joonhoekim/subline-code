@@ -22,6 +22,19 @@ slc task new 'Handle empty input' --owner parser --files 'src/parser.rs' \
 slc task start T1 --request empty-input-1 -- PROGRAM ARG
 ```
 
+Write a goal with code, quotes or several lines to a file and pass
+`--file goal.md` in place of the text. `--file -` reads standard input. The
+same works for `reply`, `tell`, `accept`, `stop` and `cancel`.
+
+`slc task start T1 --worktree BRANCH --agent NAME` creates a worktree with the
+project's settings, runs its setup command and starts a known agent there, in
+one step. Use it when edits would conflict in a shared checkout.
+
+Group the tasks of one piece of work with `slc task objective new 'TITLE'` and
+`--objective O1`, then pass `--objective O1` to `list`, `inbox`, `workers` or
+`watch`. Fix an unstarted task with `slc task update T1`, and drop one with
+`slc task cancel T1 'REASON'`. Read `--json` in scripts, not the text output.
+
 The program receives the brief as its last argument or at a standalone
 `'{brief}'` placeholder. Keep secrets out of arguments. If a response is lost,
 check `slc task show T1`. Retry the identical write with the same request
@@ -82,6 +95,8 @@ become the lead of those runs.
   parent. Inspect `slc task preview R1` before using `--open`. Plain links use
   the default browser. Save live tab evidence before accepting or stopping,
   which closes the private browser. `slc task accept R1 'NOTE'` closes the task.
+  A report that `could not finish` cannot be accepted. Stop it with a reason
+  that helps the next attempt, or cancel the task afterwards.
 - **Permission** — `slc task approvals P1` shows all of what the worker's agent
   wants to do. Judge it against the assignment, then `slc task approve P1` or
   `slc task deny P1 'REASON'`. `--always 1` takes the agent's lasting choice,

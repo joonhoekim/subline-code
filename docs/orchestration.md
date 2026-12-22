@@ -20,6 +20,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | --- | --- |
 | Question | Read the task context and answer the specific question with `slc task reply Q1 'ANSWER'`. |
 | Review | Check the worktree, evidence and tests. A shared checkout may include changes from other workers. Use `slc task accept R1 'NOTE'` after verification or `slc task stop R1 'REASON'` to request corrections. |
+| Review that says `could not finish` | The worker gave up and says why. It cannot be accepted. Stop it with a reason, then start the task again or [cancel it](#changing-and-cancelling-tasks). |
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [web links](#browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Stalled run | Read the reason and the last lines of its screen. See [stalled workers](#stalled-workers). |
 | Unread instruction | Check the session. The worker is stuck, or never runs its commands. |
@@ -45,7 +46,56 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
 
 Replace `PROGRAM ARG` with a trusted local worker program and its arguments. The launcher uses a compatible local daemon and can [start it on demand](packaging.md). The program receives the assignment as its final argument. Use a standalone `'{brief}'` argument to choose another position. The brief includes the goal, worktree, scope, expected evidence, IDs and exact commands. It is visible in process arguments, so keep secrets out of it.
 
+`slc task start T1 --agent NAME` starts an agent that the workbench knows, by the names of `slc agent list` and your `agents.json`. An agent that takes its first prompt only after it started cannot get an assignment and is refused.
+
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
+
+### Long texts
+
+A shell changes backticks, `$` and quotes inside a text, and an argument has a limit. Every command whose words end in a text takes it from a file instead with `--file FILE`, or from standard input with `--file -`. The file is used as it is, up to 64 KB, without the line breaks at its end.
+
+```sh
+slc task new --file goal.md --owner tabs --request tabs-1
+slc task reply Q1 --file - <<'END'
+Keep `selected` as it is.
+END
+```
+
+This holds for `new`, `follow-up`, `cancel`, `reply`, `tell`, `deny`, `accept` and `stop`, for a worker's `ask`, `notify`, `delegate` and `finish`, and for `update`, where it stands for `--goal`.
+
+When goal, scope and expected evidence are together longer than 2000 bytes, the argument of the worker's program holds only their start and tells the worker to read all of it with its `context` command first.
+
+### A worktree for the task
+
+```sh
+slc task start T1 --worktree fix/tabs --agent codex --request tabs-run-1
+```
+
+`--worktree BRANCH` creates a worktree from the checkout the task belongs to and moves the task there. The project's settings decide the folder, the base and the files to copy, as they do for `slc worktree add`. `--base REF`, `--no-setup`, `--copy-all` and `--no-copy` mean the same as there.
+
+- The task is checked first. One that is blocked, cancelled or was started before leaves no worktree behind. A follow-up stays in the worktree of its source.
+- The setup command runs in the worker's session before its program, also when the project's sessions do not wait for it. If it fails, the program does not start and the run appears as [stalled](#stalled-workers) with the last lines.
+- A setup command from `.slc.toml` that the user has not approved refuses the start before anything is created.
+- The same request again starts nothing and creates nothing. If the files could not be copied, the message names the worktree and the command that goes on in it.
+
+## Changing and cancelling tasks
+
+`slc task update T1` changes a task that was never started: its goal, owner, file scope, expected evidence, prerequisites, objective or, with `--repo DIR`, its worktree. `--after` replaces all prerequisites, and `--after none` removes them. A running worker gets a change with [`tell`](#instructions-to-a-running-worker).
+
+`slc task cancel T1 'REASON'` takes a task out of the work when no worker has it, also after its run was stopped. It is refused while another task waits for it, and names those. A cancelled task leaves the lists and the inbox and never starts again. `slc task show T1` still has it, with the reason.
+
+## Objectives
+
+An objective says what several tasks are for, across worktrees.
+
+```sh
+slc task objective new 'Release 2'
+slc task new 'Check the installer' --objective O1
+slc task objective list
+slc task list --objective O1
+```
+
+What a worker delegates and a follow-up join the objective of their source. `list`, `inbox`, `workers` and `watch` take `--objective O1`. `objective list` counts the tasks by state and leaves out objectives whose tasks are all accepted or cancelled, unless you add `--finished`.
 
 ## Worker list
 
@@ -62,6 +112,7 @@ R2  T2  running  busy 12s  #14 alive  output 1s ago  last ask 40s ago  tabs: Kee
 | --- | --- |
 | `busy`, `waiting`, `error`, `idle` | What the agent in the session reports through the slt hook, and for how long. Without a report, a known agent counts as busy while it writes output. `quiet` means a program that reports nothing wrote nothing for a few seconds. |
 | `alive`, `ended`, `unknown` | Whether the process that registered the run still exists. The process start time and the boot are compared too, so a reused session number or PID never counts. `unknown` means the run has no such record. |
+| `progress` | The last line the worker recorded with `progress`, and how long ago. |
 | `last KIND` | The last thing the worker itself did in the task record, and how long ago. |
 
 In a session the list holds the runs started from that session and everything delegated below them. `--all` lists every lead's runs, as does the command outside a session. Add `--finished` for stopped and accepted runs, `--repo DIR` for one worktree or `--json` for all fields. A lead that continues in another session no longer matches the session that started the runs. Use `--all` there.
@@ -218,7 +269,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. `--kinds ask,review` waits only for the kinds you name. `task --help` lists all of them. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -247,10 +298,21 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" ack Q1
 "$SUBLINE_CODE_BIN" instructions
 "$SUBLINE_CODE_BIN" notify 'The first half is in place' --request half
-"$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
+"$SUBLINE_CODE_BIN" progress 'Two of five tests pass'
+"$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' \
+  --changed src/workspace.rs src/workspace/tests.rs --report notes.md --request final
 ```
 
 Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. A reply is never typed into the session. Only [instructions](#instructions-to-a-running-worker) type a line that points to them.
+
+`progress` records one line of up to 300 bytes. The lead sees the last one in `task workers` and `task list`, and the last twenty in `task show`. It is no event and wakes nobody.
+
+A report has these parts beside its summary:
+
+- `--evidence TEXT`, or `--evidence-file FILE` for a longer one.
+- `--changed FILE ...` names the files the worker changed, deleted ones included. They have to lie in the worktree. slc does not compare them with Git.
+- `--report FILE` names a longer report for the lead. slc keeps its path and not its content.
+- `--failed` says that the work could not be done, with the reason in the summary. Evidence is optional then.
 
 ## Delegating from a worker
 
@@ -320,6 +382,29 @@ The worker runs these commands with its assigned prefix. Replace the URL and sel
 
 Unlike the browser of a worktree, a worker's opens a window, so that the lead can look at the tab. Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the worker for screenshot-only review without a visible window. The [driver](../src/browser/driver/README.md) uses a private pipe and opens no debugging port.
 
+## JSON output
+
+`--json` prints one line. A program can rely on this: a member keeps its name, its type and its meaning, and a later version only adds members and new values of `kind`, `state` and `activity`. A member without a value is `null`. IDs are numbers without their letter. A name in `_ms` is a time in milliseconds since 1970, and one in `_seconds` is an age. Text of a goal, a report or a message is as it was written, and names that begin with `untrusted_` hold what a program put on a screen.
+
+| Command | Members |
+| --- | --- |
+| `task list` | `tasks`, each a task |
+| `task show` | One task, and `cancelled` (`reason`, `at_ms`) and `runs`, the newest first |
+| `task inbox` | `items` |
+| `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
+| `task workers` | `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `last_event` and `needs` (`kind`, `text`, `command`) |
+| `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice` and `stall` |
+| `task approvals` | A list, each with `id`, `run`, `session`, `agent`, `tool`, `untrusted_input`, `always`, `questions`, `since_ms` and `until_ms` |
+| `children` | `remaining` and `children`, each with `task`, `run`, `state`, `goal`, `result` and `evidence` |
+
+- **A task** has `task`, `state`, `worktree`, `goal`, `owner`, `files`, `expected`, `after` (`task`, `state`), `follow_up` (the accepted run), `parent_run`, `objective`, `run` (the current one), `outcome` and `progress` (`text`, `at_ms`).
+- **A run** has `run`, `state`, `session`, `process`, `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview`, `live_tab`, `decision`, `questions`, `instructions`, `progress` (a list), `stall` and `delegated` (task IDs).
+- **An item of the inbox** has `kind`, `task`, `run`, `worktree`, `owner` and `goal`. A `question` adds `question` and `text`. A `review` adds `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview` and `live_tab`. An `undelivered` answer adds `question`, `text`, `answer` and `delivered`. An `unread` instruction adds `message`, `text`, `sent_ms`, `typed` and `read`. A `permission` adds `approval`, `text` and `raised_ms`. A `message` adds `notice`, `text` and `sent_ms`. A `stalled` run adds `stall`.
+- **A stall** has `kind`, `reason`, `raised_ms`, `resets_ms` and `untrusted_screen`. In `task watch` it has no `raised_ms`.
+- `outcome` is `done` or `failed`, and `null` before a report.
+
+`new`, `follow-up`, `start` and the other writing commands print the bare ID on standard output, and notes on standard error.
+
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.
@@ -335,5 +420,7 @@ The Rust library in `crates/orchestration/` owns the state transitions and SQLit
 The database is `tasks.sqlite3` under `$XDG_STATE_HOME/subline-code` (default `~/.local/state/subline-code`) on Linux or `~/Library/Application Support/subline-code` on macOS. To isolate a run, set `SUBLINE_CODE_STATE_DIR` to an absolute private directory with mode 0700 for the lead and its workers. Worktrees are identified by canonical directory paths.
 
 SQLite stores assignments, questions, answers, evidence, decisions and request receipts. The launcher exchanges a single-use ticket for a worker credential at registration. Only fingerprints of these credentials are stored in the database. Terminal buffers and full transcripts stay outside it, except for the last lines of a stalled worker.
+
+An earlier version of slc can go on using a database that a later one opened. It does not show what it does not know, such as outcomes and progress, and it can accept a report that says it failed. It cannot start a cancelled task, because the database refuses that itself.
 
 Use trusted programs under one local OS account. The binding checks prevent accidental cross-run writes. Anyone with direct access to the database or an unbound lead CLI can change task state. File scope is guidance for the worker. The launcher provides no filesystem sandbox.

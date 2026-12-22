@@ -1,10 +1,10 @@
 //! Create, prepare and remove worktrees with the same rules as the window.
-mod add;
+pub(super) mod add;
 mod links;
 mod remove;
 mod setup;
 
-pub(super) use add::read;
+pub(crate) use add::read as read_text;
 
 use super::Command;
 use anyhow::{Error, Result, ensure};
@@ -71,7 +71,7 @@ pub(super) fn one_line(error: impl AsRef<str>) -> Error {
     Error::msg(crate::sessions::clean(&error.as_ref().replace('\n', " ")))
 }
 
-fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
+pub(super) fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
     let (i, mut trees) = super::discover(folder)?;
     ensure!(trees[i].git, "A Git checkout is required");
     Ok(trees.swap_remove(i))

@@ -1,7 +1,7 @@
 //! Runs that stopped making progress. Whoever observes the sessions records it
 //! here, once for each stall, and the lead reads it from the inbox and events.
 use super::{Result, Store};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stall {
@@ -10,6 +10,30 @@ pub struct Stall {
     /// The last lines of the session, written by the worker's program.
     pub screen: String,
     pub raised_ms: i64,
+    /// When the usage limit resets that stopped the run.
+    pub resets_ms: Option<i64>,
+}
+
+impl Stall {
+    pub(super) fn read(row: &Row<'_>, at: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get(at)?,
+            reason: row.get(at + 1)?,
+            screen: row.get(at + 2)?,
+            raised_ms: row.get(at + 3)?,
+            resets_ms: row.get(at + 4)?,
+        })
+    }
+}
+
+/// The columns that `Stall::read` takes. A reader may come before the first
+/// writer that knows of limits.
+pub(super) fn columns(db: &Connection) -> Result<&'static str> {
+    Ok(if db.column_exists(None, "run_stalls", "resets_ms")? {
+        "s.kind,s.reason,s.screen,s.raised_ms,s.resets_ms"
+    } else {
+        "s.kind,s.reason,s.screen,s.raised_ms,NULL"
+    })
 }
 
 pub(super) fn settle(db: &Connection, run: i64) -> Result<()> {
@@ -40,6 +64,7 @@ impl Store {
         kind: &str,
         reason: &str,
         screen: &str,
+        resets_ms: Option<i64>,
     ) -> Result<bool> {
         let tx = self
             .0
@@ -54,6 +79,10 @@ impl Store {
         )?;
         if new {
             raise(&tx, run, kind, reason, screen)?;
+            tx.execute(
+                "UPDATE run_stalls SET resets_ms=? WHERE run=? AND cleared_ms IS NULL",
+                params![resets_ms, run],
+            )?;
         }
         tx.commit()?;
         Ok(new)

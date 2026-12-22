@@ -1,7 +1,7 @@
 //! `slc worktree add`.
 use super::{checkout, one_line, value};
 use crate::{
-    add::{Prepared, Program, Request},
+    add::{Created, Prepared, Program, Request},
     agents::catalog,
     cli::terminal,
     forge::start,
@@ -48,12 +48,13 @@ A setup command runs in its own session, and so does the program. Both are
 named on standard error. By default the program waits for the setup command.
 For a pull request from a fork the setup command is left out.";
 
+/// What the command line decides ahead of the questions.
 #[derive(Default)]
-struct Answers {
-    no_setup: bool,
-    setup: Option<String>,
-    env: Option<String>,
-    copy: Option<bool>,
+pub struct Answers {
+    pub no_setup: bool,
+    pub setup: Option<String>,
+    pub env: Option<String>,
+    pub copy: Option<bool>,
 }
 
 pub fn run(args: &[OsString]) -> Result<()> {
@@ -62,6 +63,25 @@ pub fn run(args: &[OsString]) -> Result<()> {
         println!("{}", open.display());
         return Ok(());
     }
+    let created = create(request, answers)?;
+    println!("{}", created.path.display());
+    for note in &created.notes {
+        eprintln!("slc: {}", one_line(note));
+    }
+    if let Some(id) = created.setup {
+        eprintln!("slc: Setup runs in session #{id}");
+    }
+    if let Some(id) = created.session {
+        eprintln!("slc: Started session #{id}");
+    }
+    if let Some(failure) = created.failure {
+        bail!("The worktree was created. {}", one_line(failure));
+    }
+    Ok(())
+}
+
+/// Ask what is open, then create it and show how far the copy is.
+pub fn create(request: Request, answers: Answers) -> Result<Created> {
     let mut prepared = request.prepare().map_err(one_line)?;
     for problem in prepared.problems() {
         eprintln!("slc: {}", one_line(problem));
@@ -90,20 +110,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
     if shown {
         eprintln!();
     }
-    println!("{}", created.path.display());
-    for note in &created.notes {
-        eprintln!("slc: {}", one_line(note));
-    }
-    if let Some(id) = created.setup {
-        eprintln!("slc: Setup runs in session #{id}");
-    }
-    if let Some(id) = created.session {
-        eprintln!("slc: Started session #{id}");
-    }
-    if let Some(failure) = created.failure {
-        bail!("The worktree was created. {}", one_line(failure));
-    }
-    Ok(())
+    Ok(created)
 }
 
 fn answer(prepared: &mut Prepared, answers: Answers) -> Result<()> {

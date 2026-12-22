@@ -32,12 +32,18 @@ and reuse it only to retry identical input after an uncertain response.
    runs. Verify and integrate accepted results.
 4. Run `instructions` when a line in your session or a command says the lead
    sent some, and follow them. They can change the assignment.
-5. Use `notify 'TEXT' --request note-1` for something the lead should know that
+5. Record a line with `progress 'TEXT'` at each larger step of long work. The
+   lead sees the last one without being interrupted. Use `notify 'TEXT' --request note-1` for something the lead should know that
    needs no answer.
 6. Acknowledge all replies and read all instructions before submitting
-   `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
+   `finish 'SUMMARY' --evidence 'CHECKS AND RESULTS' --changed FILE FILE --request final`
+   for review. When you cannot do the work, add `--failed` and say why in the
+   summary. `--report FILE` names a longer report.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the current live tab from `browser open URL`.
+
+Give a text with backticks, `$` or several lines as `--file FILE` in place of
+the text, or as `--file -` on standard input with a quoted heredoc.
 
 ## Review notes
 

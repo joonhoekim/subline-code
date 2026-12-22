@@ -1,0 +1,141 @@
+//! `slc task start`.
+use super::worktree::add::{self, Answers};
+use crate::{
+    add::Request,
+    agents::catalog,
+    project_settings::Stores,
+    sessions::clean,
+    tasks::{Options, SETUP, dispatch, place, wake},
+};
+use anyhow::{Error, Result, anyhow, ensure};
+use std::path::{Path, PathBuf};
+use subline_core::{Start, Store};
+
+/// A new worktree for the task, with the setup command its worker runs first.
+struct Place {
+    root: PathBuf,
+    setup: Option<String>,
+}
+
+/// What the command line says about a new worktree.
+struct Wanted {
+    branch: String,
+    base: Option<String>,
+    answers: Answers,
+}
+
+fn wanted(options: &mut Options) -> Result<Option<Wanted>> {
+    let branch = options.take("--worktree")?;
+    let base = options.take("--base")?;
+    let no_setup = options.flag("--no-setup");
+    let copy = match (options.flag("--copy-all"), options.flag("--no-copy")) {
+        (true, true) => anyhow::bail!("choose --copy-all or --no-copy"),
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    };
+    let Some(branch) = branch else {
+        ensure!(
+            base.is_none() && !no_setup && copy.is_none(),
+            "--base, --no-setup, --copy-all and --no-copy go with --worktree BRANCH"
+        );
+        return Ok(None);
+    };
+    let answers = Answers {
+        no_setup,
+        copy,
+        ..Answers::default()
+    };
+    Ok(Some(Wanted {
+        branch,
+        base,
+        answers,
+    }))
+}
+
+/// Create it from the checkout that the task names.
+fn create(task: i64, from: &Path, wanted: Wanted) -> Result<Place> {
+    let mut request = Request::new(super::worktree::checkout(from)?, Stores::user());
+    request.branch = wanted.branch.as_str().into();
+    if let Some(base) = &wanted.base {
+        request.base = base.as_str().into();
+    }
+    request.hold_setup = true;
+    let created = add::create(request, wanted.answers)?;
+    let root = created.path.display();
+    for note in &created.notes {
+        eprintln!("slc: {}", clean(note));
+    }
+    if let Some(failure) = created.failure {
+        return Err(anyhow!(
+            "{}. The worktree {root} was created and T{task} was not started. To go on in it use slc task update T{task} --repo {root}",
+            clean(&failure)
+        ));
+    }
+    eprintln!("slc: Created {root}");
+    Ok(Place {
+        root: created.path,
+        setup: created.held,
+    })
+}
+
+pub(super) fn run(
+    db: &mut Store,
+    dir: &Path,
+    task: i64,
+    mut options: Options,
+    command: &[String],
+    key: &str,
+) -> Result<()> {
+    let max_workers = options
+        .take("--max-workers")?
+        .map(|n| n.parse())
+        .transpose()?;
+    let notify = options.flag("--notify");
+    let agent = options.take("--agent")?;
+    let wanted = wanted(&mut options)?;
+    options.done()?;
+    let command = match (&agent, command) {
+        (Some(_), [_, ..]) => anyhow::bail!("choose --agent NAME or -- PROGRAM"),
+        (Some(name), []) => catalog::command(name, "{brief}").map_err(Error::msg)?,
+        (None, []) => anyhow::bail!(
+            "name the worker: --agent NAME or -- PROGRAM [ARG ...]. Agents: {}",
+            catalog::names()
+        ),
+        (None, words) => words.to_vec(),
+    };
+    let branch = wanted.as_ref().map(|w| w.branch.clone());
+    let mut start = Start {
+        task,
+        command: &command,
+        max_workers,
+        branch: branch.as_deref(),
+        root: None,
+    };
+    let from = db.task(task)?.root;
+    let mut place = None;
+    // A repeated request must not create a second worktree, and a task that
+    // cannot start must not leave one behind.
+    if let Some(wanted) = wanted
+        && db.can_start(&start, key)?
+    {
+        place = Some(create(task, &from, wanted)?);
+    }
+    start.root = place.as_ref().map(|p| p.root.as_path());
+    let claim = db.start(&start, key)?;
+    if claim.ticket.is_some() {
+        place::lead(db, claim.id)?;
+        if notify {
+            db.allow_notify(claim.id, true)?;
+        }
+    }
+    let root = db.task(task)?.root;
+    let mut words = command;
+    if let Some(setup) = place.and_then(|p| p.setup) {
+        words.splice(0..0, [SETUP.to_owned(), setup]);
+    }
+    dispatch(db, dir, &root, task, &claim, &words, None)?;
+    wake::kick(db, dir, claim.id);
+    println!("R{}", claim.id);
+    Ok(())
+}
