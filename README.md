@@ -70,6 +70,8 @@ Open **Agents** to switch sessions. A session can label its tab with a status re
 
 An arrow beside a state points to a nested session. Click the state to open that session in its own checkout.
 
+While a session is working, a moving mark appears in Workspace, Overview, Agents and its terminal tab. Waiting, monitoring, completed and failed sessions keep still.
+
 A leading `~` marks a state inferred from a notification, recent output from a recognised agent, or a detached child command. Only an explicit report shows `done` or `error`. Three seconds of silence can clear an inferred working state. It cannot complete a turn.
 
 ### Adding a worktree
@@ -259,9 +261,12 @@ Dragging a divider changes the split ratio. Drag the outside borders of the cent
 
 Click **Settings** at the right end of the status bar, even with no projects open. With workbench focus, press `,` to open it. Press F6 first if typing in a terminal. Click an option to preview it. **Apply** saves defaults for this and future windows. **Cancel**, **×** or Esc restores the previous view. **Defaults** resets the preview. Use Tab or ↑/↓ to move, ←/→ to choose, `r` to reset and Enter to apply.
 
+- **Terminal colours** controls the default text and background in live terminals and previews. **Follow workspace** uses the current workbench palette and is the default. **Original** keeps the host terminal colours. **Custom** shows a separate **Terminal theme** chooser. Click its swatches to preview a palette without changing the rest of the workbench.
 - **Shortcut hints** shows shaded key labels beside actions while the workbench has focus. Shortcuts stay active when the hints are hidden. Click **Keys** or press `?` for the list.
 - **Tree guides** shows connecting lines in Workspace. Hiding them keeps the same indentation and click targets.
 - **Usage limits** shows the available usage reports in the status bar.
+- **Motion** animates working sessions, startup, folder searches, imports, worktree creation and repository checks. Turn it off for static indicators.
+- **Activity style** defaults to Orbit. Click the sample or press Space on its row to compare all eight styles. Click a style or select it with the arrow keys and Enter. Use the arrows beside the sample to cycle through styles. Click **Apply** to save.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
@@ -287,7 +292,7 @@ mint=#77e0be
 gold=215
 ```
 
-`SLC_THEME` overrides the preset. Individual colours accept `#RRGGBB`, a palette index from 0 to 255 or `reset`. The keys are `base`, `side`, `rule`, `text`, `muted`, `mint`, `gold`, `blue`, `red` and `selected`. Changes take effect on the next launch. Terminal applications keep their own colours.
+`SLC_THEME` overrides the preset. Individual colours accept `#RRGGBB`, a palette index from 0 to 255 or `reset`. The keys are `base`, `side`, `rule`, `text`, `muted`, `mint`, `gold`, `blue`, `red` and `selected`. Changes take effect on the next launch. Colours explicitly set by a terminal application are preserved. If it sets a dark prompt background against a light theme, the default text can use the lighter colour for contrast.
 
 ## Controls
 

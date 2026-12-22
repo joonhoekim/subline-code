@@ -97,6 +97,7 @@ enum Action {
 }
 
 struct App {
+    motion_start: Instant,
     usage_open: bool,
     preferences: settings::Preferences,
     settings: Option<settings::Dialog>,
@@ -164,6 +165,7 @@ impl App {
             .max_by_key(|(_, p)| p.components().count())
             .map_or(0, |(i, _)| i);
         Ok(Self {
+            motion_start: Instant::now(),
             usage_open: false,
             usage: usage::Usage::default(),
             preferences: Default::default(),
@@ -1315,7 +1317,12 @@ fn run(
                 app.usage_open = false;
             }
         }
-        dirty |= app.feedback.expire(Instant::now());
+        let now = Instant::now();
+        dirty |= app.feedback.expire(now);
+        dirty |= app
+            .layout
+            .next_frame
+            .is_some_and(|deadline| now >= deadline);
         dirty |= app.tick();
         if let Some(layout) = &mut store
             && layout.due()
@@ -1352,7 +1359,11 @@ fn run(
             previews.schedule(&mut app);
         }
         let wait = if app.attached { 25 } else { 160 };
-        if event::poll(app.feedback.timeout(Duration::from_millis(wait)))? {
+        let mut timeout = app.feedback.timeout(Duration::from_millis(wait));
+        if let Some(deadline) = app.layout.next_frame {
+            timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
+        }
+        if event::poll(timeout)? {
             let e = event::read()?;
             let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
             dirty |= app.redraw_for_input(&e);

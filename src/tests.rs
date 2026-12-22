@@ -958,6 +958,129 @@ fn visible(app: &App, area: ratatui::layout::Rect, action: Action) -> bool {
 }
 
 #[test]
+fn working_moves_in_place_and_stops_when_hidden_or_finished() {
+    use subline_terminal_proto::activity::{Motion, State};
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    let mut session = session_row(7, None, root.path());
+    session.agent_program = Some("Agent".into());
+    session.activity.inferred = true;
+    app.update(Ok(vec![session.clone()]));
+    app.current_mut().panel = Panel::Agents;
+    let start = app.motion_start;
+    let step = Motion::until_next(Duration::ZERO);
+    let render = |app: &mut App, width, height, at| {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        term.draw(|f| app.layout = ui::draw_at(f, app, at)).unwrap();
+        let cells = term.backend().buffer();
+        app.layout
+            .screen
+            .positions()
+            .map(|p| (cells[p].symbol().to_string(), app.layout.hit(p)))
+            .collect::<Vec<_>>()
+    };
+    let initial = render(&mut app, 138, 24, start);
+    assert_eq!(app.layout.next_frame, Some(start + step));
+    let next = render(&mut app, 138, 24, start + step);
+    let mut changes = 0;
+    for ((old, hit), (new, target)) in initial.iter().zip(&next) {
+        assert_eq!(hit, target);
+        if old != new {
+            assert_eq!(old, Motion::default().glyph());
+            assert_eq!(new, Motion::at(step).glyph());
+            changes += 1;
+        }
+    }
+    assert_eq!(changes, 3, "workspace, overview and agents");
+    assert!(
+        initial
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect::<String>()
+            .contains("~working")
+    );
+
+    app.current_mut().open(Page::Terminal(7));
+    app.attached = true;
+    for style in subline_terminal_proto::activity::MotionStyle::ALL {
+        app.preferences.activity_style = style;
+        let mut previous = style.glyph(Motion::at(step * 7));
+        for i in 0..8 {
+            let at = step * i;
+            let cells = render(&mut app, 44, 10, start + at);
+            let spinner = style.glyph(Motion::at(at));
+            assert_ne!(previous, spinner);
+            previous = spinner;
+            assert_eq!(unicode_width::UnicodeWidthStr::width(spinner), 1);
+            assert!(
+                cells
+                    .iter()
+                    .any(|(s, hit)| s == spinner && *hit == Some(Action::Tab(0)))
+            );
+            assert_eq!(app.terminal(), Some(7));
+            assert!(app.attached);
+        }
+    }
+    render(&mut app, 43, 10, start);
+    assert!(app.layout.next_frame.is_none());
+    app.preferences.motion = false;
+    let still = render(&mut app, 138, 24, start);
+    assert!(app.layout.next_frame.is_none());
+    assert_eq!(still, render(&mut app, 138, 24, start + step));
+    app.preferences.motion = true;
+    for state in [
+        State::Waiting,
+        State::Monitoring,
+        State::Done,
+        State::Error,
+        State::Idle,
+    ] {
+        session.activity.state = Some(state);
+        session.activity.own = Some(state);
+        app.update(Ok(vec![session.clone()]));
+        render(&mut app, 138, 24, start);
+        assert!(app.layout.next_frame.is_none(), "{state:?}");
+    }
+}
+
+#[test]
+fn only_visible_pending_operations_schedule_frames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![tmp.path().into()]).unwrap();
+    draw(&mut app, 128, 24);
+    assert!(app.layout.next_frame.is_none());
+    app.current_mut().panel = Panel::Changes;
+    app.current_mut().changes_requested = true;
+    draw(&mut app, 128, 24);
+    assert!(app.layout.next_frame.is_some());
+    draw(&mut app, 44, 10);
+    assert!(app.layout.next_frame.is_none(), "panel hidden");
+    app.pending = Some((9, Instant::now()));
+    draw(&mut app, 44, 10);
+    assert!(app.layout.next_frame.is_some());
+    app.open_settings();
+    draw(&mut app, 44, 10);
+    assert!(app.layout.next_frame.is_some(), "style preview");
+    key(&mut app, Key::Char(' '));
+    draw(&mut app, 44, 10);
+    assert!(
+        app.layout.next_frame.is_none(),
+        "theme picker covers the preview and status bar"
+    );
+    app.cancel_settings();
+    app.pending = None;
+    app.project = Some(catalog::Prompt::Importing(
+        mpsc::channel().1,
+        tmp.path().into(),
+    ));
+    draw(&mut app, 44, 10);
+    assert!(app.layout.next_frame.is_some());
+    app.preferences.motion = false;
+    draw(&mut app, 44, 10);
+    assert!(app.layout.next_frame.is_none());
+}
+
+#[test]
 fn wheel_can_hide_the_active_worktree_without_moving_input() {
     let temp = tempfile::tempdir().unwrap();
     let paths = (0..12)
@@ -1974,6 +2097,45 @@ fn compact_file_preview_has_pan_and_wrap_controls() {
 }
 
 #[test]
+fn style_gallery_previews_every_option_and_preserves_choices_on_back() {
+    use settings::{Control, Field};
+    use subline_terminal_proto::activity::MotionStyle;
+    for (width, height) in [(44, 10), (76, 15), (120, 24), (120, 32)] {
+        let mut app = App::new(vec![]).unwrap();
+        app.open_settings();
+        draw(&mut app, width, height);
+        click(&mut app, Action::Preference(Control::Styles));
+        draw(&mut app, width, height);
+        assert!(app.layout.next_frame.is_some());
+        for style in MotionStyle::ALL {
+            click(&mut app, Action::Preference(Control::Style(style)));
+            assert_eq!(app.preferences.activity_style, style);
+            draw(&mut app, width, height);
+            key(&mut app, Key::Char(' '));
+            draw(&mut app, width, height);
+        }
+        key(&mut app, Key::Down);
+        key(&mut app, Key::Esc);
+        assert_eq!(app.preferences.activity_style, MotionStyle::Scan);
+        key(&mut app, Key::Char(' '));
+        key(&mut app, Key::Right);
+        key(&mut app, Key::Enter);
+        assert_eq!(app.preferences.activity_style, MotionStyle::Orbit);
+        draw(&mut app, width, height);
+        click(
+            &mut app,
+            Action::Preference(Control::Choose(Field::Motion, 0)),
+        );
+        click(&mut app, Action::Preference(Control::Styles));
+        draw(&mut app, width, height);
+        assert!(app.layout.next_frame.is_none());
+        click(&mut app, Action::Preference(Control::Back));
+        key(&mut app, Key::Esc);
+        assert_eq!(app.preferences, settings::Preferences::default());
+    }
+}
+
+#[test]
 fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
     use settings::{Control, Field};
     let root = tempfile::tempdir().unwrap();
@@ -1983,7 +2145,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             draw(&mut app, width, height);
             click(&mut app, Action::Settings);
             draw(&mut app, width, height);
-            for field in Field::ALL {
+            for field in Field::visible(&app.preferences) {
                 if field == Field::Theme {
                     continue;
                 }

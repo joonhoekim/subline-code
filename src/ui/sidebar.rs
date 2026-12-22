@@ -245,7 +245,12 @@ fn draw_agent(
         width = width.saturating_sub(size);
     }
     layout.add(cut(r, r.width - width, width), Action::Session(session.id));
-    spans.push("● ".fg(status(session).0));
+    spans.push(
+        layout
+            .indicators
+            .session(session, cut(r, r.width - width, width))
+            .fg(status(session).0),
+    );
     width = width.saturating_sub(2);
     let name = tree::fit(&session.name, width);
     width = width.saturating_sub(name.width() as u16);

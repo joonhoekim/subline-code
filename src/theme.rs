@@ -1,4 +1,5 @@
-//! Colours for workbench controls. Terminal content keeps its own colours.
+//! Workbench colours and the default text and background for terminal panes.
+use crate::settings::{Preferences, TerminalColors};
 use ratatui::style::Color;
 use std::{cell::Cell, env, path::Path, process::Command};
 
@@ -102,10 +103,34 @@ const LEGACY: Palettes = Palettes {
 // Only the UI thread draws or changes colours. Keep workers and tests isolated.
 thread_local! {
     static PALETTES: Cell<Palettes> = const { Cell::new(LEGACY) };
+    static CUSTOM: Cell<Option<(crate::settings::Theme, Theme)>> = const { Cell::new(None) };
 }
 
 pub fn get() -> Theme {
     PALETTES.get().current
+}
+
+/// Resolve an independent preset once per change, even with several live panes.
+pub fn terminal(prefs: &Preferences) -> Theme {
+    match prefs.terminal_colors {
+        TerminalColors::Workspace => get(),
+        TerminalColors::Original => TERMINAL,
+        TerminalColors::Custom => {
+            let choice = prefs.terminal_theme;
+            if let Some((key, theme)) = CUSTOM.get()
+                && key == choice
+            {
+                return theme;
+            }
+            let theme = previews(std::iter::once(choice.preset()))
+                .into_iter()
+                .next()
+                .and_then(Result::ok)
+                .map_or(TERMINAL, Palettes::sample);
+            CUSTOM.set(Some((choice, theme)));
+            theme
+        }
+    }
 }
 
 pub fn source() -> &'static str {
@@ -301,6 +326,23 @@ fn colour(value: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_modes_match_the_workspace_host_or_independent_choice() {
+        let mut prefs = Preferences::default();
+        let paper = parse("", Some("paper"), || unreachable!()).unwrap();
+        let previous = snapshot();
+        restore(paper);
+        assert_eq!(terminal(&prefs), paper.sample());
+        prefs.terminal_colors = TerminalColors::Original;
+        assert_eq!(terminal(&prefs), TERMINAL);
+        prefs.terminal_colors = TerminalColors::Custom;
+        prefs.terminal_theme = crate::settings::Theme::Ember;
+        let separate = terminal(&prefs);
+        toggle();
+        assert_eq!(terminal(&prefs), separate);
+        restore(previous);
+    }
 
     #[test]
     fn builtins_keep_labels_readable_on_all_control_backgrounds() {

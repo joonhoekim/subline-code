@@ -23,16 +23,14 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     let rows = w.change_rows();
     if rows.lines.is_empty() {
         let message = if w.changes_requested {
-            "Checking repositories…"
+            layout.indicators.progress(body, "Checking repositories…")
         } else {
-            report.error.as_deref().unwrap_or("Working tree clean")
+            format!(
+                "  {}",
+                clean(report.error.as_deref().unwrap_or("Working tree clean"))
+            )
         };
-        row(
-            f,
-            body,
-            0,
-            format!("  {}", clean(message)).fg(theme::get().muted),
-        );
+        row(f, body, 0, message.fg(theme::get().muted));
         return;
     }
     let selected = rows.selected(w.change);

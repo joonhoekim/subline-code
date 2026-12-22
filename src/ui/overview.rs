@@ -83,9 +83,17 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
             f,
             r,
             0,
-            Line::from(vec!["● ".fg(color), fit(&s.name, width).bold()]),
+            Line::from(vec![
+                layout.indicators.session(s, r).fg(color),
+                fit(&s.name, width).bold(),
+            ]),
         );
-        row(f, r, 0, Line::from(state.fg(color)).right_aligned());
+        row(
+            f,
+            r,
+            0,
+            layout.indicators.label(s, state, color).right_aligned(),
+        );
         let detail = if !s.note.is_empty() {
             &s.note
         } else if !s.title.is_empty() {

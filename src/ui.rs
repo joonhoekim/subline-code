@@ -14,8 +14,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::Block,
 };
-use std::path::Path;
-use subline_terminal_proto::activity::State;
+use std::{path::Path, time::Instant};
+use subline_terminal_proto::activity::{Motion, State};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use controls::keycap;
@@ -121,6 +121,8 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 
 #[derive(Default)]
 pub struct Layout {
+    pub next_frame: Option<Instant>,
+    indicators: Indicators,
     pub usage_area: Rect,
     pub screen: Rect,
     pub picker_list: Rect,
@@ -157,8 +159,10 @@ fn cut(a: Rect, x: u16, w: u16) -> Rect {
     )
 }
 mod controls;
+mod motion;
 mod overlay;
 pub(crate) use controls::Feedback;
+use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 mod saved;
 mod settings;
@@ -272,11 +276,16 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 0,
                 Line::from(vec![
                     marker.fg(color),
-                    "● ".fg(tone),
+                    layout.indicators.session(s, cut(r, 2, 1)).fg(tone),
                     s.name.clone().fg(color).bold(),
                 ]),
             );
-            row(f, r, 0, Line::from(state.fg(tone)).right_aligned());
+            row(
+                f,
+                r,
+                0,
+                layout.indicators.label(s, state, tone).right_aligned(),
+            );
             row(
                 f,
                 r,
@@ -390,7 +399,14 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             paint(f, r, palette.selected)
         }
         let text = cut(r, 1, width.saturating_sub(if shown { 4 } else { 2 }));
-        let name = crate::tree::fit(&name, text.width);
+        let mut name = crate::tree::fit(&name, text.width);
+        if let Page::Terminal(id) = w.tabs[index].page
+            && let Some(session) = w.session(id)
+            && session.activity.state == Some(State::Working)
+            && name.starts_with('>')
+        {
+            name.replace_range(..1, layout.indicators.busy(text, ">"));
+        }
         row(
             f,
             text,
@@ -462,11 +478,19 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
                     1,
                     "  Session unavailable. Select a session in Agents.".fg(palette.muted),
                 )
-            } else if let Some(Passive::Terminal(live)) = passive {
-                live.draw(f, a, app.settings.is_some() || app.usage_open)
             } else {
-                app.live
-                    .draw(f, a, app.settings.is_some() || app.usage_open)
+                let live = match passive {
+                    Some(Passive::Terminal(live)) => live,
+                    _ => &app.live,
+                };
+                let obscured = app.settings.is_some()
+                    || app.usage_open
+                    || app.saved.is_some()
+                    || app.menu.is_some()
+                    || app.help
+                    || app.form.is_some()
+                    || app.project.is_some();
+                live.draw(f, a, obscured, theme::terminal(&app.preferences))
             }
         }
         Page::Diff(_) => {
@@ -608,7 +632,16 @@ fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserve
 }
 
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
-    let mut layout = workbench(f, app);
+    draw_at(f, app, Instant::now())
+}
+
+pub(crate) fn draw_at(f: &mut Frame, app: &App, now: Instant) -> Layout {
+    let elapsed = now.saturating_duration_since(app.motion_start);
+    let motion = app
+        .preferences
+        .motion
+        .then(|| Motion::at(elapsed).with_style(app.preferences.activity_style));
+    let mut layout = workbench(f, app, motion);
     if !app.interrupted && layout.screen.width >= 44 && layout.screen.height >= 10 {
         if app.usage_open {
             layout.usage_area = usage::details(f, &mut layout, app.usage);
@@ -617,13 +650,17 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             app.feedback.draw(f, &layout);
         }
     }
+    if layout.indicators.visible(f) {
+        layout.next_frame = Some(now + Motion::until_next(elapsed));
+    }
     layout
 }
 
-fn workbench(f: &mut Frame, app: &App) -> Layout {
+fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     let palette = theme::get();
     let a = f.area();
     let mut layout = Layout {
+        indicators: Indicators::new(motion),
         screen: a,
         ..Default::default()
     };
@@ -904,14 +941,18 @@ fn workbench(f: &mut Frame, app: &App) -> Layout {
     let bottom = strip(a, a.height - 1);
     paint(f, bottom, palette.rule);
     let button_end = status_area(f, &mut layout, app, bottom, 32);
-    let count;
+    let label;
     let (mode, color) = if app.starting.is_some() || app.pending.is_some() {
-        (" STARTING ", palette.gold)
+        label = format!(
+            " {} STARTING ",
+            layout.indicators.busy(cut(bottom, 1, 1), " ")
+        );
+        (label.as_str(), palette.gold)
     } else if app.attached {
         (" Terminal ", palette.mint)
     } else if !w.marked.is_empty() {
-        count = format!(" {} selected ", w.marked.len());
-        (count.as_str(), palette.mint)
+        label = format!(" {} selected ", w.marked.len());
+        (label.as_str(), palette.mint)
     } else if app.terminal().is_some() {
         (" Workbench ", palette.blue)
     } else if app.offline {
@@ -1051,7 +1092,12 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
     let field = strip(r, 1);
     let button = |c| Action::Picker(c);
     match prompt {
-        Prompt::Importing(..) => row(f, r, 2, "Adding repositories…".fg(palette.mint)),
+        Prompt::Importing(..) => {
+            let line = layout
+                .indicators
+                .progress(strip(r, 2), "Adding repositories…");
+            row(f, r, 2, line.fg(palette.mint));
+        }
         Prompt::Remove(path) => {
             let grouped = app
                 .trees
@@ -1258,7 +1304,10 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                     );
                 }
                 View::Searching(_) => {
-                    row(f, r, 3, "Searching subfolders…".fg(palette.text));
+                    let line = layout
+                        .indicators
+                        .progress(strip(r, 3), "Searching subfolders…");
+                    row(f, r, 3, line.fg(palette.text));
                     layout.shortcut(f, cut(bar, 0, 14), "Esc", "Stop", true, button(C::Back));
                 }
                 View::Review(rows) => {
@@ -1472,7 +1521,10 @@ fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
     let hint = if let Some(err) = &form.error {
         err.clone().fg(palette.red)
     } else if form.busy() {
-        "Creating worktree…".to_owned().fg(palette.blue)
+        layout
+            .indicators
+            .progress(message, "Creating worktree…")
+            .fg(palette.blue)
     } else if request.existing && request.path.is_empty() {
         "Already checked out? Open its worktree."
             .to_owned()

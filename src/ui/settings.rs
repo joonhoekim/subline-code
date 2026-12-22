@@ -1,9 +1,19 @@
 use super::*;
 use crate::settings::{Control, Dialog, Field, Theme, ThemePicker};
+use ratatui::widgets::Borders;
+use subline_terminal_proto::activity::MotionStyle;
 
 fn description(field: Field) -> (&'static str, &'static str) {
     match field {
         Field::Theme => ("Theme", "Choose a colour palette for the workbench."),
+        Field::TerminalColors => (
+            "Terminal colours",
+            "Follow the workspace, keep original colours or choose a separate theme.",
+        ),
+        Field::TerminalTheme => (
+            "Terminal theme",
+            "Choose a palette for terminal panes only.",
+        ),
         Field::Shortcuts => ("Shortcut hints", "Show keys beside workbench actions."),
         Field::Guides => (
             "Tree guides",
@@ -12,6 +22,14 @@ fn description(field: Field) -> (&'static str, &'static str) {
         Field::Usage => (
             "Usage limits",
             "Show available usage data in the status bar.",
+        ),
+        Field::Motion => (
+            "Motion",
+            "Animate activity indicators while work is in progress.",
+        ),
+        Field::ActivityStyle => (
+            "Activity style",
+            "Click the sample to compare all eight styles.",
         ),
         Field::Wrap => (
             "Word wrap",
@@ -32,7 +50,12 @@ fn swatches(f: &mut Frame, area: Rect, sample: theme::Theme) {
 
 fn themes(f: &mut Frame, layout: &mut Layout, inner: Rect, picker: &ThemePicker, detailed: bool) {
     let p = theme::get();
-    row(f, inner, 0, "Colour themes".fg(p.mint).bold());
+    let title = if picker.field == Field::TerminalTheme {
+        "Terminal themes"
+    } else {
+        "Colour themes"
+    };
+    row(f, inner, 0, title.fg(p.mint).bold());
     layout.button(
         f,
         cut(strip(inner, 0), inner.width - 7, 7),
@@ -97,7 +120,7 @@ fn themes(f: &mut Frame, layout: &mut Layout, inner: Rect, picker: &ThemePicker,
             };
             row(f, area, 1, format!("  {hint}").fg(sample.muted));
         }
-        layout.add(area, Action::Preference(Control::Choose(Field::Theme, i)));
+        layout.add(area, Action::Preference(Control::Choose(picker.field, i)));
     }
     let last = inner.height - 1;
     if let Err(err) = &picker.previews[picker.index] {
@@ -134,7 +157,10 @@ fn hints(wide: bool, field: Field) -> Line<'static> {
         " Change  ".fg(p.muted),
     ];
     if wide {
-        if field == Field::Theme {
+        if field == Field::ActivityStyle {
+            spans.extend([keycap("Space"), " Styles  ".fg(p.muted)]);
+        }
+        if matches!(field, Field::Theme | Field::TerminalTheme) {
             spans.extend([keycap("Space"), " Themes  ".fg(p.muted)]);
         }
         spans.extend([keycap("R"), " Defaults  ".fg(p.muted)]);
@@ -148,41 +174,199 @@ fn hints(wide: bool, field: Field) -> Line<'static> {
     Line::from(spans)
 }
 
+fn styles(f: &mut Frame, layout: &mut Layout, inner: Rect, index: usize, playing: bool) {
+    let p = theme::get();
+    let title = if playing {
+        "Activity styles"
+    } else {
+        "Activity styles · Motion off"
+    };
+    row(f, inner, 0, title.fg(p.mint).bold());
+    layout.button(
+        f,
+        cut(strip(inner, 0), inner.width - 7, 7),
+        "Back",
+        false,
+        Action::Preference(Control::Back),
+    );
+    let width = (inner.width - 2) / 2;
+    let step = ((inner.height - 2) / 4).min(5);
+    let height = if step >= 4 { 3 } else { 1 };
+    let offset = (inner.height - step * 3 - height) / 2;
+    for (i, style) in MotionStyle::ALL.into_iter().enumerate() {
+        let area = Rect::new(
+            inner.x + (i as u16 % 2) * (width + 2),
+            inner.y + offset + (i as u16 / 2) * step,
+            width,
+            height,
+        );
+        let selected = i == index;
+        paint(f, area, if selected { p.selected } else { p.base });
+        let line = strip(area, height / 2);
+        let mark = cut(line, 2, 1);
+        let sample = layout.indicators.preview(mark, style);
+        row(
+            f,
+            mark,
+            0,
+            sample.fg(if selected { p.mint } else { p.blue }).bold(),
+        );
+        row(
+            f,
+            cut(line, 5, 8),
+            0,
+            style
+                .name()
+                .fg(if selected { p.mint } else { p.text })
+                .bold(),
+        );
+        if width >= 31 {
+            row(
+                f,
+                cut(line, width - 19, 15),
+                0,
+                layout.indicators.strip(style),
+            );
+        }
+        if selected {
+            row(f, cut(line, width - 3, 1), 0, "✓".fg(p.mint));
+        }
+        layout.add(area, Action::Preference(Control::Style(style)));
+    }
+    row(
+        f,
+        inner,
+        inner.height - 1,
+        Line::from(vec![
+            keycap("←↑↓→"),
+            " Move  ".fg(p.muted),
+            keycap("Enter"),
+            " Choose  ".fg(p.muted),
+            keycap("Esc"),
+            " Back".fg(p.muted),
+        ]),
+    );
+}
+
+fn activity_style(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect, focus: bool) {
+    let p = theme::get();
+    let field = Field::ActivityStyle;
+    let (width, arrow) = if area.width >= 70 { (29, 5) } else { (23, 3) };
+    let slot = cut(area, area.width - width, width);
+    for (i, label) in field.options().iter().enumerate() {
+        let button = cut(slot, i as u16 * (width - arrow), arrow);
+        layout.button(
+            f,
+            button,
+            label,
+            focus,
+            Action::Preference(Control::Choose(field, i)),
+        );
+    }
+    let body = cut(slot, arrow, width - 2 * arrow);
+    layout.add(body, Action::Preference(Control::Styles));
+    paint(f, body, if focus { p.selected } else { p.base });
+    let sample = cut(body, 1, 1);
+    row(
+        f,
+        sample,
+        0,
+        layout.indicators.busy(sample, "●").fg(p.blue).bold(),
+    );
+    row(
+        f,
+        cut(body, 3, 7),
+        0,
+        app.preferences.activity_style.name().fg(p.mint).bold(),
+    );
+    let position = field.selected(&app.preferences) + 1;
+    row(
+        f,
+        body,
+        0,
+        Line::from(format!("{position}/{} ▾ ", MotionStyle::ALL.len()).fg(p.muted)).right_aligned(),
+    );
+}
+
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialog) {
     let p = theme::get();
     let a = f.area();
     layout.targets.clear();
-    f.buffer_mut()
-        .set_style(a, Style::new().fg(p.muted).bg(p.base));
     let wide = a.width >= 76;
-    let detailed = wide && a.height >= 23;
+    let detailed = wide && a.height >= 26;
     let w = a.width.min(80);
-    let h = if detailed { 23 } else { a.height.min(16) };
+    let h = a.height.min(if detailed { 32 } else { 22 });
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(ClearOverlay, r);
     f.render_widget(
         Block::bordered()
+            .borders(if h <= 12 {
+                Borders::LEFT | Borders::RIGHT
+            } else {
+                Borders::ALL
+            })
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(Style::new().fg(p.muted))
             .bg(p.side)
             .fg(p.text),
         r,
     );
-    let inner = inset(r, if wide { 3 } else { 2 }, 1);
+    let inner = inset(r, if wide { 3 } else { 2 }, u16::from(h > 12));
+    if let Some(index) = dialog.styles {
+        styles(f, layout, inner, index, app.preferences.motion);
+        return;
+    }
     if let Some(picker) = &dialog.picker {
         themes(f, layout, inner, picker, detailed);
         return;
     }
     let header = strip(inner, 0);
-    row(
-        f,
-        header,
-        0,
-        Line::from(vec![
-            "Settings".bold().fg(p.mint),
-            format!("   Theme · {}", theme::source()).fg(p.muted),
-        ]),
-    );
+    let fields = Field::visible(&app.preferences).count() as u16;
+    let bottom = inner.height - 1;
+    let capacity = bottom - 1;
+    let overflow = fields.saturating_sub(capacity);
+    let first = if dialog.scrolled { overflow } else { 0 };
+    let heading = cut(header, 0, inner.width - if overflow > 0 { 14 } else { 4 });
+    let notice = if let Some(err) = &dialog.error {
+        Some(Line::from(err.clone().fg(p.red)))
+    } else if std::env::var("SLC_THEME").is_ok() {
+        Some(Line::from(
+            "SLC_THEME overrides the theme preset.".fg(p.gold),
+        ))
+    } else {
+        None
+    };
+    let title = Line::from(vec![
+        "Settings".bold().fg(p.mint),
+        format!("   Theme · {}", theme::source()).fg(p.muted),
+    ]);
+    // At minimum height every row between the header and buttons is a setting.
+    if fields >= capacity {
+        row(f, heading, 0, notice.unwrap_or(title));
+    } else {
+        row(f, heading, 0, title);
+        row(
+            f,
+            inner,
+            bottom - 1,
+            notice.unwrap_or_else(|| hints(wide, dialog.focus)),
+        );
+    }
+    if overflow > 0 {
+        let (label, target) = if first == 0 {
+            ("More ↓", Field::Wrap)
+        } else {
+            ("Top ↑", Field::Theme)
+        };
+        let button = cut(header, inner.width - 13, 9);
+        layout.button(
+            f,
+            button,
+            label,
+            true,
+            Action::Preference(Control::Jump(target)),
+        );
+    }
     layout.button(
         f,
         cut(header, inner.width - 3, 3),
@@ -191,24 +375,32 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         Action::Preference(Control::Cancel),
     );
 
-    let step = if detailed {
+    let step = if detailed && inner.height >= fields * 3 + 3 {
         3
-    } else if h >= 15 {
+    } else if inner.height >= fields * 2 + 2 {
         2
     } else {
         1
     };
-    let start = if detailed {
-        3
-    } else if h >= 12 {
-        2
+    let rows = if detailed {
+        fields * step
     } else {
-        1
+        (fields - 1) * step + 1
     };
-    for (i, field) in Field::ALL.into_iter().enumerate() {
+    let start = 1 + inner.height.saturating_sub(rows + 3) / 2;
+    for (i, field) in Field::visible(&app.preferences)
+        .skip(first as usize)
+        .take(capacity as usize)
+        .enumerate()
+    {
         let y = start + step * i as u16;
         let area = strip(inner, y);
         let (name, hint) = description(field);
+        let name = if field == Field::TerminalColors && area.width < 54 {
+            "Term"
+        } else {
+            name
+        };
         let focus = dialog.focus == field;
         let marker = if focus { "› " } else { "  " };
         row(
@@ -222,28 +414,44 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         if detailed {
             row(f, cut(inner, 2, inner.width), y + 1, hint.fg(p.muted));
         }
-        if field == Field::Theme {
+        if field == Field::ActivityStyle {
+            activity_style(f, layout, app, area, focus);
+            continue;
+        }
+        if matches!(field, Field::Theme | Field::TerminalTheme) {
+            let (theme, sample, control) = if field == Field::TerminalTheme {
+                (
+                    app.preferences.terminal_theme,
+                    theme::terminal(&app.preferences),
+                    Control::TerminalThemes,
+                )
+            } else {
+                (app.preferences.theme, p, Control::Themes)
+            };
             let width = if wide { 36 } else { 24 };
             let slot = cut(area, area.width - width, width);
             paint(f, slot, if focus { p.selected } else { p.base });
-            row(
-                f,
-                slot,
-                0,
-                format!("  {}", app.preferences.theme.name())
-                    .fg(p.mint)
-                    .bold(),
-            );
-            swatches(f, cut(slot, slot.width - 13, 8), p);
+            row(f, slot, 0, format!("  {}", theme.name()).fg(p.mint).bold());
+            swatches(f, cut(slot, slot.width - 13, 8), sample);
             row(f, slot, 0, Line::from("▾  ".fg(p.mint)).right_aligned());
-            layout.add(slot, Action::Preference(Control::Themes));
+            layout.add(slot, Action::Preference(control));
             continue;
         }
         let options = field.options();
-        let size = if wide { 9 } else { 7 };
-        let x = area.width - size * options.len() as u16;
+        let option_width = |label: &str| {
+            if field == Field::TerminalColors {
+                label.width() as u16 + if area.width < 54 { 1 } else { 2 }
+            } else if wide {
+                9
+            } else {
+                7
+            }
+        };
+        let mut x = area.width - options.iter().map(|label| option_width(label)).sum::<u16>();
         for (j, label) in options.iter().enumerate() {
-            let slot = cut(area, x + size * j as u16, size);
+            let size = option_width(label);
+            let slot = cut(area, x, size);
+            x += size;
             let selected = j == field.selected(&app.preferences);
             let (ink, bg) = if selected {
                 if focus {
@@ -261,23 +469,14 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         }
     }
 
-    let bottom = inner.height - 1;
-    let notice = if let Some(err) = &dialog.error {
-        Line::from(err.clone().fg(p.red))
-    } else if std::env::var("SLC_THEME").is_ok() {
-        Line::from("SLC_THEME overrides the theme preset.".fg(p.gold))
-    } else {
-        hints(wide, dialog.focus)
-    };
     if detailed {
         row(
             f,
             inner,
-            bottom - 3,
+            bottom - 2,
             "─".repeat(inner.width as usize).fg(p.rule),
         );
     }
-    row(f, inner, bottom - if detailed { 2 } else { 1 }, notice);
     let bar = strip(inner, bottom);
     layout.button(
         f,
@@ -325,6 +524,218 @@ mod tests {
             column: area.x,
             modifiers: KeyModifiers::NONE,
         }));
+    }
+
+    #[test]
+    fn activity_style_cycles_with_live_preview_and_reverts_on_cancel() {
+        use std::time::Duration;
+
+        let mut app = App::new(vec![]).unwrap();
+        let start = app.motion_start;
+        let step = Motion::until_next(Duration::ZERO);
+        let mut terminal = Terminal::new(TestBackend::new(44, 10)).unwrap();
+        app.open_settings();
+        let mut preview = |app: &mut App, elapsed| {
+            let frame = terminal
+                .draw(|f| app.layout = crate::ui::draw_at(f, app, start + elapsed))
+                .unwrap();
+            let (left, _) = app
+                .layout
+                .targets
+                .iter()
+                .find(|(_, action)| {
+                    *action == Action::Preference(Control::Choose(Field::ActivityStyle, 0))
+                })
+                .unwrap();
+            let glyph = frame.buffer[(left.right() + 1, left.y)].symbol();
+            let style = app.preferences.activity_style;
+            let expected = if app.preferences.motion {
+                style.glyph(Motion::at(elapsed))
+            } else {
+                "●"
+            };
+            assert_eq!(glyph, expected);
+            assert_eq!(app.layout.next_frame.is_some(), app.preferences.motion);
+        };
+        for style in MotionStyle::ALL {
+            assert_eq!(app.preferences.activity_style, style);
+            preview(&mut app, Duration::ZERO);
+            preview(&mut app, step);
+            click(&mut app, Control::Choose(Field::ActivityStyle, 1));
+        }
+        assert_eq!(app.preferences.activity_style, MotionStyle::default());
+        app.settings_event(Event::Key(KeyCode::Left.into()));
+        assert_eq!(app.preferences.activity_style, MotionStyle::Scan);
+        click(&mut app, Control::Choose(Field::Motion, 0));
+        preview(&mut app, step);
+        click(&mut app, Control::Defaults);
+        assert_eq!(app.preferences.activity_style, MotionStyle::default());
+        click(&mut app, Control::Choose(Field::ActivityStyle, 0));
+        assert_eq!(app.preferences.activity_style, MotionStyle::Scan);
+        click(&mut app, Control::Cancel);
+        assert_eq!(app.preferences.activity_style, MotionStyle::default());
+    }
+
+    #[test]
+    fn motion_preview_and_cancel_work_with_pointer_and_keyboard_at_each_height() {
+        let mut app = App::new(vec![]).unwrap();
+        for (w, h) in [44, 76]
+            .into_iter()
+            .flat_map(|w| (10..=28).map(move |h| (w, h)))
+        {
+            app.open_settings();
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let frame = terminal
+                .draw(|frame| app.layout = crate::ui::draw(frame, &app))
+                .unwrap();
+            for (area, action) in &app.layout.targets {
+                if let Action::Preference(Control::Choose(field, i)) = action {
+                    let label: String = (area.left()..area.right())
+                        .map(|x| frame.buffer[(x, area.y)].symbol())
+                        .collect();
+                    assert_eq!(label.trim(), field.options()[*i], "{field:?} at {w}×{h}");
+                }
+            }
+            click(&mut app, Control::Choose(Field::Motion, 0));
+            assert!(!app.preferences.motion);
+            click(&mut app, Control::Cancel);
+            assert!(app.preferences.motion);
+
+            app.open_settings();
+            let motion = Field::visible(&app.preferences)
+                .position(|f| f == Field::Motion)
+                .unwrap();
+            for _ in 0..motion {
+                app.settings_event(Event::Key(KeyCode::Tab.into()));
+            }
+            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            assert!(!app.preferences.motion);
+            app.settings_event(Event::Key(KeyCode::Esc.into()));
+            assert!(app.preferences.motion);
+        }
+    }
+
+    #[test]
+    fn settings_preserve_colours_outside_the_popup() {
+        let mut app = App::new(vec![]).unwrap();
+        app.open_settings();
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        let frame = terminal
+            .draw(|f| {
+                let screen = f.area();
+                f.render_widget(Block::new().fg(Color::Blue).bg(Color::Green), screen);
+                draw(
+                    f,
+                    &mut Layout::default(),
+                    &app,
+                    app.settings.as_ref().unwrap(),
+                );
+            })
+            .unwrap();
+        let cell = &frame.buffer[(0, 0)];
+        assert_eq!(cell.fg, Color::Blue);
+        assert_eq!(cell.bg, Color::Green);
+    }
+
+    #[test]
+    fn terminal_theme_preview_is_independent_and_reversible() {
+        use crate::settings::TerminalColors;
+
+        for (w, h) in [(44, 10), (120, 32)] {
+            let mut app = App::new(vec![]).unwrap();
+            let original = app.preferences;
+            let workspace = theme::get();
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut draw = |app: &mut App| {
+                terminal
+                    .draw(|f| app.layout = crate::ui::draw(f, app))
+                    .unwrap();
+            };
+            app.open_settings();
+            draw(&mut app);
+            click(&mut app, Control::Choose(Field::TerminalColors, 2));
+            assert_eq!(app.preferences.terminal_colors, TerminalColors::Custom);
+            draw(&mut app);
+            click(&mut app, Control::TerminalThemes);
+            app.settings_event(Event::Key(KeyCode::Right.into()));
+            assert_eq!(app.preferences.terminal_theme, Theme::Terminal);
+            assert_eq!(theme::get(), workspace);
+            app.settings_event(Event::Key(KeyCode::Esc.into()));
+            assert_eq!(app.preferences.terminal_theme, original.terminal_theme);
+            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            draw(&mut app);
+            click(
+                &mut app,
+                Control::Choose(Field::TerminalTheme, Theme::Paper as usize),
+            );
+            assert_eq!(app.preferences.terminal_theme, Theme::Paper);
+            assert_eq!(app.preferences.theme, original.theme);
+            assert_eq!(theme::get(), workspace);
+            draw(&mut app);
+            click(&mut app, Control::Choose(Field::TerminalColors, 1));
+            assert_eq!(app.preferences.terminal_colors, TerminalColors::Original);
+            draw(&mut app);
+            assert!(
+                !app.layout
+                    .targets
+                    .iter()
+                    .any(|(_, a)| *a == Action::Preference(Control::TerminalThemes))
+            );
+            app.settings_event(Event::Key(KeyCode::Right.into()));
+            assert_eq!(app.preferences.terminal_colors, TerminalColors::Custom);
+            assert_eq!(app.preferences.terminal_theme, Theme::Paper);
+            app.settings_event(Event::Key(KeyCode::Down.into()));
+            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            app.settings_event(Event::Key(KeyCode::Right.into()));
+            app.settings_event(Event::Key(KeyCode::Enter.into()));
+            assert_eq!(app.preferences.terminal_theme, Theme::Orchid);
+            draw(&mut app);
+            click(&mut app, Control::Cancel);
+            assert_eq!(app.preferences, original);
+        }
+    }
+
+    #[test]
+    fn compact_custom_settings_scroll_with_buttons_wheel_and_keys() {
+        let mut app = App::new(vec![]).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(44, 10)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal
+                .draw(|f| app.layout = crate::ui::draw(f, app))
+                .unwrap();
+        };
+        app.open_settings();
+        draw(&mut app);
+        click(&mut app, Control::Choose(Field::TerminalColors, 2));
+        draw(&mut app);
+        click(&mut app, Control::Jump(Field::Wrap));
+        draw(&mut app);
+        click(&mut app, Control::Choose(Field::Wrap, 1));
+        assert!(app.preferences.wrap_files);
+        click(&mut app, Control::Jump(Field::Theme));
+        draw(&mut app);
+        app.settings_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            row: 4,
+            column: 10,
+            modifiers: KeyModifiers::NONE,
+        }));
+        draw(&mut app);
+        click(&mut app, Control::Choose(Field::Wrap, 0));
+        assert!(!app.preferences.wrap_files);
+        app.settings_event(Event::Key(KeyCode::Home.into()));
+        draw(&mut app);
+        click(&mut app, Control::Themes);
+        app.settings_event(Event::Key(KeyCode::Esc.into()));
+        app.settings_event(Event::Key(KeyCode::End.into()));
+        draw(&mut app);
+        click(&mut app, Control::Choose(Field::Wrap, 1));
+        click(&mut app, Control::TerminalThemes);
+        app.settings_event(Event::Key(KeyCode::Esc.into()));
+        draw(&mut app);
+        click(&mut app, Control::Defaults);
+        assert_eq!(app.preferences, crate::settings::Preferences::default());
+        assert_eq!(app.settings.as_ref().unwrap().focus, Field::TerminalColors);
     }
 
     #[test]

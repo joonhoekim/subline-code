@@ -1,3 +1,4 @@
+use crate::theme::Theme;
 use std::{
     io::{self, IsTerminal},
     net::Shutdown,
@@ -405,15 +406,21 @@ impl Live {
         Ok(())
     }
 
-    pub fn draw(&self, frame: &mut Frame, area: Rect, obscured: bool) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, obscured: bool, palette: Theme) {
+        let area = area.intersection(frame.area());
+        frame.render_widget(Clear, area);
+        frame.buffer_mut().set_style(
+            area,
+            ratatui::style::Style::new()
+                .fg(palette.text)
+                .bg(palette.base),
+        );
         let Some(s) = self.fitted.as_ref().or(self.screen.as_ref()) else {
             return;
         };
-        let area = area.intersection(frame.area());
-        frame.render_widget(Clear, area);
         let top = s.above.max(s.rows.saturating_sub(area.height));
         let rows = s.cells.chunks(s.cols.max(1) as usize).skip(top as usize);
-        // A dimmed backdrop cannot preserve image IDs encoded in cell colours.
+        // Popups can cover part of an image or its colour-encoded ID.
         if !obscured && !s.images.is_empty() {
             for (idx, place) in wire::image::places(s) {
                 let col = (idx % s.cols.max(1) as usize) as u16;
@@ -428,8 +435,8 @@ impl Live {
                 let out = &mut frame.buffer_mut()[(area.x + col, area.y + (row - top))];
                 if let Some((symbol, fg)) = self.relay.as_ref().and_then(|r| r.cell(place)) {
                     out.set_symbol(&symbol)
-                        .set_fg(color(fg))
-                        .set_bg(color(s.cells[idx].bg));
+                        .set_fg(color(fg, palette))
+                        .set_bg(color(s.cells[idx].bg, palette));
                 } else if place.row == 0 && place.col == 0 {
                     out.set_symbol("▧");
                 }
@@ -456,9 +463,15 @@ impl Live {
                     continue;
                 }
                 let out = &mut frame.buffer_mut()[(x, y)];
-                out.set_symbol(&symbol)
-                    .set_fg(color(cell.fg))
-                    .set_bg(color(cell.bg));
+                let bg = color(cell.bg, palette);
+                let fg = if cell.fg == wire::Color::Foreground && cell.bg != wire::Color::Background
+                {
+                    // A program can supply a dark prompt background on a light theme.
+                    contrast_ink(palette, bg)
+                } else {
+                    color(cell.fg, palette)
+                };
+                out.set_symbol(&symbol).set_fg(fg).set_bg(bg);
                 if !obscured
                     && self.web_buttons
                     && let Some(link) = cell.link.and_then(|i| s.links.get(i as usize))
@@ -506,12 +519,31 @@ impl Live {
     }
 }
 
-fn color(c: wire::Color) -> Color {
+fn color(c: wire::Color, palette: Theme) -> Color {
     match c {
         wire::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
         wire::Color::Indexed(i) => Color::Indexed(i),
-        _ => Color::Reset,
+        wire::Color::Foreground => palette.text,
+        wire::Color::Background => palette.base,
     }
+}
+
+fn contrast_ink(palette: Theme, bg: Color) -> Color {
+    let light = |color| match color {
+        Color::Rgb(r, g, b) => {
+            Some((299 * i32::from(r) + 587 * i32::from(g) + 114 * i32::from(b)) / 1000)
+        }
+        Color::Indexed(i @ 232..=255) => Some(8 + 10 * i32::from(i - 232)),
+        _ => None,
+    };
+    if let (Some(text), Some(base), Some(paper)) =
+        (light(palette.text), light(palette.base), light(bg))
+        && text.abs_diff(paper) < 90
+        && base.abs_diff(paper) > text.abs_diff(paper)
+    {
+        return palette.base;
+    }
+    palette.text
 }
 
 fn encode(event: Event, modes: Modes, program: Option<&str>) -> Option<String> {
@@ -594,6 +626,13 @@ fn encode(event: Event, modes: Modes, program: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+
+    fn original() -> Theme {
+        crate::theme::terminal(&crate::settings::Preferences {
+            terminal_colors: crate::settings::TerminalColors::Original,
+            ..Default::default()
+        })
+    }
 
     #[test]
     fn local_graphics_and_web_relays_accept_both_terminal_names() {
@@ -683,7 +722,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(5, 3)).unwrap();
         terminal
-            .draw(|frame| live.draw(frame, area, false))
+            .draw(|frame| live.draw(frame, area, false, original()))
             .unwrap();
         assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "▧");
         let relay = live.relay.insert(wire::relay::Relay::default());
@@ -699,7 +738,7 @@ mod tests {
         };
         assert!(relay.receive(s, &notice, &mut output).unwrap());
         terminal
-            .draw(|frame| live.draw(frame, area, false))
+            .draw(|frame| live.draw(frame, area, false, original()))
             .unwrap();
         let b = terminal.backend().buffer();
         assert_eq!(b[(2, 1)].symbol(), "\u{10eeee}\u{305}\u{305}");
@@ -741,7 +780,9 @@ mod tests {
         ]);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
-        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        terminal
+            .draw(|f| live.draw(f, area, false, original()))
+            .unwrap();
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(0, 0)].symbol(),
@@ -751,7 +792,9 @@ mod tests {
             assert_eq!(buffer[(i as u16 + 1, 0)].symbol(), c);
         }
         live.web_buttons = false;
-        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        terminal
+            .draw(|f| live.draw(f, area, false, original()))
+            .unwrap();
         assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "O");
     }
 
@@ -769,7 +812,9 @@ mod tests {
         ]);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
-        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        terminal
+            .draw(|f| live.draw(f, area, false, original()))
+            .unwrap();
         let buffer = terminal.backend().buffer();
         for (x, c, link) in [(0, 'O', &file), (1, 'p', &local)] {
             assert_eq!(
@@ -779,15 +824,75 @@ mod tests {
         }
         assert_eq!(buffer[(2, 0)].symbol(), "e");
         assert_eq!(buffer[(3, 0)].symbol(), "n");
-        terminal.draw(|f| live.draw(f, area, true)).unwrap();
+        terminal
+            .draw(|f| live.draw(f, area, true, original()))
+            .unwrap();
         assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "O");
         live.web_buttons = false;
-        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        terminal
+            .draw(|f| live.draw(f, area, false, original()))
+            .unwrap();
         assert_eq!(terminal.backend().buffer()[(1, 0)].symbol(), "p");
 
         let mut saved = ratatui::buffer::Cell::default();
         web_cell(&mut saved, "O", 1, &file);
         assert_eq!(saved.symbol(), " ");
+    }
+
+    #[test]
+    fn terminal_defaults_follow_the_palette_without_recolouring_explicit_cells() {
+        let area = Rect::new(0, 0, 6, 2);
+        let mut s = screen(Rect::new(0, 0, 5, 1));
+        let cell = wire::Cell {
+            c: 'X',
+            extra: None,
+            fg: wire::Color::Foreground,
+            bg: wire::Color::Background,
+            flags: 0,
+            underline: None,
+            link: None,
+        };
+        s.cells = vec![cell; 5];
+        s.cells[0].c = '한';
+        s.cells[0].flags = flags::WIDE;
+        s.cells[1].flags = flags::WIDE_SPACER;
+        s.cells[2].fg = wire::Color::Indexed(4);
+        s.cells[3].bg = wire::Color::Rgb(56, 55, 53);
+        s.cells[4].fg = wire::Color::Rgb(12, 34, 56);
+        s.cells[4].bg = wire::Color::Indexed(2);
+        s.cells[4].flags = flags::INVERSE;
+        let live = Live {
+            screen: Some(s),
+            ..Live::default()
+        };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(6, 2)).unwrap();
+        let paper = Theme {
+            text: Color::Rgb(54, 40, 34),
+            base: Color::Rgb(255, 251, 240),
+            ..original()
+        };
+        for palette in [original(), paper, original()] {
+            for obscured in [true, false] {
+                let cells = term
+                    .draw(|f| live.draw(f, area, obscured, palette))
+                    .unwrap()
+                    .buffer;
+                for pos in [(0, 0), (1, 0), (5, 0), (1, 1)] {
+                    assert_eq!((cells[pos].fg, cells[pos].bg), (palette.text, palette.base));
+                }
+                assert_eq!(
+                    (cells[(2, 0)].fg, cells[(2, 0)].bg),
+                    (Color::Indexed(4), palette.base)
+                );
+                assert_eq!(cells[(3, 0)].bg, Color::Rgb(56, 55, 53));
+                assert_eq!(cells[(3, 0)].fg, palette.base);
+                assert_eq!(
+                    (cells[(4, 0)].fg, cells[(4, 0)].bg),
+                    (Color::Rgb(12, 34, 56), Color::Indexed(2))
+                );
+                assert!(cells[(4, 0)].modifier.contains(Modifier::REVERSED));
+            }
+        }
     }
 
     #[test]
@@ -827,12 +932,12 @@ mod tests {
         let first = draw(1, wire::Color::Indexed(4));
         let second = draw(0, wire::Color::Background);
         let before = terminal
-            .draw(|f| first.draw(f, area, false))
+            .draw(|f| first.draw(f, area, false, original()))
             .unwrap()
             .buffer
             .clone();
         let after = terminal
-            .draw(|f| second.draw(f, area, false))
+            .draw(|f| second.draw(f, area, false, original()))
             .unwrap()
             .buffer;
         let updates = before.diff(after);

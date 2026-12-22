@@ -97,7 +97,7 @@ impl Feedback {
                 if matches!(
                     action,
                     Action::Preference(crate::settings::Control::Choose(
-                        crate::settings::Field::Theme,
+                        crate::settings::Field::Theme | crate::settings::Field::TerminalTheme,
                         _
                     ))
                 ) {

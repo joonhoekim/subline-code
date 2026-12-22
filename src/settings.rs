@@ -3,6 +3,7 @@ use crate::{Action, App, clean, config_dir, setting, theme};
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
+use subline_terminal_proto::activity::MotionStyle;
 
 const FILE: &str = "settings.json";
 
@@ -56,13 +57,26 @@ impl Theme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalColors {
+    #[default]
+    Workspace,
+    Original,
+    Custom,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub theme: Theme,
+    pub terminal_colors: TerminalColors,
+    pub terminal_theme: Theme,
     pub shortcuts: bool,
     pub tree_guides: bool,
     pub usage: bool,
+    pub motion: bool,
+    pub activity_style: MotionStyle,
     pub wrap_files: bool,
 }
 
@@ -70,9 +84,13 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            terminal_colors: TerminalColors::Workspace,
+            terminal_theme: Theme::Default,
             shortcuts: false,
             tree_guides: true,
             usage: true,
+            motion: true,
+            activity_style: MotionStyle::default(),
             wrap_files: false,
         }
     }
@@ -112,28 +130,45 @@ impl Preferences {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Theme,
+    TerminalColors,
+    TerminalTheme,
     Shortcuts,
     Guides,
     Usage,
+    Motion,
+    ActivityStyle,
     Wrap,
 }
 
 impl Field {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Theme,
+        Self::TerminalColors,
+        Self::TerminalTheme,
         Self::Shortcuts,
         Self::Guides,
         Self::Usage,
+        Self::Motion,
+        Self::ActivityStyle,
         Self::Wrap,
     ];
 
+    pub fn visible(p: &Preferences) -> impl Iterator<Item = Self> {
+        let custom = p.terminal_colors == TerminalColors::Custom;
+        Self::ALL
+            .into_iter()
+            .filter(move |f| *f != Self::TerminalTheme || custom)
+    }
+
     pub fn options(self) -> &'static [&'static str] {
         match self {
-            Self::Theme => &[
+            Self::Theme | Self::TerminalTheme => &[
                 "Auto", "SLT", "Dark", "ANSI", "Midnight", "Glacier", "Ember", "Paper", "Orchid",
                 "Sage",
             ],
-            Self::Wrap => &["Off", "On"],
+            Self::TerminalColors => &["Follow workspace", "Original", "Custom"],
+            Self::ActivityStyle => &["‹", "›"],
+            Self::Motion | Self::Wrap => &["Off", "On"],
             _ => &["Hide", "Show"],
         }
     }
@@ -141,9 +176,13 @@ impl Field {
     pub fn selected(self, p: &Preferences) -> usize {
         match self {
             Self::Theme => p.theme as usize,
+            Self::TerminalColors => p.terminal_colors as usize,
+            Self::TerminalTheme => p.terminal_theme as usize,
             Self::Shortcuts => p.shortcuts as usize,
             Self::Guides => p.tree_guides as usize,
             Self::Usage => p.usage as usize,
+            Self::Motion => p.motion as usize,
+            Self::ActivityStyle => p.activity_style as usize,
             Self::Wrap => p.wrap_files as usize,
         }
     }
@@ -151,9 +190,23 @@ impl Field {
     fn set(self, p: &mut Preferences, index: usize) {
         match self {
             Self::Theme => p.theme = Theme::ALL[index],
+            Self::TerminalColors => {
+                p.terminal_colors = [
+                    TerminalColors::Workspace,
+                    TerminalColors::Original,
+                    TerminalColors::Custom,
+                ][index]
+            }
+            Self::TerminalTheme => p.terminal_theme = Theme::ALL[index],
             Self::Shortcuts => p.shortcuts = index != 0,
             Self::Guides => p.tree_guides = index != 0,
             Self::Usage => p.usage = index != 0,
+            Self::Motion => p.motion = index != 0,
+            Self::ActivityStyle => {
+                let len = MotionStyle::ALL.len();
+                let step = if index == 0 { len - 1 } else { 1 };
+                p.activity_style = MotionStyle::ALL[(self.selected(p) + step) % len];
+            }
             Self::Wrap => p.wrap_files = index != 0,
         }
     }
@@ -163,6 +216,10 @@ impl Field {
 pub enum Control {
     Choose(Field, usize),
     Themes,
+    TerminalThemes,
+    Jump(Field),
+    Styles,
+    Style(MotionStyle),
     Back,
     Defaults,
     Cancel,
@@ -173,31 +230,57 @@ pub struct Dialog {
     original: Preferences,
     palette: theme::Palettes,
     pub focus: Field,
+    pub scrolled: bool,
     pub error: Option<String>,
     pub picker: Option<ThemePicker>,
+    pub styles: Option<usize>,
+}
+
+impl Dialog {
+    fn focus(&mut self, field: Field) {
+        self.focus = field;
+        // Only the smallest window needs to scroll, by a single row.
+        match field {
+            Field::Theme => self.scrolled = false,
+            Field::Wrap => self.scrolled = true,
+            _ => {}
+        }
+    }
 }
 
 pub struct ThemePicker {
     pub index: usize,
+    pub field: Field,
     pub previews: Vec<Result<theme::Palettes, String>>,
     before: theme::Palettes,
+    previous_terminal: Theme,
+}
+
+fn navigate_grid(key: Key, index: usize, count: usize) -> Option<usize> {
+    let step = match key {
+        Key::Up => count - 2,
+        Key::Down => 2,
+        Key::Left | Key::BackTab => count - 1,
+        Key::Right | Key::Tab => 1,
+        _ => return None,
+    };
+    Some((index + step) % count)
 }
 
 impl ThemePicker {
-    fn navigate(&mut self, key: Key) -> Option<Control> {
+    fn navigate(&mut self, key: Key, prefs: &mut Preferences) -> Option<Control> {
         let count = self.previews.len();
-        let step = match key {
+        match key {
             Key::Esc => return Some(Control::Back),
-            Key::Enter | Key::Char(' ') => return Some(Control::Choose(Field::Theme, self.index)),
-            Key::Up => count - 2,
-            Key::Down => 2,
-            Key::Left | Key::BackTab => count - 1,
-            Key::Right | Key::Tab => 1,
-            _ => return None,
-        };
-        self.index = (self.index + step) % count;
+            Key::Enter | Key::Char(' ') => return Some(Control::Choose(self.field, self.index)),
+            _ => self.index = navigate_grid(key, self.index, count)?,
+        }
         if let Ok(sample) = self.previews[self.index] {
-            theme::restore(sample);
+            if self.field == Field::TerminalTheme {
+                prefs.terminal_theme = Theme::ALL[self.index];
+            } else {
+                theme::restore(sample);
+            }
         }
         None
     }
@@ -214,8 +297,10 @@ impl App {
             original: self.preferences,
             palette: theme::snapshot(),
             focus: Field::Theme,
+            scrolled: false,
             error: None,
             picker: None,
+            styles: None,
         });
     }
 
@@ -239,31 +324,63 @@ impl App {
                 };
                 c
             }
+            Event::Mouse(m)
+                if dialog.picker.is_none()
+                    && dialog.styles.is_none()
+                    && self.layout.screen.height == 10
+                    && self.preferences.terminal_colors == TerminalColors::Custom =>
+            {
+                match m.kind {
+                    MouseEventKind::ScrollUp => Jump(Field::Theme),
+                    MouseEventKind::ScrollDown => Jump(Field::Wrap),
+                    _ => return,
+                }
+            }
             Event::Key(k) if let Some(picker) = &mut dialog.picker => {
-                let Some(action) = picker.navigate(k.code) else {
+                let Some(action) = picker.navigate(k.code, &mut self.preferences) else {
                     return;
                 };
                 action
             }
+            Event::Key(k) if let Some(index) = dialog.styles => match k.code {
+                Key::Esc => Back,
+                Key::Enter | Key::Char(' ') => Style(MotionStyle::ALL[index]),
+                _ => {
+                    if let Some(i) = navigate_grid(k.code, index, MotionStyle::ALL.len()) {
+                        dialog.styles = Some(i);
+                    }
+                    return;
+                }
+            },
             Event::Key(k) => match k.code {
+                Key::Char(' ') if field == Field::ActivityStyle => Styles,
                 Key::Char(' ') if field == Field::Theme => Themes,
+                Key::Char(' ') if field == Field::TerminalTheme => TerminalThemes,
+                Key::Home | Key::PageUp => Jump(Field::Theme),
+                Key::End | Key::PageDown => Jump(Field::Wrap),
                 Key::Esc => Cancel,
                 Key::Enter => Apply,
                 Key::Char('r') => Defaults,
                 Key::Up | Key::Down | Key::Tab | Key::BackTab => {
-                    let len = Field::ALL.len();
+                    let fields: Vec<_> = Field::visible(&self.preferences).collect();
+                    let len = fields.len();
                     let step = if matches!(k.code, Key::Up | Key::BackTab) {
                         len - 1
                     } else {
                         1
                     };
-                    dialog.focus = Field::ALL[(field as usize + step) % len];
+                    let index = fields.iter().position(|&f| f == field).unwrap_or_default();
+                    dialog.focus(fields[(index + step) % len]);
                     return;
                 }
                 Key::Left | Key::Right | Key::Char(' ') => {
-                    let len = field.options().len();
-                    let step = if k.code == Key::Left { len - 1 } else { 1 };
-                    Choose(field, (field.selected(&self.preferences) + step) % len)
+                    if field == Field::ActivityStyle {
+                        Choose(field, usize::from(k.code != Key::Left))
+                    } else {
+                        let len = field.options().len();
+                        let step = if k.code == Key::Left { len - 1 } else { 1 };
+                        Choose(field, (field.selected(&self.preferences) + step) % len)
+                    }
                 }
                 _ => return,
             },
@@ -271,19 +388,40 @@ impl App {
         };
         let mut next = self.preferences;
         match control {
-            Themes => {
-                dialog.focus = Field::Theme;
+            Jump(field) => {
+                dialog.focus(field);
+                return;
+            }
+            Styles => {
+                dialog.focus(Field::ActivityStyle);
+                dialog.styles = Some(dialog.focus.selected(&next));
+                return;
+            }
+            Style(style) => {
+                next.activity_style = style;
+                dialog.styles = None;
+            }
+            Themes | TerminalThemes => {
+                dialog.focus(if control == TerminalThemes {
+                    Field::TerminalTheme
+                } else {
+                    Field::Theme
+                });
                 dialog.error = None;
                 dialog.picker = Some(ThemePicker {
-                    index: next.theme as usize,
+                    index: dialog.focus.selected(&next),
+                    field: dialog.focus,
+                    previous_terminal: next.terminal_theme,
                     before: theme::snapshot(),
                     previews: theme::previews(Theme::ALL.into_iter().map(Theme::preset)),
                 });
                 return;
             }
             Back => {
+                dialog.styles = None;
                 if let Some(picker) = dialog.picker.take() {
                     theme::restore(picker.before);
+                    self.preferences.terminal_theme = picker.previous_terminal;
                 }
                 return;
             }
@@ -298,12 +436,17 @@ impl App {
                 }
                 return;
             }
-            Defaults => next = Preferences::default(),
+            Defaults => {
+                next = Preferences::default();
+                if dialog.focus == Field::TerminalTheme {
+                    dialog.focus(Field::TerminalColors);
+                }
+            }
             Choose(field, index) => {
                 if let Some(picker) = dialog.picker.take() {
                     theme::restore(picker.before);
                 }
-                dialog.focus = field;
+                dialog.focus(field);
                 field.set(&mut next, index);
             }
         }
@@ -315,6 +458,9 @@ impl App {
                 dialog.error = Some(clean(&e));
                 return;
             }
+        }
+        if next.terminal_colors != TerminalColors::Custom {
+            dialog.scrolled = false;
         }
         self.preferences = next;
     }
@@ -332,7 +478,11 @@ mod tests {
         let initial = Preferences::default();
         let prefs = Preferences {
             theme: Theme::Terminal,
+            terminal_colors: TerminalColors::Custom,
+            terminal_theme: Theme::Glacier,
             shortcuts: true,
+            motion: false,
+            activity_style: MotionStyle::ALL[1],
             wrap_files: true,
             ..initial
         };
@@ -345,5 +495,16 @@ mod tests {
         assert!(initial.save(&dir, prefs).is_err());
         assert_eq!(read(), "invalid");
         assert_eq!(Preferences::parse("{}").unwrap(), initial);
+    }
+
+    #[test]
+    fn old_settings_keep_their_values_and_enable_motion() {
+        let prefs = Preferences::parse(r#"{"theme":"sage","usage":false}"#).unwrap();
+        assert_eq!(prefs.theme, Theme::Sage);
+        assert_eq!(prefs.terminal_colors, TerminalColors::Workspace);
+        assert_eq!(prefs.terminal_theme, Theme::Default);
+        assert!(!prefs.usage);
+        assert!(prefs.motion);
+        assert_eq!(prefs.activity_style, MotionStyle::default());
     }
 }

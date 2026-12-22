@@ -18,6 +18,12 @@ An OSC 8 label can hide the path to an image. In a local Subline Terminal window
 
 Click targets can overlap, for example where a close button sits inside a tab. Hover and press feedback use the same ordered rectangles as input dispatch. A short highlight survives taps whose press and release arrive together. Movement within one target does not require another workbench draw. The terminal still receives movement reports when the attached program requests them.
 
+An open settings dialog leaves the underlying terminal colours visible. The same renderer resolves the default text and background for attached sessions and previews. A separate terminal theme is independent of workbench theme changes. Explicit application colours and image identifiers pass through. A popup can cut through a double-width glyph at either edge. Clear the exposed half before drawing the popup so the terminal receives the entire border and can restore the original glyph when the popup closes.
+
+The graphical terminal gives the workbench the full window when launched with the slc button. Workspace actions belong at the top of the left panel and tools for the current view at the top of the right panel. If either panel later needs more groups, a narrow vertical selector beside that panel can switch groups without adding another row across the window.
+
+Activity marks occupy one cell so their animation leaves text and click targets in place. The workbench and terminal share the frame sequence and styles in the protocol crate. Each client samples elapsed time locally. The workbench schedules a redraw at the next frame boundary only when a mark survives clipping and overlays. The terminal advances one step per existing window tick. No animation events travel through the daemon.
+
 The old status bar repeated both periods for each service, leaving less room for actions. The summary now shows the more heavily used period. The details panel uses the reset timestamps already present in the local snapshot. Its clock follows the local time zone at each reset, including daylight saving changes.
 
 ## Ownership
