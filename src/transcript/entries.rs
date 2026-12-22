@@ -137,7 +137,11 @@ pub fn build(lines: &[Line]) -> Vec<Entry> {
                     if let Some(entry) = calls.get(id.as_str()).and_then(|&i| all.get_mut(i))
                         && let Body::Tool { diff, .. } = &mut entry.body
                     {
+                        // Nothing in place of a patch that did not land.
                         *diff = made.clone();
+                        continue;
+                    }
+                    if made.is_empty() {
                         continue;
                     }
                     Body::Tool {

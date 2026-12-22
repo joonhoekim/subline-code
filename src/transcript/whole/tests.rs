@@ -295,3 +295,59 @@ fn an_applied_patch_of_codex_replaces_the_proposed_one() {
     assert_eq!(all.len(), 1);
     assert!(matches!(&all[0].body, Body::Tool { diff, .. } if diff.contains("@@ -7 +7 @@")));
 }
+
+#[test]
+fn a_patch_of_codex_that_did_not_land_changed_nothing() {
+    let format = Kind::Codex.format();
+    let line = |at, record: Value| Line {
+        at,
+        events: match format.decode(&record) {
+            Decoded::Events(events) => Some(events),
+            _ => None,
+        },
+    };
+    let call = || {
+        line(
+            0,
+            json!({"type": "response_item", "payload": {"type": "custom_tool_call",
+            "call_id": "c", "name": "apply_patch",
+            "input": "*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** End Patch"}}),
+        )
+    };
+    let output = |text: &str| {
+        line(
+            2,
+            json!({"type": "response_item", "payload":
+            {"type": "custom_tool_call_output", "call_id": "c", "output": text}}),
+        )
+    };
+    let files = |lines: &[Line]| crate::transcript::turns::files(&build(lines)).len();
+    for good in [
+        "Success. Updated the following files:\nM a.rs\n",
+        "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated\n",
+        r#"{"output": "Success", "metadata": {"exit_code": 0}}"#,
+    ] {
+        assert_eq!(files(&[call(), output(good)]), 1, "{good}");
+    }
+    for bad in [
+        "patch rejected by user",
+        "Wall time: 0.1 seconds\naborted by user",
+        "apply_patch verification failed: Failed to find expected lines",
+        "Exit code: 1\nWall time: 0 seconds\nOutput:\nFailed to find expected lines\n",
+        r#"{"output": "Failed", "metadata": {"exit_code": 1}}"#,
+    ] {
+        assert_eq!(files(&[call(), output(bad)]), 0, "{bad}");
+    }
+    let ends = [
+        json!({"type": "event_msg", "payload": {"type": "patch_apply_end", "call_id": "c",
+            "success": false, "changes": {"/x/a.rs": {"type": "update",
+            "unified_diff": "@@ -7 +7 @@\n-x\n+y\n"}}}}),
+        json!({"type": "event_msg", "payload": {"type": "item_completed", "item":
+            {"type": "FileChange", "id": "c", "status": "declined", "changes": {}}}}),
+    ];
+    for end in ends {
+        let all = [call(), line(1, end), output("It did not work")];
+        assert_eq!(files(&all), 0);
+        assert_eq!(build(&all).len(), 1);
+    }
+}

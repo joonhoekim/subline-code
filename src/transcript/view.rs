@@ -37,9 +37,9 @@ use unicode_width::UnicodeWidthStr;
 
 /// The bytes of a file one view keeps. Scrolling on drops the other end.
 const WINDOW: u64 = 8 * 1024 * 1024;
-/// The rows of a folded edit and of an unfolded result.
 /// Why a turn cannot be used as a whole.
 const CUT: &str = "Scroll up to load the start of this turn first";
+/// The rows of a folded edit and of an unfolded result.
 const DIFF_ROWS: usize = 12;
 const TOOL_ROWS: usize = 400;
 
