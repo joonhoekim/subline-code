@@ -392,12 +392,22 @@ pub fn run(name: &str, id: u64) -> Result<(), String> {
         conversation: None,
     };
     let session = supervisor.session;
-    supervisor.update(|r| {
+    let mut wanted = false;
+    supervisor.store.update(name, id, |r| {
+        // Not again in a session that is started over, and not once the run
+        // was stopped or given up.
+        wanted = r.outcome == Outcome::Starting;
+        if !wanted {
+            return;
+        }
         r.outcome = Outcome::Running;
         r.pid = Some(std::process::id());
         r.session = session;
         r.start = Timestamp::now().as_second();
-    });
+    })?;
+    if !wanted {
+        return Err(format!("Run {id} of {name} is over"));
+    }
     let limit = Instant::now() + Duration::from_secs(work.seconds);
     let command = |words: &[String]| {
         let mut command = Command::new(&words[0]);

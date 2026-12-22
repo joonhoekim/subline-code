@@ -639,6 +639,46 @@ fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
 }
 
 #[test]
+fn a_run_that_is_over_does_not_start_again_in_its_session() {
+    let desk = Desk::new();
+    claimed(&desk, &["sh", "-c", "echo x >> ran"], None, 60);
+    let again = || {
+        let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+        cmd.args(["__auto", "x", "1"]).output().unwrap()
+    };
+    assert!(again().status.success());
+    let run = desk.last("x");
+    assert_eq!(run["result"], "succeeded");
+    let output = again();
+    assert!(errors(&output).contains("Run 1 of x is over"));
+    assert!(!output.status.success());
+    assert_eq!(desk.last("x"), run);
+    assert_eq!(read(&desk.base.join("ran")), "x\n");
+}
+
+#[test]
+fn a_run_can_be_stopped_while_it_is_prepared() {
+    let desk = Desk::new();
+    let check = "touch checking; while [ ! -e go ]; do sleep 0.05; done";
+    desk.ok(&[
+        "add", "x", "--every", "1h", "--folder", "repo", "--check", check, "--", "true",
+    ]);
+    desk.due("x", 5);
+    let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+    let mut tick = cmd
+        .args(["auto", "tick"])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("the check", || desk.base.join("repo/checking").exists());
+    desk.ok(&["stop", "x"]);
+    assert_eq!(desk.last("x")["result"], "stopped");
+    fs::write(desk.base.join("repo/go"), "").unwrap();
+    assert!(tick.wait().unwrap().success());
+    assert_eq!(desk.last("x")["result"], "stopped");
+}
+
+#[test]
 fn serve_runs_alone_and_ends_on_a_signal() {
     let desk = Desk::new();
     desk.ok(&[

@@ -58,6 +58,8 @@ impl Claim {
     /// Claim a run a person asks for.
     pub fn by_hand(store: &Store, d: &Definition, now: Timestamp) -> Result<Self, String> {
         let dir = store.lock(&d.name)?;
+        // It may have been removed or changed until here.
+        let d = &store.load(&d.name)?;
         let mut runs = dir.runs(store)?;
         if d.overlap == Overlap::Skip
             && let Some(run) = runs.runs.iter().rfind(|r| r.outcome.going())
@@ -85,11 +87,22 @@ impl Claim {
             Ok(Some(_)) => {}
             Ok(None) => {
                 let note = "The check said that nothing is needed";
-                store.update(name, id, |r| r.finish(Outcome::NotNeeded, note))?;
+                store.update(name, id, |r| {
+                    if r.outcome == Outcome::Starting {
+                        r.finish(Outcome::NotNeeded, note);
+                    }
+                })?;
             }
             Err(e) => {
-                store.update(name, id, |r| r.finish(Outcome::Failed, e.as_str()))?;
-                if !self.manual {
+                // One that was stopped meanwhile keeps that result.
+                let mut failed = false;
+                store.update(name, id, |r| {
+                    failed = r.outcome == Outcome::Starting;
+                    if failed {
+                        r.finish(Outcome::Failed, e.as_str());
+                    }
+                })?;
+                if failed && !self.manual {
                     push::failure(name, id, Outcome::Failed);
                 }
             }
@@ -154,13 +167,22 @@ impl Claim {
             vars: &vars,
         };
         // Written first: the session may be faster than this process.
+        let mut wanted = false;
         store.update(&d.name, self.id, |r| {
+            wanted = r.outcome == Outcome::Starting;
             r.folder = Some(folder);
             r.launched = Some(Timestamp::now().as_second());
         })?;
+        if !wanted {
+            return Err("It was stopped before it began".into());
+        }
         let session = sessions::start(&place.root, start);
         let session = session.map_err(|e| format!("Could not start a session · {e}"))?;
-        store.update(&d.name, self.id, |r| r.session = Some(session))?;
+        store.update(&d.name, self.id, |r| {
+            r.session = Some(session);
+            // Starting the daemon can take a while.
+            r.launched = Some(Timestamp::now().as_second());
+        })?;
         Ok(Some(session))
     }
 
@@ -284,9 +306,22 @@ pub fn stop(store: &Store, name: &str, run: &Run) -> Result<(), String> {
         let open = store.open(name, run.id);
         let runs = store.runs(name)?;
         let now = runs.iter().find(|r| r.id == run.id);
-        // A session that just started has not taken over its run yet.
         if !open && !now.is_some_and(|r| r.outcome.going()) {
             return Ok(());
+        }
+        // Still at its check, its worktree or the start of its session. Each
+        // of these looks at the record before it goes on.
+        if now.is_some_and(|r| r.outcome == Outcome::Starting) {
+            let mut stopped = false;
+            store.update(name, run.id, |r| {
+                stopped = r.outcome == Outcome::Starting;
+                if stopped {
+                    r.finish(Outcome::Stopped, "Ended before it began");
+                }
+            })?;
+            if stopped {
+                return Ok(());
+            }
         }
         if let Some(pid) = now.and_then(|r| r.pid).filter(|_| open && !told) {
             // SAFETY: a signal to a process of this user. While it holds the
