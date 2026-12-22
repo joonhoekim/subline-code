@@ -170,7 +170,8 @@ impl Value {
     }
 }
 
-fn hidden(c: char) -> bool {
+/// Characters nobody sees in a text they are asked to approve.
+pub fn hidden(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 

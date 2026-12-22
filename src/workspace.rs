@@ -4,7 +4,7 @@ use crate::{
     dock::{Dock, Edge},
     files::{Files, Place, TextView},
     projects::Tree,
-    sessions::{Session, clean},
+    sessions::Session,
     viewport::Viewport,
 };
 use std::path::{Path, PathBuf};
@@ -532,7 +532,9 @@ pub fn history(
             if let Some(i) = owner {
                 result[i].push(Record {
                     session: s.name.clone(),
-                    transcript: a.transcript.as_deref().map(clean),
+                    transcript: a.transcript.clone(),
+                    resume: a.resume.clone(),
+                    cwd: a.cwd.clone(),
                     at: a.at_ms,
                 });
             }

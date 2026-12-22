@@ -393,7 +393,9 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.wait_for("did not listen");
     telegram.write(CHAT, "/new 1 fix it", json!({}));
     telegram.wait_for("claude started in");
-    until(|| fs::read_to_string(root.join("started")).is_ok_and(|s| s == "fix it\nno service\n"));
+    until(|| {
+        fs::read_to_string(root.join("started")).is_ok_and(|s| s == "--\nfix it\nno service\n")
+    });
     fs::write(root.join("done-lead"), "").unwrap();
     fs::write(root.join("end"), "").unwrap();
 }

@@ -542,7 +542,11 @@ fn a_program_runs_in_a_session_and_its_output_is_kept() {
 #[ignore = "needs a matching subline-terminald on PATH"]
 fn an_agents_turn_ends_the_run_and_its_unused_session_goes_with_the_next() {
     let desk = Desk::with_daemon();
-    desk.program("claude", "echo \"asked: $1\"; exec sleep 600");
+    // The prompt is the last argument, after `--`.
+    desk.program(
+        "claude",
+        "for last; do :; done; echo \"asked: $last\"; exec sleep 600",
+    );
     desk.ok(&[
         "add",
         "night",

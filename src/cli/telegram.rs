@@ -1,7 +1,8 @@
 //! `slc telegram`: set up a bot and run the server for it.
 use super::{Command, words};
 use crate::{
-    agent_command, projects,
+    agents::catalog,
+    projects,
     sessions::{agent_program, clean},
     tasks::{age, here, is_worker, now_ms, own_place, state_dir},
     telegram::{
@@ -244,12 +245,15 @@ fn add_project(accounts: &Accounts, folder: &str, agent: Option<&str>) -> Result
     let agent = match agent {
         Some(name) => name.to_owned(),
         None => {
-            let installed = agent_command::installed();
-            let first = installed.first().context("no agent is installed")?;
-            (*first).to_owned()
+            let mut installed = catalog::catalog().into_iter();
+            let first = installed.find(|a| a.prompt != catalog::Prompt::None);
+            first
+                .context("no agent that takes an instruction is installed")?
+                .id
         }
     };
-    agent_command::command(&agent, "").map_err(Error::msg)?;
+    // The phone always sends an instruction, and not every agent takes one.
+    catalog::command(&agent, "x").map_err(Error::msg)?;
     println!(
         "{agent} can be started in {} from the phone.",
         clean(&root.to_string_lossy())

@@ -4,7 +4,7 @@ use super::{
     runs::Run,
     schedule::{self, Schedule},
 };
-use crate::agent_command;
+use crate::agents::catalog;
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Value};
@@ -192,7 +192,7 @@ impl Definition {
         let prompt = from.text("prompt")?.unwrap_or_default();
         let program = match (from.text("agent")?, from.words("command")?) {
             (Some(agent), None) => {
-                agent_command::check(&agent, &prompt)?;
+                catalog::check(&agent, &prompt)?;
                 Program::Agent(agent)
             }
             (None, Some(words)) if prompt.is_empty() => Program::Command(words),

@@ -4,12 +4,11 @@ use super::{
     journal::{self, Entry},
 };
 use crate::{
-    agent_command,
+    agents::{catalog, launcher},
     decisions::{Item, Question, Questions, Reply, Request, Verdict, requests::Watch},
     notify::place,
-    project_settings::Stores,
+    projects,
     sessions::{self, agent_program, clean, display_name, is_workbench},
-    setup,
     tasks::{Whose, local_daemon, now_ms, place_at, short, tell_agent, whose},
 };
 use anyhow::{Context, Result, ensure};
@@ -378,7 +377,7 @@ impl Desk {
                 let text = sessions_text().unwrap_or_else(|e| clean(&format!("{e:#}")));
                 self.say(account, m.chat, &text)
             }
-            "/projects" => self.say(account, m.chat, &projects(account)),
+            "/projects" => self.say(account, m.chat, &allowed(account)),
             "/send" => self.act(account, m.chat, "send", rest, || send(rest)),
             "/new" => self.act(account, m.chat, "start", rest, || start(account, rest)),
             _ if command.starts_with('/') => self.say(account, m.chat, HELP),
@@ -510,7 +509,7 @@ fn send(rest: &str) -> Result<String> {
     Ok(format!("Typed into {}.", display_name(session)))
 }
 
-fn projects(account: &Account) -> String {
+fn allowed(account: &Account) -> String {
     if account.projects.is_empty() {
         return "No project is allowed. On the computer: slc telegram projects add FOLDER".into();
     }
@@ -529,9 +528,12 @@ fn start(account: &Account, rest: &str) -> Result<String> {
     ensure!(project.root.is_dir(), "the folder is gone");
     // A daemon started from here would end with the service.
     sessions::connect().context(NO_DAEMON)?;
-    let command = agent_command::command(&project.agent, &text).map_err(anyhow::Error::msg)?;
-    let settings = Stores::user().load(&project.root);
-    let id = setup::program_in(&project.root, &settings, command).map_err(anyhow::Error::msg)?;
+    let agent = catalog::find(&project.agent).map_err(anyhow::Error::msg)?;
+    let command = agent.start(&text).map_err(anyhow::Error::msg)?;
+    let trees = projects::direct(std::slice::from_ref(&project.root));
+    let tree = trees.iter().find(|t| t.root == project.root);
+    let main = tree.map_or(&project.root, |t| &t.project);
+    let id = launcher::start(&agent, main, &project.root, command).map_err(anyhow::Error::msg)?;
     Ok(format!(
         "{} started in {} as session {id}.",
         project.agent,

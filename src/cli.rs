@@ -1,5 +1,6 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
+mod agent;
 pub(crate) mod artifact;
 mod ask;
 mod auto;
@@ -13,6 +14,7 @@ mod open;
 mod ports;
 mod project;
 mod pull;
+mod quick;
 mod show;
 mod task;
 mod telegram;
@@ -45,12 +47,14 @@ pub struct Command {
 }
 
 const COMMANDS: &[Command] = &[
+    agent::COMMAND,
     show::COMMAND,
     windows::COMMAND,
     artifact::COMMAND,
     browser::COMMAND,
     ports::COMMAND,
     project::COMMAND,
+    quick::COMMAND,
     context::COMMAND,
     notes::COMMAND,
     ask::COMMAND,

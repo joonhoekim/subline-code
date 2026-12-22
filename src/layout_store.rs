@@ -1,5 +1,6 @@
 //! One writer per window. Keep the directory locked across atomic file replacements.
 mod snapshot;
+pub use snapshot::Place;
 #[cfg(test)]
 mod tests;
 

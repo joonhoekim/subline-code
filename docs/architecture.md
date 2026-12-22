@@ -39,11 +39,15 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/changes.rs`, `src/changes/` | Git status, patches and changes to the index and files |
 | `src/files.rs`, `src/files/`, `src/quick_open.rs`, `src/search.rs`, `src/find.rs` | File tree, previews, opening files by name, searching their contents and finding text in a page |
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
-| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
+| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
 | `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
+| `src/agents/` | The known agents, the dialog for a new session and resuming a conversation |
+| `src/quick.rs`, `src/quick/`, `src/shell.rs` | Quick commands, their approval and quoting |
+| `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
+| `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
@@ -124,6 +128,14 @@ A worker may discover independent work after the lead has divided the original t
 A delegation associates a new task with the specific parent run and the original root run. The store checks capacity, creates the assignment, issues its first ticket and records the caller’s request in one immediate transaction. A retry of a child task retains its parent and slot. A replacement parent has a new run ID and cannot take over its predecessor’s children.
 
 A parent could otherwise submit a stale result while a child was still editing files. SQLite triggers require accepted children before submission and retire outstanding descendants when a parent stops. The existing watch stream records these transitions. An observed exit without a report counts as a stop. A lost supervisor alone still requires the lead to check the process.
+
+## Sessions from before a reboot
+
+The daemon keeps no record of its sessions on disk, and slc does not ask it to. A window already receives the session list, so a background reader notes the sessions of its worktrees in a private file about every two seconds. All windows share the file under a lock. The device, inode and change time of the daemon's socket tell one daemon from the next. When they change, the sessions of the old daemon move to the list that is offered. A program that still runs under a socket with another name goes on, and what is known of it moves along.
+
+A session that ends while its daemon goes on is not offered. A shutdown can end the sessions a moment before the daemon, so one that was killed by a signal counts as open for another 30 seconds. An exit with a code below 128 counts as closed at once. Opening takes the entries off the list under the lock first, so two windows cannot start the same conversation twice. Entries that fail to start are put back.
+
+Resuming a conversation goes through the same file. An agent reports its conversation only some seconds after its start, so a window that looked at the reports alone could start it twice. The start happens under the lock and is noted with its session. Whoever comes next finds that session, until its agent ends or reports another conversation.
 
 ## Coordination across restarts
 
