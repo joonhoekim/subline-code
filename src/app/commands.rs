@@ -205,6 +205,7 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &automations::OPEN,
     &forge::PULL,
     &forge::ISSUES,
     &forge::SEARCH,

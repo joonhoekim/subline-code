@@ -51,11 +51,18 @@ pub fn names() -> String {
     names.join(", ")
 }
 
+fn find(name: &str) -> Result<&'static Known, String> {
+    let known = KNOWN.iter().find(|k| k.name == name);
+    known.ok_or_else(|| format!("Unknown agent {name:?}. Use one of {}", names()))
+}
+
+/// Whether the agent could start with this instruction once it is installed.
+pub fn check(name: &str, prompt: &str) -> Result<(), String> {
+    arguments(find(name)?, prompt).map(drop)
+}
+
 pub fn command(name: &str, prompt: &str) -> Result<Vec<String>, String> {
-    let known = KNOWN
-        .iter()
-        .find(|k| k.name == name)
-        .ok_or_else(|| format!("Unknown agent {name:?}. Use one of {}", names()))?;
+    let known = find(name)?;
     if !on_path(known.name) {
         return Err(format!("{name} is not on PATH"));
     }
