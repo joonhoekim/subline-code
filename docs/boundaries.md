@@ -24,6 +24,7 @@ These limits hold for every feature. A feature's own document says how it behave
 
 ## Attention
 
+- A command may open a tab, change the diff list and show one line in the status bar. It takes the focus only when `--focus` is given, and never from a dialog.
 - Worker progress stays in the command line and with the lead. Adding workers does not add rows, badges or alerts to the workbench.
 - A question the lead asks on the user's behalf, and an agent's permission request in a session the user opened, may be shown in the workbench.
 - Background work backs off when nothing changes and stops when nothing shows it. A window left open costs close to nothing.

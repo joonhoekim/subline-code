@@ -29,6 +29,9 @@ impl App {
         {
             return Ok(true);
         }
+        if matches!(e, Event::Key(_) | Event::Paste(_)) && self.hands_off() {
+            return Ok(true);
+        }
         if self.interrupted && !self.overlay.has(|o| o.outlives_session()) {
             self.close_overlay();
         }

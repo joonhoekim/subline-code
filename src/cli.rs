@@ -5,9 +5,11 @@ mod context;
 mod open;
 mod ports;
 mod project;
+mod show;
 mod task;
 mod terminal;
 mod usage;
+mod windows;
 mod worker;
 mod worktree;
 
@@ -31,6 +33,8 @@ pub struct Command {
 }
 
 const COMMANDS: &[Command] = &[
+    show::COMMAND,
+    windows::COMMAND,
     artifact::COMMAND,
     ports::COMMAND,
     project::COMMAND,

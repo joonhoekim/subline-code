@@ -3,6 +3,7 @@
 mod changes;
 mod commands;
 pub mod files;
+pub mod incoming;
 mod input;
 pub mod projects;
 mod run;
@@ -16,6 +17,7 @@ pub mod worktrees;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
+pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use run::run;
 pub use search::SearchAction;
@@ -64,6 +66,7 @@ pub enum Action {
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
+    Incoming(IncomingAction),
     Usage,
     Settings,
     Saved,
@@ -94,6 +97,7 @@ impl Action {
             Action::Changes(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
+            Action::Incoming(a) => a == IncomingAction::Dismiss,
             Action::Tools(_)
             | Action::Usage
             | Action::Settings
@@ -143,6 +147,7 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub incoming: incoming::Incoming,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -206,6 +211,7 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            incoming: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -242,6 +248,7 @@ impl App {
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
+            Action::Incoming(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
             Action::Saved => {
@@ -275,10 +282,12 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
+        let asked = self.poll_incoming();
         self.poll_tools()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
             || searched
+            || asked
     }
 }

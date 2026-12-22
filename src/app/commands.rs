@@ -184,6 +184,7 @@ pub const ALL: &[&Command] = &[
     &DRAG_BORDER,
     &SAVED,
     &files::OPEN,
+    &incoming::SHOW,
     &search::SHOW,
     &search::NEXT,
     &search::PREVIOUS,

@@ -170,6 +170,16 @@ Preview loading classifies sanitised text with limn-hl once. Drawing resolves to
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
+## Commands to a running window
+
+An agent that has changed a file needs a way to put it in front of the user. Each window listens on a socket of its own, named after its process, in `$XDG_RUNTIME_DIR/subline-code`, or in `run` under the state directory where there is no runtime directory. The folder is private (0700) and the window compares the user of each peer with its own. A connection carries one question and one answer. Both are JSON behind a length of at most 64 KiB and name the version of the messages, so a window that runs an older build is told apart from a broken one. A window removes the sockets of windows that were killed when it starts.
+
+Threads read the messages, scan a repository for `--diff` and look for new worktrees. The event loop only answers from what it holds. An external editor stops that loop, so a question expires after three seconds and the command says that the window does not answer. An expired question is never carried out later.
+
+The command asks every window how near its session is: focused, in a tab, or started from the window, for the session itself and then for its parents. Session numbers count only when both use the same daemon. Without a session the only window is taken, then the only one that knows the path. A tie is an error that lists the windows, because a file in the wrong window looks like a file that was never opened.
+
+A window shows only paths of its projects. Opening takes no focus because the user may be typing. The tab it adds is replaced by the next one until the user has seen it, and a page the user is reading keeps its place. `src/channel.rs` holds the messages, `src/app/incoming.rs` what the window does with them.
+
 ## Continuing development
 
 Use [the setup and verification commands](../README.md#development) and [task commands](orchestration.md). Reproduce workbench integration issues in a private session. Open two windows, select the same disposable terminal, then change the worktree in only one window. Check that the other window still receives input and that no keystroke reaches an unintended session.
