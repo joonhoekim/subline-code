@@ -167,3 +167,14 @@ fn folders_follow_the_template_and_a_repository_cannot_send_them_far() {
     }
     assert!(check("../trees/{project}/{branch}", true));
 }
+
+#[test]
+fn a_command_with_a_character_nobody_sees_is_refused() {
+    let key = find("setup").unwrap();
+    for c in ['\u{ad}', '\u{61c}', '\u{202e}', '\u{e0041}', '\u{1b}', '\r'] {
+        let value = Value::Text(format!("make{c} test"));
+        assert!(keys::check(key, &value, true).is_err(), "{c:?}");
+    }
+    let value = Value::Text("make\n\techo 한글".into());
+    assert_eq!(keys::check(key, &value, true), Ok(()));
+}

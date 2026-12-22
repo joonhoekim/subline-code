@@ -6,7 +6,7 @@ use crate::{
     remove::{self, Choice, Failure, Kind, Progress},
     tasks,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     ffi::OsString,
     path::{Component, Path, PathBuf},
@@ -135,8 +135,9 @@ pub fn run(args: &[OsString]) -> Result<()> {
             Script::None => None,
             Script::Ready(text) => Some(text),
             Script::Unapproved(text) => {
-                project::settle(&stores, &project, "archive", &text, approval)
-                    .context("Or leave it out with --skip-archive")?;
+                project::settle(&stores, &project, "archive", &text, approval).map_err(|e| {
+                    anyhow!("Nothing was removed. {e}. Leave it out with --skip-archive")
+                })?;
                 settings = stores.load(&project);
                 Some(text)
             }
