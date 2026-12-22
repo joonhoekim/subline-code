@@ -2,7 +2,7 @@
 use super::*;
 
 use crate::{
-    forge::{self, links, start},
+    forge::{links, start},
     widgets::Prompt,
 };
 use overlay::Flow;
@@ -107,7 +107,7 @@ impl ForgeAction {
             }
             Self::Open(target) => {
                 let address = app.address(target).ok_or("No page to open")?;
-                forge::browse(&address)?;
+                app.forge.browser.open(&address)?;
             }
             Self::AddLink => app.add_link(),
             Self::Unlink(i) => {
