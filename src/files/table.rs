@@ -206,7 +206,6 @@ impl Preview {
     }
 
     pub(super) fn draw_table(&self, f: &mut Frame, area: Rect) {
-        self.area.set(area);
         self.height.set(area.height.into());
         // A line that was asked for is about the record of that number. The
         // other goal is the place of the tab itself.

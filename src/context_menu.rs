@@ -2,8 +2,9 @@
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
     AgentAction, ChangeAction, CommitAction, ExplorerAction, FileAction, ForgeAction,
-    ProjectAction, QuickAction, ReadAction, ReviewAction, SearchAction, SessionAction, TabAction,
-    ToolAction, ViewAction, WorktreeAction, command, explorer::Verb,
+    ProjectAction, QuickAction, ReadAction, ResourceAction, ReviewAction, SearchAction,
+    SelectionAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    explorer::Verb,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -247,9 +248,10 @@ impl App {
                         command::explorer::COPY_RELATIVE.name,
                         Explore(Verb::CopyRelative, path.clone(), false),
                     );
-                    for (label, action) in self.copy_menu(i) {
-                        add(label, Run(action));
-                    }
+                    add(
+                        command::files::COPY_PLACE.name,
+                        Run(Action::Files(FileAction::CopyPlace(i))),
+                    );
                     add(
                         command::explorer::REVEAL.name,
                         Run(Action::Explorer(ExplorerAction::Reveal(i))),
@@ -306,6 +308,10 @@ impl App {
                     add(
                         command::sessions::NEW.name,
                         Run(Action::Sessions(SessionAction::New)),
+                    );
+                    add(
+                        command::resources::SHOW.name,
+                        Run(Action::Resources(ResourceAction::Show)),
                     );
                 }
             },
@@ -426,13 +432,25 @@ impl App {
             }
             None if let Some(tab) = self.file_at(at) => {
                 pages.push(w.tabs.get(tab)?.page.clone());
-                for (label, action) in self.copy_menu(tab) {
-                    add(label, Run(action));
+                if self.selection(tab).is_some() {
+                    use SelectionAction::{Copy, Send};
+                    for (name, action) in [
+                        (command::selection::COPY.name, Copy(tab)),
+                        (command::selection::SEND.name, Send(tab)),
+                    ] {
+                        add(name, Run(Action::Selection(action)));
+                    }
                 }
-                let note = Action::Review(ReviewAction::Note(tab));
-                add(command::review::NOTE.name, Run(note));
-                let edit = Action::Files(FileAction::Edit(tab));
-                add(command::files::EDIT.name, Run(edit));
+                add(
+                    command::review::NOTE.name,
+                    Run(Action::Review(ReviewAction::Note(tab))),
+                );
+                add(
+                    command::files::EDIT.name,
+                    Run(Action::Files(FileAction::Edit(tab))),
+                );
+                let place = Action::Files(FileAction::CopyPlace(tab));
+                add(command::files::COPY_PLACE.name, Run(place));
                 let reveal = Action::Explorer(ExplorerAction::Reveal(tab));
                 add(command::explorer::REVEAL.name, Run(reveal));
             }
@@ -496,6 +514,13 @@ impl App {
             paths,
             rows,
         })
+    }
+
+    /// The tab whose file is drawn at a position.
+    pub fn file_at(&self, at: Position) -> Option<usize> {
+        let pane = self.layout.geometry.at(at)?;
+        let inside = pane.body().contains(at);
+        (inside && self.file_preview(pane.tab).is_some()).then_some(pane.tab)
     }
 
     pub fn open_menu(&mut self, origin: Position) {

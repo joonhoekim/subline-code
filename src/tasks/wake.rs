@@ -3,11 +3,11 @@
 //! Nothing in slc runs all the time. While waking is on, a small helper runs for
 //! the lead. The commands of its workers start it when it is missing, and it ends
 //! by itself once no run is left to watch.
-use super::{
-    Options, id, observe, place,
+use super::{Options, id, observe, place};
+use crate::{
+    sessions::clean,
     typing::{self, Typed, Who},
 };
-use crate::sessions::clean;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::{File, TryLockError},
@@ -291,14 +291,14 @@ fn attempt(
             if let Some(seq) = claimed {
                 db.unclaim_wake(lead, seq)?;
             }
-            db.wake_note(lead, why)
+            db.wake_note(lead, why.text())
         }
         (Ok(Typed::Unsent(why)), claimed) => {
             *deaf = rest;
             if let Some(seq) = claimed {
                 db.unclaim_wake(lead, seq)?;
             }
-            db.wake_note(lead, why)
+            db.wake_note(lead, why.text())
         }
         // Lost on the way. Whether the line arrived is unknown, so it stays claimed.
         (Err(e), _) => db.wake_note(lead, &clean(&format!("{e:#}"))),

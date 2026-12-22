@@ -125,7 +125,7 @@ fn selected_lines_of_a_file_go_into_a_note_and_a_mark_opens_it() {
     let to = rendered_point(&mut app, "three", 120, 24);
     drag(&mut app, from, (to.0 + 1, to.1));
     let file = app.current().files.preview().unwrap();
-    assert_eq!(file.selected_text().as_deref(), Some("two\nth"));
+    assert_eq!(file.selected().unwrap().text, ["two", "th"]);
     key(&mut app, Key::Char('C'));
     let text = screen(&mut app, 120, 24).join("\n");
     assert!(text.contains("Lines 2-3"), "{text}");
@@ -134,7 +134,7 @@ fn selected_lines_of_a_file_go_into_a_note_and_a_mark_opens_it() {
     let shift = KeyEvent::new(Key::Down, KeyModifiers::SHIFT);
     app.handle(Event::Key(shift)).unwrap();
     let file = app.current().files.preview().unwrap();
-    assert_eq!(file.selected_text().as_deref(), Some("two\nthree\nfour"));
+    assert_eq!(file.selected().unwrap().text, ["two", "three", "four"]);
     key(&mut app, Key::Esc);
     assert!(!app.current().files.preview().unwrap().has_selection());
     // A click names the line for a note.
@@ -146,13 +146,6 @@ fn selected_lines_of_a_file_go_into_a_note_and_a_mark_opens_it() {
     pointer_event(&mut app, note, MouseEventKind::Up(MouseButton::Left));
     let text = screen(&mut app, 120, 24).join("\n");
     assert!(text.contains("Lines 3 "), "{text}");
-}
-
-#[test]
-fn quoted_code_gets_a_fence_that_it_does_not_contain() {
-    let path = Path::new("a.rs");
-    assert_eq!(super::fenced(path, "x"), "```rs\nx\n```");
-    assert_eq!(super::fenced(path, "````"), "`````rs\n````\n`````");
 }
 
 /// Do what the background reader does for the first tab.

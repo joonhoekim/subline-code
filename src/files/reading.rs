@@ -10,7 +10,7 @@ use crate::{
     find::Marks,
     settings::{Kind, Preferences, Setting},
 };
-use ratatui::{Frame, layout::Rect, style::Style, text::Line};
+use ratatui::{Frame, layout::Rect, text::Line};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -122,6 +122,7 @@ impl Preview {
     }
 
     pub fn toggle_reading(&self) {
+        self.clear_selection();
         self.set_view(TextView {
             rendered: !self.view().rendered,
             byte: 0,
@@ -247,17 +248,6 @@ impl Preview {
         document.text_at(&rows, self.row(&rows))
     }
 
-    /// The source lines behind the rows on screen.
-    pub(super) fn reading_rows(&self, height: usize) -> Vec<(usize, usize)> {
-        let width = self.layout.width.get();
-        let Some(document) = self.reading().filter(|_| width > 0) else {
-            return vec![];
-        };
-        let rows = document.rows(width);
-        let shown = rows.iter().skip(self.row(&rows)).take(height);
-        shown.map(|row| row.source).collect()
-    }
-
     pub(super) fn draw_reading(
         &self,
         f: &mut Frame,
@@ -274,7 +264,6 @@ impl Preview {
             width: area.width - 2 * margin,
             ..area
         };
-        self.area.set(area);
         self.layout.width.set(area.width.into());
         self.height.set(area.height.into());
         let Some(document) = self.reading() else {
@@ -288,13 +277,10 @@ impl Preview {
         let first = self.row(&rows);
         let marked = self.mark.get().map(|mark| mark.line);
         let targets = document.draw(f, area, first, marked, marks, pictures);
-        if let Some(selected) = self.selected_lines() {
-            for (row, shown) in area.rows().zip(&rows[first.min(rows.len())..]) {
-                let (from, to) = shown.source;
-                if from <= *selected.end() && to >= *selected.start() {
-                    let style = Style::new().bg(theme::get().selected);
-                    f.buffer_mut().set_style(row, style);
-                }
+        for (line, row) in area.rows().zip(rows.iter().skip(first)) {
+            for part in row.parts.iter().filter(|p| p.x < line.width) {
+                let at = Rect::new(line.x + part.x, line.y, line.width - part.x, 1);
+                self.selecting.drew(at, part.text, part.range.clone());
             }
         }
         let left = rows.len().saturating_sub(first);

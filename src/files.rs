@@ -1,5 +1,6 @@
 mod find;
 mod highlight;
+mod lines;
 pub mod link;
 mod listing;
 mod markdown;
@@ -7,7 +8,7 @@ pub mod operate;
 pub mod picture;
 mod place;
 mod reading;
-pub mod select;
+mod select;
 mod table;
 mod text;
 
@@ -132,7 +133,7 @@ pub struct Preview {
     mark: Cell<Option<place::Mark>>,
     /// Where the text was drawn last.
     area: Cell<Rect>,
-    selection: Cell<Option<select::Selection>>,
+    selecting: select::Selecting,
     table: RefCell<Option<Table>>,
     picture: Option<picture::Picture>,
     /// Where a tab became spaces, as (line, byte), for columns from other tools.
@@ -595,7 +596,7 @@ impl Preview {
             goal: Default::default(),
             mark: Default::default(),
             area: Default::default(),
-            selection: Default::default(),
+            selecting: Default::default(),
             table: Default::default(),
             picture: None,
             tabs: vec![],
@@ -617,7 +618,6 @@ impl Preview {
             line: place::follow(&old.lines, &self.lines, mark.line),
             ..mark
         }));
-        self.keep_selection(old);
         // Its rows stay on screen until the new ones are read.
         self.table.replace(old.table.borrow().clone());
         if let (Some(new), Some(old)) = (&self.picture, &old.picture) {
@@ -749,7 +749,7 @@ impl Preview {
             goal: Default::default(),
             mark: Default::default(),
             area: Default::default(),
-            selection: Default::default(),
+            selecting: Default::default(),
             table: Default::default(),
             picture,
             tabs,

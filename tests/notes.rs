@@ -73,6 +73,8 @@ struct Double {
     bracketed: bool,
     /// The user has typed something and not submitted it.
     draft: bool,
+    /// What the input of the program shows at first.
+    before: &'static str,
     /// The sessions once so many clients have come, or once text has.
     next: Option<(Next, Vec<SessionInfo>)>,
 }
@@ -98,6 +100,7 @@ impl Double {
                 if let Some((_, list)) = self.next.take_if(|(at, _)| *at == Next::Client(n)) {
                     self.list = list;
                 }
+                let mut shown = self.before.to_owned();
                 let limit = Some(Duration::from_secs(10));
                 socket.set_read_timeout(limit).unwrap();
                 while let Ok(Some(request)) = wire::read(&mut socket) {
@@ -111,7 +114,7 @@ impl Double {
                             acts.push(act.clone());
                             match act {
                                 Act::Peek { .. } => {
-                                    let mut screen = screen();
+                                    let mut screen = screen(&shown);
                                     screen.modes.bracketed_paste = self.bracketed;
                                     Notice::Peek {
                                         name: self.list[0].name.clone(),
@@ -122,7 +125,7 @@ impl Double {
                                     taken: !(unless_draft && self.draft),
                                     draft: self.draft,
                                 },
-                                Act::Send { .. } => {
+                                Act::Send { bytes, .. } => {
                                     if let Some((_, list)) =
                                         self.next.take_if(|(at, _)| *at == Next::Paste)
                                     {
@@ -130,7 +133,7 @@ impl Double {
                                     }
                                     // The program shows what it got.
                                     if !matches!(self.next, Some((Next::Stuck, _))) {
-                                        self.list.iter_mut().for_each(|s| s.active_ms += 1);
+                                        shown.push_str(&String::from_utf8_lossy(&bytes));
                                     }
                                     continue;
                                 }
@@ -147,11 +150,24 @@ impl Double {
     }
 }
 
-fn screen() -> Screen {
+/// The rows of an input box that holds `text`.
+fn screen(text: &str) -> Screen {
+    let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let rows: Vec<_> = text.split('\r').collect();
+    let cell = |c| wire::Cell {
+        c,
+        extra: None,
+        fg: wire::Color::Foreground,
+        bg: wire::Color::Background,
+        flags: 0,
+        underline: None,
+        link: None,
+    };
+    let row = |row: &&str| format!("{row:<80}").chars().take(80).collect::<Vec<_>>();
     Screen {
         cols: 80,
-        rows: 1,
-        cells: vec![],
+        rows: rows.len() as u16,
+        cells: rows.iter().flat_map(row).map(cell).collect(),
         cursor: wire::Cursor {
             col: 0,
             row: 0,
@@ -233,6 +249,7 @@ fn a_send_pastes_under_a_hold_and_presses_enter_by_itself() {
         list: list(),
         bracketed: true,
         draft: false,
+        before: "> ",
         next: None,
     };
     let acts = double.start(&root, 2);
@@ -244,7 +261,7 @@ fn a_send_pastes_under_a_hold_and_presses_enter_by_itself() {
     let paste = printed.trim_end().replace('\n', "\r");
     assert_eq!(sent, [format!("\x1b[200~{paste}\x1b[201~"), "\r".into()]);
     assert!(
-        matches!(acts[1], Act::Hold { unless_draft: true }),
+        matches!(acts[0], Act::Hold { unless_draft: true }),
         "{acts:?}"
     );
     assert!(matches!(acts.last(), Some(Act::Release)));
@@ -258,6 +275,7 @@ fn a_send_pastes_under_a_hold_and_presses_enter_by_itself() {
             list: list(),
             bracketed,
             draft,
+            before: "> ",
             next: None,
         };
         double.start(&root, connections)
@@ -302,6 +320,7 @@ fn a_session_that_waits_for_an_answer_gets_nothing() {
         list: vec![lead],
         bracketed: true,
         draft: false,
+        before: "> ",
         next: None,
     };
     let acts = double.start(&root, 2);
@@ -323,6 +342,7 @@ fn a_number_that_belongs_to_another_program_now_gets_nothing() {
             list: vec![before],
             bracketed: true,
             draft: false,
+            before: "> ",
             next: Some((at, vec![after])),
         };
         let acts = double.start(&root, 2);
@@ -356,4 +376,50 @@ fn a_number_that_belongs_to_another_program_now_gets_nothing() {
     assert!(said.contains("not submitted"), "{said}");
     assert_eq!(sent.len(), 1);
     assert!(text(&slc(&root, &[])).contains("#1  not sent"));
+}
+
+#[test]
+fn a_draft_only_the_screen_knows_is_not_submitted() {
+    let (_dir, root) = worktree();
+    // As after a hot restart of the daemon, which forgets what was typed.
+    let double = Double {
+        list: vec![entry(3, "lead", "codex", &root)],
+        bracketed: true,
+        draft: false,
+        before: "> my draft ",
+        next: None,
+    };
+    let acts = double.start(&root, 2);
+    let out = slc(&root, &["send"]);
+    let said = text(&out);
+    assert!(
+        !out.status.success() && said.contains("did not submit"),
+        "{said}"
+    );
+    assert!(said.contains("may be in the input of lead"), "{said}");
+    // The user's words and the paste stay as they are.
+    assert_eq!(typed(&acts.join().unwrap()).len(), 1);
+    assert!(text(&slc(&root, &[])).contains("#1  not sent"));
+}
+
+#[test]
+fn an_alert_of_an_agent_that_reports_nothing_counts_as_a_question() {
+    let (_dir, root) = worktree();
+    let mut lead = entry(3, "lead", "codex", &root);
+    (lead.active_ms, lead.notified_ms) = (1000, 1000);
+    let double = Double {
+        list: vec![lead],
+        bracketed: true,
+        draft: false,
+        before: "> ",
+        next: None,
+    };
+    let acts = double.start(&root, 2);
+    let out = slc(&root, &["send"]);
+    assert!(
+        text(&out).contains("waiting for an answer"),
+        "{}",
+        text(&out)
+    );
+    assert!(typed(&acts.join().unwrap()).is_empty());
 }

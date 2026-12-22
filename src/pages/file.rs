@@ -2,7 +2,7 @@
 use super::{Page, Saved, saved::relative};
 use crate::{
     Action, App, Worktree,
-    app::{FileAction, ReviewAction, command},
+    app::{FileAction, ReviewAction, SelectionAction, command},
     files::Preview,
     find::{Control, Text},
     live,
@@ -98,6 +98,11 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         };
         layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
     };
+    if app.file_preview(index).is_some_and(Preview::has_selection) {
+        use SelectionAction::{Copy, Send};
+        control(7, "Send…", true, Action::Selection(Send(index)));
+        control(6, "Copy", false, Action::Selection(Copy(index)));
+    }
     let picture = app
         .file_preview(index)
         .is_some_and(|f| f.picture().is_some());
@@ -152,9 +157,6 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         }
         if file.is_reading() {
             return cut(crumb, 0, end);
-        }
-        if file.has_selection() && !compact {
-            control(6, "Copy", true, Action::Files(FileAction::Copy(index)));
         }
         let wrap = file.view().wrap;
         control(

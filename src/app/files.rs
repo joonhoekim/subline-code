@@ -26,13 +26,6 @@ pub enum FileAction {
     End(usize, bool),
     /// Choose from the links of the document.
     Links(usize),
-    /// Select lines from the keyboard, up or down.
-    Select(usize, i32),
-    Unselect(usize),
-    /// Copy the selected text.
-    Copy(usize),
-    /// Copy the selected text with its file and lines.
-    Quote(usize),
     /// Copy the path and the line.
     CopyPlace(usize),
     /// Follow a link, by its position in the document.
@@ -162,46 +155,6 @@ pub const PAN_RIGHT: Command = Command {
     available: |app| open_file(app).is_some(),
 };
 
-pub const SELECT_UP: Command = Command {
-    name: "Select lines up",
-    key: "Shift+↑",
-    bindings: &[alt_key(Key::Up, KeyModifiers::SHIFT)],
-    help: HelpRow::Shared,
-    action: |app| shown(app).map(|i| Action::Files(FileAction::Select(i, -1))),
-    available: |app| shown(app).is_some(),
-};
-pub const SELECT_DOWN: Command = Command {
-    name: "Select lines down",
-    key: "Shift+↓",
-    bindings: &[alt_key(Key::Down, KeyModifiers::SHIFT)],
-    help: HelpRow::Shared,
-    action: |app| shown(app).map(|i| Action::Files(FileAction::Select(i, 1))),
-    available: |app| shown(app).is_some(),
-};
-pub const COPY: Command = Command {
-    name: "Copy selection",
-    key: "y",
-    bindings: &[char('y').once()],
-    help: HelpRow::Group(|_| ("y  /  Shift+Y", "Copy the selected text / with its place")),
-    action: |app| selected(app).map(|i| Action::Files(FileAction::Copy(i))),
-    available: |app| selected(app).is_some(),
-};
-pub const QUOTE: Command = Command {
-    name: "Copy selection with file and lines",
-    key: "Shift+Y",
-    bindings: &[char('Y').once()],
-    help: HelpRow::Shared,
-    action: |app| selected(app).map(|i| Action::Files(FileAction::Quote(i))),
-    available: |app| selected(app).is_some(),
-};
-pub const UNSELECT: Command = Command {
-    name: "Clear selection",
-    key: "Esc",
-    bindings: &[Binding::new(Key::Esc)],
-    help: HelpRow::Shared,
-    action: |app| selected(app).map(|i| Action::Files(FileAction::Unselect(i))),
-    available: |app| selected(app).is_some(),
-};
 pub const COPY_PLACE: Command = Command {
     name: "Copy path and line",
     key: "",
@@ -240,25 +193,6 @@ fn two_views(app: &App) -> Option<usize> {
 
 fn markdown(app: &App) -> Option<usize> {
     open_file(app).filter(|&i| app.file_preview(i).is_some_and(Preview::is_markdown))
-}
-
-/// The active tab, when it shows a file and has the keyboard.
-fn shown(app: &App) -> Option<usize> {
-    open_file(app)
-        .filter(|&i| !app.focus_right && app.file_preview(i).is_some_and(Preview::shows_text))
-}
-
-/// The same, when text is selected in it.
-fn selected(app: &App) -> Option<usize> {
-    shown(app).filter(|&i| app.file_preview(i).is_some_and(Preview::has_selection))
-}
-
-/// Code between two fences that it does not contain itself.
-fn fenced(path: &Path, code: &str) -> String {
-    let ticks = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat((ticks + 1).max(3));
-    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    format!("{fence}{}\n{code}\n{fence}", clean(kind))
 }
 
 fn picture(app: &App) -> Option<usize> {
@@ -306,14 +240,7 @@ impl FileAction {
                 }
             }
             Self::Link(i, link) => app.follow_link(i, link)?,
-            Self::Select(i, delta) => app.adjust_file(i, |file| file.select_lines(delta)),
-            Self::Unselect(i) => app.adjust_file(i, Preview::clear_selection),
-            Self::Copy(i) => {
-                let text = app.file_preview(i).and_then(Preview::selected_text);
-                let text = text.ok_or("Select some text first")?;
-                context_menu::copy_bytes(text.as_bytes())?;
-            }
-            Self::Quote(i) | Self::CopyPlace(i) => {
+            Self::CopyPlace(i) => {
                 let w = app.current();
                 let Some(Page::File(path)) = w.tabs.get(i).map(|t| &t.page) else {
                     return Ok(());
@@ -326,11 +253,6 @@ impl FileAction {
                 text.extend(format!(":{first}").bytes());
                 if last > first {
                     text.extend(format!("-{last}").bytes());
-                }
-                if let Self::Quote(_) = self {
-                    let code = file.and_then(Preview::selected_text);
-                    let code = code.ok_or("Select some text first")?;
-                    text.extend(format!("\n{}\n", fenced(path, &code)).bytes());
                 }
                 context_menu::copy_bytes(&text)?;
             }
@@ -363,26 +285,6 @@ impl FileAction {
 }
 
 impl App {
-    /// The tab whose text is at this place on screen.
-    pub fn file_at(&self, at: ratatui::layout::Position) -> Option<usize> {
-        let pane = self.layout.geometry.at(at)?;
-        let file = self.file_preview(pane.tab)?;
-        file.holds(at).then_some(pane.tab)
-    }
-
-    /// What can be copied from a file.
-    pub fn copy_menu(&self, tab: usize) -> Vec<(&'static str, Action)> {
-        let mut items = vec![];
-        let file = self.file_preview(tab);
-        if file.is_some_and(Preview::has_selection) {
-            items.push((COPY.name, FileAction::Copy(tab)));
-            items.push((QUOTE.name, FileAction::Quote(tab)));
-        }
-        items.push((COPY_PLACE.name, FileAction::CopyPlace(tab)));
-        let actions = items.into_iter();
-        actions.map(|(name, a)| (name, Action::Files(a))).collect()
-    }
-
     /// Show a file of the selected worktree in a tab, at a position if given.
     pub fn open_file(&mut self, path: &Path, place: Option<Place>) -> Result<(), String> {
         self.remember();

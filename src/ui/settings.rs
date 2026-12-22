@@ -841,22 +841,26 @@ mod tests {
                 .draw(|f| app.layout = crate::ui::draw(f, app))
                 .unwrap();
         };
+        // Go on with the button or the wheel until the setting is on screen.
+        let split = Field::Declared(&crate::diff::SPLIT);
+        let targets = |app: &App| -> Vec<Action> {
+            let targets = app.layout.targets.iter();
+            targets.map(|(_, action)| *action).collect()
+        };
+        let shown = |app: &App| {
+            let choose = Action::Preference(Control::Choose(split, 0));
+            targets(app).contains(&choose)
+        };
         app.open_settings();
         draw(&mut app);
         click(&mut app, Control::Choose(Field::TerminalColors, 2));
         draw(&mut app);
-        let last = Control::Choose(Field::Declared(&crate::diff::SPLIT), 1);
-        let shown = |app: &App, control| {
-            let mut targets = app.layout.targets.iter();
-            targets.any(|(_, action)| *action == Action::Preference(control))
-        };
-        while !shown(&app, last) {
-            let mut targets = app.layout.targets.iter();
-            let more = targets.find_map(|(_, action)| match action {
-                Action::Preference(Control::Jump(to)) if *to != Field::Theme => Some(*to),
+        while !shown(&app) {
+            let more = targets(&app).into_iter().find_map(|action| match action {
+                Action::Preference(Control::Jump(field)) if field != Field::Theme => Some(field),
                 _ => None,
             });
-            click(&mut app, Control::Jump(more.expect("a next page")));
+            click(&mut app, Control::Jump(more.unwrap()));
             draw(&mut app);
         }
         click(
@@ -866,8 +870,8 @@ mod tests {
         assert!(app.preferences.on(&crate::diff::SPLIT));
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
-        for _ in 0..Field::visible(&app.preferences).count() {
-            if shown(&app, last) {
+        for _ in 0..30 {
+            if shown(&app) {
                 break;
             }
             settings_event(

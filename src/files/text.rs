@@ -86,15 +86,6 @@ impl Columns {
     }
 }
 
-/// What a row on screen shows of the source.
-pub(super) struct Part {
-    pub line: usize,
-    pub start: usize,
-    pub end: usize,
-    /// Cells left empty by a wide character that crosses the left edge.
-    pub gap: u16,
-}
-
 /// The bytes at which a line continues on another row of `width` cells.
 pub fn breaks(text: &str, width: usize, mut each: impl FnMut(usize)) {
     if text.len() <= width {
@@ -317,54 +308,20 @@ impl Preview {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
+        self.selecting.clear_pieces();
+        self.area.set(area);
         if self.shows_table() {
             self.draw_table(frame, area);
             return vec![];
         }
-        if self.is_reading() {
-            return self.draw_reading(frame, area, marks, pictures);
-        }
-        self.draw_source(frame, area, marks);
-        vec![]
-    }
-
-    /// The part of a line in a row on screen.
-    pub(super) fn source_row(&self, n: usize) -> Option<Part> {
-        let view = self.view();
-        if !view.wrap {
-            let line = self.top() + n;
-            let text = self.lines.get(line)?;
-            let (start, gap) = self.columns().clip(line, text, view.left);
-            let end = text.len();
-            return Some(Part {
-                line,
-                start,
-                end,
-                gap,
-            });
-        }
-        let rows = self.layout.rows.borrow();
-        let n = self.first_row(&rows) + n;
-        let &(line, start) = rows.starts.get(n)?;
-        let next = rows.starts.get(n + 1).filter(|(i, _)| *i == line);
-        Some(Part {
-            line,
-            start,
-            end: next.map_or(self.lines[line].len(), |&(_, byte)| byte),
-            gap: 0,
-        })
-    }
-
-    /// The first and the last line behind each row of a page of that height.
-    pub(super) fn lines_on_screen(&self, height: usize) -> Vec<(usize, usize)> {
-        if self.error.is_some() || !self.shows_text() {
-            return vec![];
-        }
-        if self.is_reading() {
-            return self.reading_rows(height);
-        }
-        let rows = (0..height).map_while(|n| self.source_row(n));
-        rows.map(|part| (part.line, part.line)).collect()
+        let targets = if self.is_reading() {
+            self.draw_reading(frame, area, marks, pictures)
+        } else {
+            self.draw_source(frame, area, marks);
+            vec![]
+        };
+        self.paint_selection(frame.buffer_mut());
+        targets
     }
 
     pub(super) fn draw_limit(&self, frame: &mut Frame, row: Rect) {
@@ -388,31 +345,46 @@ impl Preview {
         let width = usize::from(area.width).saturating_sub(digits + 3).max(1);
         self.layout.width.set(width);
         self.height.set(area.height.into());
-        self.area.set(area);
         self.settle();
         self.scroll_x(0);
         self.scroll(0);
-        for (n, row) in area.rows().enumerate() {
-            let Some(part) = self.source_row(n) else {
+        let view = self.view();
+        let rows = self.layout.rows.borrow();
+        let first = if view.wrap {
+            self.first_row(&rows)
+        } else {
+            self.top()
+        };
+        for (row, n) in area.rows().zip(first..) {
+            let (index, start) = if view.wrap {
+                rows.starts.get(n).copied().unwrap_or((self.lines.len(), 0))
+            } else {
+                (n, 0)
+            };
+            let Some(text) = self.lines.get(index) else {
                 if self.truncated {
                     self.draw_limit(frame, row);
                 }
                 break;
             };
-            let Part {
-                line: index,
-                start: byte,
-                end,
-                gap,
-            } = part;
-            let text = &self.lines[index];
             let buffer = frame.buffer_mut();
-            let gutter = if byte == 0 || !self.view().wrap {
+            let gutter = if start == 0 {
                 format!(" {:>digits$}  ", index + 1)
             } else {
                 format!(" {:>digits$}  ", "↳")
             };
             let (x, _) = buffer.set_stringn(row.x, row.y, gutter, row.width.into(), theme.muted);
+            let (byte, gap, end) = if view.wrap {
+                let end = rows
+                    .starts
+                    .get(n + 1)
+                    .filter(|(i, _)| *i == index)
+                    .map_or(text.len(), |&(_, byte)| byte);
+                (start, 0, end)
+            } else {
+                let (byte, gap) = self.columns().clip(index, text, view.left);
+                (byte, gap, text.len())
+            };
             let x = x.saturating_add(gap).min(row.right());
             let visible = &text[byte..end];
             let (end, _) =
@@ -432,9 +404,9 @@ impl Preview {
                 byte,
                 visible,
             );
+            let rest = Rect::new(x, row.y, row.right() - x, 1);
+            self.selecting.drew(rest, index, byte..byte + visible.len());
             let area = Rect::new(x, row.y, end - x, 1);
-            let drawn = Rect::new(x, row.y, row.right() - x, 1);
-            self.paint_selection(buffer, drawn, index, byte, visible);
             place::paint_marks(buffer, area, byte, visible, index, marks);
         }
     }
