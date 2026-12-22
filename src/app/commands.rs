@@ -51,7 +51,7 @@ impl Binding {
         self.code == key.code
             && match self.code {
                 // Terminals differ in what they report beside a letter.
-                Key::Char(_) => key.modifiers.contains(self.modifiers),
+                Key::Char(_) | Key::F(_) => key.modifiers.contains(self.modifiers),
                 _ => self.modifiers.is_empty() || key.modifiers == self.modifiers,
             }
     }
@@ -242,6 +242,8 @@ mod tests {
         let mut held = KeyEvent::new(Key::Char('w'), control);
         held.kind = KeyEventKind::Repeat;
         assert_eq!(find(&app, &held), None);
+        let back = Some(Action::Tabs(TabAction::Pane(-1)));
+        assert_eq!(press(&app, Key::F(7), control | KeyModifiers::SHIFT), back);
         // Without an open file, Ctrl+G and Ctrl+← fall back to the plain key.
         let changes = Some(Action::View(ViewAction::Select(Panel::Changes)));
         assert_eq!(press(&app, Key::Char('g'), control), changes);
