@@ -192,6 +192,28 @@ fn canonical_root(bytes: &[u8]) -> Option<PathBuf> {
     path.canonicalize().ok()
 }
 
+/// Without Git every repository opens as a plain folder, which looks like a
+/// fault of the repository.
+pub fn git_missing() -> bool {
+    missing(std::env::var_os("PATH").as_deref())
+}
+
+fn missing(path: Option<&std::ffi::OsStr>) -> bool {
+    !path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .any(|dir| dir.join("git").is_file())
+}
+
+/// What a command says about a folder that is no checkout.
+pub fn no_checkout() -> &'static str {
+    if git_missing() {
+        "git is not on PATH"
+    } else {
+        "A Git checkout is required"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,5 +400,17 @@ mod tests {
         assert_eq!(trees[1].project, main);
         assert_eq!(trees[1].root, base.join("live"));
         assert_eq!(trees[1].branch, &hash[..7]);
+    }
+
+    #[test]
+    fn git_is_looked_for_in_every_folder_of_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (empty, bin) = (dir.path().join("empty"), dir.path().join("bin"));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("git"), "").unwrap();
+        let path = |dirs: &[&PathBuf]| std::env::join_paths(dirs).unwrap();
+        assert!(!missing(Some(&path(&[&empty, &bin]))));
+        assert!(missing(Some(&path(&[&empty]))));
+        assert!(missing(None));
     }
 }
