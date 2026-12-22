@@ -2,6 +2,7 @@
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
 mod context;
+mod notes;
 mod open;
 mod ports;
 mod project;
@@ -34,6 +35,7 @@ const COMMANDS: &[Command] = &[
     ports::COMMAND,
     project::COMMAND,
     context::COMMAND,
+    notes::COMMAND,
     usage::COMMAND,
     task::COMMAND,
     worktree::COMMAND,

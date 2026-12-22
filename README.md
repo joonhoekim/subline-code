@@ -191,6 +191,16 @@ A note keeps a copy of its code and follows it when lines move. When the code is
 
 Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text you typed there is not submitted.
 
+An agent can read the notes itself:
+
+```bash
+slc notes list --json        # open notes; --all adds the resolved ones
+slc notes send --print       # the exact text; without --print it is sent
+slc notes send 3 5 --to lead --no-enter
+slc notes resolve 3
+slc notes clear --resolved   # or --sent, --all or IDs
+```
+
 ## Tabs and context menus
 
 Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
