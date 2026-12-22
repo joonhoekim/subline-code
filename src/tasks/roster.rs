@@ -93,7 +93,7 @@ fn advice(run: &Assigned, kind: &str) -> String {
             format!("slc continue on '#{}'", clean(session))
         }
         Some(session) if kind != "ended" => {
-            format!("subline-terminal capture {} -n 40", clean(session))
+            format!("subline-terminal capture '#{}' -n 40", clean(session))
         }
         _ => format!("slc task stop R{r} 'REASON', then slc task start T{task} --agent NAME"),
     }

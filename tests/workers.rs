@@ -968,6 +968,20 @@ fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
     assert_eq!(events("limit").len(), 2);
     assert!(events("stall").is_empty());
 
+    // Long after the reset it is stuck like any other, and the lead can look.
+    limited(now - 700);
+    let need = &worker(root, 1)["needs"][0];
+    assert_eq!(need["kind"], "error");
+    let look = need["command"].as_str().unwrap();
+    assert!(
+        isolated(root, "sh")
+            .args(["-c", look])
+            .status()
+            .unwrap()
+            .success(),
+        "{look}"
+    );
+
     // The command it names works for a session that its supervisor started.
     let words: Vec<_> = advice.split(' ').skip(1).collect();
     let number = words[2].trim_matches('\'');
