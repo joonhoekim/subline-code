@@ -297,7 +297,7 @@ A small helper process does this, one for each lead. `wake on`, a start, and the
 | What goes wrong | What happens |
 | --- | --- |
 | The helper is killed | The next report or start brings it back. Until then no stall is noticed. If it dies in the moment it types, that line may be lost, and the events stay in the inbox. |
-| The daemon restarts | A hot restart is passed over. It makes the daemon forget a draft, so slc also looks for text in front of its line and takes the line back. A draft that wrapped so that the line starts a row of its own is not seen. After a cold restart the session is gone, and waking goes off with a note. |
+| The daemon restarts | A hot restart is passed over, and the daemon still knows of a draft. It does not know of text recalled from a history, so slc also looks for text in front of its line and takes the line back. A draft that wrapped so that the line starts a row of its own is not seen. After a cold restart the session is gone, and waking goes off with a note. |
 | The agent quits and its shell is in front | Nothing is typed, so no shell runs the line. |
 | The line does not show, for example over a menu | It is taken back, as is a line that landed behind a draft. The helper tries again after the lead's next turn. |
 | The agent does not report its state through the hook | `wake on` refuses, also when somebody set a status by command, because a permission prompt would look like rest. Set up the slt hook, or keep a `task watch --attention` in the background. |

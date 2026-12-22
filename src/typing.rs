@@ -384,7 +384,8 @@ impl Typing<'_> {
                 return Ok(Typed::Unsent(Why::NotShown));
             }
         };
-        // The daemon forgets a draft when it restarts, and the screen still has it.
+        // The daemon guesses a draft from the keys: text recalled from a history is only on
+        // the screen.
         // Only the line itself goes away again.
         if beside_text {
             self.take_back(stream, &vec![BACKSPACE; self.text.chars().count()])?;
