@@ -257,10 +257,17 @@ pub fn poll(state: &Path, root: &Path, seen: &Seen) -> Option<Result<(Book, Seen
     if seen.current() {
         return None;
     }
-    Some(current(state, root).map(|book| {
-        let seen = Seen::new(state, root, &book);
-        (book, seen)
-    }))
+    Some(look(state, root, || {}))
+}
+
+/// The files are looked at before they are read. One that changes in between
+/// is then read once more instead of never.
+fn look(state: &Path, root: &Path, meanwhile: impl FnOnce()) -> Result<(Book, Seen), String> {
+    let mut seen = Seen::new(state, root, &Book::default());
+    let book = read(state, root).map_err(|e| e.to_string())?;
+    seen.0.extend(Seen::new(state, root, &book).0);
+    meanwhile();
+    Ok((current(state, root)?, seen))
 }
 
 pub type Answer = Result<Option<u64>, String>;

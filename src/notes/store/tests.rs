@@ -131,3 +131,42 @@ fn a_poll_reads_again_only_after_the_notes_or_their_files_changed() {
     let (book, _) = poll(&p.state, &p.root, &seen).unwrap().unwrap();
     assert_eq!(book.notes[0].line, 2);
 }
+
+#[test]
+fn a_file_that_changes_while_it_is_read_is_read_again() {
+    let p = place();
+    let write = |text: &str| fs::write(p.root.join("a"), text).unwrap();
+    write("let x;\n");
+    add(&p, "a".as_ref(), 1, 1);
+    let (_, seen) = look(&p.state, &p.root, || write("new\nlet x;\n")).unwrap();
+    let (book, seen) = poll(&p.state, &p.root, &seen).unwrap().unwrap();
+    assert_eq!(book.notes[0].line, 2);
+    // Reading may itself write the new line down. That settles.
+    let seen = match poll(&p.state, &p.root, &seen) {
+        Some(next) => next.unwrap().1,
+        None => seen,
+    };
+    assert!(poll(&p.state, &p.root, &seen).is_none());
+}
+
+#[test]
+fn a_note_stays_with_its_code_when_a_copy_of_it_exists() {
+    let p = place();
+    let write = |text: &str| fs::write(p.root.join("a"), text).unwrap();
+    let whole = "fn a() {\n    return None;\n}\n\nfn b() {\n    return None;\n}\n";
+    write(whole);
+    let id = add(&p, "a".as_ref(), 2, 1);
+    let now = || {
+        let note = current(&p.state, &p.root)
+            .unwrap()
+            .note(id)
+            .unwrap()
+            .clone();
+        (note.line, note.outdated)
+    };
+    assert_eq!(now(), (2, false));
+    write("fn a() {\n}\n\nfn b() {\n    return None;\n}\n");
+    assert_eq!(now(), (2, true));
+    write(&format!("use x;\n{whole}"));
+    assert_eq!(now(), (3, false));
+}
