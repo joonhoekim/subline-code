@@ -2,7 +2,7 @@ use super::{
     About, Action, Answer, DEADLINE, Owned, PLACE, Reply, Request, Start, Wait,
     driver::{Browser, Report},
     receive, reply, send, socket_dir,
-    users::Users,
+    users::{Turns, Users},
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -133,6 +133,7 @@ struct Owner {
     instance: String,
     tab: Browser,
     users: Users,
+    turns: Turns,
     used: Instant,
     socket: UnixListener,
     _dir: SocketDir,
@@ -200,11 +201,14 @@ impl Owner {
         start.wanted()?;
         let mut users = Users::default();
         users.add(start.user.clone());
+        let mut turns = Turns::default();
+        turns.took(start.user.clone(), tab.position());
         Ok(Self {
             start,
             instance,
             tab,
             users,
+            turns,
             used: Instant::now(),
             socket,
             _dir: dir,
@@ -307,11 +311,21 @@ impl Owner {
                         ..Answer::default()
                     });
                 }
-                self.users.add(user);
+                self.users.add(user.clone());
             }
         }
         self.used = Instant::now();
-        self.perform(action)
+        self.tab.listen()?;
+        if action.acts()
+            && let Some(other) = self.turns.moved(user.as_ref(), &self.tab.position())
+        {
+            bail!(
+                "this browser shows another page than after your last command, and {other} used it since. Nothing was done. Take a new snapshot, or use a tab of your own with slc browser tab new URL"
+            );
+        }
+        let result = self.perform(action);
+        self.turns.took(user, self.tab.position());
+        result
     }
 
     fn perform(&mut self, action: Action) -> Result<Answer> {

@@ -35,6 +35,10 @@ impl User {
         Self::process(session.pid?, name)
     }
 
+    pub(super) fn is(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+
     pub(super) fn alive(&self) -> bool {
         Process::read(self.pid).and_then(Process::identity).as_ref() == Some(&self.identity)
     }
@@ -78,9 +82,73 @@ impl Users {
     }
 }
 
+/// Which document each user saw last. Sessions share the current tab, so one
+/// can move it while another still means the page before.
+#[derive(Default)]
+pub(super) struct Turns {
+    seen: Vec<(Option<User>, (String, String))>,
+    last: Option<User>,
+}
+
+fn same(a: Option<&User>, b: Option<&User>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.is(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl Turns {
+    /// Who moved the page away from what this user saw last. Says so once.
+    pub(super) fn moved(&mut self, user: Option<&User>, now: &(String, String)) -> Option<String> {
+        let mine = self.seen.iter_mut().find(|(u, _)| same(u.as_ref(), user))?;
+        if mine.1 == *now || same(self.last.as_ref(), user) {
+            return None;
+        }
+        mine.1 = now.clone();
+        Some(match std::mem::replace(&mut self.last, user.cloned()) {
+            Some(other) => other.name,
+            None => "a shell outside a session".into(),
+        })
+    }
+
+    pub(super) fn took(&mut self, user: Option<User>, now: (String, String)) {
+        self.seen.retain(|(u, _)| {
+            !same(u.as_ref(), user.as_ref()) && u.as_ref().is_none_or(User::alive)
+        });
+        self.last = user.clone();
+        self.seen.push((user, now));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_user_hears_once_that_another_moved_the_page() {
+        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        let guest = User::process(child.id(), "#1 guest".into());
+        let host = User::process(std::process::id(), "#2 host".into());
+        let at = |s: &str| ("tab".to_owned(), s.to_owned());
+        let mut turns = Turns::default();
+        assert_eq!(turns.moved(host.as_ref(), &at("a")), None);
+        turns.took(host.clone(), at("a"));
+        // The page moved on by itself.
+        assert_eq!(turns.moved(host.as_ref(), &at("b")), None);
+        turns.took(host.clone(), at("b"));
+        turns.took(guest.clone(), at("b"));
+        assert_eq!(turns.moved(host.as_ref(), &at("b")), None);
+        turns.took(guest.clone(), at("c"));
+        assert_eq!(
+            turns.moved(host.as_ref(), &at("c")).as_deref(),
+            Some("#1 guest")
+        );
+        assert_eq!(turns.moved(host.as_ref(), &at("c")), None);
+        assert_eq!(turns.moved(guest.as_ref(), &at("c")), None);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    }
     use std::process::{Command, Stdio};
 
     #[test]

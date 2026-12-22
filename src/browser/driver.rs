@@ -414,6 +414,12 @@ impl Browser {
         }
     }
 
+    /// The document commands act on now.
+    pub(super) fn position(&self) -> (String, String) {
+        let loader = self.tab().map(|t| t.loader.clone()).unwrap_or_default();
+        (self.target.clone(), loader)
+    }
+
     /// What is known without asking the page, for a list.
     pub(super) fn summary(&mut self) -> (String, String, usize) {
         self.titles();

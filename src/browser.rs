@@ -129,6 +129,28 @@ struct Request {
     local_only: bool,
 }
 
+impl Action {
+    /// Whether it changes the page that is there, whichever that is.
+    fn acts(&self) -> bool {
+        matches!(
+            self,
+            Self::Click { .. }
+                | Self::Hover(_)
+                | Self::Fill(..)
+                | Self::Type(..)
+                | Self::Press(..)
+                | Self::Select(..)
+                | Self::Check(..)
+                | Self::Upload(..)
+                | Self::Drag(..)
+                | Self::Scroll(..)
+                | Self::Travel(_)
+                | Self::CloseTab(None)
+                | Self::Dialog(Some(_))
+        )
+    }
+}
+
 /// `said` is ours. `page` and `log` hold what the page wrote.
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Answer {

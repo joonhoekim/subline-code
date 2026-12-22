@@ -233,7 +233,7 @@ fn a_browser_ends_with_the_last_session_that_used_it() {
     let _daemon = Daemon(isolated(&root, "subline-terminald").spawn().unwrap());
     until("the daemon", || root.join("daemon.sock").exists());
     // Each session drives the page, then stays until its file appears.
-    let script = "\"$0\" browser open \"$1\" >\"$2.out\" 2>&1; touch \"$2.used\"; while [ ! -e \"$2.end\" ]; do sleep 0.1; done";
+    let script = "\"$0\" browser open \"$1\" >\"$2.out\" 2>&1; touch \"$2.used\"; while [ ! -e \"$2.end\" ]; do if [ -e \"$2.go\" ]; then rm \"$2.go\"; \"$0\" browser click 'button' >\"$2.tmp\" 2>&1; mv \"$2.tmp\" \"$2.did\"; fi; sleep 0.1; done";
     let start = |name: &str| {
         let mut socket = wire::Stream::connect(root.join("daemon.sock")).unwrap();
         let version = wire::VERSION;
@@ -289,6 +289,21 @@ fn a_browser_ends_with_the_last_session_that_used_it() {
     start("guest");
     let list = place.ok("one", &["list"]);
     assert!(list.contains("lead") && list.contains("guest"), "{list}");
+    // The guest opened the page anew. The lead's selector meant the one before.
+    let click = |name: &str| {
+        let did = root.join(format!("{name}.did"));
+        let _ = fs::remove_file(&did);
+        fs::write(root.join(format!("{name}.go")), "").unwrap();
+        until("the click", || did.exists());
+        fs::read_to_string(did).unwrap()
+    };
+    let refused = click("lead");
+    assert!(
+        refused.contains("guest used it since") && refused.contains("Nothing was done"),
+        "{refused}"
+    );
+    assert!(click("guest").contains("Clicked"));
+    assert!(click("lead").contains("Clicked"));
     fs::write(root.join("lead.end"), "").unwrap();
     until("the first session to end", || {
         let list = place.ok("one", &["list"]);

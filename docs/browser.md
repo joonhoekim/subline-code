@@ -15,6 +15,7 @@ slc browser screenshot page.png
 
 - The sessions of a worktree share one browser. It starts with `open`, has a fresh profile and shows no window unless you add `--window`. Other worktrees have their own. Commands from outside a checkout use the current folder. `--repo DIR` before the command names another worktree.
 - It ends when the last session that used it ends or runs `slc browser close`. After 60 minutes without a command it ends in any case. Set `SUBLINE_CODE_BROWSER_IDLE_MINUTES` before `open` to change that. A shell outside a subline-terminal session comes and goes with each command, so a browser it used stays until it is closed or idle.
+- The sessions share the current tab as well. When another session has moved it to a page yours has not seen, your next click, text or key is refused once, so that a selector never acts on a page you did not mean. Start with `slc browser tab new URL` to keep the page of the other session, though the tab you open is then the current one for both.
 - `slc browser list` shows every managed browser with its worktree, page, users and idle time. `slc browser close --force` ends one that others still use. `slc browser close ID --force` ends the one of another worktree.
 - An assigned worker has a browser of its own. It ends when the run is accepted or stopped, and [the lead can take over its tab](orchestration.md#handing-off-a-live-tab).
 
