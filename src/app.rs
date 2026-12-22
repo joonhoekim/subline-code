@@ -259,6 +259,7 @@ impl App {
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
             || self.find_waits()
+            || crate::sync::reads(self)
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
     }
 

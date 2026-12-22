@@ -8,10 +8,11 @@ mod text;
 
 pub use place::{Column, Place};
 pub use reading::{READ, first_view};
+pub(crate) use reading::{Ready, Unread};
 pub use text::TextView;
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashSet,
     fs::{self, File, Metadata},
     io::{self, Read},
@@ -171,7 +172,13 @@ pub struct Preview {
     error: Option<String>,
     limit: usize,
     want: Cell<usize>,
+    /// Bytes of the text.
+    size: usize,
     document: OnceCell<markdown::Document>,
+    /// Something other than the page wants the document.
+    asked: Cell<bool>,
+    /// A heading to go to once the document was read.
+    anchor: RefCell<Option<String>>,
     /// Where to go once the size of the pane and that part of the file are known.
     goal: Cell<Option<Place>>,
     mark: Cell<Option<place::Mark>>,
@@ -249,6 +256,10 @@ impl Files {
 
     pub fn preview(&self) -> Option<&Preview> {
         self.preview.as_ref()
+    }
+
+    pub(crate) fn preview_mut(&mut self) -> Option<&mut Preview> {
+        self.preview.as_mut()
     }
 
     pub fn top(&self) -> usize {
@@ -493,7 +504,10 @@ impl Preview {
             error: Some(format!("Cannot reload file · {error}")),
             limit,
             want: Cell::new(limit),
+            size: 0,
             document: OnceCell::new(),
+            asked: Default::default(),
+            anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
             tabs: vec![],
@@ -509,6 +523,8 @@ impl Preview {
         self.set_view(old.view());
         self.want.set(old.want.get().max(self.limit));
         self.goal.set(old.goal.get());
+        self.asked.set(old.asked.get());
+        *self.anchor.borrow_mut() = old.anchor.borrow().clone();
         self.mark.set(old.mark.get().map(|mark| place::Mark {
             line: place::follow(&old.lines, &self.lines, mark.line),
             ..mark
@@ -661,7 +677,10 @@ impl Preview {
             error: None,
             limit,
             want: Cell::new(limit),
+            size: bytes.len(),
             document: OnceCell::new(),
+            asked: Default::default(),
+            anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
             tabs,

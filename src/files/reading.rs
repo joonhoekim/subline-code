@@ -4,12 +4,49 @@ use super::{
     Preview, TextView,
     markdown::{self, Document, Link, Target},
 };
+use crate::theme;
 use crate::{
     find::Marks,
     settings::{Kind, Preferences, Setting},
 };
-use ratatui::{Frame, layout::Rect};
-use std::path::Path;
+use ratatui::{Frame, layout::Rect, text::Line};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// Parsing this much takes a few milliseconds at worst, so a small document
+/// shows with the first draw. A longer one is read on a thread.
+const AT_ONCE: usize = 32 * 1024;
+/// The same for arranging the rows again when the width changes.
+const ARRANGE: usize = super::PREVIEW_LIMIT;
+
+/// A document to be read on a thread, for one width if it is on screen.
+pub(crate) struct Unread {
+    path: PathBuf,
+    lines: Arc<Vec<String>>,
+    version: u64,
+    width: Option<usize>,
+}
+
+pub(crate) struct Ready {
+    /// The text it was made from.
+    version: u64,
+    document: Document,
+}
+
+impl Unread {
+    pub fn read(self) -> Ready {
+        let document = Document::new(&self.path, &self.lines);
+        if let Some(width) = self.width {
+            document.rows(width);
+        }
+        Ready {
+            version: self.version,
+            document,
+        }
+    }
+}
 
 pub const READ: Setting = Setting {
     key: "read_markdown",
@@ -33,14 +70,50 @@ impl Preview {
         self.error.is_none() && markdown::is(&self.path)
     }
 
+    /// None for a long document until a thread has read it.
     fn document(&self) -> Option<&Document> {
-        let new = || Document::new(&self.path, &self.lines);
-        self.is_markdown().then(|| self.document.get_or_init(new))
+        if !self.is_markdown() {
+            return None;
+        }
+        if self.size <= AT_ONCE {
+            return Some(self.read_document());
+        }
+        self.document.get()
     }
 
-    /// The document, while it is shown for reading.
+    fn read_document(&self) -> &Document {
+        self.document
+            .get_or_init(|| Document::new(&self.path, &self.lines))
+    }
+
+    /// The document, while it is shown for reading and can be drawn.
     pub(super) fn reading(&self) -> Option<&Document> {
-        self.view().rendered.then(|| self.document())?
+        let width = self.layout.width.get();
+        let document = self.view().rendered.then(|| self.document())??;
+        (self.size <= ARRANGE || width == 0 || document.has_rows(width)).then_some(document)
+    }
+
+    /// The document that something waits for. None before the first draw, which
+    /// tells the width.
+    pub(crate) fn unread(&self) -> Option<Unread> {
+        let width = self.layout.width.get();
+        let shown = self.is_reading() && width > 0 && self.reading().is_none();
+        let asked = self.asked.get() && self.is_markdown() && self.document().is_none();
+        (shown || asked).then(|| Unread {
+            path: self.path.clone(),
+            lines: self.lines.clone(),
+            version: self.version,
+            width: shown.then_some(width),
+        })
+    }
+
+    /// False when the text is not the one that was read.
+    pub(crate) fn install_document(&mut self, ready: Ready) -> bool {
+        let same = ready.version == self.version;
+        if same {
+            self.document = ready.document.into();
+        }
+        same
     }
 
     pub fn is_reading(&self) -> bool {
@@ -62,17 +135,28 @@ impl Preview {
 
     /// Do the work of the first draw off the input thread.
     pub(super) fn prepare_reading(&self, width: usize) {
-        if let Some(document) = self.document() {
-            document.rows(width);
+        if self.is_markdown() {
+            self.read_document().rows(width);
         }
     }
 
-    pub fn links(&self) -> &[Link] {
-        self.document().map_or(&[], |d| &d.links)
+    /// None until the document was read. This asks for it.
+    pub fn links(&self) -> Option<&[Link]> {
+        if !self.is_markdown() {
+            return Some(&[]);
+        }
+        self.asked.set(true);
+        self.document().map(|d| d.links.as_slice())
     }
 
-    /// Go to a heading or a footnote. False when there is none of that name.
+    /// Go to a heading or a footnote. False when there is none of that name. In
+    /// a document that is not read yet the name waits for `settle_anchor`.
     pub fn show_anchor(&self, name: &str) -> bool {
+        if self.is_markdown() && !name.is_empty() && self.document().is_none() {
+            self.asked.set(true);
+            *self.anchor.borrow_mut() = Some(name.into());
+            return true;
+        }
         let line = if name.is_empty() {
             Some(0)
         } else {
@@ -87,6 +171,13 @@ impl Preview {
             });
         }
         line.is_some()
+    }
+
+    /// Go to the name that waited. Returns it when there is no such place.
+    pub(crate) fn settle_anchor(&self) -> Option<String> {
+        self.document()?;
+        let name = self.anchor.take()?;
+        (!self.show_anchor(&name)).then_some(name)
     }
 
     /// The first row on screen.
@@ -160,9 +251,9 @@ impl Preview {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
-        let Some(document) = self.reading().filter(|_| !area.is_empty()) else {
+        if area.is_empty() {
             return vec![];
-        };
+        }
         let margin = u16::from(area.width >= 24);
         let area = Rect {
             x: area.x + margin,
@@ -171,6 +262,11 @@ impl Preview {
         };
         self.layout.width.set(area.width.into());
         self.height.set(area.height.into());
+        let Some(document) = self.reading() else {
+            let row = Rect { height: 1, ..area };
+            f.render_widget(Line::styled("Reading…", theme::get().muted), row);
+            return vec![];
+        };
         self.settle();
         self.scroll_reading(0);
         let rows = document.rows(area.width.into());

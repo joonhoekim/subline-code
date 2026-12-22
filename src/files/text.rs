@@ -173,7 +173,7 @@ impl Preview {
     pub(super) fn reveal(&self, line: usize, byte: usize) {
         let height = self.height.get();
         let above = height / 3;
-        if self.reading().is_some() {
+        if self.is_reading() {
             return self.reveal_reading(line);
         }
         let mut view = self.view();
@@ -215,7 +215,7 @@ impl Preview {
     }
 
     pub fn max_left(&self) -> usize {
-        if self.view().wrap || self.reading().is_some() {
+        if self.view().wrap || self.is_reading() {
             0
         } else {
             self.columns()
@@ -226,7 +226,7 @@ impl Preview {
 
     pub fn scroll_x(&self, delta: i32) {
         let mut view = self.view();
-        if !view.wrap && self.reading().is_none() {
+        if !view.wrap && !self.is_reading() {
             view.left = view
                 .left
                 .saturating_add_signed(delta as isize)
@@ -239,7 +239,7 @@ impl Preview {
         if self.error.is_some() {
             return;
         }
-        if self.reading().is_some() {
+        if self.is_reading() {
             return self.scroll_reading(delta);
         }
         let move_by = |from: usize, count: usize| {
@@ -291,7 +291,7 @@ impl Preview {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
-        if self.reading().is_some() {
+        if self.is_reading() {
             return self.draw_reading(frame, area, marks, pictures);
         }
         self.draw_source(frame, area, marks);

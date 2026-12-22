@@ -185,6 +185,10 @@ impl Document {
         Ref::map(self.rows.borrow(), |rows| rows.list.as_slice())
     }
 
+    pub fn has_rows(&self, width: usize) -> bool {
+        self.rows.borrow().width == width
+    }
+
     /// The line of a heading or a footnote that a link names.
     pub fn anchor(&self, name: &str) -> Option<usize> {
         let mut anchors = self.anchors.iter();

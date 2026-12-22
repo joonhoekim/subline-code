@@ -24,14 +24,32 @@ pub struct Dialog {
     /// The document and its links when the list was made. An agent can write
     /// the file while the user chooses.
     document: PathBuf,
-    targets: Vec<String>,
+    tab: usize,
+    /// None while a long document is being read.
+    targets: Option<Vec<String>>,
     finder: Finder,
 }
 
 impl Dialog {
     pub fn open(app: &App, tab: usize) -> Option<Self> {
-        let file = app.file_preview(tab)?;
-        let links = file.links();
+        let mut dialog = Self {
+            document: app.file_preview(tab)?.path().to_owned(),
+            tab,
+            targets: None,
+            finder: Finder::new(vec![]),
+        };
+        dialog.fill(app);
+        Some(dialog)
+    }
+
+    /// False while there is nothing to show yet.
+    fn fill(&mut self, app: &App) -> bool {
+        let file = app.file_preview(self.tab);
+        let file = file.filter(|file| file.path() == self.document);
+        // Without the file there are no links any more.
+        let Some(links) = file.map_or(Some(&[][..]), |file| file.links()) else {
+            return false;
+        };
         let rows = links.iter().map(|link| {
             if link.text.trim() == link.target {
                 link.target.clone()
@@ -39,15 +57,14 @@ impl Dialog {
                 format!("{} · {}", link.text.trim(), link.target)
             }
         });
-        Some(Self {
-            document: file.path().to_owned(),
-            targets: links.iter().map(|link| link.target.clone()).collect(),
-            finder: Finder::new(rows.collect()),
-        })
+        self.finder.replace(rows.collect());
+        self.targets = Some(links.iter().map(|link| link.target.clone()).collect());
+        true
     }
 
     fn follow(&self, link: usize) -> Flow {
-        let Some(target) = self.targets.get(link).cloned() else {
+        let target = self.targets.as_ref().and_then(|t| t.get(link));
+        let Some(target) = target.cloned() else {
             return Flow::Stay;
         };
         let document = self.document.clone();
@@ -67,6 +84,11 @@ impl Overlay for Dialog {
             .title(" Links ")
             .border_style(Style::new().fg(p.mint));
         f.render_widget(block.bg(p.side), dialog);
+        if self.targets.is_none() {
+            let text = "Reading…".fg(p.muted);
+            f.render_widget(text, inset(dialog, 2, 1));
+            return;
+        }
         // The dialog puts the tab in when a row is clicked.
         let action = |link| Action::Files(FileAction::Link(0, link));
         self.finder.draw(f, layout, inset(dialog, 2, 1), action);
@@ -92,6 +114,14 @@ impl Overlay for Dialog {
         })
     }
 
+    fn poll(&mut self, app: &mut App) -> Option<Flow> {
+        (self.targets.is_none() && self.fill(app)).then_some(Flow::Stay)
+    }
+
+    fn waits(&self) -> bool {
+        self.targets.is_none()
+    }
+
     fn needs_worktree(&self) -> bool {
         true
     }
@@ -104,7 +134,7 @@ impl App {
             return Ok(());
         };
         // The file can have changed since the links were drawn.
-        let Some(link) = file.links().get(link) else {
+        let Some(link) = file.links().and_then(|links| links.get(link)) else {
             return Ok(());
         };
         let (document, target) = (file.path().to_owned(), link.target.clone());

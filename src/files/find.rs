@@ -5,8 +5,12 @@ use std::sync::Arc;
 
 impl Text for Preview {
     fn lines(&self) -> Arc<Vec<String>> {
-        self.reading()
-            .map_or_else(|| self.lines.clone(), |d| d.strings.clone())
+        match self.reading() {
+            Some(document) => document.strings.clone(),
+            // Positions in the source mean nothing in the document to come.
+            None if self.is_reading() => Arc::default(),
+            None => self.lines.clone(),
+        }
     }
 
     fn version(&self) -> u64 {
@@ -18,7 +22,7 @@ impl Text for Preview {
     }
 
     fn loading(&self) -> bool {
-        self.waiting()
+        self.waiting() || self.unread().is_some()
     }
 
     fn limit(&self) -> Option<String> {

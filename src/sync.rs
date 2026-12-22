@@ -3,7 +3,7 @@ use crate::{
     App, Page, Panel,
     background::{Job, Pace, Reader, Source},
     changes,
-    files::{Known, Listing, Preview, TreeWatch},
+    files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
     panes::Passive,
     sessions::clean,
@@ -18,6 +18,7 @@ impl Updates {
     pub fn start() -> Self {
         Self(vec![
             Reader::<FileJob>::start(),
+            Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
             Reader::<find::Request>::start(),
         ])
@@ -45,6 +46,65 @@ fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
 
 fn waiting(app: &App, tab: usize) -> bool {
     app.file_preview(tab).is_some_and(Preview::waiting)
+}
+
+/// A part of a file or a document on screen is about to arrive.
+pub fn reads(app: &App) -> bool {
+    let reading = |i| app.file_preview(i).and_then(Preview::unread).is_some();
+    !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i) || reading(i))
+}
+
+impl App {
+    /// Go to a heading that a link named before its document was read.
+    fn settle_anchor(&mut self, index: usize) {
+        if let Some(name) = self.file_preview(index).and_then(Preview::settle_anchor) {
+            self.error = Some(clean(&format!("Not found · #{name}")));
+        }
+    }
+}
+
+/// Turns the text of a long Markdown file into a document.
+struct DocumentJob(Vec<(usize, Unread)>);
+
+impl Job for DocumentJob {
+    type Reply = Vec<(usize, Ready)>;
+    const PACE: Pace = Pace::fixed(Duration::ZERO);
+
+    fn visible(app: &App) -> Option<Self> {
+        app.trees.get(app.selected)?;
+        let unread = |(i, _)| Some((i, app.file_preview(i)?.unread()?));
+        let documents: Vec<_> = panes(app).filter_map(unread).collect();
+        (!documents.is_empty()).then_some(Self(documents))
+    }
+
+    fn read(self) -> Self::Reply {
+        let documents = self.0.into_iter();
+        documents.map(|(i, unread)| (i, unread.read())).collect()
+    }
+
+    fn apply(reply: Self::Reply, app: &mut App) -> bool {
+        let mut changed = false;
+        for (index, ready) in reply {
+            let Some(w) = app.trees.get_mut(app.selected) else {
+                break;
+            };
+            let active = w.active == Some(index);
+            let file = match app.passive.get_mut(&index) {
+                _ if active => w.files.preview_mut(),
+                Some(Passive::File(file)) => Some(&mut **file),
+                _ => None,
+            };
+            if !file.is_some_and(|file| file.install_document(ready)) {
+                continue;
+            }
+            app.settle_anchor(index);
+            if active {
+                app.restart_find();
+            }
+            changed = true;
+        }
+        changed
+    }
 }
 
 struct FileJob {
@@ -142,6 +202,7 @@ impl FileUpdate {
             } else {
                 app.passive.insert(index, Passive::File(Box::new(preview)));
             }
+            app.settle_anchor(index);
             changed = true;
         }
         changed

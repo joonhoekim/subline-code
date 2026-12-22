@@ -199,3 +199,68 @@ fn a_document_that_is_being_written_keeps_the_reading_place() {
     assert_eq!(w.top(), top + 4);
     assert!(w.app.current().files.preview().unwrap().is_reading());
 }
+
+#[test]
+fn a_long_document_is_read_on_a_thread_and_everything_waits_for_it() {
+    let mut w = Window::new();
+    let long = w.root.join("long.md");
+    let text = "word [a](code.rs) needle\n\n".repeat(4000);
+    fs::write(&long, format!("{text}## Far\n\nend\n")).unwrap();
+    fs::write(
+        w.root.join("guide.md"),
+        "[far](long.md#far) [no](long.md#no)\n",
+    )
+    .unwrap();
+    w.app.current_mut().files.refresh();
+    draw(&mut w.app, 120, 24);
+    let mut updates = crate::sync::Updates::start();
+    let mut settle = |app: &mut App| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while app.waits() {
+            app.tick();
+            updates.tick(app);
+            draw(app, 120, 24);
+            assert!(Instant::now() < end, "timed out");
+            std::thread::yield_now();
+        }
+    };
+    // A link to a heading arrives with the document.
+    w.app.act(link(0, 0)).unwrap();
+    draw(&mut w.app, 120, 24);
+    assert_eq!(w.page(), &Page::File(long.clone()));
+    assert!(w.app.waits() && w.top() == 0);
+    settle(&mut w.app);
+    let height = usize::from(w.app.layout.body.height);
+    assert!((w.top()..w.top() + height).contains(&8000), "{}", w.top());
+    assert_eq!(w.app.error, None);
+    // The find bar never reports the source as if it were the document.
+    w.app.current_mut().close_at(1);
+    w.app.load().unwrap();
+    w.app.open_file(&long, None).unwrap();
+    w.app.run_find(Control::Show(1)).unwrap();
+    w.app.handle(Event::Paste("needle".into())).unwrap();
+    draw(&mut w.app, 120, 24);
+    settle(&mut w.app);
+    assert_eq!(w.app.find_marks(1).hits.len(), 4000);
+    w.app.run_find(Control::Close).unwrap();
+    // The list of links opens at once, also beside the source.
+    w.app.current_mut().close_at(1);
+    w.app.load().unwrap();
+    w.app.open_file(&long, None).unwrap();
+    w.app.act(Action::Files(FileAction::Read(1))).unwrap();
+    draw(&mut w.app, 120, 24);
+    key(&mut w.app, Key::Char('L'));
+    assert!(w.app.overlay.has(|o| o.waits()));
+    key(&mut w.app, Key::Enter);
+    settle(&mut w.app);
+    key(&mut w.app, Key::Enter);
+    assert_eq!(w.page(), &Page::File(w.root.join("code.rs")));
+    // A name that is not there is reported when that is known.
+    w.app.current_mut().close_at(1);
+    w.app.load().unwrap();
+    w.app.open_file(&w.root.join("guide.md"), None).unwrap();
+    w.app.act(link(0, 1)).unwrap();
+    draw(&mut w.app, 120, 24);
+    settle(&mut w.app);
+    assert_eq!(w.app.error.as_deref(), Some("Not found · #no"));
+}
