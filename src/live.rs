@@ -172,17 +172,29 @@ fn update(screen: &mut Option<Screen>, notice: Notice) -> Result<bool, String> {
     Ok(true)
 }
 
+// Shells that were already running at the time of an upgrade keep the old name.
+fn subline_host(program: &str) -> bool {
+    matches!(program, "subline-terminal" | wire::env::TERM_PROGRAM)
+}
+
 pub fn supports_web() -> bool {
     io::stdout().is_terminal()
-        && std::env::var("TERM_PROGRAM").as_deref() == Ok("subline-terminal")
+        && std::env::var("TERM_PROGRAM")
+            .as_deref()
+            .is_ok_and(subline_host)
         && wire::remote::host().is_none()
 }
 
-/// A diff can start or end anywhere in a button. Only forward local cache links.
+/// Saved buttons can only refer to the local web cache.
 pub fn web_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link: &str) {
-    if wire::web_key(link).is_some()
-        && let Some(width) = std::num::NonZeroU16::new(width)
-    {
+    if wire::web_key(link).is_some() {
+        linked_cell(out, symbol, width, link);
+    }
+}
+
+/// A diff can start or end anywhere in a label. Each cell carries the validated link.
+fn linked_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link: &str) {
+    if let Some(width) = std::num::NonZeroU16::new(width) {
         out.set_symbol(&format!("\x1b]8;;{link}\x1b\\{symbol}\x1b]8;;\x1b\\"))
             .set_diff_option(ratatui::buffer::CellDiffOption::ForcedWidth(width));
     }
@@ -373,10 +385,10 @@ impl Live {
         Ok(true)
     }
 
-    pub fn input(&mut self, event: Event) -> Result<(), String> {
+    pub fn input(&mut self, event: Event, program: Option<&str>) -> Result<(), String> {
         let link = self.link.as_ref().ok_or("Not attached")?;
         let modes = self.screen.as_ref().map(|s| s.modes).unwrap_or_default();
-        if let Some(text) = encode(event, modes) {
+        if let Some(text) = encode(event, modes, program) {
             if self
                 .scroll_target
                 .unwrap_or_else(|| self.screen.as_ref().map_or(0, |s| s.offset))
@@ -393,7 +405,7 @@ impl Live {
         Ok(())
     }
 
-    pub fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, obscured: bool) {
         let Some(s) = self.fitted.as_ref().or(self.screen.as_ref()) else {
             return;
         };
@@ -401,7 +413,8 @@ impl Live {
         frame.render_widget(Clear, area);
         let top = s.above.max(s.rows.saturating_sub(area.height));
         let rows = s.cells.chunks(s.cols.max(1) as usize).skip(top as usize);
-        if !s.images.is_empty() {
+        // A dimmed backdrop cannot preserve image IDs encoded in cell colours.
+        if !obscured && !s.images.is_empty() {
             for (idx, place) in wire::image::places(s) {
                 let col = (idx % s.cols.max(1) as usize) as u16;
                 let row = (idx / s.cols.max(1) as usize) as u16;
@@ -446,10 +459,12 @@ impl Live {
                 out.set_symbol(&symbol)
                     .set_fg(color(cell.fg))
                     .set_bg(color(cell.bg));
-                if self.web_buttons
+                if !obscured
+                    && self.web_buttons
                     && let Some(link) = cell.link.and_then(|i| s.links.get(i as usize))
+                    && (wire::web_key(link).is_some() || wire::local_image_url(link).is_some())
                 {
-                    web_cell(out, &symbol, width as u16, link);
+                    linked_cell(out, &symbol, width as u16, link);
                 }
                 for (flag, modifier) in [
                     (flags::BOLD, Modifier::BOLD),
@@ -479,7 +494,8 @@ impl Live {
             }
         }
         let c = s.cursor;
-        if self.link.is_some()
+        if !obscured
+            && self.link.is_some()
             && c.visible
             && c.col < area.width
             && c.row >= top
@@ -498,7 +514,7 @@ fn color(c: wire::Color) -> Color {
     }
 }
 
-fn encode(event: Event, modes: Modes) -> Option<String> {
+fn encode(event: Event, modes: Modes, program: Option<&str>) -> Option<String> {
     use KeyCode::*;
     if let Event::Paste(text) = event {
         let mut text = text.replace("\r\n", "\r").replace('\n', "\r");
@@ -528,6 +544,12 @@ fn encode(event: Event, modes: Modes) -> Option<String> {
         },
         Char(c) => c,
         Null => '\0',
+        Enter
+            if key.modifiers == Mod::SHIFT
+                && let Some(input) = wire::shift_enter(&modes, program) =>
+        {
+            return Some(input.into());
+        }
         Enter => '\r',
         Backspace if ctrl => '\x08',
         Backspace => '\x7f',
@@ -572,6 +594,14 @@ fn encode(event: Event, modes: Modes) -> Option<String> {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+
+    #[test]
+    fn local_graphics_and_web_relays_accept_both_terminal_names() {
+        assert!(subline_host("subline-terminal"));
+        assert!(subline_host("subline-terminal+kitty"));
+        assert!(!subline_host("kitty"));
+        assert!(!subline_host("subline-terminal-other"));
+    }
 
     #[test]
     fn terminal_exit_is_distinct_from_losing_the_socket() {
@@ -652,7 +682,9 @@ mod tests {
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(5, 3)).unwrap();
-        terminal.draw(|frame| live.draw(frame, area)).unwrap();
+        terminal
+            .draw(|frame| live.draw(frame, area, false))
+            .unwrap();
         assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "▧");
         let relay = live.relay.insert(wire::relay::Relay::default());
         let s = live.screen.as_ref().unwrap();
@@ -666,23 +698,18 @@ mod tests {
             rgba: vec![255; 4],
         };
         assert!(relay.receive(s, &notice, &mut output).unwrap());
-        terminal.draw(|frame| live.draw(frame, area)).unwrap();
+        terminal
+            .draw(|frame| live.draw(frame, area, false))
+            .unwrap();
         let b = terminal.backend().buffer();
         assert_eq!(b[(2, 1)].symbol(), "\u{10eeee}\u{305}\u{305}");
         assert_eq!(b[(3, 1)].symbol(), " ");
         assert!(matches!(b[(2, 1)].fg, Color::Rgb(..)));
     }
 
-    #[test]
-    fn web_buttons_keep_their_width_and_never_relay_arbitrary_control_bytes() {
-        let area = Rect::new(0, 0, 4, 1);
-        let mut s = screen(area);
-        let link = "slt-web:abcdefghijklmnopqrstuvwx.html#2/16";
-        s.links = vec![
-            link.into(),
-            format!("{link}\x07"),
-            "https://example.org".into(),
-        ];
+    fn linked_label(links: Vec<String>) -> Live {
+        let mut s = screen(Rect::new(0, 0, 4, 1));
+        s.links = links;
         s.cells = "Open"
             .chars()
             .enumerate()
@@ -696,14 +723,25 @@ mod tests {
                 link: Some(i as u16),
             })
             .collect();
-        let mut live = Live {
+        Live {
             screen: Some(s),
             web_buttons: true,
             ..Live::default()
-        };
+        }
+    }
+
+    #[test]
+    fn web_buttons_keep_their_width_and_never_relay_arbitrary_control_bytes() {
+        let area = Rect::new(0, 0, 4, 1);
+        let link = "slt-web:abcdefghijklmnopqrstuvwx.html#2/16";
+        let mut live = linked_label(vec![
+            link.into(),
+            format!("{link}\x07"),
+            "https://example.org".into(),
+        ]);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
-        terminal.draw(|f| live.draw(f, area)).unwrap();
+        terminal.draw(|f| live.draw(f, area, false)).unwrap();
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(0, 0)].symbol(),
@@ -713,8 +751,43 @@ mod tests {
             assert_eq!(buffer[(i as u16 + 1, 0)].symbol(), c);
         }
         live.web_buttons = false;
-        terminal.draw(|f| live.draw(f, area)).unwrap();
+        terminal.draw(|f| live.draw(f, area, false)).unwrap();
         assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "O");
+    }
+
+    #[test]
+    fn local_image_links_are_only_relayed_on_visible_local_terminal_cells() {
+        let area = Rect::new(0, 0, 4, 1);
+        let base = if cfg!(windows) { "C:/work" } else { "work" };
+        let file = format!("file:///{base}/a%20b.png");
+        let local = format!("file://localhost/{base}/b.WeBP");
+        let mut live = linked_label(vec![
+            file.clone(),
+            local.clone(),
+            format!("file://other/{base}/a.jpeg"),
+            format!("file:///{base}/\x07.gif"),
+        ]);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(4, 1)).unwrap();
+        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        let buffer = terminal.backend().buffer();
+        for (x, c, link) in [(0, 'O', &file), (1, 'p', &local)] {
+            assert_eq!(
+                buffer[(x, 0)].symbol(),
+                format!("\x1b]8;;{link}\x1b\\{c}\x1b]8;;\x1b\\")
+            );
+        }
+        assert_eq!(buffer[(2, 0)].symbol(), "e");
+        assert_eq!(buffer[(3, 0)].symbol(), "n");
+        terminal.draw(|f| live.draw(f, area, true)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "O");
+        live.web_buttons = false;
+        terminal.draw(|f| live.draw(f, area, false)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(1, 0)].symbol(), "p");
+
+        let mut saved = ratatui::buffer::Cell::default();
+        web_cell(&mut saved, "O", 1, &file);
+        assert_eq!(saved.symbol(), " ");
     }
 
     #[test]
@@ -754,11 +827,14 @@ mod tests {
         let first = draw(1, wire::Color::Indexed(4));
         let second = draw(0, wire::Color::Background);
         let before = terminal
-            .draw(|f| first.draw(f, area))
+            .draw(|f| first.draw(f, area, false))
             .unwrap()
             .buffer
             .clone();
-        let after = terminal.draw(|f| second.draw(f, area)).unwrap().buffer;
+        let after = terminal
+            .draw(|f| second.draw(f, area, false))
+            .unwrap()
+            .buffer;
         let updates = before.diff(after);
         assert!(
             updates
@@ -797,8 +873,11 @@ mod tests {
         for _ in 0..3 {
             assert!(live.mouse(wheel, area).unwrap());
         }
-        live.input(Event::Key(KeyEvent::new(KeyCode::Char(']'), Mod::CONTROL)))
-            .unwrap();
+        live.input(
+            Event::Key(KeyEvent::new(KeyCode::Char(']'), Mod::CONTROL)),
+            None,
+        )
+        .unwrap();
         for expected in [3, 5, 0] {
             assert!(
                 matches!(read.try_recv(), Ok(Request::Scroll {offset, above: 0}) if offset == expected)
@@ -814,7 +893,7 @@ mod tests {
             bracketed_paste: true,
             ..Modes::default()
         };
-        let key = |code, mods| encode(Event::Key(KeyEvent::new(code, mods)), modes).unwrap();
+        let key = |code, mods| encode(Event::Key(KeyEvent::new(code, mods)), modes, None).unwrap();
         assert_eq!(key(KeyCode::Up, Mod::NONE), "\x1bOA");
         assert_eq!(key(KeyCode::Left, Mod::CONTROL), "\x1b[1;5D");
         assert_eq!(key(KeyCode::Char('C'), Mod::CONTROL), "\x03");
@@ -825,7 +904,27 @@ mod tests {
         assert_eq!(key(KeyCode::Char('/'), Mod::CONTROL), "\x1f");
         assert_eq!(key(KeyCode::Null, Mod::NONE), "\0");
         assert_eq!(key(KeyCode::Char('가'), Mod::ALT), "\x1b가");
+        assert_eq!(key(KeyCode::Enter, Mod::NONE), "\r");
+        assert_eq!(key(KeyCode::Enter, Mod::ALT), "\x1b\r");
+        assert_eq!(key(KeyCode::Enter, Mod::SHIFT), "\x1b[200~\r\x1b[201~");
+        let shift = Event::Key(KeyEvent::new(KeyCode::Enter, Mod::SHIFT));
+        let editor = Modes {
+            alt_screen: true,
+            ..modes
+        };
+        assert_eq!(encode(shift.clone(), editor, None).unwrap(), "\r");
+        assert_eq!(
+            encode(shift.clone(), editor, Some("claude")).unwrap(),
+            "\x1b[200~\r\x1b[201~"
+        );
+        assert_eq!(
+            encode(shift, Modes { kitty: 7, ..editor }, None).unwrap(),
+            "\x1b[13;2u"
+        );
         let paste = Event::Paste("a\r\nb\x1b[201~".into());
-        assert_eq!(encode(paste, modes).unwrap(), "\x1b[200~a\rb[201~\x1b[201~");
+        assert_eq!(
+            encode(paste, modes, None).unwrap(),
+            "\x1b[200~a\rb[201~\x1b[201~"
+        );
     }
 }

@@ -1012,13 +1012,17 @@ impl App {
         if self.attached {
             if matches!(&e, Event::Key(k) if k.code == Key::F(6) && k.modifiers.is_empty()) {
                 self.detach()
-            } else if !self.layout.body.is_empty()
-                && let Err(err) = self.live.input(e)
-            {
-                self.interrupted = true;
-                self.interrupted_session = self.terminal();
-                self.detach();
-                return Err(err);
+            } else if !self.layout.body.is_empty() {
+                let program = self
+                    .terminal()
+                    .and_then(|id| self.trees[self.selected].session(id))
+                    .and_then(|s| s.agent_program.as_deref());
+                if let Err(err) = self.live.input(e, program) {
+                    self.interrupted = true;
+                    self.interrupted_session = self.terminal();
+                    self.detach();
+                    return Err(err);
+                }
             }
             return Ok(true);
         }

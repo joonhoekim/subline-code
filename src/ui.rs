@@ -551,9 +551,9 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
                     "  Session unavailable. Select a session in Agents.".fg(palette.muted),
                 )
             } else if let Some(Passive::Terminal(live)) = passive {
-                live.draw(f, a)
+                live.draw(f, a, false)
             } else {
-                app.live.draw(f, a)
+                app.live.draw(f, a, false)
             }
         }
         Page::Diff(_) => {
