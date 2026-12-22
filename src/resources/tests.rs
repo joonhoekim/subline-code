@@ -10,12 +10,16 @@ impl Shell {
         Self(child)
     }
 
-    /// Its tree, once it has `count` processes.
+    /// Its tree, once it has `count` processes and each `sleep` has replaced
+    /// the shell that started it.
     fn tree(&self, count: usize) -> Vec<Process> {
         let start = Instant::now();
         loop {
             let tree = ports::tree(self.0.id());
-            if tree.len() == count {
+            let started = |p: &Process| {
+                *p == tree[0] || ports::below(*p).len() > 1 || p.name().as_deref() == Some("sleep")
+            };
+            if tree.len() == count && tree.iter().all(started) {
                 return tree;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "{tree:?}");
