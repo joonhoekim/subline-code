@@ -66,7 +66,14 @@ fn a_session_counts_with_all_programs_it_started() {
     let child = loop {
         let file = std::fs::read_to_string(root.join("child")).unwrap_or_default();
         if let Ok(pid) = file.trim().parse::<u32>() {
-            break pid;
+            // Until it has replaced the shell that started it.
+            let ps = Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            if text(&ps.stdout).trim().ends_with("sleep") {
+                break pid;
+            }
         }
         assert!(start.elapsed() < Duration::from_secs(10));
         thread::sleep(Duration::from_millis(10));
