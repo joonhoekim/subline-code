@@ -1,7 +1,8 @@
 //! Draw the visible rows of a diff.
 use super::{
-    Document, View, about,
+    Document, Reach, View, about,
     rows::{Row, Rows, Spot},
+    view::{SMALL, STEP},
 };
 use crate::{
     Action,
@@ -264,8 +265,25 @@ impl Painter<'_> {
                 let text = tree::fit(&text, place.width.saturating_sub(2));
                 row(f, place, 0, format!("  {text}").fg(p.muted));
             }
+            Row::Spot(Spot::Below(file)) => {
+                let data = &self.document.files()[file];
+                layout.add(place, point(Side::New));
+                let place = self.gap(f, layout, place, file, data.hunks.len(), at_cursor);
+                let text = match data.below() {
+                    Some(1) => "1 more line".into(),
+                    Some(n) => format!("{n} more lines"),
+                    None => "Below".into(),
+                };
+                row(
+                    f,
+                    place,
+                    0,
+                    Line::from(vec!["┄┄ ".fg(p.rule), text.fg(p.muted)]),
+                );
+            }
             Row::Spot(Spot::Hunk(file, hunk)) => {
                 layout.add(place, point(Side::New));
+                let place = self.gap(f, layout, place, file, hunk, at_cursor);
                 let hunk = &self.document.files()[file].hunks[hunk];
                 let range = |(from, count): (u32, u32)| match count {
                     0 | 1 => from.to_string(),
@@ -339,6 +357,58 @@ impl Painter<'_> {
             f.render_widget(ratatui::widgets::Clear, button);
             layout.button(f, button, "+ Note", true, add);
         }
+    }
+
+    /// The controls for unchanged lines that are left out above a hunk, or
+    /// below the last one. Returns the room beside them.
+    fn gap(
+        &self,
+        f: &mut Frame,
+        layout: &mut Layout,
+        area: Rect,
+        file: usize,
+        hunk: usize,
+        at_cursor: bool,
+    ) -> Rect {
+        if at_cursor {
+            let bg = Style::new().bg(theme::get().selected);
+            f.buffer_mut().set_style(area, bg);
+        }
+        let data = &self.document.files()[file];
+        let last = hunk == data.hunks.len();
+        let size = if last {
+            data.below()
+        } else {
+            Some(data.above(hunk))
+        };
+        let mut buttons = vec![];
+        match size {
+            Some(0) => {}
+            Some(n) if n <= SMALL => buttons.push((format!("+{n} lines"), Reach::All)),
+            size => {
+                buttons.push((
+                    size.map_or("All".into(), |n| format!("All {n}")),
+                    Reach::All,
+                ));
+                if hunk > 0 {
+                    buttons.push((format!("↓ {STEP}"), Reach::Down));
+                }
+                if !last {
+                    buttons.push((format!("↑ {STEP}"), Reach::Up));
+                }
+            }
+        }
+        let mut end = area.width;
+        for (label, reach) in buttons {
+            let width = label.width() as u16 + 2;
+            if end >= width + 18 {
+                end -= width;
+                let action = ReviewAction::Unfold(self.pane.tab, file, hunk, reach);
+                let action = Action::Review(action);
+                layout.button(f, cut(area, end, width), &label, false, action);
+            }
+        }
+        cut(area, 0, end)
     }
 
     fn file(

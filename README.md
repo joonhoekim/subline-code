@@ -420,6 +420,8 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
 
 Open **Changes** and choose **List** for relative paths or **Tree** for folders. Click a section heading or a folder to fold or expand it. Each section remembers its own folders. Click a file to open its diff. Switching views preserves the selected file and open diffs. Deleted files appear under their original folders.
 
+Press Ctrl+F in **Changes** or click **⌕** (**Filter files…** in the menu of a heading in a narrow panel) to show only the files whose path has the words you type. The former name of a renamed file counts too. Stage, unstage and discard on a heading or folder then apply to the files shown. Esc shows all files again.
+
 With **Changes** focused, press `o` to switch views. Use ↑ and ↓ to move between visible files and folded headings. Backspace folds the enclosing folder, section or repository. Enter expands a folded heading or opens a diff.
 
 Select a non-Git folder in **Workspace** to group changes by checkout. The panel includes the same immediate child repositories as the workspace and skips linked worktrees outside the folder. Each repository heading shows the number of entries, **Clean** or **Unavailable**. Click the name to fold or expand its contents. The repository and section stay visible as you scroll.
@@ -435,7 +437,9 @@ Each checkout shows only non-empty sections. A file can occur in several section
 | Staged | HEAD to index |
 | Committed | Merge base of the comparison branch and HEAD to HEAD |
 
-The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. A branch started from another one in the workbench is compared with that one, and **Compare with…** on the [branch tab](#branches-and-remotes) chooses any other. The choice is kept for the branch in the repository's configuration as `branch.NAME.slcBase`. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. The diff of a whole section recognises renames.
+The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. A branch started from another one in the workbench is compared with that one, and **Compare with…** on the [branch tab](#branches-and-remotes) chooses any other. The choice is kept for the branch in the repository's configuration as `branch.NAME.slcBase`. Refreshing does not fetch from a remote. A renamed file is one entry with its former name behind an arrow. Staging, unstaging and discarding it covers both names. The working tree shows a rename as a deletion and a new file until it is staged.
+
+Each file shows its added and removed lines, and each heading their sum. Binary files have no numbers. In a narrow panel the numbers go before the name does.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
@@ -449,9 +453,31 @@ Click **Review** in **Changes** or press `A` to read all files of a section, of 
 - **Viewed** or `m` marks a file as read and folds it. When its changes differ later, it opens again and says **Changed**.
 - A refresh keeps the text you are reading in place while files change around it.
 
-**Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window.
+- Click **↑ 20**, **↓ 20** or **All** between two parts of a file to show the unchanged lines there, or press Enter on that row. `Z` shows the whole file and folds it back.
+- **Diff view…** in the `⋯` menu, or **Jump** (F12), has **Hide white space changes**. The diff then says how many lines that concerns, and **Space hidden** above it shows them again. Staging, notes, line counts and **Viewed** always go by the real changes.
+
+**Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window. The ways to show it are under **Diff view…**.
 
 Click a line or press Enter to move through a diff with ↑ and ↓. Side by side, ← and → choose the text. Drag, Shift-click or Shift+↑↓ selects lines. Esc drops the selection and then returns the keys to the workbench.
+
+### History
+
+Choose **All commits…** at the end of the list under **Review** (`A`), or **History** under **Jump** (F12), for the commits of all branches and tags as a graph. **All branches** or `o` changes between them and what is checked out. The list reads further as you move down it, so it opens at once in a repository with hundreds of thousands of commits. It follows branches that move while it is open.
+
+- Enter shows the changes of the selected commit in one tab. **Message** above them leads back to it.
+- Space shows the whole message, `y` copies the ID and `w` starts a new worktree at this commit. The context menu has the same actions.
+- `/` searches. Words match the message, and `"quoted words"` match as they are. `author:NAME` and `path:NAME` narrow it, also together, and a commit ID starts the list there. Esc clears the search. A search reads the whole history, so it takes seconds in a very large one. Its results appear as they are found.
+
+**File history** in the context menu of a file lists the commits of that file, also under its former names. Rewriting history is left to Git.
+
+### Blame
+
+**Blame** above a file, or **Blame this line** in the ⋯ menu of a diff, shows the commit, author and age of each line. A removed line in a diff opens the version it was removed from. The commit of the selected line is shown below.
+
+- Enter opens the changes of that commit at this file and `y` copies its ID.
+- `p` shows the file as it was before that commit, to go further back.
+
+Lines that are not committed yet say **new**. Commits listed in `.git-blame-ignore-revs` at the root of the repository are skipped, and the page says so. Files of up to 8 MiB and 100,000 lines are shown.
 
 ### Review notes
 

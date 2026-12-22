@@ -11,12 +11,12 @@ mod view;
 
 pub use draw::{Pane, SPLIT_WIDTH, plain};
 pub use rows::{Row, Spot};
-pub use view::View;
+pub use view::{Reach, View};
 
 use crate::{
     changes::{
         load::{Loaded, Target},
-        patch::{Change, Content, File, Patch, Status, renamed},
+        patch::{Change, Content, File, Patch, Status, renamed, shape::Shape},
     },
     files::Highlight,
     notes::Book,
@@ -43,6 +43,8 @@ pub const SPLIT: Setting = Setting {
 pub struct Document {
     pub patch: Patch,
     pub raw: u64,
+    /// What the reader asked for when it was read.
+    pub shape: Shape,
     pub widest: usize,
     pub digits: usize,
     colours: Vec<Colours>,
@@ -113,6 +115,7 @@ impl Document {
         Self {
             colours: files.iter().map(|f| Colours::new(f, &mut budget)).collect(),
             raw: loaded.raw,
+            shape: loaded.shape,
             widest,
             digits: last.to_string().len().max(2),
             patch: loaded.patch,
@@ -146,6 +149,14 @@ pub fn about(file: &File) -> Option<String> {
             ("100755", "100644") => "No longer executable".into(),
             _ => format!("Mode {old} → {new}"),
         });
+    }
+    if file.hidden > 0 {
+        let lines = if file.hidden == 1 { "line" } else { "lines" };
+        let hidden = file.hidden;
+        parts.push(format!("White space changes hidden in {hidden} {lines}"));
+    }
+    if file.too_large {
+        parts.push("The whole file is too large to show".into());
     }
     match file.content {
         Content::Binary => parts.push("Binary file".into()),

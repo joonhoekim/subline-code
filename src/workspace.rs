@@ -72,6 +72,9 @@ pub struct Worktree {
     /// Files shown in this window, the latest first.
     pub recent: Vec<PathBuf>,
     pub search: crate::search::Search,
+    /// By checkout, for the tabs that are open.
+    pub histories: std::collections::HashMap<PathBuf, crate::history::History>,
+    pub blames: Vec<(crate::blame::Subject, crate::blame::Blame)>,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -83,9 +86,12 @@ pub struct Worktree {
     pub folded_changes: std::collections::HashSet<PathBuf>,
     pub change_tree: bool,
     pub change_folds: std::collections::BTreeSet<changes::view::Fold>,
+    pub change_filter: changes::filter::Filter,
     pub change_rows: std::cell::OnceCell<changes::view::Rows>,
     pub change: usize,
     pub changes_requested: bool,
+    /// The list has changed since its lines were counted.
+    pub counts_requested: bool,
 }
 
 impl Worktree {
@@ -109,6 +115,8 @@ impl Worktree {
             files: Files::new(&tree.root),
             recent: vec![],
             search: Default::default(),
+            histories: Default::default(),
+            blames: Default::default(),
             tree,
             tabs: vec![],
             active: None,
@@ -131,9 +139,11 @@ impl Worktree {
             folded_changes: Default::default(),
             change_tree: false,
             change_folds: Default::default(),
+            change_filter: Default::default(),
             change_rows: Default::default(),
             change: 0,
             changes_requested: false,
+            counts_requested: false,
         }
     }
     pub fn page(&self) -> Option<&Page> {
@@ -459,7 +469,9 @@ impl Worktree {
             self.changes_requested = true;
         }
     }
-    pub fn set_changes(&mut self, report: changes::Report) -> bool {
+    pub fn set_changes(&mut self, mut report: changes::Report) -> bool {
+        // The old numbers stay until the files are counted again.
+        report.take_counts(&self.changes);
         let requested = std::mem::take(&mut self.changes_requested);
         if self.changes == report {
             return requested;
@@ -478,6 +490,8 @@ impl Worktree {
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
         self.change_rows.take();
         self.changes = report;
+        self.counts_requested = true;
+        self.select_shown();
         true
     }
     pub fn panel_view(&mut self) -> &mut Viewport {
