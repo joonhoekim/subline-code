@@ -6,6 +6,7 @@ use crate::{
     changes,
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
+    forge::{issues::IssueJob, pulls::PullJob},
     panes::Passive,
     sessions::clean,
 };
@@ -25,6 +26,8 @@ impl Updates {
             Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
             Reader::<crate::transcript::job::RecordJob>::start(),
+            Reader::<PullJob>::start(),
+            Reader::<IssueJob>::start(),
         ])
     }
 

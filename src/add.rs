@@ -4,7 +4,7 @@
 use crate::{
     Action, App,
     agents::catalog::{self, Agent},
-    create,
+    create, forge,
     include::{self, Progress},
     overlay::{Flow, Overlay},
     project_settings::{Script, Settings, Stores},
@@ -57,6 +57,8 @@ pub struct Request {
     pub base: TextField,
     pub existing: bool,
     pub path: TextField,
+    /// The issue or pull request it is for.
+    pub origin: Option<forge::start::Origin>,
     pub program: Program,
     /// A worktree of this branch that is already there. Only the program
     /// starts in it.
@@ -74,6 +76,7 @@ impl Request {
             base: Default::default(),
             existing: false,
             path: Default::default(),
+            origin: None,
             program: Program::None,
             open: None,
             keep_shell: false,
@@ -148,7 +151,7 @@ impl Prepared {
     /// What the repository wants to run or set and the user has not seen yet,
     /// as key and exact text.
     pub fn approval(&self) -> Option<(&'static str, String)> {
-        let keys = if self.request.open.is_some() {
+        let keys = if self.request.open.is_some() || self.foreign() {
             &["env"][..]
         } else {
             &["setup", "env"]
@@ -156,6 +159,14 @@ impl Prepared {
         keys.iter()
             .filter(|key| !self.answers.contains_key(*key))
             .find_map(|key| Some((*key, self.settings.unapproved(key)?)))
+    }
+
+    /// The commits are from somebody the project gives no access. The user
+    /// approved the setup command for the project's own files, and most of
+    /// them run what the checkout says.
+    fn foreign(&self) -> bool {
+        let origin = self.request.origin.as_ref();
+        origin.is_some_and(|origin| origin.foreign)
     }
 
     /// None leaves it out this time.
@@ -209,9 +220,17 @@ impl Prepared {
             (_, base) => Some(base),
         };
         let target = request.target(&self.settings);
-        let path = create::create(&request.source.root, &request.branch, base, &target)?;
+        let (path, notes) = match &request.origin {
+            Some(origin) => origin.create(request, base, &target)?,
+            None => {
+                let root = &request.source.root;
+                let path = create::create(root, &request.branch, base, &target)?;
+                (path, vec![])
+            }
+        };
         let mut created = Created {
             path: path.clone(),
+            notes,
             ..Created::default()
         };
         if self.copies == Some(false) {
@@ -237,6 +256,14 @@ impl Prepared {
             ..request.source.clone()
         };
         let text = match self.settings.script("setup") {
+            Script::Ready(_) | Script::Unapproved(_) if self.foreign() => {
+                created.notes.push(
+                    "Setup command not run, because the commits come from a fork. \
+                     Look at them, then run slc worktree setup"
+                        .into(),
+                );
+                String::new()
+            }
             Script::Ready(text) if self.answers.get("setup") != Some(&None) => text,
             Script::None => String::new(),
             _ => {
@@ -381,7 +408,7 @@ impl Form {
         self.work = Some(Work::Create(reply, progress, plan));
     }
     /// Hand the form to a question that can bring it back.
-    fn take(&mut self) -> Self {
+    pub fn take(&mut self) -> Self {
         Self {
             request: self.request.clone(),
             field: self.field,
@@ -456,6 +483,9 @@ impl Form {
             Action::Submit => {
                 self.request.open = None;
                 let req = &self.request;
+                if let Some(reference) = forge::start::reference(&req.branch) {
+                    return forge::prepare(self.take(), reference);
+                }
                 if req.existing
                     && req.path.is_empty()
                     && let Some(w) = app.trees.iter().find(|w| {

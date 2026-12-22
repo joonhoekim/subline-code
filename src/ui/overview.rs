@@ -48,6 +48,10 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         app.show_keys(),
     );
 
+    if roomy {
+        pulls::summary(f, layout, app, strip(area, 4));
+    }
+
     let top = if roomy { 6 } else { 4 };
     let capacity = ((area.height - top) / 2) as usize;
     let count = w.sessions.len();

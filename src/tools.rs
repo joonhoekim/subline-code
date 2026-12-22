@@ -2,7 +2,7 @@
 //! A checkout can supply the working directory but never the command.
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
@@ -16,12 +16,17 @@ pub const OPENER: &str = if cfg!(target_os = "macos") {
 
 /// Start the browser. The caller has checked that the address is one of the web.
 pub fn browse(opener: &Path, url: &str) -> io::Result<Child> {
-    Command::new(opener)
+    command(opener, url).spawn()
+}
+
+fn command(opener: &Path, url: &str) -> Command {
+    let mut command = Command::new(opener);
+    command
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    command
 }
 
 pub struct Tool {
@@ -69,7 +74,18 @@ impl Running {
 
     pub fn browse(&mut self, opener: &Path, url: &str) -> Result<(), String> {
         let name = opener.to_string_lossy().into_owned();
-        let child = browse(opener, url).map_err(|e| format!("Cannot start {name} · {e}"))?;
+        let mut command = command(opener, url);
+        // SAFETY: setsid is async-signal-safe. Without a desktop the opener
+        // looks for a browser in the terminal, which would draw over the window.
+        unsafe {
+            command.pre_exec(|| match nix::libc::setsid() {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        let child = command
+            .spawn()
+            .map_err(|e| format!("Cannot start {name} · {e}"))?;
         self.0.push((name, child));
         Ok(())
     }
@@ -108,5 +124,33 @@ mod tests {
             .map(|tool| tool.name)
             .collect::<Vec<_>>();
         assert_eq!(names, ["A tool", "Z"]);
+    }
+
+    #[test]
+    fn an_opener_leads_its_own_session_and_its_failure_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let opener = dir.path().join("opener");
+        let seen = dir.path().join("seen");
+        // The leader of a session gives it its number.
+        let script = format!(
+            "#!/bin/sh\nps -o sid= -p $$ > '{}'\nexit 3\n",
+            seen.display()
+        );
+        fs::write(&opener, script).unwrap();
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut running = Running::default();
+        running.browse(&opener, "https://example.org").unwrap();
+        let id = running.0[0].1.id();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let error = loop {
+            if let Some(error) = running.poll() {
+                break error;
+            }
+            assert!(std::time::Instant::now() < end, "the opener did not end");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(error.contains("exit status: 3"), "{error}");
+        let session = fs::read_to_string(&seen).unwrap();
+        assert_eq!(session.trim(), id.to_string());
     }
 }

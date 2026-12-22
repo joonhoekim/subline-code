@@ -142,15 +142,7 @@ fn the_form_offers_a_task_only_with_an_agent() {
     let source = app.current().tree.clone();
     let stores = crate::project_settings::Stores::at(&base);
     let mut form = add::Form::new(source, stores);
-    form.agents = ["one", "two"]
-        .map(|name| crate::agents::catalog::Agent {
-            id: name.into(),
-            name: name.into(),
-            command: vec![name.into()],
-            prompt: Default::default(),
-            resume: vec![],
-        })
-        .into();
+    form.agents = ["one", "two"].map(agent_named).into();
     app.overlay.open(form);
     for (w, h) in [(44, 10), (60, 12), (120, 24)] {
         draw(&mut app, w, h);

@@ -1,6 +1,6 @@
 use crate::app::{
-    AgentAction, ChangeAction, Command, FileAction, ProjectAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, Command, FileAction, ForgeAction, ProjectAction, SearchAction,
+    SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -207,9 +207,12 @@ pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
 pub(crate) mod confirm;
+pub(crate) mod document;
 mod help;
 pub(crate) mod project_settings;
 pub(crate) mod projects;
+pub(crate) mod prompt;
+pub(crate) mod pulls;
 pub(crate) mod saved;
 pub(crate) mod settings;
 mod sidebar;

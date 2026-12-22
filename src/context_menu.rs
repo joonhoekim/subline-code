@@ -1,8 +1,9 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    AgentAction, ChangeAction, CommitAction, FileAction, ProjectAction, QuickAction, ReadAction,
-    SearchAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, QuickAction,
+    ReadAction, SearchAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction,
+    command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -335,6 +336,10 @@ impl App {
                     add(
                         command::worktrees::ADD.name,
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
+                    );
+                    add(
+                        command::forge::PULL.name,
+                        Run(Action::Forge(ForgeAction::PullOf(i))),
                     );
                 }
                 if tree.git {

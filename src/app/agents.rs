@@ -35,8 +35,8 @@ pub const LAUNCH: Command = Command {
 
 pub const RESUME: Command = Command {
     name: "Resume conversation",
-    key: "R",
-    bindings: &[char('R')],
+    key: "A",
+    bindings: &[char('A')],
     help: HelpRow::Own,
     action: |app| {
         let index = app.current().active?;

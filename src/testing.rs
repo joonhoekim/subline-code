@@ -127,6 +127,17 @@ pub fn tab_at(app: &App, n: usize) -> (u16, u16) {
         .unwrap()
 }
 
+/// An agent whose program has its name.
+pub fn agent_named(name: &str) -> crate::agents::catalog::Agent {
+    crate::agents::catalog::Agent {
+        id: name.into(),
+        name: name.into(),
+        command: vec![name.into()],
+        prompt: Default::default(),
+        resume: vec![],
+    }
+}
+
 pub fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
     Session {
         id,
