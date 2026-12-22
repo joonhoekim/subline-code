@@ -3,12 +3,13 @@ use super::{Command, words};
 use crate::{
     agents::catalog,
     projects,
+    service::Service,
     sessions::{agent_program, clean},
     tasks::{age, here, is_worker, now_ms, own_place, state_dir},
     telegram::{
+        SERVICE,
         account::{Account, Accounts, CODE_MS, NO_BOT, Project},
         journal, serve,
-        service::{self, Service},
     },
 };
 use anyhow::{Context, Error, Result, bail, ensure};
@@ -321,19 +322,27 @@ fn log(accounts: &Accounts, count: usize) -> Result<()> {
 }
 
 fn service(accounts: &Accounts, what: &str) -> Result<()> {
-    let service = Service::user().map_err(Error::msg)?;
+    let service = Service::user(&SERVICE).map_err(Error::msg)?;
+    let call = |words: &[&str]| SERVICE.call(words);
     match what {
         "install" => {
             by_the_user()?;
             accounts.read()?.context(NO_BOT)?;
-            let text = service.text().map_err(Error::msg)?;
-            service.install(&text, &service::call).map_err(Error::msg)?;
-            println!("Installed {}", clean(&service.path().to_string_lossy()));
+            let files = service.files().map_err(Error::msg)?;
+            service.install(&files, &call).map_err(Error::msg)?;
+            for (path, _) in files {
+                println!("Installed {}", clean(&path.to_string_lossy()));
+            }
         }
-        "uninstall" => match service.uninstall(&service::call).map_err(Error::msg)? {
-            true => println!("Removed {}", clean(&service.path().to_string_lossy())),
-            false => println!("It was not installed."),
-        },
+        "uninstall" => {
+            let gone = service.uninstall(&call).map_err(Error::msg)?;
+            if gone.is_empty() {
+                println!("It was not installed.");
+            }
+            for path in gone {
+                println!("Removed {}", clean(&path.to_string_lossy()));
+            }
+        }
         "status" => {
             let serving = accounts.serving()?.is_none();
             println!(
@@ -354,7 +363,7 @@ fn service(accounts: &Accounts, what: &str) -> Result<()> {
 
 fn remove(accounts: &Accounts) -> Result<()> {
     by_the_user()?;
-    let service = Service::user().map_err(Error::msg)?;
+    let service = Service::user(&SERVICE).map_err(Error::msg)?;
     ensure!(
         !service.installed(),
         "take the service away first with slc telegram service uninstall"

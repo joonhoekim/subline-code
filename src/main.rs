@@ -44,6 +44,7 @@ mod registry;
 mod remove;
 mod saved;
 mod search;
+mod service;
 mod sessions;
 mod settings;
 mod setup;

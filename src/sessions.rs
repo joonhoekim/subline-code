@@ -1,5 +1,5 @@
 //! A view of the local daemon. All session lifetimes and activity reports belong to slt.
-use crate::{automation::service, ports};
+use crate::{ports, service};
 use std::{
     collections::{HashMap, HashSet},
     io,

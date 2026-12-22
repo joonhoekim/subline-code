@@ -375,6 +375,7 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.wait_for(&format!("{lead}  lead"));
     telegram.write(CHAT, &format!("/send {lead} go on\nplease"), json!({}));
     telegram.wait_for("Typed into lead");
+    until(|| !typed(root, "lead").is_empty());
     let line = typed(root, "lead");
     assert!(
         line.len() == 1 && line[0].contains("go on please"),
