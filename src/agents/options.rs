@@ -1,5 +1,5 @@
 //! How an agent starts: model, effort, permissions, further arguments and
-//! variables. The user keeps defaults in `agents.json`, a project in its
+//! variables. The user keeps defaults in `defaults.toml`, a project in its
 //! settings, and the dialog can differ from both once. Names of models come
 //! from the program itself or from the user, never from a list here.
 use super::catalog::Agent;
