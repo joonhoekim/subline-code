@@ -18,6 +18,7 @@ tempfile = "3"
 toml_edit = "0.25"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache","unstable-rendered-line-info"] }
 crossterm = "0.29"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 subline-terminal-proto = {path = "../subline-terminal/crates/proto"}
 unicode-segmentation = "1"
 unicode-width = "0.2"
