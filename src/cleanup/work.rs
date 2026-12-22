@@ -5,7 +5,7 @@ use crate::{
     labels::Edit,
     overlay::{Flow, Overlay},
     project_settings::Script,
-    remove::{self, Choice, Failure, Progress},
+    remove::{self, Choice, Failure, Kind, Progress},
     sessions::clean,
     ui::{self, Layout},
     widgets::Ask,
@@ -22,10 +22,12 @@ fn count(n: usize) -> String {
     format!("{n} worktree{}", if n == 1 { "" } else { "s" })
 }
 
-/// Whether the branch can go as well without losing a commit.
+/// Whether the branch can go as well. Its commits are elsewhere, or after a
+/// squash merge at least their changes.
 fn spare(looked: &Looked) -> bool {
     let report = &looked.report;
-    report.branch.is_some() && report.losses(true).is_empty()
+    let mut losses = report.losses(true).into_iter();
+    report.branch.is_some() && losses.all(|loss| loss.kind == Kind::Commits && report.has_landed())
 }
 
 pub fn ask(app: &mut App, looked: Vec<(String, Looked)>) {
@@ -36,7 +38,7 @@ pub fn ask(app: &mut App, looked: Vec<(String, Looked)>) {
     let spares = looked.iter().filter(|(_, l)| spare(l)).count();
     if spares > 0 {
         text.push(if spares == looked.len() {
-            "b also deletes the branches. Their commits are elsewhere.".into()
+            "b also deletes the branches. Their commits or changes are elsewhere.".into()
         } else {
             let rest = looked.len() - spares;
             format!("b also deletes {spares} branches. {rest} with commits of their own stay.")

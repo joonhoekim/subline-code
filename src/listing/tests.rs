@@ -323,6 +323,13 @@ fn details_are_one_quiet_line_that_fits_a_narrow_list() {
     let later = screen(&mut f.app, 100, 24);
     assert_eq!(later.iter().position(|l| l.contains("zeta")), Some(zeta));
     assert!(later[zeta + 1].contains("clean"));
+    let merged = crate::facts::Facts {
+        merged: Some("main".into()),
+        ..Default::default()
+    };
+    f.app.facts.set(&f.root("zeta"), merged);
+    let later = screen(&mut f.app, 100, 24);
+    assert!(later[zeta + 1].contains("merged"), "{later:?}");
 }
 
 #[test]

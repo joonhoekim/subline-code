@@ -414,6 +414,12 @@ fn commits(project: &Path, entry: &Entry) -> Result<(Vec<String>, usize), String
     Ok((rows, count))
 }
 
+/// The main branch that has the changes of a worktree's own commits in others.
+pub fn squashed(root: &Path, project: &Path) -> Option<String> {
+    let head = create::run(create::git(root).args(["rev-parse", "--verify", "HEAD"])).ok()?;
+    landed(project, &head, 1)
+}
+
 /// A main branch that would not change if `head` were merged into it. The
 /// service leaves nothing else behind when it squashes or rebases commits. A
 /// change that was reverted there would come back, so it does not count.
@@ -679,6 +685,12 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 impl Report {
+    /// Whether the changes of the commits that only this branch has are in the
+    /// main branch.
+    pub fn has_landed(&self) -> bool {
+        self.landed.is_some()
+    }
+
     /// What this removal would lose, the hardest to get back first.
     pub fn losses(&self, delete_branch: bool) -> Vec<Loss> {
         let mut losses = vec![];

@@ -276,10 +276,15 @@ impl App {
             ];
             let numbers = numbers.into_iter().filter(|(_, n)| *n > 0);
             let numbers: Vec<_> = numbers.map(|(mark, n)| format!("{mark}{n}")).collect();
-            parts.push(match numbers.is_empty() {
-                true => "clean".into(),
-                false => numbers.join(" "),
-            });
+            let merged = linked(&w.tree) && self.is_merged(index);
+            if merged {
+                parts.push("merged".into());
+            }
+            if !numbers.is_empty() {
+                parts.push(numbers.join(" "));
+            } else if !merged {
+                parts.push("clean".into());
+            }
         }
         let mut ports: Vec<_> = w.sessions.iter().flat_map(|s| &s.ports).collect();
         ports.sort_unstable();

@@ -15,7 +15,7 @@ use crate::{
     projects::Tree,
     remove,
     sessions::clean,
-    ui::Layout,
+    ui::{Layout, label},
     widgets::List,
 };
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
@@ -130,6 +130,9 @@ fn reason(question: &Question, now: u64) -> Option<String> {
     let facts = facts::read(root)?;
     if let Some(target) = &facts.merged {
         return Some(format!("Merged into {target}"));
+    }
+    if let Some(target) = remove::squashed(root, &question.tree.project) {
+        return Some(format!("{target} has its changes"));
     }
     let days = now.saturating_sub(last_use(root, &facts, question.used)) / DAY;
     (days >= LONG).then(|| format!("Unused for {days} days"))
@@ -277,7 +280,11 @@ impl Dialog {
         }
         let rows = std::mem::take(&mut self.rows).into_iter();
         let looked = rows.filter(|r| r.picked).filter_map(|r| match r.found {
-            Found::Clear(looked) => Some((r.name, *looked)),
+            Found::Clear(looked) => {
+                // Branches of several projects can have the same name.
+                let name = format!("{} · {}", label(&r.tree.project), r.name);
+                Some((name, *looked))
+            }
             _ => None,
         });
         let looked: Vec<_> = looked.collect();

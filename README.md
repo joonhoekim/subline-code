@@ -37,7 +37,7 @@ Press `G` with Workspace focused and type part of a project, branch, name or not
 - **Order**: your own, by name, by last use, or those that need you first. In your own order, drag a worktree within its project, or a project by its heading. The right-click menu has **Move up** and **Move down**. The main checkout comes first in the orders that sort. The order of projects is shared by all windows, like the list itself.
 - **Group by** project or by state: **Needs you**, **New results**, **Working** and **Quiet**.
 - **Show** all worktrees, all but merged ones, or only those with sessions. The last line says how many are left out, and a click shows them. The selected worktree and those that need you always stay.
-- **Details** adds a second line: the branch of a named worktree, commits to push **↑** and pull **↓**, changed files **±**, ports and your note.
+- **Details** adds a second line: the branch of a named worktree, commits to push **↑** and pull **↓**, changed files **±**, whether it is merged, ports and your note.
 
 These choices last as long as the window. **Settings** has the defaults. Rows never move while the pointer is over the list, while you type or shortly after. They take their new places once you look elsewhere.
 
@@ -51,7 +51,7 @@ A **•** marks a worktree whose agent finished while you were elsewhere. Openin
 
 Ctrl-click worktrees to select them, or press `K` on the current one. Shift-click selects a range where the terminal passes Shift on. Right-click one of them to remove all or to end their sessions. Esc clears the selection.
 
-**Clean up worktrees…** in **≡** looks through all projects and proposes what can go, with the reason: its pull request or branch is merged, its folder is gone, or nobody used it for 30 days. Each row also says what a removal would lose. Finished ones without a loss are selected already. One with uncommitted work, commits that are nowhere else, running programs or an archive command you have not approved cannot be removed together with others. Press `d` on it for the [usual question](#removing-a-worktree) about that one. Before anything goes, slc asks once and offers to delete the branches whose commits are elsewhere, and each worktree is compared again with what you saw.
+**Clean up worktrees…** in **≡** looks through all projects and proposes what can go, with the reason: its pull request or branch is merged, also with a squash, its folder is gone, or nobody used it for 30 days. Each row also says what a removal would lose. Finished ones without a loss are selected already. One with uncommitted work, commits that are nowhere else, running programs or an archive command you have not approved cannot be removed together with others. Press `d` on it for the [usual question](#removing-a-worktree) about that one. Before anything goes, slc asks once and offers to delete the branches whose commits or changes are elsewhere, and each worktree is compared again with what you saw.
 
 An agent working in a child repository stays under its lead in this tree. Opening the agent selects its own worktree. Independent sessions each get a row. The tree follows parent links reported by the terminal daemon. Work inside a single session has no separate rows.
 

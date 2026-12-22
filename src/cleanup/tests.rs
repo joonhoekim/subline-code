@@ -177,3 +177,29 @@ fn a_small_window_keeps_the_buttons_and_the_list_scrolls() {
     let text = screen(&mut f.app, 44, 10).join("\n");
     assert!(text.contains("open"), "{text}");
 }
+
+#[test]
+fn a_squashed_branch_counts_as_finished_and_can_go_with_its_branch() {
+    let mut f = fixture();
+    let (repo, open) = (f.base.join("repo"), f.base.join("open"));
+    fs::write(open.join("work"), "text").unwrap();
+    git(&open, &["add", "."]);
+    git(&open, &["commit", "-q", "--no-gpg-sign", "-m", "work"]);
+    git(&repo, &["merge", "-q", "--squash", "open"]);
+    git(&repo, &["commit", "-q", "--no-gpg-sign", "-m", "work (#7)"]);
+    let dialog = Dialog::propose(&f.app);
+    f.app.overlay.open(dialog);
+    f.settle();
+    let dialog = f.app.overlay.get::<Dialog>().unwrap();
+    let row = dialog.rows.iter().find(|r| r.name == "open").unwrap();
+    assert_eq!(row.reason, "main has its changes");
+    assert!(row.picked);
+    key(&mut f.app, Key::Enter);
+    key(&mut f.app, Key::Char('b'));
+    let mut updates = crate::sync::Updates::start();
+    let closed = |app: &App| !app.overlay.is_open();
+    wait_until(&mut f.app, &mut updates, closed);
+    assert!(!open.exists());
+    let branches = crate::changes::output(&repo, &["branch"]).unwrap();
+    assert!(!String::from_utf8_lossy(&branches).contains("open"));
+}
