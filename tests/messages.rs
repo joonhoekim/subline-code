@@ -119,9 +119,22 @@ fn a_question_waits_in_its_file_until_it_is_withdrawn() {
     assert_eq!(list[0]["recommended"], 2);
     let wait = ok(root, &["ask", "wait", "D1", "--timeout", "0"]);
     assert!(wait.contains("no answer yet"), "{wait}");
+    let mut long = isolated(root, env!("CARGO_BIN_EXE_subline-code"));
+    let long = long.args(["ask", "wait", "D1", "--timeout", &u64::MAX.to_string()]);
+    let long = long.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    until(|| {
+        let file = fs::read_to_string(root.join("state/questions.json")).unwrap();
+        file.contains("\"waiter\":\"")
+    });
     ok(root, &["ask", "withdraw", "D1"]);
+    let long = long.wait_with_output().unwrap();
+    assert_eq!(text(&long.stdout), "D1  withdrawn\n");
     assert_eq!(ok(root, &["ask", "wait", "1"]), "D1  withdrawn");
     assert_eq!(ok(root, &["ask", "list"]), "");
+    fs::write(root.join("state/questions.json"), "{").unwrap();
+    let damaged = cli(root, &["ask", "q", "--later"]);
+    assert!(text(&damaged.stderr).contains("questions.json is damaged"));
+    fs::remove_file(root.join("state/questions.json")).unwrap();
     for wrong in [
         &["ask", "q", "--recommend", "1"][..],
         &["ask", "wait", "D9"],

@@ -249,6 +249,23 @@ fn a_permission_shows_all_of_its_command_and_enter_alone_allows_nothing() {
 }
 
 #[test]
+fn a_tool_with_a_long_name_is_named_whole_in_a_small_window() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, _) = window(temp.path());
+    let root = app.current().tree.root.clone();
+    let mut asks = request(&root, 7, "make");
+    asks.pending.asked.tool = "mcp__records_of_the_company__delete_everything".into();
+    app.board.requests = vec![asks];
+    key(&mut app, Key::Char('W'));
+    let mut seen = String::new();
+    for _ in 0..12 {
+        seen += &screen(&mut app, 46, 12).replace(['│', ' '], "");
+        key(&mut app, Key::Down);
+    }
+    assert!(seen.contains("delete_everything"), "{seen}");
+}
+
+#[test]
 fn another_request_under_the_same_number_does_not_take_the_answer() {
     let temp = tempfile::tempdir().unwrap();
     let (mut app, _) = window(temp.path());

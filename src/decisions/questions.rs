@@ -188,9 +188,10 @@ impl Questions {
 
     pub fn read(&self) -> Result<Shelf> {
         match FILE.read(&self.0)? {
-            Some(bytes) => {
-                serde_json::from_slice(&bytes).context("the file of questions is damaged")
-            }
+            Some(bytes) => serde_json::from_slice(&bytes).with_context(|| {
+                let path = self.0.join(FILE.name);
+                format!("{} is damaged. Move it away to go on", path.display())
+            }),
             None => Ok(Shelf::default()),
         }
     }

@@ -105,7 +105,18 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card) {
     let a = f.area();
     layout.targets.clear();
     let width = a.width.min(84);
-    let lines = rows(card, usize::from(width.saturating_sub(6)));
+    let mut title = card.item.title();
+    if card.parts.len() > 1 {
+        title += &format!(" · {} of {}", card.at + 1, card.parts.len());
+    }
+    let room = usize::from(width.saturating_sub(6));
+    let mut lines = rows(card, room);
+    if title.width() > usize::from(width.saturating_sub(4)) {
+        // Its name says what a tool does, so none of it may be cut off.
+        let whole = wrap(&title, room).into_iter();
+        let whole = whole.map(|line| (None, line.fg(p.gold).into()));
+        lines.splice(0..0, whole.chain([(None, "".into())]));
+    }
     let writing = u16::from(card.writing.is_some());
     let height = (lines.len() as u16)
         .saturating_add(7 + writing)
@@ -121,10 +132,6 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card) {
     let border = Style::new().fg(p.gold);
     f.render_widget(Block::bordered().border_style(border).bg(p.side), dialog);
     let r = inset(dialog, 2, 1);
-    let mut title = card.item.title();
-    if card.parts.len() > 1 {
-        title += &format!(" · {} of {}", card.at + 1, card.parts.len());
-    }
     row(f, r, 0, fit(&title, r.width).fg(p.gold).bold());
     let place = match app.place_of(&card.item) {
         Some(i) => {

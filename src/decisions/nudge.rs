@@ -18,12 +18,15 @@ pub fn line(id: u64) -> String {
 }
 
 fn due(q: &Question, now: u64, runs: impl Fn(&str) -> Option<bool>) -> bool {
+    // First what costs nothing: this looks at every question kept, for as long
+    // as a window is open.
+    if !q.unread() || q.typed_ms.is_some() {
+        return false;
+    }
     let since = now.saturating_sub(q.ended_ms.unwrap_or(now));
     let waits = q.waiter.as_deref().is_some_and(|p| runs(p) == Some(true));
     let asker = q.asker.as_ref();
-    q.unread()
-        && q.typed_ms.is_none()
-        && (HEAD_START_MS..LATEST_MS).contains(&since)
+    (HEAD_START_MS..LATEST_MS).contains(&since)
         && !waits
         && asker.is_some_and(|a| a.program.is_some() && runs(&a.process) == Some(true))
 }
@@ -91,6 +94,6 @@ mod tests {
             read_ms: Some(1),
             ..answered
         };
-        assert!(!due(&read, 3_000, lives));
+        assert!(!due(&read, 3_000, |_| panic!("no look at a process")));
     }
 }

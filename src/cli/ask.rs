@@ -107,7 +107,9 @@ fn number(id: &str) -> Result<u64> {
 fn timeout(options: &mut Options) -> Result<Duration> {
     let seconds = options.take("--timeout")?.map(|s| s.parse()).transpose();
     let seconds = seconds.context("expected a number of seconds")?;
-    Ok(Duration::from_secs(seconds.unwrap_or(TIMEOUT)))
+    // More than a clock can add would end the command.
+    const YEAR: u64 = 365 * 24 * 3600;
+    Ok(Duration::from_secs(seconds.unwrap_or(TIMEOUT).min(YEAR)))
 }
 
 fn ask(store: &Questions, mut options: Options) -> Result<()> {
