@@ -111,8 +111,9 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card) {
     }
     let room = usize::from(width.saturating_sub(6));
     let mut lines = rows(card, room);
-    if title.width() > usize::from(width.saturating_sub(4)) {
-        // Its name says what a tool does, so none of it may be cut off.
+    let request = matches!(card.item, crate::decisions::Item::Request(_));
+    if request && title.width() > usize::from(width.saturating_sub(4)) {
+        // The tool's name says what it does, so none of it may be cut off.
         let whole = wrap(&title, room).into_iter();
         let whole = whole.map(|line| (None, line.fg(p.gold).into()));
         lines.splice(0..0, whole.chain([(None, "".into())]));
