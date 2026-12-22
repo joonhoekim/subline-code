@@ -119,6 +119,19 @@ slc issue list crash label:bug --state all --json
 slc issue show 12
 ```
 
+A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `P` for the page with the failing checks, the review, open threads and links.
+
+| Mark | Pull request |
+| --- | --- |
+| `×` | A check failed |
+| `!` | It has a conflict (red), or changes were requested or threads are unresolved (gold) |
+| `•` | Checks are running |
+| `✓` | All checks passed |
+| `○` | Open without checks |
+| `◆` `◇` | Merged, closed |
+
+One request covers all branches of a project. It repeats every 30 seconds while checks run and slows down to 15 minutes while nothing changes. A project that is not on screen is not asked about. When a request fails, or the service's request limit is used up, the page says so and keeps the last known state with its age. **Settings → Pull request marks** turns the marks off. `slc pr status` prints the state of every worktree of the project.
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.

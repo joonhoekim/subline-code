@@ -4,7 +4,7 @@ use crate::{
     background::{Job, Pace, Reader, Source},
     changes,
     files::{FileStamp, Listing, Preview, TreeWatch},
-    forge::issues::IssueJob,
+    forge::{issues::IssueJob, pulls::PullJob},
     panes::Passive,
     sessions::clean,
 };
@@ -19,6 +19,7 @@ impl Updates {
         Self(vec![
             Reader::<FileJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
         ])
     }

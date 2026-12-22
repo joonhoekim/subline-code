@@ -6,6 +6,7 @@ mod diff;
 mod file;
 mod issue;
 mod issues;
+mod pull;
 mod saved;
 mod terminal;
 
@@ -30,6 +31,8 @@ pub enum Page {
     /// The issues of the project.
     Issues,
     Issue(u64),
+    /// The pull request of the worktree.
+    Pull,
 }
 
 impl Page {
@@ -42,6 +45,7 @@ impl Page {
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("#{number}"),
+            Self::Pull => "Pull request".into(),
         }
     }
 
@@ -54,6 +58,7 @@ impl Page {
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("Issue #{number}"),
+            Self::Pull => "Pull request".into(),
         }
     }
 
@@ -73,6 +78,7 @@ impl Page {
             Self::Diff(_) | Self::Conversation(_) => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
+            Self::Pull => pull::controls(f, layout, app, line),
         }
     }
 
@@ -86,6 +92,7 @@ impl Page {
             Self::Conversation(record) => conversation::draw(f, record, area),
             Self::Issues => issues::draw(f, layout, app, area),
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
+            Self::Pull => pull::draw(f, layout, app, index, area),
         }
     }
 
@@ -96,7 +103,7 @@ impl Page {
             Self::File(path) => file::show(app, index, path),
             Self::Diff(key) => diff::show(app, key),
             Self::Terminal(_) | Self::Conversation(_) => Ok(()),
-            Self::Issues | Self::Issue(_) => Ok(()),
+            Self::Issues | Self::Issue(_) | Self::Pull => Ok(()),
         }
     }
 
@@ -107,7 +114,7 @@ impl Page {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_) | Self::Issues | Self::Issue(_) => None,
+            Self::Conversation(_) | Self::Issues | Self::Issue(_) | Self::Pull => None,
         }
     }
 
@@ -120,6 +127,7 @@ impl Page {
             Self::Conversation(_) => {}
             Self::Issues => issues::scroll(app, delta),
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
+            Self::Pull => pull::scroll(app, index, height, delta),
         }
     }
 
@@ -132,6 +140,7 @@ impl Page {
             Self::Conversation(_) => None,
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
+            Self::Pull => Some(Saved::Pull {}),
         }
     }
 
@@ -158,6 +167,7 @@ impl Saved {
             Self::Diff { path, section } => diff::restore(path, section),
             Self::Issues {} => w.tree.git.then_some(Page::Issues),
             Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
+            Self::Pull {} => w.tree.git.then_some(Page::Pull),
             Self::Unknown(_) => None,
         }
     }

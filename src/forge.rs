@@ -3,29 +3,48 @@
 //! the window and the commands keep about them.
 pub mod issues;
 pub mod links;
+pub mod pulls;
 
+use crate::{settings, tasks};
 use std::{
-    path::Path,
+    io,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
 };
 use subline_forge::{Client, Problem, Programs};
 
+pub const PULLS: settings::Setting = settings::Setting {
+    key: "pull_requests",
+    name: "Pull request marks",
+    description: "Checks and reviews beside worktrees, read with gh or glab",
+    kind: settings::Kind::Switch,
+    default: 1,
+};
+
 /// What the window knows, by project.
 #[derive(Default)]
 pub struct Forge {
+    pub pulls: pulls::Pulls,
     pub issues: issues::Issues,
 }
 
 impl Forge {
     /// Ask again for everything on screen.
     pub fn refresh(&mut self) {
+        self.pulls.refresh();
         self.issues.refresh();
     }
 }
 
 pub fn client(root: &Path) -> Result<Client, Problem> {
     Client::open(root, &Programs::default())
+}
+
+/// Where the last known states are kept for other windows and the next start.
+fn state() -> io::Result<PathBuf> {
+    let dir = tasks::state_dir().map_err(io::Error::other)?;
+    Ok(dir.join("forge"))
 }
 
 /// Open a page in the user's browser. The address comes from the service, so

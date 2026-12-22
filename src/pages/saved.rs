@@ -18,6 +18,7 @@ pub enum Saved {
     Issue {
         number: u64,
     },
+    Pull {},
     /// A kind this version does not have, retired or newer. It is kept as it
     /// was for worktrees that are not listed now.
     #[serde(untagged)]
@@ -34,9 +35,10 @@ enum Known {
     Terminal { id: u64, identity: String },
     Issues {},
     Issue { number: u64 },
+    Pull {},
 }
 
-const KNOWN: [&str; 5] = ["File", "Diff", "Terminal", "Issues", "Issue"];
+const KNOWN: [&str; 6] = ["File", "Diff", "Terminal", "Issues", "Issue", "Pull"];
 
 impl<'de> Deserialize<'de> for Saved {
     fn deserialize<D: de::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
@@ -56,6 +58,7 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Terminal { id, identity } => Self::Terminal { id, identity },
                 Known::Issues {} => Self::Issues {},
                 Known::Issue { number } => Self::Issue { number },
+                Known::Pull {} => Self::Pull {},
             },
         )
     }
@@ -78,6 +81,7 @@ mod tests {
             r#"{"Terminal":{"id":7,"identity":"birth"}}"#,
             r#"{"Issues":{}}"#,
             r#"{"Issue":{"number":12}}"#,
+            r#"{"Pull":{}}"#,
         ] {
             let saved: Saved = serde_json::from_str(text).unwrap();
             assert!(!matches!(saved, Saved::Unknown(_)), "{text}");

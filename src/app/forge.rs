@@ -1,12 +1,18 @@
 //! Issues and pull requests in the window.
 use super::*;
 
-use crate::{forge, widgets::Prompt};
+use crate::{
+    forge::{self, links},
+    widgets::Prompt,
+};
 use overlay::Flow;
-use subline_forge::issue::Which;
+use subline_forge::{Link, Reference, issue::Which, link::What};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ForgeAction {
+    /// Show the pull request of the selected worktree, or of another one.
+    Pull,
+    PullOf(usize),
     Issues,
     Issue(u64),
     /// Move the selection of the list.
@@ -16,19 +22,32 @@ pub enum ForgeAction {
     Search,
     More,
     Open(Target),
+    AddLink,
+    Unlink(usize),
 }
 
 /// A page to open in the browser, by its place in what is shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target {
+    Pull,
+    Check(usize),
+    Link(usize),
     Issue(u64),
 }
 
+pub const PULL: Command = Command {
+    name: "Pull request",
+    key: "P",
+    bindings: &[char('P')],
+    help: HelpRow::Group(|_| ("P  /  I", "Pull request / issues of the project")),
+    action: |app| in_git(app).then_some(Action::Forge(ForgeAction::Pull)),
+    available: in_git,
+};
 pub const ISSUES: Command = Command {
     name: "Issues",
     key: "I",
     bindings: &[char('I')],
-    help: HelpRow::Group(|_| ("I", "Issues of the project")),
+    help: HelpRow::Shared,
     action: |app| in_git(app).then_some(Action::Forge(ForgeAction::Issues)),
     available: in_git,
 };
@@ -52,12 +71,19 @@ fn in_issues(app: &App) -> bool {
 
 impl ForgeAction {
     pub fn keeps_terminal(self) -> bool {
-        matches!(self, Self::Open(_))
+        matches!(self, Self::Open(_) | Self::Unlink(_))
     }
 
     pub fn run(self, app: &mut App) -> Result<(), String> {
         let project = app.current().tree.project.clone();
         match self {
+            Self::Pull => app.open_page(Page::Pull)?,
+            Self::PullOf(i) => {
+                if i != app.selected {
+                    app.switch(i)?;
+                }
+                app.open_page(Page::Pull)?;
+            }
             Self::Issues => app.open_page(Page::Issues)?,
             Self::Issue(number) => app.open_page(Page::Issue(number))?,
             Self::Step(delta) => {
@@ -76,6 +102,15 @@ impl ForgeAction {
             Self::Open(target) => {
                 let address = app.address(target).ok_or("No page to open")?;
                 forge::browse(&address)?;
+            }
+            Self::AddLink => app.add_link(),
+            Self::Unlink(i) => {
+                let root = app.current().tree.root.clone();
+                let links = app.forge.pulls.links.get(&root);
+                if let Some(link) = links.and_then(|l| l.get(i)).cloned() {
+                    links::remove(&root, &link).map_err(|e| clean(&e.to_string()))?;
+                    app.relink(root)?;
+                }
             }
         }
         Ok(())
@@ -113,9 +148,49 @@ impl App {
         });
     }
 
+    fn add_link(&mut self) {
+        let root = self.current().tree.root.clone();
+        self.overlay.open(Prompt {
+            title: "Link an issue or a pull request".into(),
+            note: "An address, #12, or !12 for a merge request".into(),
+            field: Default::default(),
+            button: "Link",
+            run: Box::new(move |app, text| {
+                let reference = Reference::parse(text)?;
+                let link = match reference {
+                    Reference::Address(link) => link,
+                    // The page knows the repository from its last answer.
+                    other => {
+                        let project = &app.current().tree.project;
+                        let known = app.forge.pulls.projects.get(project);
+                        let repo = known.and_then(|p| p.repo.clone());
+                        let missing = "The repository is not known yet. Use the whole address";
+                        Link::resolve(other, || repo.ok_or(missing.into()))?
+                    }
+                };
+                links::add(&root, link).map_err(|e| clean(&e.to_string()))?;
+                app.relink(root.clone())?;
+                Ok(Flow::Close)
+            }),
+        });
+    }
+
+    /// Show the stored links and look at what they add.
+    fn relink(&mut self, root: PathBuf) -> Result<(), String> {
+        let links = links::read(&root).map_err(|e| clean(&e.to_string()))?;
+        let project = self.current().tree.project.clone();
+        self.forge.pulls.links.insert(root, links);
+        self.forge.pulls.hurry(&project);
+        Ok(())
+    }
+
     fn address(&self, target: Target) -> Option<String> {
         let tree = &self.current().tree;
+        let change = || self.forge.pulls.change(&tree.project, &tree.root);
         Some(match target {
+            Target::Pull => change()?.url.clone(),
+            Target::Check(i) => change()?.checks.failing.get(i)?.url.clone(),
+            Target::Link(i) => self.forge.pulls.links.get(&tree.root)?.get(i)?.url.clone(),
             Target::Issue(number) => {
                 let key = (tree.project.clone(), number);
                 self.forge
@@ -128,6 +203,19 @@ impl App {
                     .clone()
             }
         })
+    }
+
+    /// What a click on a stored link does. An issue of this project has a
+    /// page here, and everything else opens in the browser.
+    pub fn follow_link(&self, i: usize, link: &Link) -> Action {
+        let known = self.forge.pulls.projects.get(&self.current().tree.project);
+        let here = known.and_then(|p| p.repo.as_ref()) == link.repo.as_ref();
+        match link.number {
+            Some(number) if here && link.what == What::Issue => {
+                Action::Forge(ForgeAction::Issue(number))
+            }
+            _ => Action::Forge(ForgeAction::Open(Target::Link(i))),
+        }
     }
 }
 

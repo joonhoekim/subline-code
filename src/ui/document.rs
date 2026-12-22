@@ -19,6 +19,8 @@ pub struct DocumentRow {
     pub text: String,
     pub ink: Ink,
     pub action: Option<Action>,
+    /// A button at the end that takes the line away.
+    pub remove: Option<Action>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -43,10 +45,34 @@ impl Document {
         self.push(text, ink, None);
     }
 
+    /// A line that does something. It is cut at the edge, so that one action
+    /// takes one row.
+    pub fn link(&mut self, text: &str, ink: Ink, action: Action) {
+        self.rows.push(DocumentRow {
+            text: crate::tree::fit(text, self.width),
+            ink,
+            action: Some(action),
+            remove: None,
+        });
+    }
+
+    /// Give the last line a button that removes it.
+    pub fn remove(&mut self, action: Action) {
+        if let Some(row) = self.rows.last_mut() {
+            row.text = crate::tree::fit(&row.text, self.width.saturating_sub(4));
+            row.remove = Some(action);
+        }
+    }
+
     fn push(&mut self, text: &str, ink: Ink, action: Option<Action>) {
         for line in text.split('\n') {
             for text in wrap(line, self.width) {
-                self.rows.push(DocumentRow { text, ink, action });
+                self.rows.push(DocumentRow {
+                    text,
+                    ink,
+                    action,
+                    remove: None,
+                });
             }
         }
     }
@@ -73,6 +99,10 @@ impl Document {
             row(f, r, 0, span);
             if let Some(action) = line.action {
                 layout.add(r, action);
+            }
+            if let Some(action) = line.remove {
+                let button = cut(r, r.width.saturating_sub(3), 3);
+                layout.button(f, button, "×", false, action);
             }
         }
     }

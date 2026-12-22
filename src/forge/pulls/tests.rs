@@ -1,0 +1,168 @@
+use super::*;
+use crate::testing::git;
+use std::fs;
+use subline_forge::{Kind, change::State};
+
+fn repo() -> Repo {
+    Repo {
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        path: "o/r".into(),
+    }
+}
+
+fn node(number: u64, state: &str, head: &str, source: &str) -> serde_json::Value {
+    serde_json::json!({
+        "number": number, "title": "t", "url": format!("https://github.com/o/r/pull/{number}"),
+        "state": state, "isDraft": false, "author": {"login": "a"},
+        "headRefName": "topic", "headRefOid": head, "baseRefName": "main",
+        "mergeable": "MERGEABLE", "reviewDecision": null,
+        "updatedAt": "2026-12-22T09:24:02Z", "maintainerCanModify": false,
+        "isCrossRepository": source != "o/r",
+        "headRepository": {"nameWithOwner": source},
+        "baseRepository": {"nameWithOwner": "o/r"},
+        "reviewThreads": {"nodes": []}, "statusCheckRollup": null
+    })
+}
+
+/// Look up `topic` in `root` where the service answers with `nodes`.
+fn found(root: &Path, nodes: &[serde_json::Value], links: &[Link]) -> Option<u64> {
+    let fake = tempfile::tempdir().unwrap();
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/gh");
+    let answer = serde_json::json!({"data": {
+        "rateLimit": {"remaining": 5000, "resetAt": "2026-12-22T10:00:00Z"},
+        "repository": {"w0": {"nodes": nodes}, "w1": {"nodes": nodes}},
+        "w0": {"n": node(40, "OPEN", "x", "z/z")}
+    }});
+    fs::write(
+        fake.path().join("gh"),
+        format!("cat <<'END'\n{answer}\nEND\n"),
+    )
+    .unwrap();
+    let client = Client {
+        repo: repo(),
+        explicit: true,
+        programs: Programs {
+            gh: program,
+            env: vec![("FAKE_FORGE".into(), fake.path().into())],
+            ..Programs::default()
+        },
+    };
+    let local = Local::read(root).unwrap();
+    let trees = [(root.to_owned(), "topic".to_owned())];
+    let links = [(root.to_owned(), links.to_vec())];
+    let (changes, _) = find(&client, &local, root, &trees, &links).unwrap();
+    changes.get(root).map(|c| c.number)
+}
+
+#[test]
+fn a_branch_gets_its_own_pull_request_and_not_one_that_only_shares_the_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q", "-b", "topic"]);
+    git(root, &["remote", "add", "origin", "https://github.com/o/r"]);
+    let commit = ["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "a"];
+    git(root, &commit);
+    let first = local::read(root, &["rev-parse", "HEAD"]).unwrap();
+    let unknown = "0123456789012345678901234567890123456789";
+    let merged = node(5, "MERGED", &first, "o/r");
+    assert_eq!(
+        found(root, &[node(9, "OPEN", unknown, "stranger/r")], &[]),
+        None
+    );
+    assert_eq!(found(root, std::slice::from_ref(&merged), &[]), Some(5));
+    let open = node(6, "OPEN", unknown, "o/r");
+    assert_eq!(found(root, &[merged.clone(), open.clone()], &[]), Some(6));
+    // New work under an old name does not belong to the merged request.
+    git(root, &commit);
+    assert_eq!(found(root, &[merged], &[]), None);
+    let link = Link::parse("https://github.com/z/z/pull/40").unwrap();
+    assert_eq!(found(root, &[open], &[link]), Some(40));
+}
+
+fn update(answer: Result<Answer, Failure>) -> PullUpdate {
+    PullUpdate {
+        project: "/p".into(),
+        trees: vec![],
+        links: vec![],
+        saved_only: false,
+        answer,
+    }
+}
+
+fn answered(state: State, pending: u32, at: u64) -> PullUpdate {
+    let change = Change {
+        number: 1,
+        title: String::new(),
+        url: String::new(),
+        repo: "o/r".into(),
+        author: String::new(),
+        state,
+        branch: "topic".into(),
+        source: None,
+        base: "main".into(),
+        head: String::new(),
+        checks: subline_forge::change::Checks {
+            pending,
+            ..Default::default()
+        },
+        review: Default::default(),
+        unresolved: 0,
+        conflict: Some(false),
+        editable: false,
+        updated: 0,
+    };
+    update(Ok(Answer {
+        repo: Some(repo()),
+        changes: [("/p".into(), change)].into(),
+        checked: Some(at),
+        scarce: None,
+    }))
+}
+
+#[test]
+fn requests_slow_down_while_nothing_changes_and_stop_at_a_limit() {
+    let mut pulls = Pulls::default();
+    let due = |pulls: &Pulls, watched| pulls.projects[Path::new("/p")].due(watched);
+    assert!(pulls.apply(answered(State::Open, 1, 100), 100));
+    assert_eq!(due(&pulls, false), 100 + RUNNING);
+    assert!(pulls.apply(answered(State::Open, 0, 200), 200));
+    assert_eq!(due(&pulls, false), 200 + LEAST);
+    let mut now = 200;
+    for _ in 0..8 {
+        now = due(&pulls, false);
+        assert!(!pulls.apply(answered(State::Open, 0, now), now));
+    }
+    assert_eq!(due(&pulls, false), now + MOST);
+    assert_eq!(due(&pulls, true), now + WATCHED);
+    let limit = Problem::RateLimit {
+        host: "github.com".into(),
+        until: Some(now + 5000),
+    };
+    assert!(pulls.apply(update(Err(Box::new((Some(repo()), limit)))), now + 10));
+    assert_eq!(due(&pulls, true), now + 5000);
+    assert_eq!(pulls.halted["github.com"], now + 5000);
+    let project = &pulls.projects[Path::new("/p")];
+    assert_eq!((project.changes.len(), project.checked), (1, Some(now)));
+    assert!(pulls.apply(answered(State::Open, 0, now + 5001), now + 5001));
+    assert_eq!(pulls.projects[Path::new("/p")].problem, None);
+}
+
+#[test]
+fn saved_states_keep_names_that_are_not_text() {
+    let path = PathBuf::from(OsString::from_vec(b"/a/\xff".to_vec()));
+    let trees = vec![(path.clone(), "topic".to_owned())];
+    let PullUpdate { answer, .. } = answered(State::Open, 0, 5);
+    let change = answer.unwrap_or_else(|_| unreachable!()).changes;
+    let saved = Saved {
+        checked: 5,
+        repo: None,
+        trees: names(&trees),
+        changes: change.into_values().map(Some).collect(),
+        folder: path.as_os_str().as_bytes().to_vec(),
+    };
+    let text = serde_json::to_vec(&saved).unwrap();
+    let back: Saved = serde_json::from_slice(&text).unwrap();
+    assert_eq!(back.trees, names(&trees));
+    assert_eq!(back.answer(&trees).changes[&path].number, 1);
+}

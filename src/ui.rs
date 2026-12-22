@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, ProjectAction, SessionAction, TabAction, ViewAction, WorktreeAction,
-    command,
+    ChangeAction, Command, ForgeAction, ProjectAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -210,6 +210,7 @@ pub(crate) mod document;
 mod help;
 pub(crate) mod projects;
 pub(crate) mod prompt;
+pub(crate) mod pulls;
 pub(crate) mod saved;
 pub(crate) mod settings;
 mod sidebar;

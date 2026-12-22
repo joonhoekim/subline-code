@@ -7,6 +7,7 @@ mod issue;
 mod open;
 mod ports;
 mod project;
+mod pull;
 mod task;
 mod usage;
 mod worker;
@@ -42,6 +43,7 @@ const COMMANDS: &[Command] = &[
     usage::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
+    pull::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
 ];

@@ -28,7 +28,7 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{files, forge, projects, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
