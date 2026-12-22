@@ -78,7 +78,7 @@ A leading `~` marks a state inferred from a notification, recent output from a r
 
 Click a project heading to fold or expand it. Click **+** on that heading to create a worktree for the project, or press `w` for the active project. The button in the tab bar still creates a shell.
 
-![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
+![New worktree with a branch name, starting revision, suggested folder and agent](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
 2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
@@ -181,7 +181,9 @@ slc pr rerun 41 --job failed
 slc pr merge 41 --method squash --head COMMIT
 ```
 
-To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.
+On GitLab a line of a comment or a description that starts with a quick action, such as `/merge`, `/approve` or `/close`, acts when it is sent. The dialog names such lines and asks before it sends them. `slc pr create` and `slc pr comment` refuse them unless you add `--quick-actions`. A line inside a block of code is only text.
+
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command and the ignored files, such as `.env`, are left out when the commits come from a fork. Read them first, then choose **Run setup** in the worktree's menu or run `slc worktree setup`. It names the files and asks before it copies them. The command prints the path.
 
 ```sh
 slc worktree add --from 12
@@ -309,6 +311,7 @@ slc agent set claude permissions plan --project    # for this project
 slc agent set codex env.RUST_LOG debug
 slc agent unset claude model
 slc agent defaults claude                          # what applies here, and which file says so
+slc agent defaults claude --show-values            # with the values of variables
 slc agent models codex
 slc agent start claude --model sonnet --effort high ~/project
 ```
@@ -321,7 +324,7 @@ The defaults are the tables `[agents.NAME]` in `~/.config/slc/defaults.toml` and
 
 ### Checking the setup
 
-`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem.
+`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem. A hook that you never set is a note, and does not count as one. One that lacks events, or that calls a program that is gone or from another version, is a problem.
 
 The same list opens with **Setup** in the settings, or `s` there. Where a program can make the change, such as putting in a hook or updating a skill, the page has a button. It first shows the exact change to each file. Only the change you saw is made, so if a file has changed meanwhile, the page shows it again. `r` checks again. Both keys can be changed like any other.
 
@@ -375,9 +378,9 @@ When a lead delegates work, keep talking to the lead in the same conversation. T
 
 An agent can send you a message with `slc notify 'TEXT'` when nobody is at the window. It goes out through the command set as `push.command` in the settings of subline-terminal. A worker's message [goes to its lead](docs/orchestration.md#messages-to-the-user) unless the lead lets it through.
 
-[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
+[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line or a picture, follow and stop its work, and start an agent in a project you allowed. `slc telegram send FILE` sends files to the phone. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
 
-To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
+To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. A file that you edited is kept beside the new one, as `SKILL.md.before-subline-code`, then `-2` and so on, and the command names it. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
@@ -385,13 +388,13 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
-Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. Both say **NEVER ASKS PERMISSION** when your defaults, or the agent's command for this, let it continue without asking. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
 #### Context and usage limits
 
 The line above an open session of Claude Code or Codex shows how full its context is. The figure comes from the record that the agent writes, so it needs the agent's hook, and nothing is estimated. Codex also records how much fits. Claude Code tells that only to its status line, so without `slc usage claude` there (see [CLI usage](#cli-usage)) the line shows tokens and no percentage.
 
-When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`. `slc continue` lists the sessions it is on for.
+When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`, which also works for the session of a worker. `slc continue` lists the sessions it is on for.
 
 A helper in the background then waits for the reset and types this once: `The usage limit has reset. Continue where you stopped.` It does so only while the limit is still the last thing in the record, the agent is in front, and no question or unsent text of yours is there. It waits one minute after the reset, and five for Claude Code, which can continue by itself. When the line could not go in within 30 minutes after the reset, it gives up. The line above the session says so either way, and a click there turns it off.
 
@@ -449,7 +452,7 @@ The new agent gets the brief as its first prompt, in the arguments of its comman
 
 #### Tokens and cost
 
-**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.
+**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once. The command counts the project it runs in, unless you add `--all-projects` or `--project FOLDER`.
 
 The cost follows the list prices of the providers, with cheaper cached input and the higher rates for long requests. It is what the requests would cost through the API, not what a subscription costs. Discounts, priority tiers and tools with a price of their own are not in it. A model without a price in the table adds nothing, and the page names it. A **+** beside a cost says that some requests have no price.
 
@@ -508,7 +511,7 @@ slc resources --json        # every process, in bytes and percent
 slc resources --disk        # worktrees of this project and their build folders
 ```
 
-When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
+When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. Each disk has its own line and its own **Dismiss**. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
 
 ### Logs
 

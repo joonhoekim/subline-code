@@ -744,6 +744,316 @@ fn a_status_somebody_set_by_command_does_not_stand_in_for_a_hook() {
     fs::write(root.join("done-lead"), "").unwrap();
 }
 
+/// Start a made-up agent under the name of a known one, whose key slc knows.
+fn start_known(root: &Path, name: &str) {
+    let program = root.join(name);
+    let script = agent("1", false);
+    let token = "printf '%s' \"$SUBLINE_CODE_TOKEN\" > token";
+    fs::write(&program, format!("#!/bin/sh\n{token}\n{script}")).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&program, mode).unwrap();
+    ok(root, &["task", "new", "agent"]);
+    let program = program.to_str().unwrap();
+    ok(root, &["task", "start", "T1", "--", program]);
+    until(|| root.join("up-1").exists());
+}
+
+fn interrupt(root: &Path, what: &str) -> std::process::Child {
+    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .args(["task", "tell", "R1", what, "--interrupt", "--request", what])
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn said(child: std::process::Child) -> String {
+    text(&child.wait_with_output().unwrap().stderr)
+}
+
+fn stops(root: &Path) -> usize {
+    let stops = fs::read_to_string(root.join("stopped-1")).unwrap_or_default();
+    stops.lines().count()
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_turn_is_stopped_once_with_the_agents_key_before_the_instruction() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root, "codex");
+    let name = "slc-worker-R1";
+
+    // At rest, waiting for the user or without a report the key could do harm.
+    assert!(said(interrupt(root, "one")).contains("does not report"));
+    assert!(as_worker(root, &["instructions"]).status.success());
+    tell(root, name, Activity::Waiting);
+    assert!(said(interrupt(root, "two")).contains("waits for a permission"));
+    assert!(as_worker(root, &["instructions"]).status.success());
+    tell(root, name, Activity::Idle);
+    assert!(said(interrupt(root, "three")).contains("was not in a turn"));
+    assert_eq!(stops(root), 0);
+    assert!(as_worker(root, &["instructions"]).status.success());
+
+    tell(root, name, Activity::Busy);
+    let told = interrupt(root, "four");
+    until(|| stops(root) == 1);
+    // Its report takes a moment, in which nobody may press the key again.
+    let second = said(interrupt(root, "at the same time"));
+    assert!(second.contains("another program types there"), "{second}");
+    assert_eq!(stops(root), 1);
+    let lines = typed(root, "1").len();
+    tell(root, name, Activity::Idle);
+    let said_four = said(told);
+    assert!(
+        said_four.contains("The turn of R1 was stopped."),
+        "{said_four}"
+    );
+    // On a slow machine the line is typed at a later look.
+    until(|| {
+        ok(root, &["task", "workers"]);
+        typed(root, "1").len() == lines + 1
+    });
+
+    // The same request again leaves the next turn alone.
+    tell(root, name, Activity::Busy);
+    assert!(!said(interrupt(root, "four")).contains("stopped"));
+    assert_eq!(stops(root), 1);
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn work_left_running_is_named_until_the_agent_is_busy_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    let name = "slc-worker-R1";
+    tell_with(root, name, Activity::Idle, Some("cargo test"));
+    assert_eq!(worker(root, 1)["background"], "cargo test");
+    assert_eq!(worker(root, 1)["activity"], "idle");
+    let list = ok(root, &["task", "workers"]);
+    assert!(list.contains(" while this runs: cargo test"), "{list}");
+    tell(root, name, Activity::Busy);
+    assert!(worker(root, 1)["background"].is_null());
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_conversation_is_read_on_from_a_cursor_also_after_the_worker_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    let read = |args: &[&str]| -> serde_json::Value {
+        let all = [&["task", "read", "R1", "--json"], args].concat();
+        serde_json::from_str(&ok(root, &all)).unwrap()
+    };
+    let slc = |args: &[&str]| {
+        let mut slc = isolated(root, env!("CARGO_BIN_EXE_subline-code"));
+        slc.args(["task", "read", "R1"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(text(&slc(&[]).stderr).contains("No conversation of R1 is known"));
+
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let path = root.join(format!("{id}.jsonl"));
+    let say = |role: &str, text: &str| {
+        let line = serde_json::json!({"type": role, "message": {"role": role,
+            "content": [{"type": "text", "text": text}]}});
+        let mut all = fs::read_to_string(&path).unwrap_or_default();
+        all += &format!("{line}\n");
+        fs::write(&path, all).unwrap();
+    };
+    say("user", "The assignment");
+    say("assistant", "I look\u{1b}[2J first");
+    tell_agent(
+        root,
+        "slc-worker-R1",
+        Activity::Busy,
+        &path,
+        &format!("claude --resume {id}"),
+    );
+
+    let first = read(&[]);
+    let names: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
+    let promised = "agent cursor earlier more record run untrusted_entries";
+    assert_eq!(names.join(" "), promised);
+    let document = include_str!("../docs/orchestration.md");
+    let entry = first["untrusted_entries"][1].as_object().unwrap();
+    for name in names.iter().chain(entry.keys()) {
+        assert!(document.contains(&format!("`{name}`")), "{name}");
+    }
+    assert_eq!(entry["role"], "agent");
+    assert!(text(&slc(&[]).stdout).contains("agent\n  | I look[2J first\n"));
+
+    say("assistant", "Done");
+    assert!(
+        as_worker(root, &["finish", "ok", "--evidence", "none"])
+            .status
+            .success()
+    );
+    fs::write(root.join("done-1"), "").unwrap();
+    // It looks at the file after a key.
+    let key = subline_terminal_proto::Request::Input(b"x".to_vec());
+    subline_terminal_proto::write(&mut person(root, "slc-worker-R1"), &key).unwrap();
+    until(|| worker_ended(root));
+    let next = read(&["--after", first["cursor"].as_str().unwrap()]);
+    let entries = next["untrusted_entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["text"], "Done");
+    assert!(text(&slc(&["--after", "9-zz"]).stderr).contains("takes a cursor"));
+    assert!(text(&slc(&["--after", "9-0000"]).stderr).contains("another conversation"));
+
+    // The next attempt does not hide what this one said.
+    ok(root, &["task", "stop", "R1", "again"]);
+    ok(root, &["task", "start", "T1", "--", "true"]);
+    let earlier = read(&[]);
+    let entries = earlier["untrusted_entries"].as_array().unwrap();
+    assert_eq!(entries.last().unwrap()["text"], "Done");
+}
+
+fn worker_ended(root: &Path) -> bool {
+    let all: serde_json::Value =
+        serde_json::from_str(&ok(root, &["task", "workers", "--finished", "--json"])).unwrap();
+    all["workers"][0]["process"] == "ended"
+}
+
+/// The end of a record of Claude Code at a usage limit.
+fn limit(path: &Path, resets: u64) {
+    let line = serde_json::json!({"type": "assistant", "isApiErrorMessage": true,
+        "error": "rate_limit", "quotaLimits": {"status": "rejected", "resetsAt": resets},
+        "message": {"model": "<synthetic>"}});
+    fs::write(path, format!("{line}\n")).unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_worker_that_lost_its_task_does_not_go_on_after_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root, "claude");
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let folder = root.join("projects/-w");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.jsonl"));
+    let now = seconds();
+    limit(&path, now + 3600);
+    let resume = format!("claude --resume {id}");
+    tell_agent(root, "slc-worker-R1", Activity::Error, &path, &resume);
+    let number = format!("#{}", session(root, "slc-worker-R1").id);
+    ok(root, &["continue", "on", &number]);
+    let list = root.join("state/after-limit/sessions.json");
+    let entries = || fs::read_to_string(&list).unwrap();
+    assert!(entries().contains("claude"));
+    // Its session goes on without the task.
+    ok(root, &["task", "stop", "R1", "other work"]);
+    limit(&path, now - 400);
+    // A record of the same length counts as unchanged.
+    let longer = fs::read_to_string(&path).unwrap() + "\n";
+    fs::write(&path, longer).unwrap();
+    until(|| entries() == "[]" || !typed(root, "1").is_empty());
+    assert!(typed(root, "1").is_empty());
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+fn seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root, "claude");
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let folder = root.join("projects/-w");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.jsonl"));
+    let now = seconds();
+    let limited = |resets| limit(&path, resets);
+    limited(now + 3600);
+    let resume = format!("claude --resume {id}");
+    tell_agent(root, "slc-worker-R1", Activity::Error, &path, &resume);
+
+    let shown = worker(root, 1);
+    assert_eq!(shown["resets_ms"], (now + 3600) * 1000);
+    assert_eq!(shown["needs"][0]["kind"], "limit");
+    let advice = shown["needs"][0]["command"].as_str().unwrap();
+    assert!(ok(root, &["task", "workers"]).contains("waits for a usage limit · resets "));
+    let read =
+        |args: &[&str]| -> serde_json::Value { serde_json::from_str(&ok(root, args)).unwrap() };
+    let item = &read(&["task", "inbox", "--json"])["items"][0];
+    members(
+        item,
+        "kind task run worktree owner goal resets_ms raised_ms",
+    );
+    assert_eq!(item["kind"], "limit");
+    let text = ok(root, &["task", "inbox"]);
+    assert!(
+        text.contains("  limit  waits") && !text.contains("stalled"),
+        "{text}"
+    );
+    // Told once, as an event of its own, and once more for another reset.
+    let events = |kinds: &str| {
+        let batch = read(&["task", "watch", "--kinds", kinds, "--json"]);
+        batch["events"].as_array().unwrap().clone()
+    };
+    assert_eq!(events("limit").len(), 1);
+    assert_eq!(events("limit")[0]["resets_ms"], (now + 3600) * 1000);
+    limited(now + 7200);
+    assert_eq!(worker(root, 1)["resets_ms"], (now + 7200) * 1000);
+    assert_eq!(events("limit").len(), 2);
+    assert!(events("stall").is_empty());
+
+    // Long after the reset it is stuck like any other, and the lead can look.
+    limited(now - 700);
+    let need = &worker(root, 1)["needs"][0];
+    assert_eq!(need["kind"], "error");
+    let look = need["command"].as_str().unwrap();
+    assert!(
+        isolated(root, "sh")
+            .args(["-c", look])
+            .status()
+            .unwrap()
+            .success(),
+        "{look}"
+    );
+
+    // The command it names works for a session that its supervisor started.
+    let words: Vec<_> = advice.split(' ').skip(1).collect();
+    let number = words[2].trim_matches('\'');
+    assert_eq!(words[..2], ["continue", "on"]);
+    limited(now - 400);
+    ok(root, &["continue", "on", number]);
+    until(|| {
+        typed(root, "1")
+            .iter()
+            .any(|l| l.contains("usage limit has reset"))
+    });
+    fs::write(
+        &path,
+        "{\"type\":\"user\",\"message\":{\"content\":\"on\"}}\n",
+    )
+    .unwrap();
+    tell(root, "slc-worker-R1", Activity::Busy);
+    assert!(worker(root, 1)["resets_ms"].is_null());
+    assert_eq!(ok(root, &["task", "inbox"]), "");
+    assert_eq!(typed(root, "1").len(), 1);
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn a_private_daemon_is_awaited_until_it_answers() {

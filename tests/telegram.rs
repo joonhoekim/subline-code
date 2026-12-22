@@ -27,6 +27,10 @@ struct Phone {
     /// How long the answer to a message takes, which is there at once.
     slow: Duration,
     unanswered: usize,
+    /// What the phone sent, by the id of the file.
+    files: std::collections::HashMap<String, Vec<u8>>,
+    /// While a file is asked for, so that a test can do something meanwhile.
+    getting: Duration,
 }
 
 #[derive(Clone)]
@@ -69,6 +73,40 @@ impl Telegram {
             message[key] = value.clone();
         }
         self.send(json!({ "message": message }));
+    }
+
+    fn write_file(&self, chat: i64, id: &str, bytes: &[u8], extra: Value) {
+        let mut phone = self.phone.lock().unwrap();
+        phone.files.insert(id.into(), bytes.into());
+        drop(phone);
+        let mut all = json!({
+            "text": null,
+            "document": {"file_id": id, "file_name": id, "file_size": bytes.len()},
+        });
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            all[key] = value.clone();
+        }
+        self.write(chat, "", all);
+    }
+
+    /// The calls of one method, as they came.
+    fn calls(&self, method: &str) -> Vec<Value> {
+        let calls = self.phone.lock().unwrap().calls.clone();
+        let calls = calls.into_iter().filter(|(m, _)| m == method);
+        calls.map(|(_, body)| body).collect()
+    }
+
+    /// The change of message `number` that has this text.
+    #[track_caller]
+    fn wait_for_edit(&self, number: i64, text: &str) -> Value {
+        let mut found = None;
+        until(|| {
+            let mut edits = self.calls("editMessageText").into_iter();
+            found = edits
+                .find(|e| e["message_id"] == number && e["text"].as_str().unwrap().contains(text));
+            found.is_some()
+        });
+        found.unwrap()
     }
 
     fn press(&self, chat: i64, message: i64, data: &str) {
@@ -126,8 +164,27 @@ fn serve(stream: TcpStream, phone: &Mutex<Phone>) {
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
     let path = first.split(' ').nth(1).unwrap();
+    let mut stream = stream;
+    if let Some(id) = path.strip_prefix(&format!("/file/bot{TOKEN}/documents/")) {
+        let (bytes, wait) = {
+            let phone = phone.lock().unwrap();
+            (phone.files[id].clone(), phone.getting)
+        };
+        thread::sleep(wait);
+        let length = bytes.len();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(&bytes);
+        return;
+    }
+    // A form is kept as it came.
+    let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| {
+        let form = String::from_utf8_lossy(&body).into_owned();
+        json!({ "form": form })
+    });
     let method = path.strip_prefix(&format!("/bot{TOKEN}/"));
     let result = match method {
         None => None,
@@ -144,6 +201,15 @@ fn serve(stream: TcpStream, phone: &Mutex<Phone>) {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
+        }
+        Some("getFile") => {
+            let id = body["file_id"].as_str().unwrap().to_owned();
+            // What a service must not be able to make of an address.
+            let path = match id.as_str() {
+                "astray" => "../bot/getMe?x=\"\noutput = \"astray".into(),
+                id => format!("documents/{id}"),
+            };
+            Some(json!({ "file_id": id, "file_path": path }))
         }
         Some(_)
             if body["chat_id"]
@@ -172,7 +238,6 @@ fn serve(stream: TcpStream, phone: &Mutex<Phone>) {
         None => json!({"ok": false, "error_code": code, "description": "Refused"}),
     }
     .to_string();
-    let mut stream = stream;
     let _ = write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
@@ -196,10 +261,16 @@ fn slc(root: &Path, telegram: &Telegram, args: &[&str]) -> std::process::Command
     command
         .env("PATH", path)
         .env("INVOCATION_ID", "of the service")
+        .env("TMPDIR", root)
         .env("SLC_TELEGRAM_SERVER", &telegram.address)
         .args(["telegram"])
         .args(args);
     command
+}
+
+fn phone_projects(root: &Path, args: &[&str]) -> String {
+    let words = [&["phone", "projects"], args].concat();
+    ok(root, &words)
 }
 
 fn done(root: &Path, telegram: &Telegram, args: &[&str]) -> String {
@@ -433,11 +504,7 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.write(CHAT, "/new 1 fix it", json!({}));
     telegram.wait_for("no such project");
     let folder = root.to_str().unwrap();
-    done(
-        root,
-        &telegram,
-        &["projects", "add", folder, "--agent", "claude"],
-    );
+    phone_projects(root, &["add", folder, "--agent", "claude"]);
     telegram.write(CHAT, "/new 1 blind", json!({}));
     telegram.wait_for("send /projects first");
     telegram.write(CHAT, "/projects", json!({}));
@@ -646,4 +713,257 @@ fn a_message_counts_from_the_moment_it_is_on_the_phone() {
     telegram.wait_for("was turned off after this message");
     assert_eq!(session(root, "one").permissions.len(), 1);
     fs::write(root.join("end"), "").unwrap();
+}
+
+/// A picture with the place it was taken.
+fn taken_here() -> Vec<u8> {
+    let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta exif:GPSLatitude='37,33.99N'/>";
+    let length = (xmp.len() as u16 + 2).to_be_bytes();
+    let start = [&b"\xff\xd8\xff\xe1"[..], &length, xmp];
+    [&start.concat()[..], b"\xff\xda\0\x02drawn\xff\xd9"].concat()
+}
+
+#[test]
+fn a_file_answers_a_question_without_the_place_it_was_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let telegram = Telegram::start();
+    let _server = paired(root, &telegram);
+    ok(root, &["ask", "How does it look?", "--later"]);
+    let (number, _) = telegram.wait_for("How does it look?");
+    let reply = |more: Value| {
+        let mut all = json!({"reply_to_message": {"message_id": number}});
+        for (key, value) in more.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        all
+    };
+    // Of a stranger, of somebody else, too large, cut off and with a wrong path.
+    telegram.write_file(9, "stranger.jpg", &taken_here(), reply(json!({})));
+    let forwarded = json!({"forward_origin": {"type": "hidden_user"}});
+    telegram.write_file(CHAT, "theirs.jpg", &taken_here(), reply(forwarded));
+    telegram.wait_for("Forwarded messages are not read");
+    let large = json!({"document": {"file_id": "large", "file_size": 20_000_001}});
+    telegram.write_file(CHAT, "large", b"", reply(large));
+    telegram.wait_for("up to 20 MB");
+    telegram.write_file(CHAT, "cut.jpg", &taken_here()[..20], reply(json!({})));
+    telegram.wait_for("cannot be removed from it");
+    telegram.write_file(CHAT, "astray", b"", reply(json!({})));
+    telegram.wait_for("the service named no file");
+    // Without a line nobody knows what it is for, which is said once.
+    for name in ["one.jpg", "two.jpg"] {
+        let album = json!({"media_group_id": "g"});
+        telegram.write_file(CHAT, name, &taken_here(), album);
+    }
+    telegram.wait_for("Of files sent together");
+    telegram.write_file(
+        CHAT,
+        "last",
+        &taken_here(),
+        reply(json!({
+            "caption": "like this",
+            "document": {"file_id": "last", "file_name": "../a$(id) b.jpg"},
+        })),
+    );
+    let (_, sent) = telegram.wait_for("Sent: like this '/");
+    let sent = sent["text"].as_str().unwrap();
+    assert!(sent.ends_with("Where it was taken was removed from the file."));
+    // A kind that slc cannot clean says so.
+    ok(root, &["ask", "And this?", "--later"]);
+    let (number, _) = telegram.wait_for("And this?");
+    let other = json!({
+        "reply_to_message": {"message_id": number},
+        "document": {"file_id": "new.jxl", "file_name": "new.jxl", "mime_type": "image/jxl"},
+    });
+    telegram.write_file(CHAT, "new.jxl", b"pixels", other);
+    telegram.wait_for("may say where it was taken");
+    assert_eq!(telegram.count("Of files sent together"), 1);
+    let answer = ok(root, &["ask", "wait", "D1", "--timeout", "5"]);
+    let path = answer.split_once("like this '").unwrap().1;
+    let path = Path::new(path.trim_end().strip_suffix('\'').unwrap());
+    assert!(path.ends_with("a$(id) b.jpg"), "{answer}");
+    let kept = fs::read(path).unwrap();
+    assert_eq!(kept, b"\xff\xd8\xff\xda\0\x02drawn\xff\xd9");
+}
+
+#[test]
+fn only_files_that_were_named_go_to_paired_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let telegram = Telegram::start();
+    let alone = setup(root, &telegram, TOKEN);
+    assert!(alone.status.success());
+    let report = root.join("a \"b\";type=x,@c.txt");
+    fs::write(&report, "the report").unwrap();
+    let report = report.to_str().unwrap();
+    let fails = |args: &[&str], why: &str| {
+        let output = slc(root, &telegram, args).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success() && text.contains(why), "{text}");
+    };
+    fails(&["send", report], "no chat is paired");
+    let _server = paired(root, &telegram);
+    fails(&["send"], "name the files");
+    fails(&["send", root.to_str().unwrap()], "no regular file");
+    // Nothing goes out when one of them cannot.
+    fails(&["send", report, "/dev/zero"], "no regular file");
+    assert!(telegram.calls("sendDocument").is_empty());
+    // A worker's messages go to its lead.
+    let from = |key: &str, value: &str| {
+        let mut command = slc(root, &telegram, &["send", report]);
+        command.env(key, value).output().unwrap()
+    };
+    let text = "@/etc/hostname <x";
+    assert!(done(root, &telegram, &["send", report, "--text", text]).contains("1 chat"));
+    let sent = telegram.calls("sendDocument");
+    let form = sent[0]["form"].as_str().unwrap();
+    assert!(form.contains("the report") && form.contains(text), "{form}");
+    assert!(form.contains("name=\"document\"; filename=\"a "), "{form}");
+    assert!(!form.contains("Content-Type: x"), "{form}");
+    let worker = from("SUBLINE_CODE_TOKEN", "x");
+    let told = String::from_utf8_lossy(&worker.stderr).into_owned();
+    assert!(
+        !worker.status.success() && told.contains("the lead"),
+        "{told}"
+    );
+    assert_eq!(telegram.calls("sendDocument").len(), 1);
+    let shot = root.join("shot.png");
+    fs::write(&shot, "png").unwrap();
+    done(root, &telegram, &["send", shot.to_str().unwrap()]);
+    assert_eq!(telegram.calls("sendPhoto").len(), 1);
+    let log = done(root, &telegram, &["log"]);
+    assert!(
+        log.contains("shot.png") && log.contains("  file  "),
+        "{log}"
+    );
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn one_message_follows_the_agent_and_its_button_stops_only_that_work() {
+    use subline_terminal_proto::Activity::{Busy, Idle};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let telegram = Telegram::start();
+    let server = paired(root, &telegram);
+    fs::create_dir(root.join("lead")).unwrap();
+    let named = root.join("lead/claude");
+    fs::write(&named, format!("#!/bin/sh\n{}\n", agent("lead", false))).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&named, mode).unwrap();
+    shell(root, "lead", &[named.to_str().unwrap()]);
+    until(|| root.join("up-lead").exists());
+    tell(root, "lead", Idle);
+    let id = session(root, "lead").id;
+    telegram.write(CHAT, "/sessions", json!({}));
+    telegram.wait_for(&format!("{id}  lead"));
+    let caption = json!({"caption": format!("/send {id} look")});
+    telegram.write_file(CHAT, "shot.jpg", &taken_here(), caption);
+    let (number, message) = telegram.wait_for("Typed into lead. Where it was taken was removed");
+    assert!(message["reply_markup"].is_null(), "it does not work yet");
+    until(|| typed(root, "lead").len() == 1);
+    let line = typed(root, "lead").remove(0);
+    assert!(
+        line.contains("look /") && line.contains("/shot.jpg"),
+        "{line}"
+    );
+
+    let button = |edit: &Value| {
+        let data = &edit["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
+        data.as_str().unwrap().to_owned()
+    };
+    // The button comes once the agent took the line, maybe after the first words.
+    let offered = |number: i64| {
+        let mut found = None;
+        until(|| {
+            let edits = telegram.calls("editMessageText").into_iter();
+            let mut edits = edits.filter(|e| e["message_id"] == number);
+            found = edits.find(|e| e["reply_markup"]["inline_keyboard"] != json!([]));
+            found.is_some()
+        });
+        button(&found.unwrap())
+    };
+    tell_taken(root, "lead", Busy);
+    let stop = offered(number);
+    // Another chat, a guess, and a request that the key would answer.
+    telegram.press(9, number, &stop);
+    telegram.press(CHAT, number, "guess:stop");
+    telegram.wait_for("This button is no longer valid");
+    let asks = hold(root, "lead", |_| {});
+    until(|| !session(root, "lead").permissions.is_empty());
+    telegram.press(CHAT, number, &stop);
+    telegram.wait_for("Not done: its session waits for a permission");
+    drop(asks);
+    until(|| session(root, "lead").permissions.is_empty());
+    telegram.write(CHAT, &format!("/send {id} then this"), json!({}));
+    until(|| typed(root, "lead").len() == 2);
+    // The first message ends, and its button with it.
+    telegram.wait_for_edit(number, "something else");
+    telegram.press(CHAT, number, &stop);
+    until(|| telegram.count("no longer valid") == 2);
+    // The message about the line that was typed as this one.
+    let about = |count: usize| {
+        let is = |m: &Value| m["text"].as_str().unwrap().starts_with("Typed into lead");
+        let mut found = None;
+        until(|| {
+            let sent = telegram.sent().into_iter().filter(|(_, m)| is(m));
+            found = sent.map(|(number, _)| number).nth(count - 1);
+            found.is_some()
+        });
+        found.unwrap()
+    };
+    let number = about(2);
+    // Until it took this line it may work on what came before.
+    let edit = telegram.wait_for_edit(number, "It works.");
+    assert_eq!(edit["reply_markup"]["inline_keyboard"], json!([]));
+    tell_taken(root, "lead", Busy);
+    telegram.press(CHAT, number, &offered(number));
+    let over = telegram.wait_for_edit(number, "You stopped it after");
+    assert_eq!(over["reply_markup"]["inline_keyboard"], json!([]));
+    // The key came once and alone, before the next line.
+    telegram.write(CHAT, &format!("/send {id} third"), json!({}));
+    until(|| typed(root, "lead").len() == 3);
+    let lines = typed(root, "lead");
+    assert!(
+        lines.iter().all(|l| l.starts_with("\u{1b}[200~")),
+        "{lines:?}"
+    );
+    let stopped = fs::read_to_string(root.join("stopped-lead")).unwrap();
+    assert_eq!(stopped, "stopped\n");
+
+    // Somebody at the computer gave it other work: the old button is void.
+    let number = about(3);
+    // It still works on what came before, so the first words have no button.
+    telegram.wait_for_edit(number, "It works.");
+    tell_taken(root, "lead", Busy);
+    let stop = offered(number);
+    tell_taken(root, "lead", Busy);
+    telegram.press(CHAT, number, &stop);
+    telegram.wait_for_edit(number, "something else");
+    telegram.write(CHAT, &format!("/send {id} fourth"), json!({}));
+    until(|| typed(root, "lead").len() == 4);
+    assert!(!typed(root, "lead")[3].starts_with("\u{1b}\u{1b}"));
+
+    // One that ends by itself, and one the next server finds.
+    let number = about(4);
+    tell_taken(root, "lead", Busy);
+    telegram.wait_for_edit(number, "It works.");
+    tell(root, "lead", Idle);
+    telegram.wait_for_edit(number, "Done, after");
+    telegram.write(CHAT, &format!("/send {id} fifth"), json!({}));
+    until(|| typed(root, "lead").len() == 5);
+    let number = about(5);
+    let state = root.join("state/telegram.json");
+    until(|| {
+        fs::read_to_string(&state)
+            .unwrap()
+            .contains("Typed into lead")
+    });
+    drop(server);
+    let _server = Server(slc(root, &telegram, &["serve"]).spawn().unwrap());
+    telegram.wait_for_edit(number, "does not follow it any more");
+    let log = done(root, &telegram, &["log"]);
+    assert!(log.contains("  stop  lead"), "{log}");
+    fs::write(root.join("done-lead"), "").unwrap();
 }

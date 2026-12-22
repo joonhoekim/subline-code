@@ -115,13 +115,73 @@ pub fn session(root: &Path, name: &str) -> SessionInfo {
     found.unwrap()
 }
 
+/// The members of an object are the promised ones, and the document has them.
+#[track_caller]
+pub fn members(value: &serde_json::Value, promised: &str) {
+    let found: std::collections::BTreeSet<_> = value.as_object().unwrap().keys().cloned().collect();
+    let promised: std::collections::BTreeSet<_> =
+        promised.split_whitespace().map(str::to_owned).collect();
+    assert_eq!(found, promised);
+    let document = include_str!("../../docs/orchestration.md");
+    for name in promised {
+        assert!(document.contains(&format!("`{name}`")), "{name}");
+    }
+}
+
 /// What an agent's hook tells about its session.
 pub fn tell(root: &Path, name: &str, state: Activity) {
+    told(root, name, state, Told::status(None));
+}
+
+/// The hook of an agent that took a prompt.
+pub fn tell_taken(root: &Path, name: &str, state: Activity) {
+    let taken = true;
+    told(
+        root,
+        name,
+        state,
+        Told {
+            taken,
+            ..Told::status(None)
+        },
+    );
+}
+
+/// The same with the work that the agent left running.
+pub fn tell_with(root: &Path, name: &str, state: Activity, background: Option<&str>) {
+    let background = background.map(str::to_owned);
+    told(
+        root,
+        name,
+        state,
+        Told {
+            background,
+            ..Told::status(None)
+        },
+    );
+}
+
+/// The conversation an agent's hook tells of.
+pub fn tell_agent(root: &Path, name: &str, state: Activity, record: &Path, resume: &str) {
+    let agent = Some((Some(record.to_str().unwrap().into()), Some(resume.into())));
+    told(
+        root,
+        name,
+        state,
+        Told {
+            agent,
+            ..Told::status(None)
+        },
+    );
+}
+
+fn told(root: &Path, name: &str, state: Activity, more: Told) {
     let id = session(root, name).id;
     let mut socket = connect(root);
     let told = Told {
         by: Teller::Hook,
-        ..Told::status(Some((state, String::new())))
+        status: Told::status(Some((state, String::new()))).status,
+        ..more
     };
     wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
     wire::write(&mut socket, &Request::List).unwrap();
@@ -166,17 +226,19 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
 
 /// Something like an agent at its prompt. It takes pasted text, shows it, and
 /// writes what Enter sends to the file `typed-NAME`. It ends with the file
-/// `done-NAME`. A `deaf` one shows nothing of what it gets.
+/// `done-NAME`. Escape alone adds a line to `stopped-NAME`. A `deaf` one shows
+/// nothing of what it gets.
 pub fn agent(name: &str, deaf: bool) -> String {
     let echo = if deaf { ":" } else { "printf '%s' \"$key\"" };
     format!(
         "stty raw -echo; printf '\\033[?2004h> '; touch up-{name}
-cr=$(printf '\\r'); clear=$(printf '\\025'); del=$(printf '\\177'); text=
+cr=$(printf '\\r'); clear=$(printf '\\025'); del=$(printf '\\177'); esc=$(printf '\\033'); text=
 while [ ! -e done-{name} ]; do
   key=$(dd bs=512 count=1 2>/dev/null)
   case $key in
     \"$cr\") printf '%s\\n' \"$text\" >> typed-{name}; text=; printf '\\r\\n> ' ;;
     \"$clear\") text=; printf '\\r\\033[K> '; touch cleared-{name} ;;
+    \"$esc\") echo stopped >> stopped-{name} ;;
     \"$del\"*) printf '%s' \"$key\" | wc -c > erased-{name} ;;
     *) text=$text$key; {echo} ;;
   esac

@@ -115,7 +115,8 @@ impl Picture {
     pub(super) fn read(file: File, format: ImageFormat) -> io::Result<Self> {
         let bytes = file.metadata()?.len();
         let (width, height) = measure(&file, format)
-            .map_err(|e| io::Error::other(format!("Damaged {} · {e}", name(format))))?;
+            .map_err(|e| format!("Damaged {} · {e}", name(format)))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         Ok(Self {
             info: Info {
                 format,
@@ -295,6 +296,12 @@ pub type Source = (PathBuf, FileStamp);
 impl Preview {
     pub fn picture(&self) -> Option<&Picture> {
         self.picture.as_ref()
+    }
+
+    /// Whether the file is meant as a picture, also when none can be shown.
+    pub fn is_picture(&self) -> bool {
+        let named = || ImageFormat::from_path(&self.path).is_ok_and(|f| f.reading_enabled());
+        self.picture.is_some() || self.damaged || named()
     }
 
     pub fn source(&self) -> Source {

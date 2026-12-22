@@ -1,5 +1,5 @@
-use super::{Options, observe, stall_lines, worktree};
-use anyhow::{Context, Result, ensure};
+use super::{Options, observe, plan, stall_lines};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::{
     io::{self, Write},
@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 use subline_core::{
-    Scope, Store,
-    events::{Event, Want},
+    Store,
+    events::{ATTENTION, Event},
 };
 
 /// Between two looks at the sessions while waiting.
@@ -24,16 +24,13 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
             .parse()
             .context("expected non-negative seconds for --timeout")?,
     );
-    let root = options
-        .take("--repo")?
-        .as_deref()
-        .map(worktree)
-        .transpose()?;
+    let scope = plan::scope(db, &mut options)?;
     let as_json = options.flag("--json");
-    let want = if options.flag("--attention") {
-        Want::Attention
-    } else {
-        Want::All
+    let kinds = options.take("--kinds")?;
+    let kinds = match (options.flag("--attention"), kinds) {
+        (true, Some(_)) => bail!("choose --attention or --kinds"),
+        (true, None) => Some(ATTENTION.iter().map(|k| k.to_string()).collect()),
+        (false, kinds) => kinds.as_deref().map(plan::kinds).transpose()?,
     };
     options.done()?;
 
@@ -52,10 +49,6 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     let start = Instant::now();
     let mut scanned = after;
     // A cursor of now comes before this look, so a stall it finds is in the batch.
-    let scope = Scope {
-        lead: None,
-        root: root.clone(),
-    };
     observe::pass(db, &scope)?;
     let mut looked = Instant::now();
     tail = db.event_tail()?;
@@ -63,7 +56,7 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
         // Sample before filtering. If nothing matches, only skip sequences
         // already visible at that point, never a concurrent commit.
         if tail > scanned {
-            let events = db.events_of(scanned, root.as_deref(), want)?;
+            let events = db.events_of(scanned, &scope, kinds.as_deref())?;
             if !events.is_empty() {
                 break events;
             }
@@ -105,9 +98,12 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
                 if let Some(notice) = e.notice {
                     event["notice"] = json!(notice);
                 }
-                if let Some(stall) = &e.stall {
+                if let Some(limit) = e.stall.as_ref().filter(|s| s.limit()) {
+                    event["resets_ms"] = json!(limit.resets_ms);
+                } else if let Some(stall) = &e.stall {
                     event["stall"] = json!({
                         "kind": stall.kind, "reason": stall.reason,
+                        "resets_ms": stall.resets_ms,
                         "untrusted_screen": stall.screen,
                     });
                 }

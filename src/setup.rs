@@ -8,6 +8,9 @@ use crate::{
 };
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
 
+pub const MISSING: &str = "No setup command. Add one with P";
+pub const UNAPPROVED: &str = "The setup command waits for your approval. Read it with P";
+
 /// What the session does once the command succeeded.
 #[derive(Clone, Debug, PartialEq)]
 pub enum After {
@@ -64,6 +67,22 @@ fn command(text: &str, after: &After) -> Vec<String> {
     words.extend(["slc-setup".into(), text.into(), next, end.into()]);
     words.extend_from_slice(program);
     words
+}
+
+/// Run the command here, on this terminal, for a program that starts after it.
+pub fn run_here(tree: &Tree, text: &str) -> std::io::Result<std::process::ExitStatus> {
+    println!("Setup in {}\n\n{text}\n", tree.root.display());
+    let variables = variables(tree);
+    let variables = variables.iter().filter_map(|v| {
+        let at = v.iter().position(|b| *b == b'=')?;
+        Some((OsStr::from_bytes(&v[..at]), OsStr::from_bytes(&v[at + 1..])))
+    });
+    std::process::Command::new("/bin/sh")
+        .args(["-ec", text])
+        .current_dir(&tree.root)
+        .env_remove("SUBLINE_CODE_TICKET")
+        .envs(variables)
+        .status()
 }
 
 fn program(command: &[String]) -> &str {

@@ -326,7 +326,7 @@ fn a_conversation_that_cannot_resume_says_why() {
         at: 0,
     };
     let tree = app.current().tree.clone();
-    let start = |r| crate::agents::resume::start(&r, &tree, &[]).unwrap_err();
+    let start = |r| crate::agents::resume::start(&r, &tree, &[], true).unwrap_err();
     assert!(start(record("claude", "/gone/away")).contains("folder is gone"));
     assert!(start(record("unheard-of", "/")).contains("No agent named"));
     let mut unknown = record("claude", "/");
@@ -335,4 +335,22 @@ fn a_conversation_that_cannot_resume_says_why() {
     draw(&mut app, 80, 24);
     let error = app.handle(Event::Key(Key::Char('O').into())).unwrap_err();
     assert!(error.contains("which conversation"));
+}
+
+#[test]
+fn a_session_opens_again_after_its_tab_lost_the_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    let rows = vec![session_row(7, None, root.path())];
+    app.update(Ok(rows.clone()));
+    app.act(Action::Sessions(SessionAction::Open(7))).unwrap();
+    app.current_mut().open(Page::File(root.path().join("a")));
+    app.focus_session = None;
+    app.update(Err("offline".into()));
+    app.update(Ok(rows));
+    assert!(app.current().session(7).is_none());
+    app.act(Action::Sessions(SessionAction::Open(7))).unwrap();
+    assert_eq!(app.terminal(), Some(7));
+    assert_eq!(app.focus_session, Some(7));
+    assert!(app.current().session(7).is_some());
 }

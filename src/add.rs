@@ -7,7 +7,7 @@ use crate::{
         catalog::{self, Agent},
         options,
     },
-    create, forge,
+    create, forge, held,
     include::{self, Progress},
     overlay::{Flow, Overlay},
     project_settings::{Script, Settings, Stores},
@@ -27,9 +27,6 @@ use std::{
     sync::{Arc, atomic::Ordering::Relaxed, mpsc},
     thread,
 };
-
-/// Files left out of a copy that are named one by one.
-const MOST_NOTES: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Field {
@@ -63,11 +60,15 @@ pub struct Request {
     /// The issue or pull request it is for.
     pub origin: Option<forge::start::Origin>,
     pub program: Program,
+    /// Started from a phone, where no agent starts that never asks.
+    pub phone: bool,
     /// A worktree of this branch that is already there. Only the program
     /// starts in it.
     pub open: Option<PathBuf>,
     /// Keep a shell after the setup command, for a person who watches it.
     pub keep_shell: bool,
+    /// Leave the setup command to the caller, in `Created::held_setup`.
+    pub hold_setup: bool,
 }
 
 impl Request {
@@ -81,8 +82,10 @@ impl Request {
             path: Default::default(),
             origin: None,
             program: Program::None,
+            phone: false,
             open: None,
             keep_shell: false,
+            hold_setup: false,
         }
     }
 
@@ -93,6 +96,13 @@ impl Request {
         settings.folder(&self.branch)
     }
 
+    /// The commits are from somebody the project gives no access. The user
+    /// approved the setup command for the project's own files, and most of
+    /// them run what the checkout says. Ignored files can hold secrets.
+    fn foreign(&self) -> bool {
+        self.origin.as_ref().is_some_and(|origin| origin.foreign)
+    }
+
     /// Read the project's settings and look at what a creation involves.
     pub fn prepare(self) -> Result<Prepared, String> {
         let mut settings = self.stores.load(&self.source.project);
@@ -100,7 +110,10 @@ impl Request {
         let command = match &self.program {
             Program::None => vec![],
             Program::Agent { name, prompt } => {
-                let launch = options::launch(name, prompt, &settings)?;
+                let launch = match self.phone {
+                    true => options::launch_asking(name, prompt, &settings)?,
+                    false => options::launch(name, prompt, &settings)?,
+                };
                 vars = launch.vars;
                 launch.command
             }
@@ -118,12 +131,17 @@ impl Request {
             };
             copy = include::plan(from, settings.copy())?;
         }
+        let mut held = include::Plan::default();
+        if self.foreign() {
+            std::mem::swap(&mut copy, &mut held);
+        }
         Ok(Prepared {
             request: self,
             settings,
             command,
             vars,
             copy,
+            held,
             answers: BTreeMap::new(),
             copies: None,
         })
@@ -138,6 +156,8 @@ pub struct Prepared {
     /// Those of the agent, which outlive a new reading of the settings.
     vars: Vec<Vec<u8>>,
     copy: include::Plan,
+    /// Files that stay out of a fork's code until the user has them copied.
+    held: include::Plan,
     /// The texts the user approved, or None for one to leave out.
     answers: BTreeMap<&'static str, Option<String>>,
     copies: Option<bool>,
@@ -153,6 +173,8 @@ pub struct Created {
     pub notes: Vec<String>,
     /// The worktree is there, but something after it did not work.
     pub failure: Option<String>,
+    /// The setup command that the caller runs.
+    pub held_setup: Option<String>,
 }
 
 impl Prepared {
@@ -163,7 +185,7 @@ impl Prepared {
     /// What the repository wants to run or set and the user has not seen yet,
     /// as key and exact text.
     pub fn approval(&self) -> Option<(&'static str, String)> {
-        let keys = if self.request.open.is_some() || self.foreign() {
+        let keys = if self.request.open.is_some() || self.request.foreign() {
             &["env"][..]
         } else {
             &["setup", "env"]
@@ -171,14 +193,6 @@ impl Prepared {
         keys.iter()
             .filter(|key| !self.answers.contains_key(*key))
             .find_map(|key| Some((*key, self.settings.unapproved(key)?)))
-    }
-
-    /// The commits are from somebody the project gives no access. The user
-    /// approved the setup command for the project's own files, and most of
-    /// them run what the checkout says.
-    fn foreign(&self) -> bool {
-        let origin = self.request.origin.as_ref();
-        origin.is_some_and(|origin| origin.foreign)
     }
 
     /// None leaves it out this time.
@@ -246,20 +260,20 @@ impl Prepared {
             notes,
             ..Created::default()
         };
+        let mut left = vec![];
+        if !self.held.is_empty() {
+            left.push(format!("{} not copied", self.held.summary()));
+            if let Err(e) = held::mark(&path, &self.held) {
+                created
+                    .notes
+                    .push(format!("They will not be offered later · {e}"));
+            }
+        }
         if self.copies == Some(false) {
             created.notes.push("Files not copied".into());
         } else {
             match include::copy(&self.copy, &path, progress) {
-                Ok(notes) => {
-                    // A package folder can have thousands of links.
-                    let hidden = notes.len().saturating_sub(MOST_NOTES);
-                    let notes = notes.into_iter().take(MOST_NOTES);
-                    let notes = notes.map(|n| format!("Not copied: {n}"));
-                    created.notes.extend(notes);
-                    if hidden > 0 {
-                        created.notes.push(format!("Not copied: {hidden} more"));
-                    }
-                }
+                Ok(notes) => created.notes.extend(include::notes(notes)),
                 Err(e) => created.failure = Some(e),
             }
         }
@@ -269,12 +283,8 @@ impl Prepared {
             ..request.source.clone()
         };
         let text = match self.settings.script("setup") {
-            Script::Ready(_) | Script::Unapproved(_) if self.foreign() => {
-                created.notes.push(
-                    "Setup command not run, because the commits come from a fork. \
-                     Look at them, then run slc worktree setup"
-                        .into(),
-                );
+            Script::Ready(_) | Script::Unapproved(_) if request.foreign() => {
+                left.push("Setup command not run".into());
                 String::new()
             }
             Script::Ready(text) if self.answers.get("setup") != Some(&None) => text,
@@ -284,6 +294,13 @@ impl Prepared {
                 String::new()
             }
         };
+        if !left.is_empty() {
+            created.notes.push(format!(
+                "{}, because the commits come from a fork. Look at them, then \
+                 use Run setup or slc worktree setup",
+                left.join(". ")
+            ));
+        }
         // Without its files a setup would only fail in a more confusing way.
         if created.failure.is_some() {
             if !text.is_empty() || !self.command.is_empty() {
@@ -297,7 +314,9 @@ impl Prepared {
                 .push("The repository's variables are not set".into());
         }
         let waits = self.settings.waits() && !self.command.is_empty();
-        if !text.is_empty() {
+        if request.hold_setup {
+            created.held_setup = Some(text).filter(|t| !t.is_empty());
+        } else if !text.is_empty() {
             let after = if waits {
                 After::Run(std::mem::take(&mut self.command))
             } else if self.command.is_empty() && request.keep_shell {

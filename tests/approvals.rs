@@ -30,6 +30,10 @@ fn a_lead_decides_for_its_worker_after_reading_the_request() {
 
     let mut once = hold(root, &name, |_| {});
     until(|| approvals(root).len() == 1);
+    members(
+        &approvals(root)[0],
+        "id run session agent tool untrusted_input always questions since_ms until_ms",
+    );
     // The JSON above counts as read, so ask with another one.
     ok(root, &["task", "deny", "P1", "use the target folder"]);
     let reason = Decision::Deny("use the target folder".into());

@@ -11,10 +11,12 @@
 //! of what is typed into a shell, so any output after the text counts as showing it.
 mod choose;
 mod front;
+mod interrupt;
 mod screen;
 mod target;
 
 pub use choose::Choose;
+pub use interrupt::{Interrupted, interrupt};
 use target::candidates;
 pub use target::{LIMIT, To, command, deliver};
 
@@ -56,6 +58,9 @@ pub enum Why {
     NotNeeded,
     NotShown,
     Slow,
+    AtRest,
+    OtherTurn,
+    NoStop,
 }
 
 impl Why {
@@ -79,6 +84,9 @@ impl Why {
             Self::NotNeeded => "the line is no longer needed",
             Self::NotShown => "its session did not show the line, so it was not sent",
             Self::Slow => "its session was slow, so the line was not sent",
+            Self::AtRest => "the agent does not work any more",
+            Self::OtherTurn => "the agent was given something else since then",
+            Self::NoStop => "slc does not know the key that stops this agent",
         }
     }
 }
@@ -200,6 +208,66 @@ pub fn line(
     )
 }
 
+/// Whether slc knows how to stop a turn of this agent.
+pub fn stops(program: &str) -> bool {
+    interrupt::presses(program).is_some()
+}
+
+/// Press the key that stops the agent's turn, only while it is at work. `same`
+/// says whether that turn is still the one that is meant.
+pub fn stop(
+    stream: &mut Stream,
+    place: &Place,
+    same: impl Fn(&SessionInfo) -> bool,
+) -> Result<Typed> {
+    let look = |stream: &mut Stream| {
+        let list = sessions::list(stream)?;
+        let Some(s) = place::session(&list, place) else {
+            return Ok(Err(Why::Gone));
+        };
+        // At a question the key would be an answer to it.
+        if let Err(why) = ready(s, Who::User) {
+            return Ok(Err(why));
+        }
+        let program = s.program.as_deref().unwrap_or_default();
+        let program = program.rsplit('/').next().unwrap_or_default();
+        if observe::doing(s, program, observe::now_ms()).0 != Doing::Busy {
+            return Ok(Err(Why::AtRest));
+        }
+        if !same(s) {
+            return Ok(Err(Why::OtherTurn));
+        }
+        Ok::<_, anyhow::Error>(interrupt::presses(program).ok_or(Why::NoStop))
+    };
+    if let Err(why) = look(stream)? {
+        return Ok(Typed::Refused(why));
+    }
+    let typing = Typing {
+        id: SessionId(place.session),
+        text: "",
+        enter: false,
+        take_back: false,
+        shell: false,
+        from: None,
+    };
+    let held = Instant::now();
+    if !typing.hold(stream)?.0 {
+        return Ok(Typed::Refused(Why::Held));
+    }
+    let pressed = (|| {
+        // It may have come to rest before the hold.
+        let presses = match look(stream)? {
+            Ok(presses) => presses,
+            Err(why) => return Ok(Typed::Refused(why)),
+        };
+        interrupt::escape_once(stream, &typing, place, presses, held)?;
+        Ok(Typed::Sent)
+    })();
+    let _ = wire::write(stream, &Request::numbered(typing.id, Act::Release));
+    let _ = sessions::list(stream);
+    pressed
+}
+
 /// `text` as a terminal pastes it. Nothing in it can end the paste.
 fn pasted(text: &str, bracketed: bool) -> Vec<u8> {
     let text = plain(text).replace('\n', "\r");
@@ -247,11 +315,15 @@ impl Typing<'_> {
             _ => return Ok(Typed::Refused(Why::Held)),
         }
         let typed = self.held(stream, since, look, claim);
+        self.release(stream);
+        typed
+    }
+
+    fn release(&self, stream: &mut Stream) {
         let _ = wire::write(stream, &Request::numbered(self.id, Act::Release));
         // The answer to a list shows that the daemon took all of it. The text
         // may have ended the session, which is no failure to type it.
         let _ = sessions::list(stream);
-        typed
     }
 
     fn held(

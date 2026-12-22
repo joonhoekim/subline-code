@@ -14,6 +14,7 @@ pub mod layout;
 mod markdown;
 pub(crate) mod opencode;
 mod reader;
+pub mod stopped;
 pub mod view;
 pub(crate) mod whole;
 
@@ -151,7 +152,7 @@ impl Kind {
 
     /// Whether earlier parts of the record can change, so that a position is
     /// the number of a message and not a place in the file.
-    fn whole(self) -> bool {
+    pub fn whole(self) -> bool {
         matches!(self, Self::Gemini | Self::OpenCode)
     }
 }

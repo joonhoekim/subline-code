@@ -15,6 +15,7 @@ mod logs;
 mod notes;
 mod notify;
 mod open;
+mod phone;
 mod ports;
 mod project;
 mod pull;
@@ -23,12 +24,15 @@ mod resources;
 mod show;
 mod skill;
 mod task;
+mod task_start;
 mod telegram;
 mod terminal;
 mod usage;
 mod windows;
 mod worker;
 mod worktree;
+
+pub(crate) use worktree::read as read_text;
 
 use crate::{
     projects::{self, Tree},
@@ -66,6 +70,7 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     notes::COMMAND,
     ask::COMMAND,
+    phone::COMMAND,
     telegram::COMMAND,
     notify::COMMAND,
     usage::COMMAND,

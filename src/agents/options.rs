@@ -452,11 +452,20 @@ impl Options {
     /// Whether the agent will ask nobody, by its mode, by an argument or by
     /// the command the user wrote for it.
     pub fn skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.command)
+    }
+
+    fn skips_with(&self, agent: &Agent, command: &[String]) -> bool {
         let known = abilities(agent);
         let written = |words: &[String]| !known.skipped(words).is_empty();
         self.permissions.as_deref() == Some(SKIP)
-            || written(&agent.command)
+            || written(command)
             || self.args.as_deref().is_some_and(written)
+    }
+
+    /// The same for a conversation that goes on, with the command for that.
+    pub fn resume_skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.resume)
     }
 
     /// The same without what skips the questions.
@@ -479,6 +488,30 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     }
     settings.readable()?;
     settings.agent(&agent.id).launch(&agent, prompt)
+}
+
+/// The same for a start from a phone. A message is a weaker proof of the user
+/// than the keyboard, so the agent asks before it acts.
+pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, String> {
+    let agent = super::catalog::find(name)?;
+    if !agent.installed() {
+        return Err(agent.missing());
+    }
+    settings.readable()?;
+    let options = settings.agent(&agent.id).asking(&agent);
+    asks(&agent)?;
+    options.launch(&agent, prompt)
+}
+
+/// Refuse an agent whose own command skips the questions.
+pub fn asks(agent: &Agent) -> Result<(), String> {
+    match Options::default().skips(agent) {
+        true => Err(format!(
+            "the command of {} never asks for permission, so a phone cannot start it",
+            agent.name
+        )),
+        false => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

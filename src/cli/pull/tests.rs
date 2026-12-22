@@ -147,3 +147,12 @@ fn a_merge_ends_every_wait_and_a_lost_network_does_not() {
     let error = limited.unwrap_err().to_string();
     assert!(error.contains("fewer requests"), "{error}");
 }
+
+#[test]
+fn a_text_that_acts_on_the_service_needs_its_own_option() {
+    let name = super::act::name_actions;
+    assert!(name(&[], false).is_ok());
+    let error = name(&["/merge".into()], false).unwrap_err().to_string();
+    assert!(error.contains("--quick-actions"), "{error}");
+    assert!(name(&["/merge".into()], true).is_ok());
+}

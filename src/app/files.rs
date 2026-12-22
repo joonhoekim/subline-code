@@ -109,7 +109,7 @@ pub const LARGER: Command = Command {
         &["files.larger", "files.smaller", "files.fit"],
         "Picture larger / smaller / whole",
     ),
-    action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, true))),
+    action: |app| picture_tab(app).map(|i| Action::Files(FileAction::Zoom(i, true))),
     available: |app| picture(app).is_some(),
 };
 pub const SMALLER: Command = Command {
@@ -118,7 +118,7 @@ pub const SMALLER: Command = Command {
     place: crate::keys::Place::File,
     bindings: &[char('-')],
     help: HelpRow::Shared,
-    action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, false))),
+    action: |app| picture_tab(app).map(|i| Action::Files(FileAction::Zoom(i, false))),
     available: |app| picture(app).is_some(),
 };
 pub const FIT: Command = Command {
@@ -127,7 +127,7 @@ pub const FIT: Command = Command {
     place: crate::keys::Place::File,
     bindings: &[char('0')],
     help: HelpRow::Shared,
-    action: |app| picture(app).map(|i| Action::Files(FileAction::Fit(i))),
+    action: |app| picture_tab(app).map(|i| Action::Files(FileAction::Fit(i))),
     available: |app| picture(app).is_some(),
 };
 pub const TOP: Command = Command {
@@ -228,10 +228,17 @@ fn picture(app: &App) -> Option<usize> {
     open_file(app).filter(picture)
 }
 
+/// The active tab of a picture. The keys of a picture that cannot be shown do
+/// nothing, and never what they do elsewhere in the window.
+fn picture_tab(app: &App) -> Option<usize> {
+    // Without a preview the file could not be read.
+    open_file(app).filter(|&i| app.file_preview(i).is_none_or(Preview::is_picture))
+}
+
 /// The active tab, when what it shows stands on lines of the file. A record of
 /// a table can take several.
-fn lines(app: &App) -> Option<usize> {
-    open_file(app).filter(|&i| app.file_preview(i).is_none_or(Preview::shows_text))
+pub(super) fn lines(app: &App) -> Option<usize> {
+    open_file(app).filter(|&i| app.file_preview(i).is_none_or(Preview::has_lines))
 }
 
 /// The active tab, when it shows the lines of a file as they are.
