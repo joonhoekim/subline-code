@@ -130,7 +130,7 @@ A mark beside a worktree in **Workspace** shows the state of its pull request. C
 | `○` | Open without checks |
 | `◆` `◇` | Merged, closed |
 
-One request covers all branches of a project. It repeats every 30 seconds while checks run and slows down to 15 minutes while nothing changes. A project that is not on screen is not asked about. When a request fails, or the service's request limit is used up, the page says so and keeps the last known state with its age. **Settings → Pull request marks** turns the marks off. `slc pr status` prints the state of every worktree of the project.
+One request covers all branches of a project. It repeats every 30 seconds while checks run and slows down to 15 minutes while nothing changes, also when checks have been waiting for an hour. Several windows share the answers. A project that is not on screen is not asked about. When a request fails, or the service's request limit is used up, the page says so and keeps the last known state with its age. **Settings → Pull request marks** turns the marks off. `slc pr status` prints the state of every worktree of the project.
 
 `slc pr watch` waits until something happens to the pull request of the current worktree and prints it: a failed check, the end of all checks, a comment, a review, a conflict, a merge. An edited comment is not printed again. Use `--until checks`, `review` or `merged` to wait for one kind, `--timeout SECONDS` for a limit and `--json` for one JSON object on each line. The output ends with a cursor. Pass it to `--after` to continue without missing or repeating anything.
 

@@ -149,7 +149,7 @@ A command with captured stdout cannot draw on its PTY. After checking the attach
 
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
 
-One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so several windows share one request and a new window has marks at once. A request limit stops all projects on that host until it ends.
+One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so a new window has marks at once. Other windows look for a new answer ten seconds after the window that asked, and ask themselves only when there is none. A request limit stops all projects on that host until it ends.
 
 A branch name alone does not identify a pull request. Another fork can use the same name, and a name can be used again after a merge. A pull request belongs to a worktree when its source is one of the remotes or the fork that this branch follows. A merged or closed one also needs to contain the worktree's commit. When its own commit is not in the checkout, the worktree's has to be older than its last change. A stored link comes before both.
 

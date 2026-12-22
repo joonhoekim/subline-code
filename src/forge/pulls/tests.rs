@@ -104,6 +104,7 @@ fn update(answer: Result<Answer, Failure>) -> PullUpdate {
         trees: vec![],
         links: vec![],
         saved_only: false,
+        wish: 0,
         answer,
     }
 }
@@ -134,6 +135,7 @@ fn answered(state: State, pending: u32, at: u64) -> PullUpdate {
         repo: Some(repo()),
         changes: [("/p".into(), change)].into(),
         checked: Some(at),
+        shared: false,
         scarce: None,
     }))
 }
@@ -164,6 +166,57 @@ fn requests_slow_down_while_nothing_changes_and_stop_at_a_limit() {
     assert_eq!((project.changes.len(), project.checked), (1, Some(now)));
     assert!(pulls.apply(answered(State::Open, 0, now + 5001), now + 5001));
     assert_eq!(pulls.projects[Path::new("/p")].problem, None);
+}
+
+#[test]
+fn a_link_added_during_a_request_stays_and_is_asked_about_next() {
+    let project = Path::new("/p");
+    let link = || Link::parse("https://github.com/o/r/pull/9").unwrap();
+    let mut pulls = Pulls::default();
+    pulls.apply(answered(State::Open, 0, 100), 100);
+    // The user links while a request without the link is on its way.
+    pulls.links.insert(project.into(), vec![link()]);
+    pulls.hurry(project);
+    let mut reply = answered(State::Open, 0, 101);
+    reply.links = vec![(project.into(), vec![])];
+    pulls.apply(reply, 101);
+    assert_eq!(pulls.links[project], [link()]);
+    let known = &pulls.projects[project];
+    assert!(known.due(false) == 0 && known.force);
+    let mut reply = answered(State::Open, 0, 102);
+    reply.wish = known.wish;
+    pulls.apply(reply, 102);
+    assert!(pulls.projects[project].due(false) > 102 && !pulls.projects[project].force);
+}
+
+#[test]
+fn a_second_window_looks_after_the_first_and_stuck_checks_slow_down() {
+    let project = Path::new("/p");
+    let [mut first, mut second] = [Pulls::default(), Pulls::default()];
+    let mut now = 0;
+    for _ in 0..8 {
+        first.apply(answered(State::Open, 0, now), now);
+        let mut reply = answered(State::Open, 0, now);
+        if let Ok(answer) = &mut reply.answer {
+            answer.shared = true;
+        }
+        second.apply(reply, now + BEHIND);
+        let (one, two) = (&first.projects[project], &second.projects[project]);
+        // By then the first has a new answer, which is young enough.
+        assert_eq!(two.due(false), one.due(false) + BEHIND);
+        assert!(BEHIND < two.patience(false) && BEHIND < two.patience(true));
+        now = one.due(false);
+    }
+    // Checks that nobody starts are not worth a request every half minute.
+    let mut pulls = Pulls::default();
+    let mut now = 1000;
+    for _ in 0..200 {
+        pulls.apply(answered(State::Open, 1, now), now);
+        now = pulls.projects[project].due(false);
+    }
+    assert_eq!(pulls.projects[project].idle, MOST);
+    pulls.apply(answered(State::Open, 2, now), now);
+    assert_eq!(pulls.projects[project].idle, RUNNING);
 }
 
 #[test]

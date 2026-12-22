@@ -29,6 +29,11 @@ const LEAST: u64 = 60;
 const MOST: u64 = 900;
 /// While its page is open.
 const WATCHED: u64 = 120;
+/// Checks can wait for a person for days. Without any news for this long they
+/// no longer count as running.
+const STUCK: u64 = 3600;
+/// How much later than the window that asked the others look for its answer.
+const BEHIND: u64 = 10;
 /// Requests to leave for the user's own use of the program.
 const RESERVE: u64 = 100;
 
@@ -44,9 +49,29 @@ pub struct Project {
     asked: Vec<(PathBuf, String)>,
     due: u64,
     idle: u64,
+    /// When the last news came.
+    news: u64,
+    /// Ask the service, however new the saved answer is.
+    force: bool,
+    /// Counts what `hurry` and `refresh` asked for. A request from before
+    /// does not know it.
+    wish: u64,
 }
 
 impl Project {
+    fn hurry(&mut self) {
+        self.due = 0;
+        self.force = true;
+        self.wish += 1;
+    }
+
+    /// The age up to which the answer of another window does as well as one
+    /// of our own.
+    fn patience(&self, watched: bool) -> u64 {
+        let idle = self.idle.max(RUNNING);
+        if watched { idle.min(WATCHED) } else { idle }
+    }
+
     /// The page asks more often than the marks, but not after a failure.
     fn due(&self, watched: bool) -> u64 {
         match self.checked {
@@ -62,7 +87,6 @@ pub struct Pulls {
     pub links: HashMap<PathBuf, Vec<Link>>,
     /// Hosts that want no requests before a time.
     halted: HashMap<String, u64>,
-    force: bool,
 }
 
 impl Pulls {
@@ -71,19 +95,13 @@ impl Pulls {
     }
 
     pub fn refresh(&mut self) {
-        self.force = true;
-        for project in self.projects.values_mut() {
-            project.due = 0;
-        }
+        self.projects.values_mut().for_each(Project::hurry);
     }
 
     /// Ask soon, after something here changed what to ask for.
     pub fn hurry(&mut self, project: &Path) {
-        // The last answer is no use, however new it is.
-        self.force = true;
-        if let Some(project) = self.projects.get_mut(project) {
-            project.due = 0;
-        }
+        let project = self.projects.entry(project.to_owned()).or_default();
+        project.hurry();
     }
 }
 
@@ -94,6 +112,8 @@ pub struct PullJob {
     /// left, so that the marks appear at once.
     saved_only: bool,
     force: bool,
+    wish: u64,
+    patience: u64,
     halted: HashMap<String, u64>,
 }
 
@@ -102,6 +122,7 @@ pub struct PullUpdate {
     trees: Vec<(PathBuf, String)>,
     links: Vec<(PathBuf, Vec<Link>)>,
     saved_only: bool,
+    wish: u64,
     answer: Result<Answer, Failure>,
 }
 
@@ -112,6 +133,8 @@ struct Answer {
     repo: Option<Repo>,
     changes: HashMap<PathBuf, Change>,
     checked: Option<u64>,
+    /// Another window asked.
+    shared: bool,
     /// Requests are nearly used up until this time.
     scarce: Option<u64>,
 }
@@ -185,7 +208,9 @@ impl Job for PullJob {
                 project: project.to_owned(),
                 trees,
                 saved_only: known.is_none(),
-                force: pulls.force,
+                force: known.is_some_and(|p| p.force),
+                wish: known.map_or(0, |p| p.wish),
+                patience: known.map_or(0, |p| p.patience(watched)),
                 halted: pulls.halted.clone(),
             })
         })
@@ -201,7 +226,7 @@ impl Job for PullJob {
         let now = clock::now();
         let fresh = saved
             .as_ref()
-            .is_some_and(|s| now.saturating_sub(s.checked) < RUNNING);
+            .is_some_and(|s| now.saturating_sub(s.checked) < self.patience);
         let answer = if self.saved_only || fresh && !self.force {
             Ok(saved.map_or_else(Answer::empty, |s| s.answer(&self.trees)))
         } else {
@@ -212,6 +237,7 @@ impl Job for PullJob {
             trees: self.trees,
             links,
             saved_only: self.saved_only,
+            wish: self.wish,
             answer,
         }
     }
@@ -227,6 +253,7 @@ impl Answer {
             repo: None,
             changes: HashMap::new(),
             checked: None,
+            shared: false,
             scarce: None,
         }
     }
@@ -259,6 +286,7 @@ impl PullJob {
             repo: Some(repo),
             changes,
             checked: Some(now),
+            shared: false,
             scarce: remaining
                 .filter(|(left, _)| *left < RESERVE)
                 .map(|(_, reset)| reset),
@@ -412,7 +440,9 @@ impl Pulls {
     fn apply(&mut self, reply: PullUpdate, now: u64) -> bool {
         let project = self.projects.entry(reply.project).or_default();
         let mut changed = false;
-        for (root, links) in reply.links {
+        // A request from before a link was added brings the old links.
+        let late = reply.wish != project.wish;
+        for (root, links) in reply.links.into_iter().filter(|_| !late) {
             changed |= self
                 .links
                 .get(&root)
@@ -423,8 +453,8 @@ impl Pulls {
         if reply.saved_only {
             // Then ask at once.
             project.due = 0;
-        } else {
-            self.force = false;
+        } else if !late {
+            project.force = false;
         }
         match reply.answer {
             Ok(answer) => {
@@ -437,12 +467,16 @@ impl Pulls {
                     return changed;
                 }
                 project.problem = None;
-                let running = project.changes.values().any(|c| {
-                    c.state.is_open()
-                        && (c.checks.pending > 0
-                            || c.checks.outcome == Some(Outcome::Pending)
-                            || c.conflict.is_none())
-                });
+                if news || project.news == 0 {
+                    project.news = now;
+                }
+                let running = now.saturating_sub(project.news) < STUCK
+                    && project.changes.values().any(|c| {
+                        c.state.is_open()
+                            && (c.checks.pending > 0
+                                || c.checks.outcome == Some(Outcome::Pending)
+                                || c.conflict.is_none())
+                    });
                 project.idle = if running {
                     RUNNING
                 } else if news {
@@ -450,7 +484,10 @@ impl Pulls {
                 } else {
                     (project.idle * 2).clamp(LEAST, MOST)
                 };
-                project.due = now + project.idle;
+                project.due = match answer.checked {
+                    Some(at) if answer.shared => at + project.idle + BEHIND,
+                    _ => now + project.idle,
+                };
                 if let (Some(until), Some(repo)) = (answer.scarce, &project.repo) {
                     self.halted.insert(repo.host.clone(), until);
                     project.due = project.due.max(until);
@@ -473,6 +510,9 @@ impl Pulls {
                 }
                 project.problem = Some(problem);
             }
+        }
+        if late {
+            project.due = 0;
         }
         changed
     }
@@ -515,6 +555,7 @@ impl Saved {
             repo: self.repo,
             changes: changes.filter_map(|(r, c)| Some((r, c?))).collect(),
             checked: Some(self.checked),
+            shared: true,
             scarce: None,
         }
     }
