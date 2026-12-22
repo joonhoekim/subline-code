@@ -396,16 +396,77 @@ pub fn find(app: &App, key: &KeyEvent) -> Option<Action> {
     None
 }
 
-/// The rows of the help page. A command without a key has none.
-pub fn help(app: &App) -> impl Iterator<Item = (String, &'static str)> {
-    ALL.iter().filter_map(|c| match c.help {
-        HelpRow::Own => Some((c.shortcut().keys()?, c.name)),
-        HelpRow::Offered if !(c.available)(app) => None,
-        HelpRow::Offered => Some((c.shortcut().keys()?, c.name)),
-        HelpRow::Row(ids, text) => Some((keys::together(ids)?, text)),
-        HelpRow::Gesture(keys, text) => Some((keys.into(), text)),
-        HelpRow::Shared => None,
-    })
+/// The parts of the help page, each with the beginnings of the ids in it. What
+/// a new user needs comes first, and an id goes to the first part that has it.
+const PARTS: &[(&str, &[&str])] = &[
+    (
+        "To begin with",
+        &[
+            "jump.",
+            "agents.",
+            "decisions.",
+            "view.enter",
+            "F6",
+            "Right click",
+            "incoming.",
+        ],
+    ),
+    (
+        "Projects and worktrees",
+        &["projects.", "worktrees.", "sessions.", "before.", "forge."],
+    ),
+    (
+        "Lists and files",
+        &[
+            "view.up",
+            "view.sidebar",
+            "view.files",
+            "files.",
+            "explorer.",
+            "search.",
+            "selection.",
+            "view.page",
+        ],
+    ),
+    (
+        "Changes and commits",
+        &["changes.", "staging.", "commit.", "branch."],
+    ),
+    (
+        "Diffs and notes",
+        &["diff.", "notes.", "history.", "blame."],
+    ),
+    (
+        "Conversations and commands",
+        &["conversation.", "past.", "quick.", "automations."],
+    ),
+    ("Tabs and panes", &["tabs.", "Shift click", "Drag"]),
+    ("Window", &[""]),
+];
+
+/// The rows of the help page below the names of its parts, which have no key.
+/// A command without a key has no row.
+pub fn help(app: &App) -> Vec<(String, &'static str)> {
+    let mut parts: Vec<_> = PARTS.iter().map(|(name, _)| (*name, vec![])).collect();
+    for command in ALL {
+        let (id, row) = match command.help {
+            HelpRow::Offered if !(command.available)(app) => continue,
+            HelpRow::Own | HelpRow::Offered => (
+                command.id,
+                command.shortcut().keys().zip(Some(command.name)),
+            ),
+            HelpRow::Row(ids, text) => (ids[0], keys::together(ids).zip(Some(text))),
+            HelpRow::Gesture(keys, text) => (keys, Some((keys.into(), text))),
+            HelpRow::Shared => continue,
+        };
+        let has = |(_, starts): &(_, &[&str])| starts.iter().any(|s| id.starts_with(s));
+        if let (Some(row), Some(part)) = (row, PARTS.iter().position(has)) {
+            parts[part].1.push(row);
+        }
+    }
+    parts.retain(|(_, rows)| !rows.is_empty());
+    let rows = |(name, rows)| std::iter::once((String::new(), name)).chain(rows);
+    parts.into_iter().flat_map(rows).collect()
 }
 
 #[cfg(test)]
