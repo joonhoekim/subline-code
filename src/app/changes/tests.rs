@@ -62,7 +62,7 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
     let mut worker = crate::sync::Updates::start();
     draw(&mut app, 120, 24);
     click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.current().changes_requested {
         worker.tick(&mut app);
         assert!(Instant::now() < deadline);

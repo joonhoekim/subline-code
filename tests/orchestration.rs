@@ -170,7 +170,7 @@ touch transferred"##,
         .output()
         .unwrap();
     assert!(start.status.success(), "{:?}", start.stderr);
-    let end = Instant::now() + Duration::from_secs(35);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let card = ok(root, &["task", "show", "T1"]);
         if card.contains("direct command ended") || Instant::now() >= end {

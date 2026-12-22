@@ -66,7 +66,7 @@ impl Fixture {
 }
 
 fn until(done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(5));

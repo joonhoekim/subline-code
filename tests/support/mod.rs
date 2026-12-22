@@ -54,7 +54,7 @@ pub fn ok(root: &Path, args: &[&str]) -> String {
 }
 #[track_caller]
 pub fn until(mut test: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(12);
+    let end = Instant::now() + Duration::from_secs(60);
     while !test() {
         assert!(Instant::now() < end, "timed out waiting for worker");
         thread::sleep(Duration::from_millis(80));

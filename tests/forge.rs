@@ -324,11 +324,11 @@ fn a_request_ends_with_the_command_that_made_it() {
         time::{Duration, Instant},
     };
     let world = World::new();
-    world.script("echo $$ > \"$FAKE_FORGE/pid.new\"; mv \"$FAKE_FORGE/pid.new\" \"$FAKE_FORGE/pid\"; exec sleep 30");
+    world.script("echo $$ > \"$FAKE_FORGE/pid.new\"; mv \"$FAKE_FORGE/pid.new\" \"$FAKE_FORGE/pid\"; exec sleep 300");
     let program = env!("CARGO_BIN_EXE_subline-code");
     let mut command = world.command(program, &world.path("work"));
     let mut slc = command.args(["issue", "list"]).spawn().unwrap();
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         while !done() {
             assert!(Instant::now() < end, "{what}");

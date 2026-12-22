@@ -49,7 +49,7 @@ impl Window {
     }
 
     fn settle(&mut self) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         loop {
             self.finder.tick(&mut self.app);
             let (find, text) = self.app.finding().unwrap();

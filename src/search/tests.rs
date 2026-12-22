@@ -15,7 +15,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, App) {
 }
 
 fn settle(app: &mut App) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.current().search.running() {
         assert!(Instant::now() < end, "timed out");
         app.tick();

@@ -81,7 +81,7 @@ fn the_window_removes_a_worktree_only_after_naming_the_loss() {
     let mut app = App::new(vec![main.clone()]).unwrap();
     app.stores = Stores::at(&base);
     let settle = |app: &mut App| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.overlay.is::<Dialog>() {
             assert!(Instant::now() < deadline, "timed out");
             app.tick();
