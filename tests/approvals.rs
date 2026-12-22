@@ -41,6 +41,7 @@ fn a_lead_decides_for_its_worker_after_reading_the_request() {
     let unread = refused(root, &["task", "approve", "P2"]);
     assert!(unread.contains("read all of the request first"), "{unread}");
     let text = ok(root, &["task", "approvals"]);
+    assert!(text.contains("  | in /work/one\n"), "{text}");
     assert!(text.contains("make clean\n") && text.contains("Always allow make"));
     assert!(
         text.contains("u{202e}") && !text.contains('\u{202e}'),

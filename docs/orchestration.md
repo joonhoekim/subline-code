@@ -173,7 +173,7 @@ An open workbench types the line about an answer, and so does the [Telegram](tel
 
 With `agents.hold_permissions = true` in subline-terminal, the hook of an agent holds a permission request in the session daemon. The workbench follows these and shows those of sessions the user opened as a card at their worktree.
 
-- **Read before allowing.** The card has the whole request. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
+- **Read before allowing.** The card has the whole request, after the folder it runs in when the agent told one. The home folder is `~`, and a path over 120 characters shows its end. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
 - **No default.** No option is chosen when the card opens, so Enter alone does nothing.
 - **Restarts.** The card stays open through a hot restart of the daemon, and the answer still reaches that request.
 - **Stale requests.** Before it answers, slc reads the request again and compares all of it. One that changed, ended or was answered in the terminal is refused with the reason.

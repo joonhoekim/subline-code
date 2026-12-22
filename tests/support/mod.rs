@@ -245,6 +245,7 @@ pub fn hold_again(
         input: r#"{"command":"make clean\nmake \u202ehsup"}"#.into(),
         always: vec!["Always allow make".into()],
         questions: vec![],
+        cwd: Some("/work/one".into()),
     };
     change(&mut asked);
     let mut socket = connect(root);
