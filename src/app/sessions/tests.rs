@@ -22,6 +22,7 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
         title: String::new(),
         dir: Some(a.clone()),
         agent_program: None,
+        away: false,
         agents: vec![agent(&a), agent(&b)],
         activity: subline_terminal_proto::activity::Display::direct(
             subline_terminal_proto::SessionId(7),
@@ -94,6 +95,8 @@ fn agents_keep_sessions_and_history_distinct() {
     w.history.push(workspace::Record {
         session: "earlier".into(),
         transcript: None,
+        resume: None,
+        cwd: None,
         at: 0,
     });
     draw(&mut app, 120, 24);
@@ -277,4 +280,59 @@ fn terminal_background_exit_keeps_the_other_worktree_attached() {
     assert!(app.trees[0].tabs.is_empty());
     assert!(app.attached && !app.interrupted);
     assert_eq!(app.terminal(), Some(2));
+}
+
+fn past(program: &str, id: &str, cwd: &Path) -> subline_terminal_proto::Agent {
+    subline_terminal_proto::Agent {
+        transcript: None,
+        resume: Some(format!("{program} --resume {id}")),
+        cwd: Some(cwd.to_str().unwrap().into()),
+        at_ms: 1,
+    }
+}
+
+#[test]
+fn resuming_goes_to_the_session_that_runs_the_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut app = App::new(vec![root.into()]).unwrap();
+    let mut first = session_row(8, None, root);
+    first.agents = vec![past("claude", "b", root), past("claude", "a", root)];
+    let mut second = session_row(9, None, root);
+    second.agents = vec![past("claude", "a", root)];
+    second.agent_program = Some("claude".into());
+    app.update(Ok(vec![first, second]));
+    let row = (0..app.current().agent_count())
+        .find(|&i| matches!(app.current().agent_page(i), Some(Page::Conversation(_))))
+        .unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
+    click(&mut app, Action::View(ViewAction::Open(row)));
+    rendered_point(&mut app, "Go to session", 120, 24);
+    key(&mut app, Key::Char('O'));
+    assert_eq!(app.terminal(), Some(9));
+    assert!(app.starting.is_none());
+}
+
+#[test]
+fn a_conversation_that_cannot_resume_says_why() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![temp.path().into()]).unwrap();
+    let record = |program: &str, cwd: &str| workspace::Record {
+        session: "earlier".into(),
+        transcript: None,
+        resume: Some(format!("{program} --resume a1")),
+        cwd: Some(cwd.into()),
+        at: 0,
+    };
+    let tree = app.current().tree.clone();
+    let start = |r| crate::agents::resume::start(&r, &tree, &[]).unwrap_err();
+    assert!(start(record("claude", "/gone/away")).contains("folder is gone"));
+    assert!(start(record("unheard-of", "/")).contains("No agent named"));
+    let mut unknown = record("claude", "/");
+    unknown.resume = None;
+    app.current_mut().open(Page::Conversation(unknown));
+    draw(&mut app, 80, 24);
+    let error = app.handle(Event::Key(Key::Char('O').into())).unwrap_err();
+    assert!(error.contains("which conversation"));
 }

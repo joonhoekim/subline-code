@@ -31,6 +31,7 @@ pub fn run(
         if let Some(update) = feed.latest() {
             let rows = update.map(|update| {
                 dirty |= app.end_sessions(&update.ended);
+                app.closed.extend(update.closed);
                 dirty |= app.workers != update.workers;
                 app.workers = update.workers;
                 update.rows
@@ -110,7 +111,7 @@ pub fn run(
                     app.error = Some(clean(&err));
                     dirty = true
                 }
-                _ => dirty |= !app.attached && !motion,
+                _ => dirty |= app.redraw_after_input() && !motion,
             }
         }
     }

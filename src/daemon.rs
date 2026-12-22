@@ -1,5 +1,6 @@
 //! Local startup for explicit session creation. The protocol client's connect_or_start
 //! can hot restart a running daemon, which the workbench must leave alone.
+use crate::automation::service;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -10,7 +11,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -44,6 +45,12 @@ fn socket() -> (Option<OsString>, PathBuf) {
 fn socket() -> (Option<OsString>, PathBuf) {
     let path = env::temp_dir().join("slc-unit-tests-have-no-daemon/daemon.sock");
     (Some(path.clone().into()), path)
+}
+
+/// The file that a running daemon listens on.
+pub(crate) fn path() -> io::Result<PathBuf> {
+    let (explicit, path) = socket();
+    socket_path(explicit.as_deref(), path)
 }
 
 pub(crate) fn connect_existing() -> io::Result<Stream> {
@@ -139,7 +146,7 @@ fn start() -> io::Result<()> {
         .ok()
         .filter(|path| path.is_file())
         .unwrap_or_else(|| DAEMON.into());
-    let mut command = Command::new(program);
+    let mut command = service::outside(program);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

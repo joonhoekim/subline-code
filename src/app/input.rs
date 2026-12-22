@@ -15,6 +15,12 @@ impl App {
                     || matches!(e, Event::Resize(..) | Event::Mouse(_)))
     }
 
+    /// A focused terminal redraws when its session does. A dialog opened from
+    /// there has nothing else that shows it.
+    pub fn redraw_after_input(&self) -> bool {
+        !self.attached || self.overlay.is_open()
+    }
+
     pub fn handle(&mut self, e: Event) -> Result<bool, String> {
         self.feedback.handle(&self.layout, &e);
         if matches!(e, Event::Resize(..) | Event::Key(_)) {
@@ -27,6 +33,9 @@ impl App {
         if let Event::Key(k) = &e
             && k.kind == KeyEventKind::Release
         {
+            return Ok(true);
+        }
+        if matches!(e, Event::Key(_) | Event::Paste(_)) && self.hands_off() {
             return Ok(true);
         }
         if self.interrupted && !self.overlay.has(|o| o.outlives_session()) {
@@ -54,12 +63,17 @@ impl App {
         if self.attached {
             if matches!(&e, Event::Key(k) if k.code == Key::F(6) && k.modifiers.is_empty()) {
                 self.detach()
+            } else if matches!(&e, Event::Key(k) if k.code == Key::F(12) && k.modifiers.is_empty())
+            {
+                return self.act(Action::Jump(JumpAction::Open));
             } else if !self.layout.body.is_empty() {
+                // Keep the order the user pressed them in.
+                let held = self.release_press();
                 let program = self
                     .terminal()
                     .and_then(|id| self.trees[self.selected].session(id))
                     .and_then(|s| s.agent_program.as_deref());
-                if let Err(err) = self.live.input(e, program) {
+                if let Err(err) = held.and_then(|()| self.live.input(e, program)) {
                     self.interrupted = true;
                     self.interrupted_session = self.terminal();
                     self.detach();
@@ -92,7 +106,7 @@ impl App {
             return Ok(true);
         }
         self.error = None;
-        if !matches!(k.code, Key::Char('n' | ',')) {
+        if !matches!(k.code, Key::Char('n' | 'T' | 'O' | ',')) {
             self.pending = None;
             self.starting = None;
         }

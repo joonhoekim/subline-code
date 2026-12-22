@@ -192,7 +192,7 @@ fn agent(f: &mut Frame, layout: &mut Layout, form: &Form, area: Rect, focus: boo
     let palette = theme::get();
     paint(f, area, if focus { palette.rule } else { palette.base });
     let name = match form.agent {
-        Some(i) => form.agents[i],
+        Some(i) => form.agents[i].name.as_str(),
         None if form.settings.is_some() && form.agents.is_empty() => {
             row(
                 f,

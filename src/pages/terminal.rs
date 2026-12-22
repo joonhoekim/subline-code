@@ -44,7 +44,10 @@ pub fn draw(f: &mut Frame, app: &App, index: usize, id: u64, a: Rect) {
             a,
             app.overlay.is_open(),
             theme::terminal(&app.preferences),
-        )
+        );
+        if app.attached && app.current().active == Some(index) && !app.overlay.is_open() {
+            app.links.draw(f, a, live.top(a.height));
+        }
     }
 }
 

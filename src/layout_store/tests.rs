@@ -49,6 +49,7 @@ fn row(root: &Path, id: u64, identity: Option<&str>) -> Session {
         dir: Some(root.into()),
         depth: 0,
         agent_program: None,
+        away: false,
         agents: vec![],
         windows: 0,
         activity: wire::activity::Display::direct(wire::SessionId(id), None),
@@ -305,6 +306,8 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
     w.open(Page::Conversation(workspace::Record {
         session: "private name".into(),
         transcript: Some("private transcript".into()),
+        resume: None,
+        cwd: None,
         at: 123,
     }));
     w.open(Page::Terminal(99));

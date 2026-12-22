@@ -1,5 +1,6 @@
 //! One writer per window. Keep the directory locked across atomic file replacements.
 mod snapshot;
+pub use snapshot::Place;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,11 @@ const INTERVAL: Duration = Duration::from_secs(1);
 pub struct Key(String);
 
 impl Key {
+    /// The name the user gave, if they did.
+    pub fn name(&self) -> Option<&str> {
+        self.0.strip_prefix("named-")
+    }
+
     pub fn resolve(name: Option<&OsStr>, env: Option<&OsStr>) -> io::Result<Option<Self>> {
         if let Some(name) = name.or(env) {
             let Some(name) = name.to_str().filter(|s| {
