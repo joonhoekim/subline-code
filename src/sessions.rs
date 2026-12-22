@@ -93,7 +93,14 @@ fn work_title(s: &wire::SessionInfo) -> String {
 }
 
 pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    let harmful = |c: &char| c.is_control() || reorders(*c);
+    s.chars().filter(|c| !harmful(c)).collect()
+}
+
+/// Characters that make a terminal show what follows in another order, so that
+/// a name reads as another one. Right-to-left scripts do not need them.
+pub fn reorders(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(crate) fn connect() -> io::Result<Stream> {
@@ -140,11 +147,27 @@ fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
     }
 }
 
-pub fn new_shell(root: &Path) -> io::Result<u64> {
-    create_shell(root, connect_for_creation)
+/// A session to make. Its size follows the window that shows it.
+#[derive(Default)]
+pub struct Start<'a> {
+    /// None leaves the choice to the daemon. A taken name gets a number.
+    pub name: Option<String>,
+    /// A program and its arguments. Empty starts the user's shell.
+    pub command: Vec<String>,
+    /// `NAME=value` in addition to this process's own environment.
+    pub vars: &'a [Vec<u8>],
 }
 
-fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io::Result<u64> {
+/// Start a session in `root` and leave it running. Returns its number.
+pub fn start(root: &Path, start: Start) -> io::Result<u64> {
+    create_session(root, start, connect_for_creation)
+}
+
+fn create_session(
+    root: &Path,
+    start: Start,
+    connect: impl FnOnce() -> io::Result<Stream>,
+) -> io::Result<u64> {
     // The daemon falls back to HOME when a checkout disappears.
     if !root.is_dir() {
         return Err(io::Error::new(
@@ -153,14 +176,13 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
         ));
     }
     let mut socket = connect()?;
-    wire::write(
-        &mut socket,
-        &Request::Environment(wire::env::SessionEnv::default().vars()),
-    )?;
+    let mut vars = wire::env::SessionEnv::default().vars();
+    replace_vars(&mut vars, start.vars);
+    wire::write(&mut socket, &Request::Environment(vars))?;
     wire::write(
         &mut socket,
         &Request::New {
-            name: None,
+            name: start.name,
             size: Size {
                 cols: 80,
                 rows: 24,
@@ -168,11 +190,11 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
                 cell_height: 16,
             },
             cwd: Some(root.to_owned()),
-            command: vec![],
+            command: start.command,
         },
     )?;
     let Notice::Attached { name } = receive(&mut socket)? else {
-        return Err(io::Error::other("Could not start shell"));
+        return Err(io::Error::other("Could not start the session"));
     };
     // Resolve the ID while attached so a rename or exit cannot silently
     // redirect us to another session that took the same name.
@@ -182,17 +204,25 @@ fn create_shell(root: &Path, connect: impl FnOnce() -> io::Result<Stream>) -> io
     Ok(id)
 }
 
+/// Add `NAME=value` entries in place of any with the same name.
+pub(crate) fn replace_vars(vars: &mut Vec<Vec<u8>>, new: &[Vec<u8>]) {
+    let name = |var: &[u8]| var.split(|&b| b == b'=').next().map(<[u8]>::to_vec);
+    let names: HashSet<_> = new.iter().map(|v| name(v)).collect();
+    vars.retain(|v| !names.contains(&name(v)));
+    vars.extend_from_slice(new);
+}
+
 fn attached_id(socket: &mut impl io::Read, mut name: String) -> io::Result<u64> {
     loop {
         match receive(socket)? {
             Notice::Attached { name: new } => name = new,
-            Notice::Exited(_) => return Err(io::Error::other("Shell exited")),
+            Notice::Exited(_) => return Err(io::Error::other("The session ended at once")),
             Notice::Sessions(list) => {
                 return list
                     .into_iter()
                     .find(|s| s.name == name && s.ended.is_none() && s.attached > 0)
                     .map(|s| s.id.0)
-                    .ok_or_else(|| io::Error::other("Shell unavailable"));
+                    .ok_or_else(|| io::Error::other("The session is unavailable"));
             }
             _ => {}
         }
@@ -581,9 +611,21 @@ mod tests {
     #[test]
     fn missing_worktree_does_not_connect_or_start_a_shell() {
         let dir = tempfile::tempdir().unwrap();
-        let err =
-            create_shell(&dir.path().join("gone"), || panic!("unexpected connection")).unwrap_err();
+        let err = create_session(&dir.path().join("gone"), Start::default(), || {
+            panic!("unexpected connection")
+        })
+        .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_projects_variable_replaces_the_inherited_one() {
+        let list = |vars: &[&str]| vars.iter().map(|v| v.as_bytes().to_vec()).collect();
+        let mut vars: Vec<Vec<u8>> = list(&["A=1", "AB=2", "C=x=y"]);
+        let new: Vec<_> = list(&["A=3", "D="]);
+        replace_vars(&mut vars, &new);
+        let expected: Vec<Vec<u8>> = list(&["AB=2", "C=x=y", "A=3", "D="]);
+        assert_eq!(vars, expected);
     }
 
     #[test]

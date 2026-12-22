@@ -1,16 +1,27 @@
+mod find;
 mod highlight;
+pub mod link;
+mod markdown;
+mod place;
+mod reading;
 mod text;
 
+pub use place::{Column, Place};
+pub use reading::{READ, first_view};
+pub(crate) use reading::{Ready, Unread};
 pub use text::TextView;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell, RefCell},
     collections::HashSet,
     fs::{self, File, Metadata},
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use crate::{
@@ -33,7 +44,10 @@ pub const WRAP: Setting = Setting {
     default: 0,
 };
 
+/// What opening a file reads at once.
 const PREVIEW_LIMIT: usize = 512 * 1024;
+/// What a background read adds when something past the first part is wanted.
+pub const FULL_LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(PartialEq)]
 struct Entry {
@@ -55,7 +69,20 @@ struct Stamp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FileStamp(Option<Stamp>);
+struct FileStamp(Option<Stamp>);
+
+/// What a preview holds and what it still wants, for the background reader.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Known {
+    stamp: FileStamp,
+    limit: usize,
+    want: usize,
+    /// The width of wrapped text, so that a long file is laid out off the
+    /// input thread.
+    wrap: Option<usize>,
+    /// The same for a document that is shown for reading.
+    reading: Option<usize>,
+}
 
 impl Stamp {
     fn of(m: Metadata) -> Self {
@@ -67,6 +94,11 @@ impl Stamp {
             changed: (m.ctime(), m.ctime_nsec()),
         }
     }
+}
+
+fn next() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) struct TreeWatch {
@@ -128,7 +160,9 @@ impl TreeWatch {
 #[derive(Debug)]
 pub struct Preview {
     path: PathBuf,
-    lines: Vec<String>,
+    lines: Arc<Vec<String>>,
+    /// Differs between any two reads.
+    version: u64,
     highlight: highlight::Highlight,
     truncated: bool,
     top: Cell<usize>,
@@ -136,6 +170,20 @@ pub struct Preview {
     layout: text::Layout,
     stamp: FileStamp,
     error: Option<String>,
+    limit: usize,
+    want: Cell<usize>,
+    /// Bytes of the text.
+    size: usize,
+    document: OnceCell<markdown::Document>,
+    /// Something other than the page wants the document.
+    asked: Cell<bool>,
+    /// A heading to go to once the document was read.
+    anchor: RefCell<Option<String>>,
+    /// Where to go once the size of the pane and that part of the file are known.
+    goal: Cell<Option<Place>>,
+    mark: Cell<Option<place::Mark>>,
+    /// Where a tab became spaces, as (line, byte), for columns from other tools.
+    tabs: Vec<(u32, u32)>,
 }
 
 pub struct Files {
@@ -163,6 +211,11 @@ impl Files {
         };
         files.refresh();
         files
+    }
+
+    /// Free of links, as the paths of files are.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn navigate(&mut self, delta: i32) {
@@ -205,6 +258,10 @@ impl Files {
         self.preview.as_ref()
     }
 
+    pub(crate) fn preview_mut(&mut self) -> Option<&mut Preview> {
+        self.preview.as_mut()
+    }
+
     pub fn top(&self) -> usize {
         self.preview.as_ref().map_or(0, Preview::top)
     }
@@ -234,6 +291,15 @@ impl Files {
         Ok(false)
     }
 
+    /// Load a file that need not be in the tree. On an error the old preview stays.
+    pub fn open_path(&mut self, path: &Path) -> Result<(), String> {
+        self.invalidate();
+        if self.path() != Some(path) {
+            self.preview = Some(Preview::load(path, 0)?);
+        }
+        Ok(())
+    }
+
     fn expand(&mut self, index: usize) -> io::Result<()> {
         let entry = &self.entries[index];
         let children = children(&entry.path, Some(&entry.levels))?;
@@ -243,8 +309,7 @@ impl Files {
     }
 
     fn invalidate(&mut self) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        self.generation = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.generation = next();
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -282,8 +347,8 @@ impl Files {
         true
     }
 
-    pub(crate) fn preview_stamp(&self) -> Option<FileStamp> {
-        self.preview.as_ref().map(Preview::stamp)
+    pub(crate) fn preview_known(&self) -> Option<Known> {
+        self.preview.as_ref().map(Preview::known)
     }
 
     pub(crate) fn install_preview(&mut self, preview: Preview) {
@@ -296,12 +361,11 @@ impl Files {
         if let Some(listing) = self.watch().scan() {
             self.install_tree(listing);
         }
-        if let Some(old) = self.preview.take() {
-            match Preview::read(&old.path) {
+        // The background reader looks at a long file, and keeps it when it is the same.
+        if let Some(old) = self.preview.take_if(|p| p.limit <= PREVIEW_LIMIT) {
+            match Preview::read(&old.path, old.limit) {
                 Ok(preview) => {
-                    preview.top.set(old.top());
-                    preview.height.set(old.height.get());
-                    preview.set_view(old.view());
+                    preview.adopt(&old);
                     self.preview = Some(preview);
                     self.scroll(0);
                 }
@@ -382,9 +446,7 @@ impl Files {
     }
 
     pub fn draw_file(&self, frame: &mut Frame, area: Rect) {
-        if let Some(preview) = &self.preview {
-            preview.draw(frame, area);
-        } else if !area.is_empty() {
+        if !area.is_empty() {
             let message = self.error.as_deref().unwrap_or("Select a file to preview");
             frame.render_widget(
                 Line::styled(format!("  {message}"), Style::new().fg(theme::get().muted)),
@@ -395,23 +457,44 @@ impl Files {
 }
 
 impl Preview {
-    pub(crate) fn stamp(&self) -> FileStamp {
-        self.stamp
+    pub(crate) fn known(&self) -> Known {
+        Known {
+            stamp: self.stamp,
+            limit: self.limit,
+            want: self.want.get(),
+            wrap: self.wrap_width(),
+            reading: self.reading_width(),
+        }
     }
 
-    pub(crate) fn changed(path: &Path, previous: Option<FileStamp>) -> Option<Self> {
+    /// Whether a background read should bring more of the file.
+    pub fn waiting(&self) -> bool {
+        self.want.get() > self.limit
+    }
+
+    pub(crate) fn changed(path: &Path, known: Option<Known>) -> Option<Self> {
+        let limit = known.map_or(PREVIEW_LIMIT, |k| k.limit.max(k.want));
         let stamp = FileStamp(
             check_path(path)
                 .and_then(|_| path.symlink_metadata())
                 .map(Stamp::of)
                 .ok(),
         );
-        if Some(stamp) == previous {
+        if known.is_some_and(|k| k.stamp == stamp && k.limit == limit) {
             return None;
         }
-        Some(Self::read(path).unwrap_or_else(|error| Self {
+        let read = Self::read(path, limit).inspect(|preview| {
+            if limit > PREVIEW_LIMIT {
+                preview.prepare(known.and_then(|k| k.wrap));
+            }
+            if let Some(width) = known.and_then(|k| k.reading) {
+                preview.prepare_reading(width);
+            }
+        });
+        Some(read.unwrap_or_else(|error| Self {
             path: path.to_owned(),
-            lines: vec![],
+            lines: Default::default(),
+            version: next(),
             highlight: Default::default(),
             truncated: false,
             top: Cell::new(0),
@@ -419,7 +502,33 @@ impl Preview {
             layout: Default::default(),
             stamp,
             error: Some(format!("Cannot reload file · {error}")),
+            limit,
+            want: Cell::new(limit),
+            size: 0,
+            document: OnceCell::new(),
+            asked: Default::default(),
+            anchor: Default::default(),
+            goal: Default::default(),
+            mark: Default::default(),
+            tabs: vec![],
         }))
+    }
+
+    /// Take over what the user sees in an older read of the same file. Lines
+    /// added or removed above the first one on screen do not move the text.
+    pub(crate) fn adopt(&self, old: &Self) {
+        self.top
+            .set(place::follow(&old.lines, &self.lines, old.top()));
+        self.height.set(old.height.get());
+        self.set_view(old.view());
+        self.want.set(old.want.get().max(self.limit));
+        self.goal.set(old.goal.get());
+        self.asked.set(old.asked.get());
+        *self.anchor.borrow_mut() = old.anchor.borrow().clone();
+        self.mark.set(old.mark.get().map(|mark| place::Mark {
+            line: place::follow(&old.lines, &self.lines, mark.line),
+            ..mark
+        }));
     }
 
     pub(crate) fn set_top(&self, top: usize) {
@@ -427,9 +536,17 @@ impl Preview {
     }
 
     pub fn load(path: &Path, top: usize) -> Result<Self, String> {
-        let preview = Self::read(path).map_err(|e| format!("Cannot open file · {e}"))?;
+        let preview =
+            Self::read(path, PREVIEW_LIMIT).map_err(|e| format!("Cannot open file · {e}"))?;
         preview.top.set(top);
+        if preview.truncated && top >= preview.lines.len() {
+            preview.go(Place::line(top));
+        }
         Ok(preview)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn top(&self) -> usize {
@@ -479,7 +596,7 @@ fn children(path: &Path, parent: Option<&[bool]>) -> io::Result<Vec<Entry>> {
         }
         entries.push(Entry {
             path: item.path(),
-            label: clean(&label),
+            label: clean(&label).replace(crate::sessions::reorders, "�"),
             levels: Vec::new(),
             directory: kind.is_dir(),
             expanded: false,
@@ -506,7 +623,7 @@ fn clean(text: &str) -> String {
 }
 
 impl Preview {
-    fn read(path: &Path) -> io::Result<Self> {
+    fn read(path: &Path, limit: usize) -> io::Result<Self> {
         check_path(path)?;
         if !path.symlink_metadata()?.is_file() {
             return Err(io::Error::other("Expected a regular file"));
@@ -527,17 +644,22 @@ impl Preview {
             }
         }
         let mut bytes = Vec::new();
-        file.take(PREVIEW_LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)?;
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.contains(&0) {
             return Err(io::Error::other("Binary file"));
         }
-        let truncated = bytes.len() > PREVIEW_LIMIT;
-        bytes.truncate(PREVIEW_LIMIT);
+        let truncated = bytes.len() > limit;
+        bytes.truncate(limit);
         let text = String::from_utf8_lossy(&bytes);
+        let mut tabs = vec![];
         let mut lines: Vec<_> = text
             .lines()
-            .map(|line| clean(&line.replace('\t', "    ")))
+            .enumerate()
+            .map(|(i, line)| {
+                let (line, at) = place::expand(line);
+                tabs.extend(at.into_iter().map(|byte| (i as u32, byte)));
+                line
+            })
             .collect();
         if lines.is_empty() {
             lines.push(String::new());
@@ -545,13 +667,23 @@ impl Preview {
         Ok(Self {
             path: path.to_owned(),
             highlight: highlight::Highlight::new(path, &lines),
-            lines,
+            lines: Arc::new(lines),
+            version: next(),
             truncated,
             top: Cell::new(0),
             height: Cell::new(1),
             layout: Default::default(),
             stamp: FileStamp(Some(Stamp::of(meta))),
             error: None,
+            limit,
+            want: Cell::new(limit),
+            size: bytes.len(),
+            document: OnceCell::new(),
+            asked: Default::default(),
+            anchor: Default::default(),
+            goal: Default::default(),
+            mark: Default::default(),
+            tabs,
         })
     }
 }
@@ -585,7 +717,8 @@ mod tests {
         let draw = |terminal: &mut Terminal<TestBackend>, files: &Files, passive: &Preview| {
             terminal
                 .draw(|frame| {
-                    files.draw_file(frame, Rect::new(0, 0, 20, 1));
+                    let file = files.preview().unwrap();
+                    file.draw(frame, Rect::new(0, 0, 20, 1));
                     passive.draw(frame, Rect::new(20, 0, 20, 1));
                 })
                 .unwrap();
@@ -600,7 +733,7 @@ mod tests {
 
         fs::write(&path, "let x = 42;\n\"new\"").unwrap();
         files.refresh();
-        let updated = Preview::changed(&path, Some(passive.stamp())).unwrap();
+        let updated = Preview::changed(&path, Some(passive.known())).unwrap();
         updated.set_top(passive.top());
         draw(&mut terminal, &files, &updated);
         assert_eq!(foreground(&terminal, "4"), theme::get().gold);
@@ -701,24 +834,20 @@ mod tests {
         let old = Preview::load(&path, 0).unwrap();
         fs::write(root.join("temporary"), "new").unwrap();
         fs::rename(root.join("temporary"), &path).unwrap();
-        let new = Preview::changed(&path, Some(old.stamp())).unwrap();
-        assert_eq!(new.lines, ["new"]);
+        let new = Preview::changed(&path, Some(old.known())).unwrap();
+        assert_eq!(*new.lines, ["new"]);
         fs::remove_file(&path).unwrap();
-        let missing = Preview::changed(&path, Some(new.stamp())).unwrap();
+        let missing = Preview::changed(&path, Some(new.known())).unwrap();
         assert!(missing.error.is_some() && missing.lines.is_empty());
-        assert!(Preview::changed(&path, Some(missing.stamp())).is_none());
+        assert!(Preview::changed(&path, Some(missing.known())).is_none());
         fs::write(root.join("other"), "secret").unwrap();
         std::os::unix::fs::symlink(root.join("other"), &path).unwrap();
-        let unsafe_file = Preview::changed(&path, Some(new.stamp())).unwrap();
+        let unsafe_file = Preview::changed(&path, Some(new.known())).unwrap();
         assert!(unsafe_file.error.is_some() && unsafe_file.lines.is_empty());
         fs::remove_file(&path).unwrap();
         fs::write(&path, "back").unwrap();
-        assert_eq!(
-            Preview::changed(&path, Some(missing.stamp()))
-                .unwrap()
-                .lines,
-            ["back"]
-        );
+        let back = Preview::changed(&path, Some(missing.known())).unwrap();
+        assert_eq!(*back.lines, ["back"]);
     }
 
     #[test]
@@ -741,7 +870,7 @@ mod tests {
             files.path(),
             Some(files.entries[files.selected].path.as_path())
         );
-        assert_eq!(files.preview.as_ref().unwrap().lines, ["new"]);
+        assert_eq!(*files.preview.as_ref().unwrap().lines, ["new"]);
         files.navigate(i32::MIN);
         assert!(!files.open().unwrap());
         assert_eq!(files.entries.len(), 2);
