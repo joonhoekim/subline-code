@@ -679,6 +679,42 @@ fn a_run_can_be_stopped_while_it_is_prepared() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn a_message_from_the_service_is_sent_outside_of_it() {
+    let desk = Desk::new();
+    // The terminal starts its daemon for a message where none runs.
+    desk.program(
+        "systemd-run",
+        "while [ \"$1\" != -- ]; do shift; done; shift; OUTSIDE=1 exec \"$@\"",
+    );
+    desk.program(
+        "subline-terminal",
+        &format!(
+            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
+             env > '{}'",
+            desk.base.join("sent").display()
+        ),
+    );
+    desk.ok(&[
+        "add", "x", "--every", "1h", "--folder", "repo", "--", "true",
+    ]);
+    desk.due("x", 5);
+    let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+    cmd.env("SLC_AUTO_SERVICE", "systemd")
+        .env("INVOCATION_ID", "1");
+    assert!(
+        cmd.args(["auto", "tick"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let sent = read(&desk.base.join("sent"));
+    assert!(sent.contains("OUTSIDE=1"), "{sent}");
+    assert!(!sent.contains("SLC_AUTO_SERVICE") && !sent.contains("INVOCATION_ID"));
+}
+
+#[test]
 fn serve_runs_alone_and_ends_on_a_signal() {
     let desk = Desk::new();
     desk.ok(&[

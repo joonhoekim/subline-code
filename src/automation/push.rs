@@ -1,6 +1,6 @@
 //! Tell the user about a run that failed, with the terminal's own `push`
 //! command where it has one. It sends the names and the result, never output.
-use super::runs::Outcome;
+use super::{runs::Outcome, service};
 use std::{
     env,
     path::PathBuf,
@@ -20,8 +20,8 @@ fn program() -> PathBuf {
         .unwrap_or_else(|| NAME.into())
 }
 
-fn run(args: &[&str], output: Stdio) -> Option<std::process::Child> {
-    let mut child = Command::new(program())
+fn run(mut command: Command, args: &[&str], output: Stdio) -> Option<std::process::Child> {
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(output)
@@ -51,7 +51,7 @@ fn available() -> bool {
         return false;
     };
     let mut text = String::new();
-    run(&["--help"], copy.into()).is_some()
+    run(Command::new(program()), &["--help"], copy.into()).is_some()
         && file.rewind().is_ok()
         && file.take(1024 * 1024).read_to_string(&mut text).is_ok()
         && text.lines().any(|line| {
@@ -66,5 +66,7 @@ pub fn failure(name: &str, id: u64, outcome: Outcome) {
         return;
     }
     let text = format!("Run {id} {}. See slc auto runs {name}", outcome.word());
-    run(&["push", "--title", name, &text], Stdio::null());
+    // It starts the daemon where none runs.
+    let command = service::outside(program());
+    run(command, &["push", "--title", name, &text], Stdio::null());
 }
