@@ -45,6 +45,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/resources.rs`, `src/resources/` | Processor, memory and disk use, ending processes and the alert for a shortage |
+| `src/logs.rs` | Failures and the place of a panic, in the log format of the protocol crate. A message about the user's own input may quote it and is not logged. |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |

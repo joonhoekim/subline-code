@@ -247,6 +247,7 @@ impl Owner {
 
 pub(crate) fn serve() -> Result<()> {
     let start: Start = receive(io::stdin().lock(), 1 << 20)?;
+    crate::logs::start_in(&start.dir);
     let mut owner = match Owner::launch(start) {
         Ok(owner) => owner,
         Err(e) => {

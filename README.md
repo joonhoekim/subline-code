@@ -223,6 +223,10 @@ slc resources --disk        # worktrees of this project and their build folders
 
 When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off.
 
+### Logs
+
+`slc logs` prints the path of the workbench's log and its last lines. `-n 100` shows more. The log keeps failures such as a layout that cannot be saved, and the place of a crash. It is a private file `slc.log` in the state directory. Past 1 MB it moves to `slc.log.old`, which replaces the one before. Contents of terminals and files, typed text and prompts are not written there. The session daemon and the terminal window have their own, shown by `subline-terminal logs`.
+
 ### CLI usage
 
 The status bar shows the higher percentage used for each CLI, marked **CX** for Codex and **CL** for Claude. The period is five hours (`5h`) or seven days (`7d`). In narrow windows the summary shrinks to fit, down to a single **Usage** button.
