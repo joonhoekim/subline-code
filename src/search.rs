@@ -3,6 +3,7 @@
 pub mod pattern;
 mod run;
 
+use crate::keys;
 use crate::{
     App, Page,
     files::{Column, Place},
@@ -288,16 +289,20 @@ enum Reply {
 impl Search {
     fn key(&mut self, key: &KeyEvent) -> Reply {
         use Focus::*;
-        if key.modifiers.contains(KeyModifiers::ALT) {
-            let option = match key.code {
-                Key::Char('c') => Toggle::Case,
-                Key::Char('w') => Toggle::Word,
-                Key::Char('r') => Toggle::Regex,
-                _ => return Reply::Ignored,
-            };
+        let options = [
+            (keys::search::CASE, Toggle::Case),
+            (keys::search::WORD, Toggle::Word),
+            (keys::search::REGEX, Toggle::Regex),
+        ];
+        if let Some((_, option)) = options.into_iter().find(|(s, _)| s.pressed(key)) {
             self.toggle(option);
             return Reply::Handled;
         }
+        if key.modifiers.contains(KeyModifiers::ALT) {
+            return Reply::Ignored;
+        }
+        let up = key.code == Key::Up || keys::lists::UP.pressed(key);
+        let down = key.code == Key::Down || keys::lists::DOWN.pressed(key);
         let order = [Query, Include, Exclude, Results];
         let at = order.iter().position(|f| *f == self.focus).unwrap_or(0);
         match key.code {
@@ -321,11 +326,11 @@ impl Search {
                     self.fold(!folded);
                 }
             },
-            Key::Up | Key::Char('k') if self.rows().first().is_none_or(|r| *r == self.cursor) => {
+            _ if up && self.rows().first().is_none_or(|r| *r == self.cursor) => {
                 self.focus = Query;
             }
-            Key::Up | Key::Char('k') => self.move_by(-1),
-            Key::Down | Key::Char('j') => self.move_by(1),
+            _ if up => self.move_by(-1),
+            _ if down => self.move_by(1),
             Key::PageUp => self.move_by(-10),
             Key::PageDown => self.move_by(10),
             Key::Home => self.move_by(isize::MIN),

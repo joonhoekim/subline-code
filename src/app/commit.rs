@@ -36,10 +36,14 @@ pub enum CommitAction {
 }
 
 pub const OPEN: Command = Command {
+    id: "commit.open",
     name: "Write a commit",
-    key: "c",
+    place: Place::Window,
     bindings: &[char('c')],
-    help: HelpRow::Group(|_| ("c", "Write a commit · Ctrl+S commits")),
+    help: HelpRow::Row(
+        &["commit.open", "commit.commit"],
+        "Write a commit / commit it",
+    ),
     action: |app| {
         let git = app.trees.get(app.selected).is_some_and(can_commit);
         git.then_some(Action::Commit(CommitAction::Open(None)))
@@ -47,16 +51,18 @@ pub const OPEN: Command = Command {
     available: |app| app.trees.get(app.selected).is_some_and(can_commit),
 };
 pub const WRITE: Command = Command {
+    id: "commit.write",
     name: "Edit the commit message",
-    key: "Enter",
+    place: Place::Commit,
     bindings: &[Binding::new(Key::Enter)],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Commit(CommitAction::Write(i))),
     available: |app| on_tab(app).is_some(),
 };
 pub const COMMIT: Command = Command {
+    id: "commit.commit",
     name: "Commit",
-    key: "Ctrl+S",
+    place: Place::Commit,
     bindings: &[ctrl('s').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Commit(CommitAction::Commit(i))),
@@ -64,16 +70,21 @@ pub const COMMIT: Command = Command {
 };
 
 pub const AMEND: Command = Command {
+    id: "commit.amend",
     name: "Amend the last commit",
-    key: "Alt+A",
+    place: Place::Commit,
     bindings: &[alt_key(Key::Char('a'), KeyModifiers::ALT).once()],
-    help: HelpRow::Group(|_| ("Alt+A / O / X", "Amend / copy output / cancel or dismiss")),
+    help: HelpRow::Row(
+        &["commit.amend", "commit.copy", "commit.end"],
+        "Amend / copy output / cancel or dismiss",
+    ),
     action: |app| on_tab(app).map(|i| Action::Commit(CommitAction::Amend(i))),
     available: |app| on_tab(app).is_some(),
 };
 pub const COPY: Command = Command {
+    id: "commit.copy",
     name: "Copy the output of a commit",
-    key: "Alt+O",
+    place: Place::Commit,
     bindings: &[alt_key(Key::Char('o'), KeyModifiers::ALT).once()],
     help: HelpRow::Shared,
     action: |app| {
@@ -84,8 +95,9 @@ pub const COPY: Command = Command {
 };
 /// Cancels what runs, or dismisses what the last commit said.
 pub const END: Command = Command {
+    id: "commit.end",
     name: "Cancel a commit or dismiss its result",
-    key: "Alt+X",
+    place: Place::Commit,
     bindings: &[alt_key(Key::Char('x'), KeyModifiers::ALT).once()],
     help: HelpRow::Shared,
     action: |app| {
@@ -795,14 +807,13 @@ impl App {
         };
         if let Event::Key(k) = &event {
             let control = k.modifiers.contains(KeyModifiers::CONTROL);
-            let alt = k.modifiers.contains(KeyModifiers::ALT);
             match k.code {
-                Key::Char('a' | 'o' | 'x') if alt => return self.key(*k),
+                _ if keys::hears(Place::Commit, k) => return self.key(*k),
                 Key::Esc => {
                     self.commits.typing = false;
                     return Ok(true);
                 }
-                Key::Char('s') | Key::Enter if control => {
+                Key::Enter if control => {
                     if k.kind != KeyEventKind::Press {
                         return Ok(true);
                     }

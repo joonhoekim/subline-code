@@ -38,49 +38,61 @@ pub enum Target {
 }
 
 pub const TOGGLE: Command = Command {
+    id: "staging.toggle",
     name: "Stage or unstage",
-    key: "S",
+    place: Place::Changes,
     bindings: &[char('S').once()],
-    help: HelpRow::Group(|_| ("S / X", "Stage or unstage / discard in Changes")),
+    help: HelpRow::Row(
+        &["staging.toggle", "staging.discard"],
+        "Stage or unstage / discard in Changes",
+    ),
     action: |app| when(app, StagingAction::Toggle),
     available: |app| app.staging_verb().is_some(),
 };
 /// D removes the worktree on the same screen, so this is another key.
 pub const DISCARD: Command = Command {
+    id: "staging.discard",
     name: "Discard changes",
-    key: "X",
+    place: Place::Changes,
     bindings: &[char('X').once()],
     help: HelpRow::Shared,
     action: |app| when(app, StagingAction::Run(Verb::Discard, Target::Selection)),
     available: |app| in_changes(app) && !app.targets(Verb::Discard, Target::Selection).is_empty(),
 };
 pub const MARK: Command = Command {
+    id: "staging.mark",
     name: "Select or deselect file",
-    key: "V",
+    place: Place::Changes,
     bindings: &[char('V')],
-    help: HelpRow::Group(|_| ("V / Shift+↑↓", "Select several files in Changes")),
+    help: HelpRow::Row(
+        &["staging.mark", "staging.extend-up", "staging.extend-down"],
+        "Select several files in Changes",
+    ),
     action: |app| when(app, StagingAction::Mark(app.current().change)),
     available: in_changes,
 };
 pub const EXTEND_UP: Command = Command {
+    id: "staging.extend-up",
     name: "Extend selection up",
-    key: "Shift+↑",
+    place: Place::Changes,
     bindings: &[alt_key(Key::Up, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| when(app, StagingAction::Extend(-1)),
     available: in_changes,
 };
 pub const EXTEND_DOWN: Command = Command {
+    id: "staging.extend-down",
     name: "Extend selection down",
-    key: "Shift+↓",
+    place: Place::Changes,
     bindings: &[alt_key(Key::Down, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| when(app, StagingAction::Extend(1)),
     available: in_changes,
 };
 pub const CLEAR_MARKS: Command = Command {
+    id: "staging.clear-marks",
     name: "Clear file selection",
-    key: "Esc",
+    place: Place::Changes,
     bindings: &[Binding::new(Key::Esc)],
     help: HelpRow::Shared,
     action: |app| clears_marks(app).then_some(Action::Staging(StagingAction::ClearMarks)),

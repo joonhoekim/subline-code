@@ -33,122 +33,149 @@ pub enum FileAction {
 }
 
 pub const OPEN: Command = Command {
+    id: "files.open",
     name: "Open file by name",
-    key: "Ctrl+P",
-    bindings: &[ctrl('p').once(), ctrl('P').once()],
+    place: crate::keys::Place::Window,
+    bindings: &[ctrl('p').once()],
     help: HelpRow::Own,
     action: |app| has_tree(app).then_some(Action::Files(FileAction::Open)),
     available: has_tree,
 };
 
 pub const FIND: Command = Command {
+    id: "files.find",
     name: "Find in file",
-    key: "Ctrl+F",
-    bindings: &[ctrl('f').once(), ctrl('F').once()],
+    place: crate::keys::Place::File,
+    bindings: &[ctrl('f').once()],
     help: HelpRow::Own,
     action: |app| app.searchable().map(|i| find(Control::Show(i))),
     available: |app| app.searchable().is_some(),
 };
 pub const FIND_NEXT: Command = Command {
+    id: "files.find-next",
     name: "Next match",
-    key: "F3",
+    place: crate::keys::Place::File,
     bindings: &[Binding::new(Key::F(3))],
-    help: HelpRow::Group(|_| ("F3 / Shift+F3", "Next / previous match in the file")),
+    help: HelpRow::Row(
+        &["files.find-next", "files.find-previous"],
+        "Next / previous match in the file",
+    ),
     action: |app| app.finding().map(|_| find(Control::Step(1))),
     available: |app| app.finding().is_some(),
 };
 pub const FIND_PREVIOUS: Command = Command {
+    id: "files.find-previous",
     name: "Previous match",
-    key: "Shift+F3",
+    place: crate::keys::Place::File,
     bindings: &[alt_key(Key::F(3), KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| app.finding().map(|_| find(Control::Step(-1))),
     available: |app| app.finding().is_some(),
 };
 pub const EDIT: Command = Command {
+    id: "files.edit",
     name: "Edit file",
-    key: "e",
+    place: crate::keys::Place::File,
     bindings: &[char('e')],
-    help: HelpRow::Group(|_| ("e", "Edit the current file")),
+    help: HelpRow::Row(&["files.edit"], "Edit the current file"),
     action: |app| open_file(app).map(|i| Action::Files(FileAction::Edit(i))),
     available: |app| open_file(app).is_some(),
 };
 pub const WRAP: Command = Command {
+    id: "files.wrap",
     name: "Toggle word wrap",
-    key: "Ctrl+Shift+G",
+    place: crate::keys::Place::File,
     // Legacy terminals encode Ctrl+Shift+G as Ctrl+G.
-    bindings: &[ctrl('g').once(), ctrl('G').once()],
-    help: HelpRow::Group(|_| ("Ctrl+Shift+G", "Toggle word wrap in a file or diff")),
+    bindings: &[ctrl('g').once()],
+    help: HelpRow::Row(&["files.wrap"], "Toggle word wrap in a file"),
     action: |app| source(app).map(|i| Action::Files(FileAction::Wrap(i))),
     available: |app| source(app).is_some(),
 };
 pub const READ: Command = Command {
+    id: "files.read",
     name: "Read, table or source",
-    key: "m",
+    place: crate::keys::Place::File,
     bindings: &[char('m').once()],
-    help: HelpRow::Group(|_| ("m", "Markdown or table / its source")),
+    help: HelpRow::Row(&["files.read"], "Markdown or table / its source"),
     action: |app| two_views(app).map(|i| Action::Files(FileAction::Read(i))),
     available: |app| two_views(app).is_some(),
 };
 pub const LARGER: Command = Command {
+    id: "files.larger",
     name: "Show picture larger",
-    key: "+",
+    place: crate::keys::Place::File,
     bindings: &[char('+'), char('=')],
-    help: HelpRow::Group(|_| ("+  -  0", "Picture larger / smaller / whole")),
+    help: HelpRow::Row(
+        &["files.larger", "files.smaller", "files.fit"],
+        "Picture larger / smaller / whole",
+    ),
     action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, true))),
     available: |app| picture(app).is_some(),
 };
 pub const SMALLER: Command = Command {
+    id: "files.smaller",
     name: "Show picture smaller",
-    key: "-",
+    place: crate::keys::Place::File,
     bindings: &[char('-')],
     help: HelpRow::Shared,
     action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, false))),
     available: |app| picture(app).is_some(),
 };
 pub const FIT: Command = Command {
+    id: "files.fit",
     name: "Show whole picture",
-    key: "0",
+    place: crate::keys::Place::File,
     bindings: &[char('0')],
     help: HelpRow::Shared,
     action: |app| picture(app).map(|i| Action::Files(FileAction::Fit(i))),
     available: |app| picture(app).is_some(),
 };
 pub const TOP: Command = Command {
+    id: "files.top",
     name: "First row of the table",
-    key: "Home",
+    place: crate::keys::Place::File,
     bindings: &[Binding::new(Key::Home)],
-    help: HelpRow::Group(|_| ("Home / End", "First / last row of a table")),
+    help: HelpRow::Row(
+        &["files.top", "files.bottom"],
+        "First / last row of a table",
+    ),
     action: |app| table(app).map(|i| Action::Files(FileAction::End(i, false))),
     available: |app| table(app).is_some(),
 };
 pub const BOTTOM: Command = Command {
+    id: "files.bottom",
     name: "Last row of the table",
-    key: "End",
+    place: crate::keys::Place::File,
     bindings: &[Binding::new(Key::End)],
     help: HelpRow::Shared,
     action: |app| table(app).map(|i| Action::Files(FileAction::End(i, true))),
     available: |app| table(app).is_some(),
 };
 pub const LINKS: Command = Command {
+    id: "files.links",
     name: "Links in file",
-    key: "Shift+L",
+    place: crate::keys::Place::File,
     bindings: &[char('L').once()],
-    help: HelpRow::Group(|_| ("Shift+L", "Links of a Markdown file")),
+    help: HelpRow::Row(&["files.links"], "Links of a Markdown file"),
     action: |app| markdown(app).map(|i| Action::Files(FileAction::Links(i))),
     available: |app| markdown(app).is_some(),
 };
 pub const PAN_LEFT: Command = Command {
+    id: "files.pan-left",
     name: "Pan file left",
-    key: "Ctrl+←",
+    place: crate::keys::Place::File,
     bindings: &[alt_key(Key::Left, KeyModifiers::CONTROL)],
-    help: HelpRow::Group(|_| ("Ctrl+←→", "Pan file or diff · Shift+wheel")),
+    help: HelpRow::Row(
+        &["files.pan-left", "files.pan-right"],
+        "Pan a file · Shift+wheel",
+    ),
     action: |app| open_file(app).map(|i| Action::Files(FileAction::Pan(i, -8))),
     available: |app| open_file(app).is_some(),
 };
 pub const PAN_RIGHT: Command = Command {
+    id: "files.pan-right",
     name: "Pan file right",
-    key: "Ctrl+→",
+    place: crate::keys::Place::File,
     bindings: &[alt_key(Key::Right, KeyModifiers::CONTROL)],
     help: HelpRow::Shared,
     action: |app| open_file(app).map(|i| Action::Files(FileAction::Pan(i, 8))),
@@ -156,8 +183,9 @@ pub const PAN_RIGHT: Command = Command {
 };
 
 pub const COPY_PLACE: Command = Command {
+    id: "files.copy-place",
     name: "Copy path and line",
-    key: "",
+    place: crate::keys::Place::File,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| lines(app).map(|i| Action::Files(FileAction::CopyPlace(i))),

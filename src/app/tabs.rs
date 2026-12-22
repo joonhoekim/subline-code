@@ -22,88 +22,105 @@ pub enum TabAction {
 }
 
 pub const NEXT_PANE: Command = Command {
+    id: "tabs.next-pane",
     name: "Next pane",
-    key: "F7",
+    place: Place::Window,
     bindings: &[Binding::new(Key::F(7))],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Pane(1))),
     available: is_split,
 };
 pub const PREVIOUS_PANE: Command = Command {
+    id: "tabs.previous-pane",
     name: "Previous pane",
-    key: "Shift+F7",
+    place: Place::Window,
     bindings: &[alt_key(Key::F(7), KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Pane(-1))),
     available: is_split,
 };
 pub const PREVIOUS: Command = Command {
+    id: "tabs.previous",
     name: "Previous tab",
-    key: "[",
+    place: Place::Window,
     bindings: &[char('[')],
-    help: HelpRow::Group(|_| ("[ ] / Ctrl+W", "Previous, next / close selected tabs")),
+    help: HelpRow::Row(
+        &["tabs.previous", "tabs.next", "tabs.close"],
+        "Previous, next / close selected tabs",
+    ),
     action: |_| Some(Action::Tabs(TabAction::Cycle(-1))),
     available: has_tabs,
 };
 pub const NEXT: Command = Command {
+    id: "tabs.next",
     name: "Next tab",
-    key: "]",
+    place: Place::Window,
     bindings: &[char(']')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Cycle(1))),
     available: has_tabs,
 };
 pub const CLOSE: Command = Command {
+    id: "tabs.close",
     name: "Close tab",
-    key: "Ctrl+W",
-    bindings: &[ctrl('w').once(), ctrl('W').once(), char('x')],
+    place: Place::Window,
+    bindings: &[ctrl('w').once(), char('x')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::CloseActive)),
     available: is_open,
 };
 pub const MARK_LEFT: Command = Command {
+    id: "tabs.mark-left",
     name: "Select tabs to the left",
-    key: "Shift+←",
+    place: Place::Window,
     bindings: &[alt_key(Key::Left, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Mark(-1))),
     available: is_open,
 };
 pub const MARK_RIGHT: Command = Command {
+    id: "tabs.mark-right",
     name: "Select tabs to the right",
-    key: "Shift+→",
+    place: Place::Window,
     bindings: &[alt_key(Key::Right, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Mark(1))),
     available: is_open,
 };
 pub const CLEAR_MARKS: Command = Command {
+    id: "tabs.clear-marks",
     name: "Clear selected tabs",
-    key: "Esc",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Esc)],
     help: HelpRow::Shared,
     action: |app| has_marks(app).then_some(Action::Tabs(TabAction::ClearMarks)),
     available: has_marks,
 };
 pub const SPLIT_RIGHT: Command = Command {
+    id: "tabs.split-right",
     name: "Split right",
-    key: "v",
+    place: Place::Window,
     bindings: &[char('v')],
-    help: HelpRow::Group(|_| ("v  /  s  /  u", "Split right, below / unsplit")),
+    help: HelpRow::Row(
+        &["tabs.split-right", "tabs.split-below", "tabs.unsplit"],
+        "Split right, below / unsplit",
+    ),
     action: |_| Some(Action::Tabs(TabAction::Split(Edge::Right))),
     available: can_split,
 };
 pub const SPLIT_BELOW: Command = Command {
+    id: "tabs.split-below",
     name: "Split below",
-    key: "s",
+    place: Place::Window,
     bindings: &[char('s')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Split(Edge::Bottom))),
     available: can_split,
 };
 pub const UNSPLIT: Command = Command {
+    id: "tabs.unsplit",
     name: "Unsplit",
-    key: "u",
+    place: Place::Window,
     bindings: &[char('u')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Tabs(TabAction::Unsplit)),

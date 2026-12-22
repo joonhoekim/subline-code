@@ -273,7 +273,7 @@ impl Handoff {
         let ctrl = key.modifiers.contains(Mod::CONTROL);
         match key.code {
             Key::Esc => return self.leave(),
-            Key::Char('s') if ctrl => return self.start(),
+            _ if crate::keys::hand_off::START.pressed(&key) => return self.start(),
             Key::Tab => self.turn(1),
             Key::BackTab => self.turn(-1),
             _ if self.read.is_some() => {}
@@ -383,7 +383,8 @@ impl Overlay for Handoff {
             row(f, cut(bar, 14, 16), 0, "Tab other agent".fg(p.muted));
         }
         let start = cut(bar, bar.width.saturating_sub(16), 16);
-        layout.shortcut(f, start, "Ctrl+S", "Start", true, Action::Submit);
+        let key = crate::keys::hand_off::START.key();
+        layout.shortcut(f, start, &key, "Start", true, Action::Submit);
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {

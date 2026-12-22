@@ -111,7 +111,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
         }
         let msg = if browser.message.is_empty() {
             Line::from(vec![
-                keycap("c"),
+                keycap(&crate::keys::artifact::COPY.key()),
                 " Copy · ".fg(palette.muted),
                 keycap("Esc"),
                 " Back".fg(palette.muted),

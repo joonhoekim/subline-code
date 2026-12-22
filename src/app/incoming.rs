@@ -22,8 +22,9 @@ pub enum IncomingAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "incoming.show",
     name: "Show what a command opened",
-    key: "F",
+    place: crate::keys::Place::Window,
     bindings: &[char('F').once()],
     help: HelpRow::Own,
     action: |app| {

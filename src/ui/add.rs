@@ -50,7 +50,12 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         request.existing,
         Action::Existing(true),
     );
-    row(f, toggle, 0, Line::from(keycap("F2")).right_aligned());
+    row(
+        f,
+        toggle,
+        0,
+        Line::from(keycap(&crate::keys::new_worktree::EXISTING.key())).right_aligned(),
+    );
     let path = if request.branch.is_empty() {
         "Suggested from the branch".into()
     } else {

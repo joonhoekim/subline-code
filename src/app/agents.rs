@@ -16,26 +16,22 @@ pub enum AgentAction {
 }
 
 pub const LAUNCH: Command = Command {
+    id: "agents.launch",
     name: "New session",
-    key: "n",
+    place: Place::Window,
     bindings: &[char('n')],
-    help: HelpRow::Group(|app| {
-        if (tools::FIRST.available)(app) {
-            (
-                "n / T / r / b",
-                "New agent or shell / shell / refresh / tool",
-            )
-        } else {
-            ("n / T / r", "New agent or shell / shell / refresh")
-        }
-    }),
+    help: HelpRow::Row(
+        &["agents.launch", "sessions.new", "worktrees.refresh"],
+        "New agent or shell / shell / refresh",
+    ),
     action: |_| Some(Action::Agents(AgentAction::Launch)),
     available: |_| true,
 };
 
 pub const RESUME: Command = Command {
+    id: "agents.resume",
     name: "Resume conversation",
-    key: "O",
+    place: Place::Conversation,
     bindings: &[char('O')],
     help: HelpRow::Own,
     action: |app| {

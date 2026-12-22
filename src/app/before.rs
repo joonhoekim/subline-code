@@ -19,8 +19,9 @@ fn any(app: &App) -> bool {
 }
 
 pub const SHOW: Command = Command {
+    id: "before.show",
     name: "Sessions from before",
-    key: "B",
+    place: Place::Window,
     bindings: &[char('B')],
     help: HelpRow::Own,
     action: |app| any(app).then_some(Action::Before(BeforeAction::Show)),

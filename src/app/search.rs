@@ -16,8 +16,9 @@ pub enum SearchAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "search.show",
     name: "Search in files",
-    key: "/",
+    place: Place::Window,
     bindings: &[char('/')],
     help: HelpRow::Own,
     // On the list of issues the key searches the issues.
@@ -28,16 +29,21 @@ pub const SHOW: Command = Command {
     available: has_tree,
 };
 pub const NEXT: Command = Command {
+    id: "search.next",
     name: "Next search result",
-    key: "F4",
+    place: Place::Window,
     bindings: &[Binding::new(Key::F(4))],
-    help: HelpRow::Group(|_| ("F4 / Shift+F4", "Open the next / previous search result")),
+    help: HelpRow::Row(
+        &["search.next", "search.previous"],
+        "Open the next / previous search result",
+    ),
     action: |app| has_results(app).then_some(Action::Search(SearchAction::Step(1))),
     available: has_results,
 };
 pub const PREVIOUS: Command = Command {
+    id: "search.previous",
     name: "Previous search result",
-    key: "Shift+F4",
+    place: Place::Window,
     bindings: &[alt_key(Key::F(4), KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| has_results(app).then_some(Action::Search(SearchAction::Step(-1))),

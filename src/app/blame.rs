@@ -25,8 +25,9 @@ pub enum BlameAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "blame.show",
     name: "Blame this line",
-    key: "",
+    place: Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| {

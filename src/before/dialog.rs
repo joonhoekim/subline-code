@@ -1,5 +1,6 @@
 //! Choose which sessions from before to open again.
 use super::{Entry, Key, dismiss, now, screen};
+use crate::keys::before;
 use crate::{
     Action, App,
     agents::catalog,
@@ -112,7 +113,7 @@ impl Dialog {
             return Err(if self.look.is_some() {
                 "Still checking what can open"
             } else {
-                "Choose a session with Space first"
+                "Select a session first"
             }
             .into());
         }
@@ -264,12 +265,21 @@ impl Overlay for Dialog {
         let bar = strip(r, r.height - 1);
         let mut x = 0;
         for (key, title, action) in [
-            ("Esc", "Close", Action::Cancel),
-            ("D", "Forget", Action::Before(BeforeAction::Dismiss)),
-            ("S", "Screen", Action::Before(BeforeAction::Screen)),
+            ("Esc".into(), "Close", Action::Cancel),
+            (
+                before::FORGET.key(),
+                "Forget",
+                Action::Before(BeforeAction::Dismiss),
+            ),
+            (
+                before::SCREEN.key(),
+                "Screen",
+                Action::Before(BeforeAction::Screen),
+            ),
         ] {
-            let key = if keys { key } else { "" };
-            let width = (title.width() + if keys { key.width() + 5 } else { 2 }) as u16;
+            let key = if keys { key.as_str() } else { "" };
+            let extra = if key.is_empty() { 2 } else { key.width() + 5 };
+            let width = (title.width() + extra) as u16;
             layout.shortcut(f, cut(bar, x, width), key, title, false, action);
             x += width + 1;
         }
@@ -291,13 +301,13 @@ impl Overlay for Dialog {
                 match k.code {
                     KeyPress::Esc => Ok(Flow::Close),
                     KeyPress::Char('c') if k.modifiers.contains(Mod::CONTROL) => Ok(Flow::Close),
-                    KeyPress::Char(' ') => {
+                    _ if before::CHOOSE.pressed(&k) => {
                         self.toggle(self.list.index);
                         Ok(Flow::Stay)
                     }
                     KeyPress::Enter => self.submit(),
-                    KeyPress::Char('d' | 'D') => self.act(BeforeAction::Dismiss),
-                    KeyPress::Char('s' | 'S') => self.act(BeforeAction::Screen),
+                    _ if before::FORGET.pressed(&k) => self.act(BeforeAction::Dismiss),
+                    _ if before::SCREEN.pressed(&k) => self.act(BeforeAction::Screen),
                     _ => Ok(Flow::Stay),
                 }
             }

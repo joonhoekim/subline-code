@@ -370,7 +370,10 @@ impl<'a> Editor<'a> {
             count => {
                 self.buffer.cursor = self.buffer.clamp((merged.overlaps[0].start, 0));
                 let places = if count == 1 { "place" } else { "places" };
-                format!("Merged. {count} {places} changed twice and kept your text · Ctrl+D shows")
+                format!(
+                    "Merged. {count} {places} changed twice and kept your text · {} shows",
+                    crate::keys::editor::COMPARE.key()
+                )
             }
         };
     }

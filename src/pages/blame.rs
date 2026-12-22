@@ -133,25 +133,26 @@ fn skip(text: &str, left: usize) -> (usize, usize) {
 }
 
 fn commit(f: &mut Frame, layout: &mut Layout, app: &App, blame: &Blame, bar: Rect) {
+    use crate::keys::blame as keys;
     let p = theme::get();
     let (above, below) = (strip(bar, 0), strip(bar, 1));
     let commit = blame.commit(blame.list.index);
     let mut end = below.width;
     if let Some(commit) = commit.filter(|c| !c.id.is_empty()) {
-        let mut buttons = vec![("y", "Copy ID", BlameAction::Copy)];
+        let mut buttons = vec![(keys::COPY.key(), "Copy ID", BlameAction::Copy)];
         if commit.previous.is_some() {
-            buttons.insert(0, ("p", "Before", BlameAction::Before));
+            buttons.insert(0, (keys::BEFORE.key(), "Before", BlameAction::Before));
         }
-        buttons.insert(0, ("↵", "Commit", BlameAction::Open));
-        let keys = app.show_keys() && below.width >= 80;
-        let widths = buttons
-            .iter()
-            .map(|(_, name, _)| name.len() as u16 + if keys { 6 } else { 2 });
+        buttons.insert(0, ("↵".into(), "Commit", BlameAction::Open));
+        let shown = app.show_keys() && below.width >= 80;
+        let widths = buttons.iter().map(|(key, name, _)| {
+            (name.len() + if shown { key.width().max(1) + 5 } else { 2 }) as u16
+        });
         let widths: Vec<_> = widths.collect();
         let mut x = below.width.saturating_sub(widths.iter().sum());
         end = x;
         for ((key, name, action), width) in buttons.into_iter().zip(widths) {
-            let key = if keys { key } else { "" };
+            let key = if shown { key.as_str() } else { "" };
             layout.shortcut(
                 f,
                 cut(below, x, width),

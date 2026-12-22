@@ -1,5 +1,6 @@
 //! Adding folders to the shared project list.
 use super::*;
+use crate::keys::folders;
 use crate::{
     catalog::Prompt,
     picker::{Command as C, View},
@@ -130,16 +131,30 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                     layout.add(field, button(C::Edit));
                     let nav = strip(r, 2);
                     layout.button(f, cut(nav, 0, 7), "← Up", false, button(C::Up));
-                    layout.shortcut(f, cut(nav, 8, 7), "h", "Home", false, button(C::Home));
+                    layout.shortcut(
+                        f,
+                        cut(nav, 8, 7),
+                        &folders::HOME.key(),
+                        "Home",
+                        false,
+                        button(C::Home),
+                    );
                     layout.shortcut(
                         f,
                         cut(nav, 16, 10),
-                        ".",
+                        &folders::HIDDEN.key(),
                         "Hidden",
                         p.hidden,
                         button(C::Hidden),
                     );
-                    layout.shortcut(f, cut(nav, 27, 12), "F2", "Path", false, button(C::Edit));
+                    layout.shortcut(
+                        f,
+                        cut(nav, 27, 12),
+                        &folders::PATH.key(),
+                        "Path",
+                        false,
+                        button(C::Edit),
+                    );
                     for (i, path) in p.folders.iter().enumerate().skip(start).take(visible) {
                         draw_entry(
                             f,
@@ -160,7 +175,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                         Line::from(vec![
                             keycap("Enter"),
                             " Open   ".fg(palette.muted),
-                            keycap("Backspace"),
+                            keycap(&folders::UP.key()),
                             " Up".fg(palette.muted),
                         ]),
                     );
@@ -176,15 +191,15 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                     // Three equal actions fit in one row down to the minimum window.
                     let width = (bar.width - 2) / 3;
                     let actions = [
-                        ("a", "Add folder", Action::Submit),
-                        ("n", "New folder", button(C::NewFolder)),
-                        ("s", "Find repos", button(C::Scan)),
+                        (folders::ADD.key(), "Add folder", Action::Submit),
+                        (folders::NEW.key(), "New folder", button(C::NewFolder)),
+                        (folders::SCAN.key(), "Find repos", button(C::Scan)),
                     ];
                     for (slot, (key, label, action)) in actions.into_iter().enumerate() {
                         let x = [0, (bar.width - width) / 2, bar.width - width][slot];
                         let area = cut(bar, x, width);
                         paint(f, area, palette.base);
-                        layout.shortcut(f, area, key, label, slot == 0, action);
+                        layout.shortcut(f, area, &key, label, slot == 0, action);
                     }
                 }
                 View::Edit(text) | View::NewFolder(text) => {
@@ -238,7 +253,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                         layout.shortcut(
                             f,
                             cut(strip(r, 2), r.width - 15, 15),
-                            "a",
+                            &folders::ADD.key(),
                             if n == available {
                                 "Clear all"
                             } else {

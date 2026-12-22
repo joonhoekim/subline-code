@@ -79,7 +79,7 @@ pub fn enter(app: &App) -> Option<Action> {
 }
 
 struct Button {
-    key: &'static str,
+    key: String,
     title: String,
     main: bool,
     action: Action,
@@ -122,7 +122,7 @@ impl Page<'_> {
         let (mut line, mut used) = (vec![], 0);
         for (command, title, main, action) in all {
             let button = Button {
-                key: if keys { command.key } else { "" },
+                key: if keys { command.key() } else { String::new() },
                 title: clean(&title),
                 main,
                 action,
@@ -537,7 +537,7 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, a: Rect
                     let size = (button.size() as u16).min(line.width.saturating_sub(x));
                     let area = cut(strip(line, 0), x, size);
                     let title = tree::fit(&button.title, size.saturating_sub(2));
-                    layout.shortcut(f, area, button.key, &title, button.main, button.action);
+                    layout.shortcut(f, area, &button.key, &title, button.main, button.action);
                     x += size + 1;
                 }
             }

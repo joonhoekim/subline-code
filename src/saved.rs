@@ -1,4 +1,5 @@
 //! Browse only the snapshots explicitly saved for this project.
+use crate::keys::artifact;
 use crate::{
     Action, App, artifacts, context_menu, live,
     overlay::{Flow, Overlay},
@@ -317,8 +318,11 @@ impl Browser {
                     None
                 }
                 Key::Enter if self.detail.is_none() => Some(Choice::Row(self.list.index)),
-                Key::Char('c') if self.detail.is_some() => Some(Choice::Copy),
-                Key::Char('p') if self.detail.is_some() => Some(Choice::Parent),
+                _ if self.detail.is_some() && artifact::COPY.pressed(&k) => Some(Choice::Copy),
+                _ if self.detail.is_some() && artifact::PARENT.pressed(&k) => Some(Choice::Parent),
+                _ if self.detail.is_none() && crate::keys::artifacts::REFRESH.pressed(&k) => {
+                    Some(Choice::Refresh)
+                }
                 Key::Backspace if self.detail.is_none() => {
                     let _ = self.query.key(&k);
                     Some(Choice::Refresh)
@@ -332,7 +336,6 @@ impl Browser {
                     let _ = self.query.key(&k);
                     Some(Choice::Refresh)
                 }
-                Key::F(5) if self.detail.is_none() => Some(Choice::Refresh),
                 _ => None,
             },
             Event::Paste(text) if self.detail.is_none() => {
