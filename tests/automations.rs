@@ -128,6 +128,7 @@ impl Desk {
             taken: false,
             dir: None,
             agent: Some((None, Some("claude --resume abc-123".into()))),
+            background: None,
         };
         let request = Request::numbered(SessionId(session), Act::SetStatus(told));
         wire::write(&mut socket, &request).unwrap();

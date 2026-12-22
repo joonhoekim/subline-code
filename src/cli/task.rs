@@ -36,7 +36,7 @@ slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [OPTIONS] --agent NAME | -- PROGRAM [ARG ...]
      [--worktree BRANCH [--base REF] [--no-setup] [--copy-all | --no-copy]] [--max-workers N] [--notify] [--request KEY]
 slc task reply QUESTION ANSWER
-slc task tell RUN TEXT
+slc task tell RUN TEXT [--interrupt]
 slc task notify RUN on|off
 slc task approvals [ID] [--json]
 slc task approve ID [--always N | --answer TEXT ...]
@@ -90,6 +90,8 @@ Watch reads one batch of events after a sequence number. The default wait is zer
 Tell records an instruction for a running worker and types one fixed line into its
 session when that is safe. The worker reads the text with instructions, context or
 wait. Workers and show say whether it was read. Unread for 5 minutes is an event.
+Tell --interrupt first stops the turn the worker is in with its agent's own key and
+says whether that is proven. Without it the worker reads the line after its turn.
 Wake on types one fixed line into this session when a question, report, stall or
 unread instruction arrives while its agent rests. --take makes this session the
 lead of runs started elsewhere.
@@ -352,9 +354,10 @@ fn run(args: &[OsString]) -> Result<()> {
         }
         "wake" => wake::run(&mut db, &dir, &pos[1], options)?,
         "tell" => {
+            let stop = options.flag("--interrupt");
             options.done()?;
             let run = id(&pos[1], 'R')?;
-            tell::run(&mut db, run, &pos[2], &key)?;
+            tell::run(&mut db, run, &pos[2], stop, &key)?;
             wake::kick(&db, &dir, run);
         }
         "approvals" => {

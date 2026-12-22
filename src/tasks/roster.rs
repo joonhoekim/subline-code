@@ -227,6 +227,9 @@ fn print(out: &mut impl Write, row: &Row, now: u64) -> io::Result<()> {
         && let (Some(doing), Some(since)) = (seen.doing, seen.since_ms)
     {
         write!(out, "  {} {}", doing.word(), age(now.saturating_sub(since)))?;
+        if let Some(work) = &seen.background {
+            write!(out, " while this runs: {work}")?;
+        }
     }
     if let Some(session) = &run.session {
         write!(out, "  #{} {}", clean(session), seen.life.word())?;
@@ -272,6 +275,7 @@ fn to_json(row: &Row, now: u64) -> serde_json::Value {
         "activity": seen.doing.map(Doing::word),
         "activity_seconds": seconds(seen.since_ms),
         "output_seconds": seconds(seen.output_ms),
+        "background": seen.background,
         "last_event": run.last_event.as_ref().map(|(kind, _)| json!({
             "kind": kind, "seconds": event_age(run, now).map(|ms| ms / 1000),
         })),

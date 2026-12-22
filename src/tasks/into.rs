@@ -1,6 +1,6 @@
 //! The one way by which other parts of slc type a line into a session.
 use super::place;
-use crate::typing::{self, Typed, Who};
+use crate::typing::{self, Interrupted, Typed, Who};
 use anyhow::{Result, bail};
 use subline_core::Place;
 
@@ -17,6 +17,12 @@ pub(crate) fn type_line(
     let mut stream = place::connect(&to.daemon)?;
     let typed = typing::line(&mut stream, to, Who::Lead(program), line, claim)?;
     Ok(!matches!(typed, Typed::Refused(_)))
+}
+
+/// Stop the turn of a worker's agent with its own key, only while it is in one
+/// and asks nothing. What comes back says whether it stopped.
+pub(crate) fn interrupt(to: &Place, program: &str) -> Result<Interrupted> {
+    typing::interrupt(&mut place::connect(&to.daemon)?, to, program)
 }
 
 /// Type one line and Enter for the agent of a session on behalf of the user,

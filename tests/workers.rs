@@ -743,3 +743,93 @@ fn a_status_somebody_set_by_command_does_not_stand_in_for_a_hook() {
     );
     fs::write(root.join("done-lead"), "").unwrap();
 }
+
+/// Start a made-up agent under the name of a known one, whose key slc knows.
+fn start_known(root: &Path) {
+    let program = root.join("codex");
+    let script = agent("1", false);
+    let token = "printf '%s' \"$SUBLINE_CODE_TOKEN\" > token";
+    fs::write(&program, format!("#!/bin/sh\n{token}\n{script}")).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&program, mode).unwrap();
+    ok(root, &["task", "new", "agent"]);
+    let program = program.to_str().unwrap();
+    ok(root, &["task", "start", "T1", "--", program]);
+    until(|| root.join("up-1").exists());
+}
+
+fn interrupt(root: &Path, what: &str) -> std::process::Child {
+    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .args(["task", "tell", "R1", what, "--interrupt", "--request", what])
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn said(child: std::process::Child) -> String {
+    text(&child.wait_with_output().unwrap().stderr)
+}
+
+fn stops(root: &Path) -> usize {
+    let stops = fs::read_to_string(root.join("stopped-1")).unwrap_or_default();
+    stops.lines().count()
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_turn_is_stopped_once_with_the_agents_key_before_the_instruction() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root);
+    let name = "slc-worker-R1";
+
+    // At rest, waiting for the user or without a report the key could do harm.
+    assert!(said(interrupt(root, "one")).contains("does not report"));
+    assert!(as_worker(root, &["instructions"]).status.success());
+    tell(root, name, Activity::Waiting);
+    assert!(said(interrupt(root, "two")).contains("waits for a permission"));
+    assert!(as_worker(root, &["instructions"]).status.success());
+    tell(root, name, Activity::Idle);
+    assert!(said(interrupt(root, "three")).contains("was not in a turn"));
+    assert_eq!(stops(root), 0);
+    assert!(as_worker(root, &["instructions"]).status.success());
+
+    tell(root, name, Activity::Busy);
+    let told = interrupt(root, "four");
+    until(|| stops(root) == 1);
+    let lines = typed(root, "1").len();
+    tell(root, name, Activity::Idle);
+    let said_four = said(told);
+    assert!(
+        said_four.contains("The turn of R1 was stopped."),
+        "{said_four}"
+    );
+    assert!(said_four.contains("points R1 to it"), "{said_four}");
+    until(|| typed(root, "1").len() == lines + 1);
+
+    // The same request again leaves the next turn alone.
+    tell(root, name, Activity::Busy);
+    assert!(!said(interrupt(root, "four")).contains("stopped"));
+    assert_eq!(stops(root), 1);
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn work_left_running_is_named_until_the_agent_is_busy_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    let name = "slc-worker-R1";
+    tell_with(root, name, Activity::Idle, Some("cargo test"));
+    assert_eq!(worker(root, 1)["background"], "cargo test");
+    assert_eq!(worker(root, 1)["activity"], "idle");
+    let list = ok(root, &["task", "workers"]);
+    assert!(list.contains(" while this runs: cargo test"), "{list}");
+    tell(root, name, Activity::Busy);
+    assert!(worker(root, 1)["background"].is_null());
+    fs::write(root.join("done-1"), "").unwrap();
+}

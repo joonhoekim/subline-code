@@ -104,10 +104,16 @@ pub fn session(root: &Path, name: &str) -> SessionInfo {
 
 /// What an agent's hook tells about its session.
 pub fn tell(root: &Path, name: &str, state: Activity) {
+    tell_with(root, name, state, None);
+}
+
+/// The same with the work that the agent left running.
+pub fn tell_with(root: &Path, name: &str, state: Activity, background: Option<&str>) {
     let id = session(root, name).id;
     let mut socket = connect(root);
     let told = Told {
         by: Teller::Hook,
+        background: background.map(str::to_owned),
         ..Told::status(Some((state, String::new())))
     };
     wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
@@ -153,17 +159,18 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
 
 /// Something like an agent at its prompt. It takes pasted text, shows it, and
 /// writes what Enter sends to the file `typed-NAME`. It ends with the file
-/// `done-NAME`. A `deaf` one shows nothing of what it gets.
+/// `done-NAME`. Escape alone adds a line to `stopped-NAME`. A `deaf` one shows nothing of what it gets.
 pub fn agent(name: &str, deaf: bool) -> String {
     let echo = if deaf { ":" } else { "printf '%s' \"$key\"" };
     format!(
         "stty raw -echo; printf '\\033[?2004h> '; touch up-{name}
-cr=$(printf '\\r'); clear=$(printf '\\025'); del=$(printf '\\177'); text=
+cr=$(printf '\\r'); clear=$(printf '\\025'); del=$(printf '\\177'); esc=$(printf '\\033'); text=
 while [ ! -e done-{name} ]; do
   key=$(dd bs=512 count=1 2>/dev/null)
   case $key in
     \"$cr\") printf '%s\\n' \"$text\" >> typed-{name}; text=; printf '\\r\\n> ' ;;
     \"$clear\") text=; printf '\\r\\033[K> '; touch cleared-{name} ;;
+    \"$esc\") echo stopped >> stopped-{name} ;;
     \"$del\"*) printf '%s' \"$key\" | wc -c > erased-{name} ;;
     *) text=$text$key; {echo} ;;
   esac

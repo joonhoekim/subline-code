@@ -92,7 +92,10 @@ pub fn create(request: Request, answers: Answers) -> Result<Created> {
     let plan = prepared.copy_plan().clone();
     let (tx, rx) = mpsc::channel();
     let shared = progress.clone();
-    std::thread::spawn(move || tx.send(prepared.run(&shared)));
+    std::thread::spawn(move || {
+        // Nobody waits for it after an interruption.
+        let _ = tx.send(prepared.run(&shared));
+    });
     let shows = io::stderr().is_terminal();
     let mut shown = false;
     let created = loop {

@@ -8,6 +8,7 @@ pub mod job;
 mod layout;
 mod markdown;
 mod reader;
+pub mod stopped;
 pub mod view;
 
 use crate::agents::resume;

@@ -11,10 +11,12 @@
 //! of what is typed into a shell, so any output after the text counts as showing it.
 mod choose;
 mod front;
+mod interrupt;
 mod screen;
 mod target;
 
 pub use choose::Choose;
+pub use interrupt::{Interrupted, interrupt};
 use target::candidates;
 pub use target::{LIMIT, To, command, deliver};
 
@@ -43,6 +45,8 @@ pub enum Why {
     Changed,
     Workbench,
     NoAgent,
+    /// Nobody knows with which key it stops its turn.
+    NoKey,
     NotInFront,
     /// Without a report a permission prompt looks like rest.
     NoReport,
@@ -65,6 +69,7 @@ impl Why {
             Self::Gone | Self::Changed => "its session is gone",
             Self::Workbench => "a workbench runs in its session",
             Self::NoAgent => "no known agent runs in its session",
+            Self::NoKey => "slc does not know the key that stops its program",
             Self::NotInFront => "the agent is not in front in its session",
             Self::NoReport => {
                 "its agent does not report what it does, so a permission prompt would look like rest. Set up its hook on the computer (subline-terminal hook)"
@@ -247,11 +252,15 @@ impl Typing<'_> {
             _ => return Ok(Typed::Refused(Why::Held)),
         }
         let typed = self.held(stream, since, look, claim);
+        self.release(stream);
+        typed
+    }
+
+    fn release(&self, stream: &mut Stream) {
         let _ = wire::write(stream, &Request::numbered(self.id, Act::Release));
         // The answer to a list shows that the daemon took all of it. The text
         // may have ended the session, which is no failure to type it.
         let _ = sessions::list(stream);
-        typed
     }
 
     fn held(

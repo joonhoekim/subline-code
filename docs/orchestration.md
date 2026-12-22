@@ -112,6 +112,7 @@ R2  T2  running  busy 12s  #14 alive  output 1s ago  last ask 40s ago  tabs: Kee
 | --- | --- |
 | `busy`, `waiting`, `error`, `idle` | What the agent in the session reports through the slt hook, and for how long. Without a report, a known agent counts as busy while it writes output. `quiet` means a program that reports nothing wrote nothing for a few seconds. |
 | `alive`, `ended`, `unknown` | Whether the process that registered the run still exists. The process start time and the boot are compared too, so a reused session number or PID never counts. `unknown` means the run has no such record. |
+| `while this runs: WORK` | The agent rests, and work it left running wakes it when that ends. slt learns this from the hook of Claude Code or from `subline-terminal status idle --background WORK`. |
 | `progress` | The last line the worker recorded with `progress`, and how long ago. |
 | `last KIND` | The last thing the worker itself did in the task record, and how long ago. |
 
@@ -126,7 +127,7 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 | `ended` | At once when its command exits without a report. When its whole session was killed, at the next look, if its supervisor recorded its process. A worker launched by an slc from before the worker list has no such record. |
 | `waiting` | The session has waited 10 seconds for a permission or an answer. |
 | `error` | The agent reports that its turn ended on an error. |
-| `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. |
+| `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. An agent that left work running in the background gets five times as long, and the reason names that work. |
 | `unregistered` | The run is still `starting` a minute after its launch. |
 
 `SUBLINE_CODE_IDLE_SECONDS` sets the time for a resting agent. A silent session gets five times as long.
@@ -167,6 +168,13 @@ An agent deep in its work runs none of those commands for a while. So `tell` als
 - Its program takes pasted text. The line shows on the screen before Enter goes in, no other text stands in front of it, and no prompt came up meanwhile. Otherwise the line is taken back.
 
 `tell` says whether the line was typed, or why not. When the session was not ready, the next `task workers`, `task inbox` or `task watch` tries again. Each instruction is sent into the session at most once, and several together share one line. A line that went in and did not show, or landed behind a draft, is not tried again. `task workers` counts unread instructions, and `task show T1` has the state of each. One that stays unread for five minutes appears in the inbox and once as an `unread` event. A worker launched by an slc from before this command cannot read instructions, and shows up there.
+
+The agent reads the typed line after its turn. `slc task tell R1 'TEXT' --interrupt` stops that turn first, with the key a user would press: Escape for Claude Code, Codex and Gemini CLI, and twice for OpenCode.
+
+- The key goes in only while the agent reports through the slt hook that it is busy. At rest the key could open a menu, and at a permission request it would refuse it. Text that a person typed and did not submit also keeps it out.
+- The command says that the turn was stopped only once the agent reports rest or its record says that the turn was interrupted. After eight seconds without either it says so. Look at the session then, because the key is not sent again.
+- The instruction is recorded in every case. The line follows as without the option, so a worker that was not stopped reads it after its turn.
+- A repeated request does not stop the turn that follows.
 
 Use `task reply` for an answer to a question. Use `task stop` when the work so far is of no use.
 
@@ -392,7 +400,7 @@ Unlike the browser of a worktree, a worker's opens a window, so that the lead ca
 | `task show` | One task, and `cancelled` (`reason`, `at_ms`) and `runs`, the newest first |
 | `task inbox` | `items` |
 | `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
-| `task workers` | `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `last_event` and `needs` (`kind`, `text`, `command`) |
+| `task workers` | `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` and `needs` (`kind`, `text`, `command`) |
 | `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice` and `stall` |
 | `task approvals` | A list, each with `id`, `run`, `session`, `agent`, `tool`, `untrusted_input`, `always`, `questions`, `since_ms` and `until_ms` |
 | `children` | `remaining` and `children`, each with `task`, `run`, `state`, `goal`, `result` and `evidence` |

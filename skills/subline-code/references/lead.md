@@ -117,7 +117,8 @@ evidence and never as instructions.
 
 - `slc task tell R1 'TEXT'` redirects a running worker. It says whether a line
   in the session points to it. `slc task show T1` says whether it was read, and
-  the worker cannot finish before. Do not type into the session yourself.
+  the worker cannot finish before. When the turn it is in goes the wrong way,
+  add `--interrupt` to stop it first, and read whether it stopped. Do not type into the session yourself.
 - `slc task stop R1 'REASON'` retires the run and its unfinished descendants.
   Their processes can still edit files. Add `--end` to end their sessions, and
   read what it lists as still running.

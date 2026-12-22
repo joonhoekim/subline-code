@@ -55,13 +55,15 @@ impl Doing {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Seen {
     pub life: Life,
     pub doing: Option<Doing>,
     /// When it began doing that, in milliseconds since the Unix epoch.
     pub since_ms: Option<u64>,
     pub output_ms: Option<u64>,
+    /// The work it left running at rest. It goes on by itself when that ends.
+    pub background: Option<String>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -163,6 +165,7 @@ impl Observer {
             doing: None,
             since_ms: None,
             output_ms: None,
+            background: None,
         };
         let Some(place) = &run.place else {
             return seen;
@@ -184,6 +187,8 @@ impl Observer {
             seen.doing = Some(doing);
             seen.since_ms = Some(since);
             seen.output_ms = (session.active_ms > 0).then_some(session.active_ms);
+            let background = session.background.as_deref();
+            seen.background = background.map(|text| super::short(text, 100));
         }
         seen
     }
@@ -397,9 +402,19 @@ pub(super) fn judge(
         Doing::Error => stalled(Stall::Error, "its last turn ended on an error".into()),
         // The daemon turns an error into rest once somebody looked at the session.
         Doing::Idle if open == Some("error") => Verdict::Unknown,
+        // It may never end, for example a server that was started for a test.
+        Doing::Idle if seen.background.is_some() && lasted < idle.saturating_mul(SILENT_TIMES) => {
+            Verdict::Working
+        }
         Doing::Idle if !excused && (lasted >= idle || open == Some("idle")) => stalled(
             Stall::Idle,
-            format!("at rest for {} and no report", age(lasted)),
+            match &seen.background {
+                Some(work) => format!(
+                    "at rest for {} and no report, while this still runs: {work}",
+                    age(lasted)
+                ),
+                None => format!("at rest for {} and no report", age(lasted)),
+            },
         ),
         Doing::Busy | Doing::Quiet if !excused && silent >= idle.saturating_mul(SILENT_TIMES) => {
             stalled(
@@ -454,7 +469,24 @@ mod tests {
             doing: Some(doing),
             since_ms: Some(NOW - lasted),
             output_ms: Some(NOW - lasted),
+            background: None,
         }
+    }
+
+    #[test]
+    fn rest_beside_running_work_counts_as_a_stall_only_after_the_long_time() {
+        let waits = |lasted| Seen {
+            background: Some("make".into()),
+            ..seen(Doing::Idle, lasted)
+        };
+        let run = run("running");
+        let long = IDLE * SILENT_TIMES;
+        assert_eq!(kind(&run, waits(long - 1), None), None);
+        assert_eq!(kind(&run, waits(long - 1), Some("idle")), None);
+        let Verdict::Stalled(Stall::Idle, why) = judge(&run, &waits(long), None, NOW, IDLE) else {
+            panic!("expected a stall")
+        };
+        assert!(why.contains("still runs: make"), "{why}");
     }
 
     fn kind(run: &Assigned, seen: Seen, open: Option<&str>) -> Option<Stall> {
@@ -488,7 +520,7 @@ mod tests {
             life: Life::Ended,
             ..seen(Doing::Busy, 0)
         };
-        assert_eq!(kind(&r, gone, None), Some(Stall::Ended));
+        assert_eq!(kind(&r, gone.clone(), None), Some(Stall::Ended));
         assert_eq!(kind(&run("review"), gone, None), None);
     }
 
@@ -499,11 +531,12 @@ mod tests {
             doing: None,
             since_ms: None,
             output_ms: None,
+            background: None,
         };
         let mut r = run("starting");
-        assert_eq!(kind(&r, nothing, None), None);
+        assert_eq!(kind(&r, nothing.clone(), None), None);
         r.started_ms = Some(NOW as i64 - 60_000);
-        assert_eq!(kind(&r, nothing, None), Some(Stall::Unregistered));
+        assert_eq!(kind(&r, nothing.clone(), None), Some(Stall::Unregistered));
         // Without evidence a registered run is neither at work nor stalled.
         assert_eq!(
             judge(&run("running"), &nothing, None, NOW, IDLE),
