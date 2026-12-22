@@ -2,14 +2,19 @@
 //! which part. The pixels are the terminal's business, see `crate::pictures`.
 use super::{FileStamp, Preview, place};
 use crate::theme;
-use image::ImageFormat;
+use image::{ImageDecoder, ImageFormat, metadata::Orientation};
 use ratatui::{
     Frame,
     layout::Rect,
     style::{Color, Style, Stylize},
     text::Line,
 };
-use std::{cell::Cell, io, path::PathBuf};
+use std::{
+    cell::Cell,
+    fs::File,
+    io::{self, BufRead, BufReader, Cursor, Read, Seek},
+    path::PathBuf,
+};
 use subline_terminal_proto::{IMAGE_CELL, image::mark};
 use unicode_width::UnicodeWidthStr;
 
@@ -70,17 +75,47 @@ fn name(format: ImageFormat) -> &'static str {
 /// shown here.
 pub(super) fn format(head: &[u8]) -> Option<ImageFormat> {
     let format = image::guess_format(head).ok()?;
-    format.reading_enabled().then_some(format)
+    // Two letters start a BMP file, and a text can start with them as well. The
+    // numbers after them always have a zero byte.
+    let text = format == ImageFormat::Bmp && !head.contains(&0);
+    (format.reading_enabled() && !text).then_some(format)
+}
+
+/// The size and the turn of a picture are in this much of a JPEG file, whose
+/// decoder would read all of it before it looks.
+const HEAD: u64 = 8 << 20;
+
+/// Width and height as the picture is shown. Reads little of any file, because
+/// opening a tab waits for this.
+fn measure(file: &File, format: ImageFormat) -> image::ImageResult<(u32, u32)> {
+    fn look(read: impl BufRead + Seek, format: ImageFormat) -> image::ImageResult<(u32, u32)> {
+        let mut decoder = image::ImageReader::with_format(read, format).into_decoder()?;
+        let (width, height) = decoder.dimensions();
+        // A camera held upright saves the picture lying on its side.
+        Ok(match decoder.orientation() {
+            Ok(
+                Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH,
+            ) => (height, width),
+            _ => (width, height),
+        })
+    }
+    if format != ImageFormat::Jpeg {
+        return look(BufReader::new(file), format);
+    }
+    let mut head = vec![];
+    file.take(HEAD).read_to_end(&mut head)?;
+    look(Cursor::new(head), format)
 }
 
 impl Picture {
     /// Only the header is read.
-    pub(super) fn read(file: std::fs::File, format: ImageFormat) -> io::Result<Self> {
+    pub(super) fn read(file: File, format: ImageFormat) -> io::Result<Self> {
         let bytes = file.metadata()?.len();
-        let reader = image::ImageReader::with_format(io::BufReader::new(file), format);
-        let size = reader.into_dimensions();
-        let (width, height) =
-            size.map_err(|e| io::Error::other(format!("Damaged {} · {e}", name(format))))?;
+        let (width, height) = measure(&file, format)
+            .map_err(|e| io::Error::other(format!("Damaged {} · {e}", name(format))))?;
         Ok(Self {
             info: Info {
                 format,

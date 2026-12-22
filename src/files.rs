@@ -21,7 +21,7 @@ pub use place::{Column, Place};
 pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};
 pub(crate) use reading::{Ready, Unread};
-pub(crate) use table::{Table, Wanted};
+pub(crate) use table::{Table, Wanted, open};
 pub use text::{TextView, breaks};
 
 use std::{

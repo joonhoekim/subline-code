@@ -26,6 +26,8 @@ const AROUND: usize = 300;
 /// Letters of a field that are kept, and the widest column.
 const FIELD: usize = 200;
 const WIDEST: usize = 40;
+/// A file without line breaks is one record of millions of fields.
+const COLUMNS: usize = 1000;
 
 pub fn is(path: &Path) -> bool {
     let end = path.extension().and_then(|e| e.to_str());
@@ -262,6 +264,9 @@ fn fields(record: &[u8], separator: u8) -> Vec<String> {
         field.clear();
     };
     while let Some(byte) = bytes.next() {
+        if out.len() == COLUMNS {
+            return out;
+        }
         match byte {
             b'"' if quoted && bytes.peek() == Some(&b'"') => {
                 bytes.next();
@@ -282,7 +287,7 @@ fn fields(record: &[u8], separator: u8) -> Vec<String> {
     out
 }
 
-fn open(path: &Path) -> io::Result<(File, FileStamp, u64)> {
+pub(crate) fn open(path: &Path) -> io::Result<(File, FileStamp, u64)> {
     check_path(path)?;
     let file = File::options()
         .read(true)
@@ -322,7 +327,7 @@ fn records(
         let size = buffer.len().min(left.min(usize::MAX as u64) as usize);
         for &byte in &buffer[..size] {
             let ended = scan.step(byte, index.separator);
-            if skip == 0 {
+            if skip == 0 && record.len() < RECORD as usize {
                 record.push(byte);
             }
             if ended {
@@ -586,7 +591,11 @@ impl Table {
     pub fn status(&self) -> String {
         let more = if self.index.complete() { "" } else { "+" };
         let rows = if self.count() == 1 { "row" } else { "rows" };
-        format!("{}{more} {rows} · {} columns", self.count(), self.columns())
+        let columns = match self.columns() {
+            COLUMNS.. => format!("first {COLUMNS} columns"),
+            count => format!("{count} columns"),
+        };
+        format!("{}{more} {rows} · {columns}", self.count())
     }
 }
 
@@ -648,6 +657,17 @@ mod tests {
         }
         let (_dir, path) = file("a.csv", &text);
         assert!(table(&path, 0).count() > 100_000);
+    }
+
+    #[test]
+    fn a_file_without_line_breaks_is_one_short_record() {
+        let (_dir, path) = file("a.csv", &b"12,".repeat(3 << 20));
+        let t = table(&path, 0);
+        assert_eq!(t.heading.len(), COLUMNS);
+        assert_eq!(t.status(), "0 rows · first 1000 columns");
+        // One field of that size is cut like any other.
+        let (_dir, path) = file("a.csv", &vec![b'x'; 9 << 20]);
+        assert_eq!(table(&path, 0).heading[0].chars().count(), FIELD + 1);
     }
 
     #[test]
