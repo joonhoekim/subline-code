@@ -4,6 +4,7 @@ use crate::{
     app::{
         branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
+        resources::SampleJob,
     },
     background::{Job, Pace, Reader, Source},
     branch::fetch::FetchJob,
@@ -14,6 +15,7 @@ use crate::{
     forge::{issues::IssueJob, pulls::PullJob},
     notes::state::NotesJob,
     panes::Passive,
+    resources::alert::AlertJob,
     sessions::clean,
 };
 use std::{path::PathBuf, time::Duration};
@@ -38,6 +40,8 @@ impl Updates {
             Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<SampleJob>::start(),
+            Reader::<AlertJob>::start(),
         ])
     }
 

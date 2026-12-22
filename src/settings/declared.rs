@@ -15,6 +15,8 @@ use std::fmt;
 pub const DECLARED: &[&Setting] = &[
     &crate::forge::PULLS,
     &crate::branch::fetch::EVERY,
+    &crate::resources::alert::MEMORY,
+    &crate::resources::alert::DISK,
     &crate::files::READ,
     &crate::before::SCREENS,
     &crate::files::WRAP,

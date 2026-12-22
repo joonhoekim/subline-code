@@ -447,7 +447,9 @@ impl Job for CommitJob {
             if !desk.loaded {
                 desk.restore(match found.draft {
                     Some(Err(e)) => {
-                        app.error = Some(format!("Draft unavailable · {}", clean(&e.to_string())));
+                        let e = e.to_string();
+                        crate::logs::note("Draft unavailable", &e);
+                        app.error = Some(format!("Draft unavailable · {}", clean(&e)));
                         None
                     }
                     Some(Ok(draft)) => draft,
