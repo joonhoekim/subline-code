@@ -9,6 +9,7 @@ mod ports;
 mod project;
 mod pull;
 mod task;
+mod terminal;
 mod usage;
 mod worker;
 mod worktree;

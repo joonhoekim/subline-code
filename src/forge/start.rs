@@ -25,6 +25,8 @@ pub struct Origin {
     pull: Option<Change>,
     /// The name in the remote and the one the service uses since a change.
     renamed: Option<(String, String)>,
+    /// The commits are from a repository that is none of the remotes.
+    pub foreign: bool,
 }
 
 #[derive(Debug)]
@@ -96,10 +98,16 @@ pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
     if let Some((old, new)) = &renamed {
         local.rename(&client.repo.host, old, new);
     }
+    let ours = local.repositories(&client.repo.host);
+    let foreign = pull.as_ref().is_some_and(|change| {
+        let source = change.source.as_ref();
+        source.is_none_or(|s| !ours.contains(&s.to_lowercase()))
+    });
     let origin = Origin {
         link,
         pull,
         renamed,
+        foreign,
     };
     // Read now, because another window can have made one since.
     let trees = projects::direct(std::slice::from_ref(&source.project));
@@ -114,7 +122,6 @@ pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
             (name, exists)
         }
         Some(change) => {
-            let ours = local.repositories(&client.repo.host);
             if !ours.contains(&change.repo.to_lowercase())
                 && !client.repo.path.eq_ignore_ascii_case(&change.repo)
             {
@@ -123,7 +130,7 @@ pub fn plan(source: &Tree, reference: &Reference) -> Result<Plan, String> {
                     change.repo, client.repo.path
                 ));
             }
-            branch_for(root, &local, &ours, change)
+            branch_for(root, &local, foreign, change)
         }
     };
     let open = linked.or_else(|| {
@@ -144,16 +151,7 @@ fn link_to(url: &str) -> Result<Link, String> {
 
 /// The local name for the branch of a pull request, and whether it exists. A
 /// local branch of the same name can be about something else.
-fn branch_for(
-    root: &Path,
-    local: &Local,
-    ours: &std::collections::HashSet<String>,
-    change: &Change,
-) -> (String, bool) {
-    let foreign = change
-        .source
-        .as_ref()
-        .is_none_or(|s| !ours.contains(&s.to_lowercase()));
+fn branch_for(root: &Path, local: &Local, foreign: bool, change: &Change) -> (String, bool) {
     let is_this = |name: &str| match local.head(name) {
         local::Head::Number(number) => number == change.number,
         local::Head::Branch(head) => {
@@ -202,28 +200,27 @@ impl Origin {
         Some(format!("{} {}{}", kind.pull(), kind.sign(), change.number))
     }
 
-    /// Create the worktree that `request` describes and store the link.
-    pub fn create(&self, request: &add::Request) -> Result<PathBuf, String> {
+    /// Create the worktree that `request` describes and store the link. The
+    /// notes say what is missing from it.
+    pub fn create(
+        &self,
+        request: &add::Request,
+        base: Option<&str>,
+        target: &Path,
+    ) -> Result<(PathBuf, Vec<String>), String> {
         let root = &request.source.root;
         let starts_here = self.from().is_some_and(|from| request.base == *from);
-        let path = match &self.pull {
+        let (path, mut notes) = match &self.pull {
             Some(change) if !request.existing && starts_here => {
                 let kind = self.link.repo.as_ref().map_or(Kind::GitHub, |r| r.kind);
-                self.check_out(root, kind, change, request)?
+                self.check_out(root, kind, change, &request.branch, target)?
             }
-            _ => {
-                let mut plain = request.clone();
-                plain.origin = None;
-                plain.run()?
-            }
+            _ => (create::create(root, &request.branch, base, target)?, vec![]),
         };
-        links::add(&path, self.link.clone()).map_err(|e| {
-            format!(
-                "The worktree is ready at {}, without its link · {e}",
-                path.display()
-            )
-        })?;
-        Ok(path)
+        if let Err(e) = links::add(&path, self.link.clone()) {
+            notes.push(format!("Link not stored · {e}"));
+        }
+        Ok((path, notes))
     }
 
     fn check_out(
@@ -231,16 +228,14 @@ impl Origin {
         root: &Path,
         kind: Kind,
         change: &Change,
-        request: &add::Request,
-    ) -> Result<PathBuf, String> {
+        branch: &str,
+        target: &Path,
+    ) -> Result<(PathBuf, Vec<String>), String> {
         if change.head.is_empty() || !change.head.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("The service did not name the commit".into());
         }
-        if has_branch(root, &request.branch) {
-            return Err(format!(
-                "A branch named {} already exists",
-                &*request.branch
-            ));
+        if has_branch(root, branch) {
+            return Err(format!("A branch named {branch} already exists"));
         }
         let mut local = Local::read(root).map_err(|e| e.to_string())?;
         let host = self.link.repo.as_ref().map_or("", |r| &r.host);
@@ -293,49 +288,49 @@ impl Origin {
             (None, Some(source)) if change.editable => (url_of(source)?, head, true),
             _ => (from, pull, false),
         };
-        let path = create::create(root, &request.branch, Some(&change.head), &request.target())?;
-        let branch = &*request.branch;
+        let path = create::create(root, branch, Some(&change.head), target)?;
         let mut settings = vec![("remote", &remote), ("merge", &merge)];
         if push {
             settings.push(("pushRemote", &remote));
         }
+        let mut notes = vec![];
         for (key, value) in settings {
-            local::read(root, &["config", &format!("branch.{branch}.{key}"), value]).map_err(
-                |e| {
-                    format!(
-                        "The worktree is ready at {}, without its remote · {e}",
-                        path.display()
-                    )
-                },
-            )?;
+            let key = format!("branch.{branch}.{key}");
+            if let Err(e) = local::read(root, &["config", &key, value]) {
+                notes.push(format!("{key} not set · {e}"));
+            }
         }
-        Ok(path)
+        Ok((path, notes))
     }
 }
 
 /// Finds out what a reference stands for while the window goes on, then opens
 /// the form with everything filled in.
 pub struct Prepare {
-    source: Tree,
+    /// Taken when the form opens again.
+    form: Option<add::Form>,
+    /// The user was in the form before, so backing out returns to it.
+    back: bool,
     name: String,
     error: Option<String>,
     job: mpsc::Receiver<Result<Plan, String>>,
 }
 
 impl Prepare {
-    pub fn new(source: Tree, reference: Reference) -> Self {
+    pub fn new(form: add::Form, back: bool, reference: Reference) -> Self {
         let name = match &reference {
             Reference::Number(n) => format!("#{n}"),
             Reference::Pull(n) => format!("!{n}"),
             Reference::Address(link) => link.label(),
         };
         let (send, job) = mpsc::channel();
-        let tree = source.clone();
+        let tree = form.request.source.clone();
         thread::spawn(move || {
             let _ = send.send(plan(&tree, &reference));
         });
         Self {
-            source,
+            form: Some(form),
+            back,
             name,
             error: None,
             job,
@@ -367,7 +362,14 @@ impl Overlay for Prepare {
             }
             _ => false,
         };
-        Ok(if close { Flow::Close } else { Flow::Stay })
+        Ok(match self.form.take_if(|_| close) {
+            Some(form) if self.back => Flow::then(move |app| {
+                app.overlay.open(form);
+                Ok(true)
+            }),
+            _ if close => Flow::Close,
+            _ => Flow::Stay,
+        })
     }
 
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
@@ -381,9 +383,9 @@ impl Overlay for Prepare {
         };
         match answer {
             Ok(plan) => {
-                let source = self.source.clone();
+                let form = self.form.take()?;
                 Some(Flow::then(move |app| {
-                    offer(app, source, plan);
+                    offer(app, form, plan);
                     Ok(true)
                 }))
             }
@@ -403,13 +405,21 @@ impl Overlay for Prepare {
     }
 }
 
-fn offer(app: &mut App, source: Tree, plan: Plan) {
-    let Some(path) = plan.open else {
-        let mut form = add::Form::new(source);
+fn offer(app: &mut App, mut form: add::Form, plan: Plan) {
+    let Some(path) = plan.open.clone() else {
         plan.fill(&mut form.request);
         app.overlay.open(form);
         return;
     };
+    // The form can start the chosen agent in a worktree that has a branch.
+    if form.agent.is_some()
+        && let Some(w) = app.trees.iter().find(|w| w.tree.root == path)
+    {
+        form.request.branch = w.tree.branch.as_str().into();
+        form.request.existing = true;
+        app.overlay.open(form);
+        return;
+    }
     app.overlay.open(Confirm {
         title: "Open the worktree that exists?".into(),
         note: format!("{} already has one.", plan.origin.link.label()),
@@ -440,6 +450,7 @@ pub fn reference(text: &str) -> Option<Reference> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project_settings::Stores;
 
     #[test]
     fn names_are_short_readable_and_valid_for_any_title() {
@@ -468,18 +479,30 @@ mod tests {
                 link: link.clone(),
                 pull: None,
                 renamed: None,
+                foreign: false,
             },
             branch: "12-crash".into(),
             existing: false,
             open,
         };
-        offer(&mut app, source.clone(), plan(None));
+        let form = || add::Form::new(source.clone(), Stores::at(temp.path()));
+        offer(&mut app, form(), plan(None));
         let request = &app.overlay.get::<add::Form>().unwrap().request;
         assert_eq!(&*request.branch, "12-crash");
         assert!(request.origin.is_some() && request.base.is_empty());
-        offer(&mut app, source, plan(Some("/elsewhere".into())));
+        offer(&mut app, form(), plan(Some("/elsewhere".into())));
         let question = app.overlay.get::<Confirm>().unwrap();
         assert_eq!(question.items, ["/elsewhere"]);
+        // An agent and its task survive the lookup.
+        let mut busy = form();
+        busy.agents = vec!["claude"];
+        busy.agent = Some(0);
+        busy.prompt = "fix it".into();
+        let root = app.current().tree.root.clone();
+        offer(&mut app, busy, plan(Some(root)));
+        let form = app.overlay.get::<add::Form>().unwrap();
+        assert_eq!((form.agent, &*form.prompt), (Some(0), "fix it"));
+        assert!(form.request.existing);
     }
 
     #[test]

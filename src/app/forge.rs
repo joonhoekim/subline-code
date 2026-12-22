@@ -39,9 +39,9 @@ pub enum Target {
 
 pub const PULL: Command = Command {
     name: "Pull request",
-    key: "P",
-    bindings: &[char('P')],
-    help: HelpRow::Group(|_| ("P  /  I", "Pull request / issues of the project")),
+    key: "R",
+    bindings: &[char('R')],
+    help: HelpRow::Group(|_| ("R  /  I", "Pull request / issues of the project")),
     action: |app| in_git(app).then_some(Action::Forge(ForgeAction::Pull)),
     available: in_git,
 };
@@ -225,8 +225,9 @@ impl App {
     }
 
     pub fn prepare_worktree(&mut self, source: crate::projects::Tree, reference: Reference) {
-        let overlay = start::Prepare::new(source, reference);
-        self.overlay.open(overlay);
+        let form = crate::add::Form::new(source, self.stores.clone());
+        self.overlay
+            .open(start::Prepare::new(form, false, reference));
     }
 }
 

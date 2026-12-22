@@ -7,7 +7,7 @@ pub mod links;
 pub mod pulls;
 pub mod start;
 
-use crate::{overlay::Flow, projects::Tree, settings, tasks};
+use crate::{add, overlay::Flow, settings, tasks};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -50,9 +50,9 @@ fn state() -> io::Result<PathBuf> {
 
 /// From the form for a new worktree: find out what a reference stands for,
 /// then return to the form with everything filled in.
-pub fn prepare(source: Tree, reference: Reference) -> Flow {
+pub fn prepare(form: add::Form, reference: Reference) -> Flow {
     Flow::then(move |app| {
-        app.prepare_worktree(source, reference);
+        app.overlay.open(start::Prepare::new(form, true, reference));
         Ok(true)
     })
 }

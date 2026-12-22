@@ -148,7 +148,9 @@ pub mod general {
 pub const ALL: &[&Command] = &[
     &projects::OPEN,
     &projects::REMOVE,
+    &projects::SETTINGS,
     &worktrees::ADD,
+    &worktrees::REMOVE,
     &view::DOWN,
     &view::UP,
     &worktrees::NEXT,
@@ -235,6 +237,7 @@ mod tests {
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {
         let root = tempfile::tempdir().unwrap();
+        crate::testing::git(root.path(), &["init", "-q", "-b", "main"]);
         let mut app = App::new(vec![root.path().into()]).unwrap();
         let press = |app: &App, code, modifiers| find(app, &KeyEvent::new(code, modifiers));
         let (none, control) = (KeyModifiers::NONE, KeyModifiers::CONTROL);

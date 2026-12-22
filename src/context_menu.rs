@@ -282,6 +282,12 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::projects::SETTINGS.name,
+                        Run(Action::Projects(ProjectAction::Settings(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
                     add(
@@ -307,7 +313,19 @@ impl App {
                         Run(Action::Forge(ForgeAction::PullOf(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::worktrees::SETUP.name,
+                        Run(Action::Worktrees(WorktreeAction::Setup(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.root.clone()));
+                if command::worktrees::linked(tree) {
+                    add(
+                        command::worktrees::REMOVE.name,
+                        Run(Action::Worktrees(WorktreeAction::Remove(i))),
+                    );
+                }
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;

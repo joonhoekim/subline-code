@@ -62,6 +62,7 @@ impl World {
             .env("FAKE_FORGE", self.temp.path())
             .env("GIT_SSH_COMMAND", self.path("ssh"))
             .env("SUBLINE_CODE_STATE_DIR", self.path("state"))
+            .env("SUBLINE_TERMINAL_SOCKET", self.path("daemon.sock"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("HOME", self.temp.path());
         command
@@ -282,6 +283,38 @@ fn a_repository_that_was_renamed_still_gives_its_pull_requests() {
         world.git(&path, &["rev-parse", "--abbrev-ref", "@{u}"]),
         "origin/fix"
     );
+}
+
+#[test]
+fn project_settings_apply_but_a_fork_runs_no_setup_command() {
+    let world = World::new();
+    let work = world.path("work");
+    fs::write(work.join(".git/info/exclude"), ".env\n").unwrap();
+    fs::write(work.join(".env"), "KEY=1").unwrap();
+    let set = |args: &[&str]| world.done(&[&["project", "settings", "set"], args].concat());
+    set(&["copy", ".env"]);
+    set(&["worktrees", "../trees/{branch}"]);
+    world.answer(&json!({"data": {"repository": {"parent": null, "n": {
+        "__typename": "Issue", "number": 12, "title": "Crash",
+        "url": "https://github.com/o/r/issues/12", "state": "OPEN"
+    }}}}));
+    let path = PathBuf::from(world.done(&["worktree", "add", "--from", "12"]));
+    assert_eq!(path.parent(), Some(&*world.path("trees")));
+    assert_eq!(fs::read_to_string(path.join(".env")).unwrap(), "KEY=1");
+
+    let theirs = world.commit("from a fork");
+    world.git(&work, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
+    world.git(&work, &["reset", "-q", "--hard", "origin/main"]);
+    set(&["setup", "touch ran"]);
+    world.pull(8, "fix", &theirs, "fork/r");
+    let output = world.slc(&["worktree", "add", "--from", "8"]);
+    let said = text(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("Setup command not run"), "{said}");
+    assert!(!said.contains("session #"), "{said}");
+    let path = PathBuf::from(text(&output.stdout));
+    assert_eq!(world.git(&path, &["rev-parse", "HEAD"]), theirs);
+    assert!(!path.join("ran").exists());
 }
 
 /// A request has a time limit only as long as somebody measures it.

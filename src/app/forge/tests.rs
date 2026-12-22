@@ -144,7 +144,7 @@ fn a_problem_stays_beside_the_last_known_state_with_the_command_that_fixes_it() 
         host: "github.com".into(),
     });
     screen(&mut app, 120, 30);
-    key(&mut app, Key::Char('P'));
+    key(&mut app, Key::Char('R'));
     let text = screen(&mut app, 120, 30);
     for part in [
         "CI / lint",
@@ -210,7 +210,7 @@ fn a_search_replaces_the_query_and_a_link_is_stored_from_the_page() {
     assert_eq!(query.labels, ["bug"]);
 
     know(&mut app, change());
-    key(&mut app, Key::Char('P'));
+    key(&mut app, Key::Char('R'));
     screen(&mut app, 120, 30);
     click(&mut app, Action::Forge(ForgeAction::AddLink));
     app.handle(Event::Paste("nonsense".into())).unwrap();

@@ -81,9 +81,10 @@ Click a project heading to fold or expand it. Click **+** on that heading to cre
 ![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
-2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
-3. Leave **Folder** blank to use the suggested sibling directory. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
-4. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
+2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
+3. Leave **Folder** blank to use the suggested directory from the project's settings, a sibling by default. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
+4. To start an agent in the worktree, choose one under **Agent** with ← →, and type its first instruction under **Task**. The list has the agents found on PATH.
+5. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
 
 From the repository root, the following commands run without an interactive terminal. Each creation prints the new path. Use `r` in an open workbench to pick up changes made outside it.
 
@@ -91,6 +92,10 @@ From the repository root, the following commands run without an interactive term
 ./slc context ../project
 ./slc worktree add feature/search --repo ../project --base main
 ./slc worktree add fix/scroll --repo ../project --existing --path ../scroll
+./slc worktree add fix/login --repo ../project --agent codex --prompt-file task.md
+./slc worktree add fix/tests --repo ../project -- npm test
+./slc worktree setup ../project-fix-login
+./slc worktree remove ../project-fix-login --dry-run
 ```
 
 The CLI creates a new checkout and rejects branches already checked out. Check `context` and `git branch --list` after a late Git failure. A branch can survive a failed checkout. The workbench never resets or deletes it.
@@ -119,7 +124,7 @@ slc issue list crash label:bug --state all --json
 slc issue show 12
 ```
 
-A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `P` for the page with the failing checks, the review, open threads and links.
+A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for the page with the failing checks, the review, open threads and links.
 
 | Mark | Pull request |
 | --- | --- |
@@ -139,7 +144,7 @@ slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
 ```
 
-To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The command prints the path.
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.
 
 ```sh
 slc worktree add --from 12
@@ -179,6 +184,14 @@ With subline-terminal, Shift+Enter inserts a newline at prompts that accept brac
 All windows attached to a session send input to the same PTY and see the same output. Its size can change when another window attaches, resizes or types. When the shell exits, its tab closes. If it had focus, input returns to the workbench. Press Enter or click to type into another terminal. If the connection fails or another window removes your project while you type, input pauses until you click or press Esc. After a daemon disconnect, reopen the session from Agents.
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
+
+### Preparing a worktree
+
+A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
+
+### Removing a worktree
+
+Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
 
 ### CLI usage
 
@@ -346,6 +359,10 @@ gold=215
 
 `SLC_THEME` overrides the preset. Individual colours accept `#RRGGBB`, a palette index from 0 to 255 or `reset`. The keys are `base`, `side`, `rule`, `text`, `muted`, `mint`, `gold`, `blue`, `red` and `selected`. Changes take effect on the next launch. Colours explicitly set by a terminal application are preserved. If it sets a dark prompt background against a light theme, the default text can use the lighter colour for contrast.
 
+### Project settings
+
+Press `P` or right-click a project and choose **Project settings…** to set where new worktrees go, what they start from and how they are prepared. The page writes a private file for this project. A repository can propose shared values in `.slc.toml`. See [project settings](docs/projects.md).
+
 ## Controls
 
 | Keys | Action |
@@ -354,6 +371,8 @@ gold=215
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| D | Remove the selected worktree, after a question |
+| P | Open the settings of the current project |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |
@@ -395,5 +414,6 @@ cargo fmt --all --check
 cargo test --workspace --locked
 # Include the private session test when a matching subline-terminald is on PATH.
 cargo test --locked --test orchestration -- --include-ignored
+cargo test --locked --test worktrees -- --include-ignored
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
