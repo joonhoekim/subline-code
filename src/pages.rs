@@ -5,6 +5,7 @@ mod conversation;
 mod diff;
 mod file;
 mod saved;
+mod search;
 mod terminal;
 
 pub use conversation::Record;
@@ -24,6 +25,8 @@ pub enum Page {
     Terminal(u64),
     Diff(changes::Key),
     Conversation(Record),
+    /// The search of the worktree, which has one.
+    Search,
 }
 
 impl Page {
@@ -34,6 +37,7 @@ impl Page {
             Self::Terminal(id) => terminal::title(w, *id),
             Self::Diff(key) => diff::title(w, key),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => search::title(w),
         }
     }
 
@@ -44,6 +48,7 @@ impl Page {
             Self::Terminal(id) => terminal::heading(w, *id),
             Self::Diff(key) => diff::heading(key),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => "Search in files".into(),
         }
     }
 
@@ -60,7 +65,7 @@ impl Page {
         match self {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
-            Self::Diff(_) | Self::Conversation(_) => line,
+            Self::Diff(_) | Self::Conversation(_) | Self::Search => line,
         }
     }
 
@@ -72,6 +77,7 @@ impl Page {
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
+            Self::Search => search::draw(f, layout, app, index, area),
         }
     }
 
@@ -81,7 +87,7 @@ impl Page {
         match self {
             Self::File(path) => file::show(app, index, path),
             Self::Diff(key) => diff::show(app, key),
-            Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
         }
     }
 
@@ -92,7 +98,7 @@ impl Page {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Search => None,
         }
     }
 
@@ -103,6 +109,7 @@ impl Page {
             Self::Terminal(_) => terminal::scroll(app, index, delta),
             Self::Diff(_) => diff::scroll(app, index, height, delta),
             Self::Conversation(_) => {}
+            Self::Search => search::scroll(app, delta),
         }
     }
 
@@ -112,7 +119,7 @@ impl Page {
             Self::File(path) => file::save(w, path),
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Search => None,
         }
     }
 }

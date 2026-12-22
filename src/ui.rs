@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, ProjectAction, SessionAction, TabAction, ViewAction,
-    WorktreeAction, command,
+    ChangeAction, Command, FileAction, ProjectAction, SearchAction, SessionAction, TabAction,
+    ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -219,16 +219,13 @@ pub(crate) use help::Help;
 /// title, nothing when it would be cut.
 fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
     let mut end = line.width - 4;
-    for (label, action) in [("Open", FileAction::Open)] {
+    for (label, action) in [
+        ("Search", Action::Search(SearchAction::Show)),
+        ("Open", Action::Files(FileAction::Open)),
+    ] {
         let width = label.len() as u16 + 2;
         end = end.saturating_sub(width);
-        layout.button(
-            f,
-            cut(line, end, width),
-            label,
-            false,
-            Action::Files(action),
-        );
+        layout.button(f, cut(line, end, width), label, false, action);
     }
     cut(line, 0, if end > 10 { end } else { 0 })
 }
@@ -803,6 +800,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     offer(&command::general::HELP, "Keys");
     offer(&command::sessions::NEW, "Shell");
     offer(&command::files::OPEN, "Open file");
+    offer(&command::search::SHOW, "Search");
     if let Some(tool) = app.tools.list.first() {
         offer(&command::tools::FIRST, tool.name.as_str());
     }

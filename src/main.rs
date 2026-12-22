@@ -27,6 +27,7 @@ mod projects;
 mod quick_open;
 mod registry;
 mod saved;
+mod search;
 mod sessions;
 mod settings;
 mod state_file;

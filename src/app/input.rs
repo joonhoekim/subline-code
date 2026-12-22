@@ -67,6 +67,9 @@ impl App {
             }
             return Ok(true);
         }
+        if let Some(result) = self.search_input(&e) {
+            return result;
+        }
         match e {
             Event::Key(k) => self.key(k),
             _ => Ok(true),

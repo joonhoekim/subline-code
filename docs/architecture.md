@@ -36,7 +36,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/cli.rs`, `src/cli/` | Command line, one file per command family |
 | `src/background.rs`, `src/state_file.rs`, `src/settings.rs` | Background readers, private files and preferences |
 | `src/catalog.rs`, `src/registry.rs`, `src/discovery.rs` | Shared project membership, change detection and Git discovery |
-| `src/files.rs`, `src/files/`, `src/quick_open.rs` | File tree, previews and opening files by name |
+| `src/files.rs`, `src/files/`, `src/quick_open.rs`, `src/search.rs` | File tree, previews, opening files by name and searching their contents |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
@@ -152,6 +152,8 @@ Long lines used to end at the pane edge with no way to read the rest. File tabs 
 Older daemons can split a single picture row over several terminal rows on resize. For a standalone image, the workbench checks the placement coordinates and fits the pixels to the available cells. The adjusted grid is used only for display and image transfer. Incoming row updates, mouse input and the cursor still use the original screen.
 
 Opening a file by name must stay responsive in a worktree with hundreds of thousands of files. One thread reads the list from `rg` or `git ls-files` and another scores it in chunks, dropping a query as soon as a newer one arrives. The dialog draws the last answer and never waits for either thread. `rg` comes first because it also covers folders that are not repositories and nested checkouts. A path given in full is checked on disk, so it opens even when it is ignored or not listed yet.
+
+Searching contents belongs to `rg` and `git grep`, which know ignore rules, encodings and binary files. The workbench reads one plain format from both: path, line, column and the line with its matches in colour. It keeps a window of 512 bytes around the first match and skips the rest, so a minified file costs no memory. A full channel holds the program back while the window is busy, and dropping the search ends the program. The search has a tab rather than a dialog because its results are a list to work through. They belong to the worktree and outlive the query field's focus. A saved layout leaves the tab out, since opening a layout never starts a program.
 
 A place in a file is a request until the pane is drawn. Only then are the height and the wrapping known, and the part of a long file that holds the line may still have to be read. The background file reader takes the larger limit from the preview and carries the request over to the new contents. A reload compares the old lines with the new ones and moves the first visible line with the text around it.
 

@@ -20,6 +20,8 @@ pub enum Column {
     Whole,
     /// Characters of the file before it, as compilers count.
     Character(usize),
+    /// Bytes of the file before it, and how many bytes it takes on screen.
+    Bytes(usize, usize),
 }
 
 impl Place {
@@ -119,22 +121,29 @@ impl Preview {
 
     fn locate(&self, line: usize, column: Column) -> (usize, usize) {
         let text = &self.lines[line];
-        let Column::Character(count) = column else {
-            return (0, 0);
+        let (count, bytes, length) = match column {
+            Column::Whole => return (0, 0),
+            Column::Character(count) => (count, false, 0),
+            Column::Bytes(count, length) => (count, true, length),
         };
-        let mut at = 0;
-        for _ in 0..count {
+        let (mut at, mut passed) = (0, 0);
+        while passed < count {
             let key = (line as u32, at as u32);
             if self.tabs.binary_search(&key).is_ok() {
                 at += 4;
+                passed += 1;
             } else if let Some(c) = text[at..].chars().next() {
                 at += c.len_utf8();
+                // A control character was one byte before it was replaced.
+                let size = if c == '�' { 1 } else { c.len_utf8() };
+                passed += if bytes { size } else { 1 };
             } else {
                 break;
             }
         }
         let next = text[at..].graphemes(true).next().map_or(0, str::len);
-        (at, at + next)
+        let end = text.floor_char_boundary(at + length);
+        (at, end.max(at + next))
     }
 
     pub(super) fn paint_mark(

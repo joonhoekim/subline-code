@@ -105,6 +105,10 @@ Click **Open** above the tree or press Ctrl+P with workbench focus to open a fil
 
 A line past the first 512 KiB is read in the background, up to 8 MiB. When a file changes on disk, the text on screen stays in place even if lines were added above it.
 
+Click **Search** above the tree or press `/` with workbench focus to search the contents of the worktree. The search starts when you pause typing. A new query stops the old one. **Aa** (Alt+C) matches case, **Word** (Alt+W) finds whole words and **.\*** (Alt+R) reads the query as a regular expression. **Only in** and **Leave out** take patterns separated by commas, such as `*.{rs,ts}, src/ui`. A pattern without a slash matches at any depth. Tab moves between the fields. Right-click a folder and choose **Search in folder** to fill in **Only in**.
+
+Results appear by file as they are found, up to 5,000 lines. Use the arrow keys and Enter, or click a match, to open the file there. The results stay in their tab. Press F4 or Shift+F4 anywhere outside a terminal, or click **‹** and **›**, to open the next or previous match. Click a file name to fold its matches. The search uses `rg`, or `git grep` when `rg` is not installed, and skips binary files and files that Git ignores. The two differ in some details of regular expressions, so the line above the results names the one in use.
+
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
@@ -315,6 +319,8 @@ gold=215
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
 | Enter | Open the selection or attach to the selected terminal preview |
 | Ctrl+P | Open a file by name, path or `path:line` |
+| / | Search the contents of the worktree |
+| F4 / Shift+F4 | Open the next / previous search result |
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |

@@ -6,6 +6,7 @@ pub mod files;
 mod input;
 pub mod projects;
 mod run;
+pub mod search;
 pub mod sessions;
 pub mod tabs;
 pub mod tools;
@@ -17,6 +18,7 @@ pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use run::run;
+pub use search::SearchAction;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
@@ -26,7 +28,7 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{files, projects, search, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
@@ -56,6 +58,7 @@ pub enum Action {
     Sessions(SessionAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -224,6 +227,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -252,12 +256,15 @@ impl App {
     /// Whether a thread is about to answer something the user asked for.
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
+            || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
     }
 
     pub fn tick(&mut self) -> bool {
+        let searched = self.poll_search();
         self.poll_tools()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
+            || searched
     }
 }
