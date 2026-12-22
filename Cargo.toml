@@ -10,6 +10,7 @@ subline-forge = {path = "crates/forge"}
 subline-connectors = {path = "crates/connectors"}
 anyhow = "1"
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 serde = { version = "1", features = ["derive"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 limn-hl = { version = "0.10.1", default-features = false, features = ["all-langs"] }

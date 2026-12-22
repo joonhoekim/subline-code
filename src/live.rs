@@ -105,16 +105,17 @@ fn session_name(
     Ok(session.name)
 }
 
+/// Width and height of a cell in pixels, if the terminal tells.
+pub fn cell_size() -> Option<(u16, u16)> {
+    let w = crossterm::terminal::window_size().ok()?;
+    Some((
+        w.width.checked_div(w.columns)?,
+        w.height.checked_div(w.rows)?,
+    ))
+}
+
 fn size(area: Rect) -> Size {
-    let (cell_width, cell_height) = crossterm::terminal::window_size()
-        .ok()
-        .and_then(|w| {
-            Some((
-                w.width.checked_div(w.columns)?,
-                w.height.checked_div(w.rows)?,
-            ))
-        })
-        .unwrap_or_default();
+    let (cell_width, cell_height) = cell_size().unwrap_or_default();
     Size {
         cols: area.width.max(1),
         rows: area.height.max(1),

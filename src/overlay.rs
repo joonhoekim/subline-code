@@ -91,7 +91,6 @@ impl Slot {
         (self.current()? as &dyn Any).downcast_ref()
     }
 
-    #[cfg(test)]
     pub fn get_mut<T: Overlay>(&mut self) -> Option<&mut T> {
         (self.0.as_deref_mut()? as &mut dyn Any).downcast_mut()
     }
