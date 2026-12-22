@@ -267,6 +267,46 @@ fn an_agent_whose_command_never_asks_does_not_get_what_others_wrote() {
 }
 
 #[test]
+fn an_agent_behind_a_script_counts_with_its_own_arguments() {
+    let words = |w: &str| w.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let never = |program: &str, commands: &[&str]| {
+        let commands = commands.iter().map(|c| words(c)).collect();
+        let found = started(program, commands);
+        let any = |w: Vec<String>| never_asks(Some(program), &[], w);
+        (found.len(), found.into_iter().any(any))
+    };
+    let skip = "claude --dangerously-skip-permissions";
+    assert_eq!(
+        never("claude", &["/bin/sh /home/me/claude", skip]),
+        (1, true)
+    );
+    assert_eq!(
+        never("claude", &["/bin/sh /home/me/claude", "claude -c"]),
+        (1, false)
+    );
+    // Nothing is known of a script alone.
+    assert_eq!(never("claude", &["bash /home/me/claude"]), (0, false));
+    assert_eq!(
+        never("codex", &["node /x/codex.js", "/v/codex --yolo"]),
+        (2, true)
+    );
+    // A server that it started has arguments of its own.
+    assert_eq!(
+        never("gemini", &["gemini", "npx -y some-server"]),
+        (1, false)
+    );
+}
+
+#[test]
+fn an_agent_that_slc_cannot_tell_to_ask_is_named_as_such() {
+    let (_dir, mut app) = about(vec![agent("claude"), agent("mine")], vec![]);
+    let shown = |app: &mut App| screen(app, 100, 30).join("\n");
+    assert!(!shown(&mut app).contains("Its own settings decide"));
+    key(&mut app, Key::Tab);
+    assert!(shown(&mut app).contains("Its own settings decide"));
+}
+
+#[test]
 fn an_agent_that_runs_here_is_a_target_after_those_that_can_start() {
     let root = Path::new("/nowhere");
     let (_dir, mut app) = about(vec![agent("claude")], vec![session_row(5, None, root)]);

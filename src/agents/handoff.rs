@@ -508,8 +508,15 @@ impl Handoff {
                 "It asks permission this time. Others may have written this.".into(),
                 p.gold,
             ),
+            None if self.asks && agent.is_some_and(|a| !Options::told(a)) => (
+                "slc cannot make this agent ask first. Its own settings decide.".into(),
+                p.gold,
+            ),
             None => {
                 let text = match (self.session(), self.goal) {
+                    (Some(_), _) if self.asks => {
+                        "The running agent gets it with Enter, in the mode it is in now."
+                    }
                     (Some(_), _) => "Edit the brief. The running agent gets it with Enter.",
                     (_, Goal::Issue(_)) => "Edit the brief. The form for the worktree comes next.",
                     _ => "Edit the brief. A new session gets it as its first prompt.",
@@ -530,20 +537,47 @@ fn asks(session: &Session, agents: &[Agent]) -> Result<(), String> {
     let own = ports::roots(&socket, &list).contains_key(&session.id);
     let pid = found.filter(|_| own).and_then(|s| s.pid);
     let front = pid.and_then(Process::front);
-    let words = front.and_then(Process::arguments).unwrap_or_default();
-    if words.is_empty() {
+    let below = front.map(ports::below).unwrap_or_default();
+    let commands = below.into_iter().filter_map(Process::arguments).collect();
+    let program = session.agent_program.as_deref();
+    let commands = started(program.unwrap_or_default(), commands);
+    if commands.is_empty() {
         return Err(format!(
             "Could not see how {} was started. Choose another one",
-            session.name
+            clean(&session.name)
         ));
     }
-    match never_asks(session.agent_program.as_deref(), agents, words) {
+    let mut never = commands.into_iter();
+    match never.any(|words| never_asks(program, agents, words)) {
         true => Err(format!(
             "{} was started to never ask permission. Choose another one",
-            session.name
+            clean(&session.name)
         )),
         false => Ok(()),
     }
+}
+
+/// The commands among these that run the agent. The first is the one in front.
+/// A script can start the agent with arguments of its own, so those below it
+/// count too. What the agent itself runs has other names.
+fn started(program: &str, commands: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    const SHELLS: [&str; 6] = ["sh", "bash", "dash", "zsh", "fish", "ksh"];
+    let name = |word: &String| word.rsplit('/').next().unwrap_or_default().to_owned();
+    let script = |words: &Vec<String>| {
+        let first = words.first().map(name).unwrap_or_default();
+        SHELLS.contains(&first.trim_start_matches('-'))
+    };
+    let runs = |words: &Vec<String>| {
+        let names = words.iter().take(3).map(name);
+        names
+            .map(|n| n.trim_end_matches(".js").to_owned())
+            .any(|n| n == program)
+    };
+    let front = commands.first().filter(|w| !w.is_empty() && !script(w));
+    let mut found: Vec<_> = front.cloned().into_iter().collect();
+    let rest = commands.into_iter().skip(found.len());
+    found.extend(rest.filter(|words| !script(words) && runs(words)));
+    found
 }
 
 fn never_asks(program: Option<&str>, agents: &[Agent], words: Vec<String>) -> bool {
