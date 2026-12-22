@@ -268,3 +268,40 @@ fn a_change_of_an_agent_keeps_the_rest_of_the_file() {
     assert!(!both.contains("[agents]"), "{both}");
     assert!(!set("codex", "effort", None).contains("codex"));
 }
+
+#[test]
+fn an_instruction_of_the_repository_waits_and_never_names_an_agent() {
+    let (_temp, project, stores) = fixture();
+    share(
+        &project,
+        "[instructions.conflicts]\ntext = \"Ask me\"\nagent = \"claude\"\n[instructions.other]\ntext = \"x\"\n",
+    );
+    let settings = stores.load(&project);
+    assert_eq!(settings.instruction("conflicts"), Default::default());
+    let keys: Vec<_> = settings.problems.iter().map(|p| p.key.clone()).collect();
+    assert!(
+        !keys.is_empty() && keys.iter().all(Option::is_some),
+        "{keys:?}"
+    );
+    let waiting = settings.unapproved("instructions.conflicts").unwrap();
+    stores
+        .approve(&project, "instructions.conflicts", &waiting)
+        .unwrap();
+    let now = stores.load(&project).instruction("conflicts");
+    assert_eq!((now.agent, now.text.as_deref()), (None, Some("Ask me")));
+    share(&project, "[instructions.conflicts]\ntext = \"Push it\"\n");
+    let settings = stores.load(&project);
+    assert_eq!(settings.instruction("conflicts").text, None, "asked again");
+    // The user's own text wins, and other entries of the file stay.
+    stores
+        .change(&project, false, "base", text("main"))
+        .unwrap();
+    let own = |i: &mut crate::instructions::Instruction| i.text = Some("Mine\n\"quoted\"".into());
+    stores
+        .change_instruction(&project, Place::Private, "conflicts", own)
+        .unwrap();
+    let settings = stores.load(&project);
+    let now = settings.instruction("conflicts").text;
+    assert_eq!(now.as_deref(), Some("Mine\n\"quoted\""));
+    assert_eq!(settings.base(), Some("main"));
+}

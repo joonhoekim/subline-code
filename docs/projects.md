@@ -68,12 +68,39 @@ An option comes from the first place that has it: the choice made for one start,
 
 `.slc.toml` may set only `model` and `effort`. Anything else there is reported and ignored, because arguments, variables and permissions decide what an agent runs without a question. `slc agent set` and `slc agent defaults` edit and show these tables, and so does **Options** in the dialog for a new session.
 
+### Instructions for agents
+
+The table `[instructions.NAME]` holds what an agent is told for a kind of work, and which agent it offers first.
+
+```toml
+[instructions.commit-message]
+agent = "codex"
+text = """
+Write a commit message in the imperative.
+Name the ticket when the branch has one."""
+```
+
+| Name | Used for |
+| --- | --- |
+| `commit-message` | The draft of a commit message |
+| `pull-request` | The draft of a title and description |
+| `failed-commit` | A commit that a hook or Git refused |
+| `failed-git` | A push, pull or another command that failed |
+| `conflicts` | Files in conflict |
+| `failed-checks` | Failed checks of a pull request |
+| `review-comments` | Review comments |
+| `issue` | An issue |
+
+A text comes from the first place that has it: the private file, `.slc.toml` once you approved it, `~/.config/slc/defaults.toml`, then the built-in one. It has up to 16 KB. The facts, such as the changes, always follow below it, so a text needs no placeholders. An empty `agent` in the private file takes back the choice made for every project.
+
+`.slc.toml` may set only `text`. Until you approve it, the text that would apply without it is used, and the note below the draft says that another one waits.
+
 ## Approving what a repository proposes
 
-A `setup` or `archive` command and the variables in `.slc.toml` do nothing until you approve their exact text. Variables need it because some of them make other programs run. The approval is kept in the state directory for this project. A changed text asks again.
+A `setup` or `archive` command and the variables in `.slc.toml` do nothing until you approve their exact text. Variables need it because some of them make other programs run. The same holds for its [instructions for agents](#instructions-for-agents), which are approved one by one. The approval is kept in the state directory for this project. A changed text asks again.
 
 - In the workbench the text is shown in full. The key is `a`, never Enter, and it works only after the last line was on the screen.
-- In a terminal, `slc project settings approve setup` shows the text and waits for `yes`.
+- In a terminal, `slc project settings approve setup` shows the text and waits for `yes`. The name of an instruction is `instructions.NAME`.
 - Without a terminal, `--text` or `--approve-setup` must repeat the text exactly. An agent should ask the user first. No flag approves whatever is there.
 
 Your own file needs no approval.

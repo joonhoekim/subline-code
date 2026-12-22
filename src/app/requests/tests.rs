@@ -734,3 +734,67 @@ fn the_page_keeps_its_place_when_something_appears_above() {
         assert_eq!(first(&mut app), before);
     }
 }
+
+fn overlay_ready(app: &mut App) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.overlay.has(|o| o.waits()) {
+        assert!(Instant::now() < end);
+        app.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_draft_fills_title_and_description_and_can_be_taken_back() {
+    let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = window(temp.path(), fake.path());
+    app.stores = crate::project_settings::Stores::at(fake.path());
+    app.forge.requests.drafts.dir = Some(fake.path().join("forge"));
+    let script = "cat > /dev/null; printf 'Better title\\n\\nBetter text\\n'";
+    app.hands.agents = vec![agent_script(fake.path(), "claude", script)];
+    git(
+        temp.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    fs::write(temp.path().join("new"), "x\n").unwrap();
+    git(temp.path(), &["add", "new"]);
+    git(
+        temp.path(),
+        &["commit", "-q", "--no-gpg-sign", "-m", "Work"],
+    );
+    let proposal = crate::forge::propose::Proposal {
+        client: address().client(&app.forge.requests.programs),
+        source: "o/r".into(),
+        branch: "topic".into(),
+        base: "main".into(),
+        title: "Own title".into(),
+        body: "Own text".into(),
+        notes: vec![],
+    };
+    let place = Place::New(temp.path().into());
+    let to = (proposal.client.clone(), Subject::default());
+    let what = What::Create(Box::new(proposal));
+    let form = Composer::new(&app, what, place, to, "New".into(), vec![]);
+    app.overlay.open(form);
+    let press = |app: &mut App| {
+        let draft = KeyEvent::new(Key::Char('d'), KeyModifiers::ALT);
+        app.handle(Event::Key(draft)).unwrap();
+        overlay_ready(app);
+        screen(app, 100, 24)
+    };
+    let text = press(&mut app);
+    assert!(
+        text.contains("claude will get") && text.contains("Own title"),
+        "{text}"
+    );
+    let text = press(&mut app);
+    for part in ["Better title", "Better text", "Undo draft"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    assert!(!text.contains("Own title") && writes(fake.path()) == 0);
+    let text = press(&mut app);
+    assert!(
+        text.contains("Own title") && text.contains("Own text"),
+        "{text}"
+    );
+}

@@ -145,13 +145,13 @@ pub struct Handoff {
 
 /// The user answers for the whole brief, so it holds nothing they cannot see:
 /// no characters without a shape, and none that show the text in another order.
-fn seen(c: char) -> bool {
+pub(crate) fn seen(c: char) -> bool {
     let hidden = matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
         | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
     !c.is_control() && !hidden && !crate::sessions::reorders(c)
 }
 
-fn area(text: &str) -> TextArea<'static> {
+pub(crate) fn area(text: &str) -> TextArea<'static> {
     let clean = |line: &str| -> String {
         let line = line.replace('\t', "    ");
         line.chars().filter(|c| seen(*c)).collect()

@@ -376,3 +376,46 @@ fn a_worktree_stays_while_a_commit_runs_in_it() {
     w.app.act(remove).unwrap();
     assert!(w.app.overlay.is_open());
 }
+
+fn hand(w: &mut Window, action: HandAction) {
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, Action::Hand(action));
+}
+
+#[test]
+fn a_draft_replaces_the_message_after_a_yes_and_can_be_taken_back() {
+    let mut w = window();
+    let base = w.root.parent().unwrap().to_owned();
+    w.app.stores = crate::project_settings::Stores::at(&base);
+    w.open();
+    assert!(!w.shows("Draft"), "nothing is staged");
+    w.stage("file", "text");
+    w.ready();
+    assert!(!w.shows("Draft"), "no agent can write one");
+    w.app.hands.agents = vec![agent_script(
+        &base,
+        "claude",
+        "cat > /dev/null; echo Add 파일",
+    )];
+    w.write("mine");
+    hand(&mut w, HandAction::DraftMessage(0));
+    let root = w.root.clone();
+    let runs = move |app: &App| app.commits.desk(&root).unwrap().drafting.runs();
+    let idle = |app: &App| !runs(app);
+    w.wait(idle);
+    assert_eq!(w.message(), "mine");
+    assert!(w.shows("claude will get the changes") && w.shows("Yes, draft"));
+    hand(&mut w, HandAction::DraftMessage(0));
+    w.wait(idle);
+    assert_eq!(w.message(), "Add 파일");
+    assert!(w.shows("Draft from claude"));
+    assert_eq!(
+        w.git(&["rev-list", "--all", "--count"]),
+        "0",
+        "nothing is committed"
+    );
+    assert!(w.shows("Undo draft"));
+    hand(&mut w, HandAction::DraftMessage(0));
+    assert_eq!(w.message(), "mine");
+    assert!(!w.shows("Draft from claude"));
+}

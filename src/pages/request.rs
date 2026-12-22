@@ -3,7 +3,7 @@
 use super::{Page, issues::ago};
 use crate::{
     Action, App,
-    app::{ForgeAction, RequestAction, WorktreeAction, forge::Target},
+    app::{ForgeAction, HandAction, RequestAction, WorktreeAction, forge::Target},
     forge::requests::{Detail, Place, tag},
     sessions::clean,
     ui::{
@@ -473,7 +473,11 @@ fn write(app: &App, index: usize, width: u16) -> Document {
             let branch = clean(&tree.branch);
             text.add(&format!("No pull request for {branch}"), Ink::Text);
             let create = act(RequestAction::Create);
-            text.buttons(0, &[("Create a pull request…", true, create)]);
+            let mut buttons = vec![("Create a pull request…", true, create)];
+            if (crate::app::command::instructions::DRAFT_PULL.available)(app) {
+                buttons.push(("Draft it…", false, Action::Hand(HandAction::DraftPull)));
+            }
+            text.buttons(0, &buttons);
         }
         (None, None) if problem.is_none() => text.add("Asking the service…", Ink::Muted),
         (None, None) => {}

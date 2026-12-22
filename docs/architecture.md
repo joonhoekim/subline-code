@@ -200,7 +200,17 @@ The same pass collects the tokens of each request. Agents copy earlier lines int
 
 The edits of a turn become a diff tab of their own kind. The record is read again from the line that starts the turn, because the page keeps only a part of a long record. Hunks of one file are joined in the order of the edits: applying them to each other would need the file as it was, which most records do not have.
 
-A handoff passes a text and never a record. The formats of the agents hold signatures, tool names and states that another agent could not honour, and a converted record would claim that it had done the work itself.
+## Handing work to an agent
+
+`src/instructions` has one entry for each kind of work, with a built-in text. An instruction has no placeholders. A template that a user or a repository writes could otherwise put a quoted log outside of its quote or leave out the note that it is data. So slc appends the facts itself, below the text.
+
+A text for a field needs no conversation. `draft.rs` runs the agent once and takes what it prints.
+
+Nobody watches it, so its rights are fixed there and nothing the user set for sessions reaches it. `claude` runs without any tool and without the settings of the repository, which could name commands to run. `codex exec` runs in its read-only sandbox and without the user's configuration, because the servers named in it run outside of that sandbox. An agent is added only after its `--help` shows a way to hold it to reading. A wrapper with another name is not used, since it could drop the arguments.
+
+`given.rs` chooses what a draft is written from. It lists every changed file with its count of lines and shows the changes only up to a limit, because a lock file can be larger than all the rest. Names and contents that look like secrets are left out by a short list. That catches the usual accidents and is no scanner.
+
+A conversation is handed on differently: a handoff passes a text and never a record. The formats of the agents hold signatures, tool names and states that another agent could not honour, and a converted record would claim that it had done the work itself.
 
 ## Issues and pull requests
 

@@ -63,6 +63,7 @@ places! {
     Settings "Settings",
     Setup "Setup",
     HandOff "Handing off a conversation",
+    Instructions "Instructions for agents",
     Keys "This page",
     ProjectSettings "Project settings",
     Automations "Automations",
@@ -113,6 +114,7 @@ impl Place {
                 | Self::Search
                 | Self::Past
                 | Self::HandOff
+                | Self::Instructions
                 | Self::Keys
                 | Self::NoteForm
                 | Self::Compose

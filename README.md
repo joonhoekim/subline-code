@@ -447,6 +447,18 @@ slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
 
 The new agent gets the brief as its first prompt, in the arguments of its command, and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
 
+#### Drafts of short texts
+
+**Draft** on the commit tab writes a commit message from the staged changes. **Draft** (Alt+D) in the dialog for a new pull request writes its title and description from the commits and the changes against the base branch as it was last fetched. **Draft it…** on the page of a branch without a pull request opens that dialog with a draft on its way.
+
+The first press says which agent gets your code, and the second agrees to that for this project. The agent runs without a window, has three minutes and can only read. Files that Git ignores, files with names such as `.env` or `id_ed25519` and changes with something like a key in them are left out, and the tab names them. Press the button again to cancel. The draft goes into the field for you to edit, and **Undo draft** brings your text back. If you typed meanwhile, your text stays until you press **Use draft**. Nothing is committed or published by itself.
+
+Drafts work with Claude Code and Codex, which can be told on the command line to only read.
+
+#### Instructions for agents
+
+**Instructions for agents…** in the jump list has the text and the agent for each draft, for this project or for every project. slc puts the facts below your text. A repository can suggest texts, see [project settings](docs/projects.md#instructions-for-agents).
+
 #### Tokens and cost
 
 **Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.

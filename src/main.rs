@@ -28,6 +28,7 @@ mod find;
 mod forge;
 mod history;
 mod include;
+mod instructions;
 mod jump;
 mod keys;
 mod launch;
