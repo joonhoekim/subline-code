@@ -501,12 +501,18 @@ impl CommitAction {
         if matches!(self, Self::Write(_)) {
             return app.write_commit(tab);
         }
+        let branch_runs = app.branches.runs(&root);
         let Some(desk) = app.commits.desks.get_mut(&root) else {
             return Ok(());
         };
         match self {
             Self::Commit(_) if desk.run.is_some() => {}
             Self::Commit(_) => {
+                if branch_runs {
+                    return Err(
+                        "Git is still running in the branch tab. Wait for it or cancel it".into(),
+                    );
+                }
                 if let Some(why) = desk.obstacle() {
                     return Err(why.into());
                 }
@@ -587,9 +593,21 @@ impl App {
     }
 
     fn open_commit(&mut self, group: Option<usize>) -> Result<(), String> {
+        let dir = self.repository(group)?;
+        self.remember();
+        self.focus_right = false;
+        self.current_mut().open(Page::Commit(dir));
+        self.load()?;
+        self.commits.typing = true;
+        Ok(())
+    }
+
+    /// The folder of a repository of the panel, or of the selected one. Empty
+    /// for the worktree itself.
+    pub fn repository(&self, group: Option<usize>) -> Result<PathBuf, String> {
         let w = self.current();
-        let dir = if w.tree.git {
-            PathBuf::new()
+        if w.tree.git {
+            Ok(PathBuf::new())
         } else {
             let rows = w.change_rows();
             let selected = || rows.selected(w.change).and_then(|line| rows.repo(line));
@@ -598,14 +616,8 @@ impl App {
             let group = i.and_then(|i| w.changes.groups.get(i));
             group
                 .map(|g| g.dir.clone())
-                .ok_or("Select a repository in Changes first")?
-        };
-        self.remember();
-        self.focus_right = false;
-        self.current_mut().open(Page::Commit(dir));
-        self.load()?;
-        self.commits.typing = true;
-        Ok(())
+                .ok_or("Select a repository in Changes first".into())
+        }
     }
 
     fn write_commit(&mut self, tab: usize) -> Result<(), String> {
@@ -619,19 +631,23 @@ impl App {
         Ok(())
     }
 
-    /// A tab came into view. Make sure that there is something to draw.
-    pub fn show_commit(&mut self, dir: &Path) {
+    pub fn repo_at(&self, dir: &Path) -> Repo {
         let w = &self.trees[self.selected];
         let groups = &w.changes.groups;
         let group = groups.iter().position(|g| g.dir == dir);
-        let repo = if dir.as_os_str().is_empty() {
+        if dir.as_os_str().is_empty() {
             w.changes.repo(&w.tree.root, None)
         } else if group.is_some() {
             w.changes.repo(&w.tree.root, group)
         } else {
             // The folder's repositories are not listed yet.
             Repo::below(&w.tree.root, dir)
-        };
+        }
+    }
+
+    /// A tab came into view. Make sure that there is something to draw.
+    pub fn show_commit(&mut self, dir: &Path) {
+        let repo = self.repo_at(dir);
         let desks = &mut self.commits.desks;
         let desk = desks
             .entry(repo.root())
@@ -767,6 +783,7 @@ impl App {
             }
         }
         self.commits.refresh();
+        self.branches.refresh();
     }
 
     /// Keys and pastes while a message has the keyboard.
@@ -877,12 +894,19 @@ impl App {
 
     /// Closing the window ends a running commit, so ask first.
     pub fn quit(&mut self) -> bool {
-        if !self.commits.running() {
+        let (title, note) = if self.commits.running() {
+            ("Stop the commit and quit?", "A hook is still running.")
+        } else if self.branches.running() {
+            (
+                "Stop Git and quit?",
+                "A command of the branch tab is still running.",
+            )
+        } else {
             return false;
-        }
+        };
         self.overlay.open(Confirm {
-            title: "Stop the commit and quit?".into(),
-            note: "A hook is still running.".into(),
+            title: title.into(),
+            note: note.into(),
             items: vec![],
             button: "Quit",
             run: Box::new(|_| Ok(Flow::then(|_| Ok(false)))),

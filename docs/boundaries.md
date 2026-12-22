@@ -15,6 +15,7 @@ These limits hold for every feature. A feature's own document says how it behave
 - A repository can propose a setup command and quick commands in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
+- Only the user's own action on the branch tab pushes, and a force push names the commits it removes. Fetching by itself is a setting that is off, and changes no branch or file.
 - A managed browser starts when a session opens a page. It never uses the profile of the user's browser and ends with its last user.
 
 ## Sending

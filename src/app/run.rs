@@ -86,7 +86,10 @@ pub fn run(
         if !app.trees.is_empty() {
             previews.schedule(&mut app);
         }
-        let wait = match (app.waits(), app.attached || app.commits.running()) {
+        let wait = match (
+            app.waits(),
+            app.attached || app.commits.running() || app.branches.running(),
+        ) {
             (true, _) => 15,
             (_, true) => 25,
             _ => 160,

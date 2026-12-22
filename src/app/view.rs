@@ -129,7 +129,7 @@ fn step(app: &App, delta: i32) -> Action {
         return Action::View(ViewAction::Move(delta));
     }
     let page = app.trees.get(app.selected).and_then(Worktree::page);
-    if let Some(action) = page.and_then(|page| page.step(delta)) {
+    if let Some(action) = page.and_then(|page| page.step(app, delta)) {
         return action;
     }
     let next = app.selected.saturating_add_signed(delta as isize);

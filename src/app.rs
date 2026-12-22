@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod automations;
 pub mod before;
+pub mod branch;
 mod changes;
 pub mod commands;
 pub mod commit;
@@ -27,6 +28,7 @@ pub mod worktrees;
 pub use crate::jump::JumpAction;
 pub use agents::AgentAction;
 pub use before::BeforeAction;
+pub use branch::BranchAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
@@ -50,7 +52,7 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, commit, files, forge, projects, quick, review, search,
+        agents, automations, before, branch, commit, files, forge, projects, quick, review, search,
         sessions, tabs, tools, transcript, view, worktrees,
     };
 }
@@ -91,6 +93,7 @@ pub enum Action {
     Review(ReviewAction),
     Staging(StagingAction),
     Commit(CommitAction),
+    Branch(BranchAction),
     Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
@@ -131,6 +134,7 @@ impl Action {
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
             Action::Commit(a) => a.keeps_terminal(),
+            Action::Branch(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Incoming(a) => a == IncomingAction::Dismiss,
@@ -205,6 +209,7 @@ pub struct App {
     pub forge: crate::forge::Forge,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
+    pub branches: branch::Branches,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -282,6 +287,7 @@ impl App {
             forge: Default::default(),
             staging: Default::default(),
             commits: Default::default(),
+            branches: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -321,6 +327,7 @@ impl App {
             Action::Review(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
+            Action::Branch(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
@@ -373,6 +380,7 @@ impl App {
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()
+            || self.poll_branches()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
