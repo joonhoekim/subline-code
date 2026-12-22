@@ -1,4 +1,5 @@
 //! Text for an agent reaches no shell that is in front instead of it.
+#![cfg(target_os = "linux")]
 mod support;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use subline_terminal_proto::{self as wire, Request};
@@ -61,7 +62,6 @@ fn end(root: &Path, session: &str) {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn a_note_reaches_an_agent_without_a_hook_and_not_the_shell_after_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -86,7 +86,6 @@ fn a_note_reaches_an_agent_without_a_hook_and_not_the_shell_after_it() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn a_line_for_a_worker_is_not_typed_into_the_shell_after_its_agent() {
     let dir = tempfile::tempdir().unwrap();
