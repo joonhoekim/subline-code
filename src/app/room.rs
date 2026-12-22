@@ -79,8 +79,9 @@ pub fn title(app: &App, id: u64) -> &'static str {
 }
 
 pub const CONTINUE: Command = Command {
+    id: "window.continue-after-limit",
     name: "Continue after a usage limit",
-    key: "",
+    place: crate::keys::Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| session(app).map(|id| Action::Room(RoomAction::Continue(id))),

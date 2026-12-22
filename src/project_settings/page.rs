@@ -2,6 +2,7 @@
 //! Files are read and written on a thread, starting once the page is polled,
 //! so that a page opened for the time after an editor shows the new contents.
 use super::{KEYS, Kind, Problem, SHARED, Settings, Source, Stores, Value};
+use crate::keys::{lists, project_settings as keys};
 use crate::{
     Action, App, editor,
     overlay::{Flow, Overlay},
@@ -304,14 +305,16 @@ impl Overlay for Page {
                     return Ok(Flow::Stay);
                 }
                 match k.code {
-                    Key::Up | Key::Char('k') => self.step(-1),
-                    Key::Down | Key::Char('j') => self.step(1),
+                    Key::Up => self.step(-1),
+                    Key::Down => self.step(1),
+                    _ if lists::UP.pressed(&k) => self.step(-1),
+                    _ if lists::DOWN.pressed(&k) => self.step(1),
                     Key::PageUp => self.step(-5),
                     Key::PageDown => self.step(5),
                     Key::Enter => self.start_edit(),
-                    Key::Delete | Key::Backspace => return Ok(self.choose(RESET)),
-                    Key::Char('a') => return Ok(self.choose(APPROVE)),
-                    Key::Char('e') => return Ok(self.choose(FILE)),
+                    _ if keys::RESET.pressed(&k) => return Ok(self.choose(RESET)),
+                    _ if keys::APPROVE.pressed(&k) => return Ok(self.choose(APPROVE)),
+                    _ if keys::FILE.pressed(&k) => return Ok(self.choose(FILE)),
                     _ => {}
                 }
             }

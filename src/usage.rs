@@ -185,7 +185,10 @@ impl Overlay for Details {
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
         let close = match event {
-            Event::Key(k) => matches!(k.code, Key::Esc | Key::Enter | Key::Char('U')),
+            Event::Key(k) => {
+                matches!(k.code, Key::Esc | Key::Enter)
+                    || crate::app::command::general::USAGE.shortcut().pressed(&k)
+            }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 let at = (m.column, m.row).into();
                 !app.layout.usage_area.contains(at) || app.layout.hit(at) == Some(Action::Usage)

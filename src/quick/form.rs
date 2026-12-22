@@ -4,6 +4,7 @@ use super::{
     dialog::{Dialog, Place, frame},
     find,
 };
+use crate::keys::quick_form;
 use crate::{
     Action, App,
     app::QuickAction,
@@ -93,13 +94,13 @@ impl Form {
         match k.code {
             Key::Esc => return Ok(self.back(self.old.clone())),
             Key::Char('c') if ctrl => return Ok(self.back(self.old.clone())),
-            Key::Char('s') if ctrl => return self.save(),
+            _ if quick_form::SAVE.pressed(&k) => return self.save(),
             Key::Tab | Key::BackTab => self.in_text = !self.in_text,
-            Key::F(2) => {
+            _ if quick_form::RUNS.pressed(&k) => {
                 let i = Run::ALL.iter().position(|r| *r == self.run).unwrap_or(0);
                 self.run = Run::ALL[(i + 1) % Run::ALL.len()];
             }
-            Key::F(3) => self.here = !self.here,
+            _ if quick_form::HERE.pressed(&k) => self.here = !self.here,
             Key::Enter if self.in_text && k.modifiers.intersects(Mod::SHIFT | Mod::ALT) => {
                 self.text.insert_newline();
             }

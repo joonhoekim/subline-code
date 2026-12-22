@@ -143,16 +143,28 @@ fn commands(f: &mut Frame, layout: &mut Layout, area: Rect, keys: bool) {
     ];
     let padding = if area.width >= 23 { 2 } else { 0 };
     let mut x = 0;
-    for ((title, action), key) in titles.into_iter().zip(actions).zip(["n", "1", "i"]) {
+    for ((title, action), key) in titles.into_iter().zip(actions).zip([
+        command::agents::LAUNCH.key(),
+        command::view::FILES.key(),
+        command::general::SAVED.key(),
+    ]) {
         let width = title.width() as u16
             + padding
             + if hints {
-                if area.width >= 45 { 3 } else { 2 }
+                // A longer key than one letter takes its room.
+                key.width().saturating_sub(1) as u16 + if area.width >= 45 { 3 } else { 2 }
             } else {
                 0
             };
         let button = cut(area, x, width);
-        layout.shortcut(f, button, if hints { key } else { "" }, title, true, action);
+        layout.shortcut(
+            f,
+            button,
+            if hints { &key } else { "" },
+            title,
+            true,
+            action,
+        );
         x += width + 1;
     }
 }

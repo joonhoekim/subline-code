@@ -165,8 +165,14 @@ fn hints(wide: bool, field: Field) -> Line<'static> {
         if matches!(field, Field::Theme | Field::TerminalTheme) {
             spans.extend([keycap("Space"), " Themes  ".fg(p.muted)]);
         }
-        spans.extend([keycap("R"), " Defaults  ".fg(p.muted)]);
-        spans.extend([keycap("S"), " Setup  ".fg(p.muted)]);
+        spans.extend([
+            keycap(&crate::keys::settings::DEFAULTS.key()),
+            " Defaults  ".fg(p.muted),
+        ]);
+        spans.extend([
+            keycap(&crate::keys::settings::SETUP.key()),
+            " Setup  ".fg(p.muted),
+        ]);
     }
     spans.extend([
         keycap("Esc"),
@@ -613,6 +619,13 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         "Defaults",
         false,
         Action::Preference(Control::Defaults),
+    );
+    layout.button(
+        f,
+        cut(bar, 11, 6),
+        "Keys",
+        false,
+        Action::Preference(Control::Keys),
     );
     let cancel = cut(bar, bar.width - 22, 10);
     paint(f, cancel, p.rule);

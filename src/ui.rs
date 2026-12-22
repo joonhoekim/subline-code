@@ -22,7 +22,7 @@ use std::{path::Path, time::Instant};
 use subline_terminal_proto::activity::{Motion, State};
 use unicode_width::UnicodeWidthStr;
 
-use controls::keycap;
+pub(crate) use controls::keycap;
 
 fn status(s: &Session) -> (Color, String) {
     let palette = theme::get();
@@ -279,14 +279,14 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             if i == 2 { a.width } else { third },
         );
         let key = if app.show_keys() {
-            command::view::PANELS[i].key
+            command::view::PANELS[i].key()
         } else {
-            ""
+            String::new()
         };
         layout.shortcut(
             f,
             slot,
-            key,
+            &key,
             title,
             w.panel == panel,
             Action::View(ViewAction::Select(panel)),
@@ -547,11 +547,16 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 
 fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserved: u16) -> u16 {
     let show = app.show_keys() && bar.width >= 65;
-    let start = bar.width - if show { 15 } else { 10 };
+    let key = if show {
+        command::general::SETTINGS.key()
+    } else {
+        String::new()
+    };
+    let start = bar.width - if show { 14 + key.width() as u16 } else { 10 };
     layout.shortcut(
         f,
         cut(bar, start, bar.width),
-        if show { "," } else { "" },
+        &key,
         "Settings",
         true,
         Action::Settings,
@@ -668,7 +673,11 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         layout.shortcut(
             f,
             cut(bottom, 0, 9),
-            if app.show_keys() { "q" } else { "" },
+            &if app.show_keys() {
+                command::general::QUIT.key()
+            } else {
+                String::new()
+            },
             "Quit",
             false,
             Action::Quit,
@@ -871,20 +880,20 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
         let connect = Action::Sessions(SessionAction::Connect);
-        buttons.push((command::view::ENTER.key, "Terminal", connect))
+        buttons.push((command::view::ENTER.key(), "Terminal", connect))
     }
     if !app.wide && left == 0 {
         let show = Action::View(ViewAction::Workspace);
-        buttons.push((command::view::SIDEBAR.key, "Workspace", show))
+        buttons.push((command::view::SIDEBAR.key(), "Workspace", show))
     } else if !app.wide && right == 0 {
         let show = Action::View(ViewAction::Select(w.panel));
-        buttons.push((command::view::SIDEBAR.key, "Panels", show));
+        buttons.push((command::view::SIDEBAR.key(), "Panels", show));
     }
     let mut offer = |command: &Command, title| {
         if (command.available)(app)
             && let Some(action) = (command.action)(app)
         {
-            buttons.push((command.key, title, action));
+            buttons.push((command.key(), title, action));
         }
     };
     offer(&crate::jump::OPEN, "Jump");
@@ -917,7 +926,12 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;
-    let quit_width = if show { 10 } else { 6 };
+    let quit = if show {
+        command::general::QUIT.key()
+    } else {
+        String::new()
+    };
+    let quit_width = if show { 9 + quit.width() as u16 } else { 6 };
     let room = button_end.saturating_sub(quit_width);
     for (key, title, action) in buttons {
         let key_len = if show { key.width() + 3 } else { 0 };
@@ -926,13 +940,13 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             break;
         }
         let rect = cut(bottom, x, len as u16);
-        layout.shortcut(f, rect, if show { key } else { "" }, title, false, action);
+        layout.shortcut(f, rect, if show { &key } else { "" }, title, false, action);
         x += len as u16;
     }
     layout.shortcut(
         f,
         cut(bottom, x, quit_width),
-        if show { command::general::QUIT.key } else { "" },
+        &quit,
         "Quit",
         false,
         Action::Quit,

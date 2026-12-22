@@ -9,6 +9,7 @@ use crate::{
     ui::{Layout, cut, row},
 };
 use ratatui::{Frame, layout::Rect, style::Stylize};
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -33,15 +34,15 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
     let alive = wanted.is_some_and(|w| resume::alive(&app.reports, &w).is_some());
     let title = if alive { "Go to session" } else { "Resume" };
     let key = if app.show_keys() && line.width >= 40 {
-        command::agents::RESUME.key
+        command::agents::RESUME.key()
     } else {
-        ""
+        String::new()
     };
-    let extra = if key.is_empty() { 2 } else { key.len() + 3 };
+    let extra = if key.is_empty() { 2 } else { key.width() + 3 };
     let width = (title.len() + extra) as u16;
     let button = cut(line, line.width.saturating_sub(width), width);
     let action = Action::Agents(AgentAction::Resume(index));
-    layout.shortcut(f, button, key, title, true, action);
+    layout.shortcut(f, button, &key, title, true, action);
     let mut end = line.width.saturating_sub(width + 1);
     if record.readable().is_some() && line.width >= 40 {
         for (title, act) in [

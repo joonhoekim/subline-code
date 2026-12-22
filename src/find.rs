@@ -1,5 +1,6 @@
 //! Find in the page on screen. A page takes part by lending its text and
 //! showing a position in it. The search itself runs on a thread.
+use crate::keys;
 use crate::{
     App, Page,
     background::{Job, Pace},
@@ -420,7 +421,7 @@ impl App {
                 }
                 Key::Enter | Key::Down => return done(self, Control::Step(1)),
                 Key::Up => return done(self, Control::Step(-1)),
-                Key::Char('c') if modifiers.contains(KeyModifiers::ALT) => {
+                _ if matches!(event, Event::Key(k) if keys::find_bar::CASE.pressed(k)) => {
                     return done(self, Control::Case);
                 }
                 _ if modifiers.contains(KeyModifiers::ALT) => return None,

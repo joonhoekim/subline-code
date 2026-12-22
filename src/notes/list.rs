@@ -5,6 +5,7 @@ use super::{
     form::{Form, compose},
     store::Op,
 };
+use crate::keys::{notes, send_notes};
 use crate::{
     Action, App,
     app::ReviewAction,
@@ -17,7 +18,7 @@ use crate::{
     ui::{ClearOverlay, Layout, cut, inset, row, strip},
     widgets::{Confirm, List},
 };
-use crossterm::event::{Event, KeyCode as Key, KeyModifiers as Mod, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -26,6 +27,7 @@ use ratatui::{
     widgets::Block,
 };
 use std::collections::HashSet;
+use unicode_width::UnicodeWidthStr;
 
 /// The buttons of the dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,7 +201,6 @@ impl Dialog {
     }
 
     fn key(&mut self, app: &App, key: &crossterm::event::KeyEvent) -> Option<Choice> {
-        let control = key.modifiers.intersects(Mod::CONTROL | Mod::ALT);
         if let Some(Sending { choose, .. }) = &mut self.sending {
             if choose.busy() {
                 return None;
@@ -212,25 +213,27 @@ impl Dialog {
                 Key::PageDown => choose.scroll(5),
                 Key::Enter => return Some(Choice::Send),
                 Key::Esc | Key::Backspace => return Some(Choice::Back),
-                Key::Tab | Key::Char(' ') => return Some(Choice::Enter),
-                Key::Char('c') if !control => return Some(Choice::Copy),
+                Key::Tab => return Some(Choice::Enter),
+                _ if send_notes::ENTER.pressed(key) => return Some(Choice::Enter),
+                _ if send_notes::COPY.pressed(key) => return Some(Choice::Copy),
                 _ => {}
             }
             return None;
         }
-        if self.list.key(key, app.book().notes.len(), 5) || control {
+        if self.list.key(key, app.book().notes.len(), 5) {
             return None;
         }
         Some(match key.code {
-            Key::Esc | Key::Char('q') => Choice::Close,
-            Key::Char(' ') => Choice::Check(self.list.index),
+            Key::Esc => Choice::Close,
+            _ if notes::CLOSE.pressed(key) => Choice::Close,
+            _ if notes::CHECK.pressed(key) => Choice::Check(self.list.index),
             Key::Enter => Choice::Show,
-            Key::Char('a') => Choice::All,
-            Key::Char('s') => Choice::Send,
-            Key::Char('c') => Choice::Copy,
-            Key::Char('r') => Choice::Resolve,
-            Key::Char('d') | Key::Delete => Choice::Delete,
-            Key::Char('e') => Choice::Edit,
+            _ if notes::ALL.pressed(key) => Choice::All,
+            _ if notes::SEND.pressed(key) => Choice::Send,
+            _ if notes::COPY.pressed(key) => Choice::Copy,
+            _ if notes::RESOLVE.pressed(key) => Choice::Resolve,
+            _ if notes::DELETE.pressed(key) => Choice::Delete,
+            _ if notes::EDIT.pressed(key) => Choice::Edit,
             _ => return None,
         })
     }
@@ -334,7 +337,9 @@ impl Overlay for Dialog {
                 false,
                 button(Choice::Back),
             );
-            layout.shortcut(f, cut(bar, 11, 8), "c", "Copy", false, button(Choice::Copy));
+            let key = send_notes::COPY.key();
+            let area = cut(bar, 11, 7 + key.width() as u16);
+            layout.shortcut(f, area, &key, "Copy", false, button(Choice::Copy));
             if !sending.choose.sessions.is_empty() {
                 let label = if self.busy() { "Sending…" } else { "Send" };
                 let place = cut(bar, bar.width - 16, 16);
@@ -375,7 +380,11 @@ impl Overlay for Dialog {
                 f,
                 area,
                 3,
-                "Select lines in a diff and press C.".fg(p.muted),
+                format!(
+                    "Select lines in a diff and press {}.",
+                    crate::app::command::review::NOTE.key()
+                )
+                .fg(p.muted),
             );
             return;
         }
@@ -423,17 +432,17 @@ impl Overlay for Dialog {
         }
         let mut x = 0;
         for (key, label, choice) in [
-            ("s", "Send…", Choice::Send),
-            ("c", "Copy", Choice::Copy),
-            ("r", "Resolve", Choice::Resolve),
-            ("d", "Delete", Choice::Delete),
-            ("Enter", "Show", Choice::Show),
-            ("e", "Edit", Choice::Edit),
+            (notes::SEND.key(), "Send…", Choice::Send),
+            (notes::COPY.key(), "Copy", Choice::Copy),
+            (notes::RESOLVE.key(), "Resolve", Choice::Resolve),
+            (notes::DELETE.key(), "Delete", Choice::Delete),
+            ("Enter".into(), "Show", Choice::Show),
+            (notes::EDIT.key(), "Edit", Choice::Edit),
         ] {
             let wide = area.width >= 76;
-            let extra = if wide { key.len() as u16 + 3 } else { 0 };
+            let extra = if wide { key.width() as u16 + 3 } else { 0 };
             let width = label.chars().count() as u16 + 2 + extra;
-            let key = if wide { key } else { "" };
+            let key = if wide { key.as_str() } else { "" };
             // The line has room for all but Edit at the smallest size. Edit
             // is also a button of the note in the diff.
             if x + width <= bar.width {

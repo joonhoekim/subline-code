@@ -38,26 +38,32 @@ pub enum Target {
 }
 
 pub const PULL: Command = Command {
+    id: "forge.pull",
     name: "Pull request",
-    key: "R",
+    place: Place::Window,
     bindings: &[char('R')],
-    help: HelpRow::Group(|_| ("R  /  I", "Pull request / issues of the project")),
+    help: HelpRow::Row(
+        &["forge.pull", "forge.issues"],
+        "Pull request / issues of the project",
+    ),
     action: |app| in_git(app).then_some(Action::Forge(ForgeAction::Pull)),
     available: in_git,
 };
 pub const ISSUES: Command = Command {
+    id: "forge.issues",
     name: "Issues",
-    key: "I",
+    place: Place::Window,
     bindings: &[char('I')],
     help: HelpRow::Shared,
     action: |app| in_git(app).then_some(Action::Forge(ForgeAction::Issues)),
     available: in_git,
 };
 pub const SEARCH: Command = Command {
+    id: "forge.search",
     name: "Search issues",
-    key: "/",
+    place: Place::Issues,
     bindings: &[char('/')],
-    help: HelpRow::Group(|_| ("/", "Search the list of issues")),
+    help: HelpRow::Row(&["forge.search"], "Search the list of issues"),
     action: |app| in_issues(app).then_some(Action::Forge(ForgeAction::Search)),
     available: in_issues,
 };

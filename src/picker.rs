@@ -1,4 +1,5 @@
 //! Directory navigation and cancellable Git discovery for the shared project list.
+use crate::keys::folders;
 use crate::{
     Action, discovery,
     sessions::clean,
@@ -222,15 +223,18 @@ impl Picker {
                     None
                 }
                 _ if self.list.key(&k, count, visible) => None,
-                Key::Left | Key::Backspace => Some(Action::Picker(Up)),
+                Key::Left => Some(Action::Picker(Up)),
+                _ if folders::UP.pressed(&k) => Some(Action::Picker(Up)),
                 Key::Right | Key::Char(' ') => Some(Action::Picker(Row(self.list.index))),
-                Key::Char('a') if matches!(self.view, View::Review(_)) => Some(Action::Picker(All)),
-                Key::Char('a') => Some(Action::Submit),
-                Key::Char('n') => Some(Action::Picker(NewFolder)),
-                Key::Char('s') => Some(Action::Picker(Scan)),
-                Key::Char('h') => Some(Action::Picker(Home)),
-                Key::Char('.') => Some(Action::Picker(Hidden)),
-                Key::F(2) => Some(Action::Picker(Edit)),
+                _ if folders::ADD.pressed(&k) => Some(match self.view {
+                    View::Review(_) => Action::Picker(All),
+                    _ => Action::Submit,
+                }),
+                _ if folders::NEW.pressed(&k) => Some(Action::Picker(NewFolder)),
+                _ if folders::SCAN.pressed(&k) => Some(Action::Picker(Scan)),
+                _ if folders::HOME.pressed(&k) => Some(Action::Picker(Home)),
+                _ if folders::HIDDEN.pressed(&k) => Some(Action::Picker(Hidden)),
+                _ if folders::PATH.pressed(&k) => Some(Action::Picker(Edit)),
                 Key::Char(c) => {
                     self.edit(&c.to_string())?;
                     None

@@ -1,4 +1,5 @@
 //! The issues of a project, to look through and open.
+use crate::app::command;
 use crate::{
     Action, App,
     app::{ForgeAction, forge::MOST_ISSUES},
@@ -26,12 +27,21 @@ pub fn selected(app: &App) -> Option<u64> {
 
 pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, crumb: Rect) -> Rect {
     let keys = app.show_keys() && crumb.width >= 32;
-    let width = if keys { 11 } else { 8 };
+    let key = if keys {
+        command::forge::SEARCH.key()
+    } else {
+        String::new()
+    };
+    let width = if key.is_empty() {
+        8
+    } else {
+        10 + key.width() as u16
+    };
     let start = crumb.width.saturating_sub(width);
     layout.shortcut(
         f,
         cut(crumb, start, width),
-        if keys { "/" } else { "" },
+        &key,
         "Search",
         true,
         Action::Forge(ForgeAction::Search),

@@ -1,6 +1,7 @@
 //! The message of a commit above the files it would record or the output of
 //! its hooks.
 use super::Saved;
+use crate::app::command;
 use crate::{
     Action, App, Worktree,
     app::{
@@ -145,7 +146,13 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
     };
     let failed = matches!(desk.report, Some(Report::Failed(_)));
     if busy {
-        button(f, "Alt+X", "Cancel commit", true, act(CommitAction::Stop));
+        button(
+            f,
+            &command::commit::END.key(),
+            "Cancel commit",
+            true,
+            act(CommitAction::Stop),
+        );
     } else {
         let ready = desk.obstacle().is_none();
         let title = if desk.amend.is_some() {
@@ -153,7 +160,8 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
         } else {
             "Commit"
         };
-        button(f, "Ctrl+S", title, ready, act(CommitAction::Commit));
+        let key = command::commit::COMMIT.key();
+        button(f, &key, title, ready, act(CommitAction::Commit));
         let amends = desk.amend.is_some();
         let title = if amends { "[x] Amend" } else { "[ ] Amend" };
         button(f, "", title, amends, act(CommitAction::Amend));

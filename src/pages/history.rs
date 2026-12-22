@@ -214,23 +214,32 @@ fn message(
     history: &History,
     commit: &Commit,
     top: usize,
-    keys: bool,
+    shown: bool,
     area: Rect,
 ) {
+    use crate::keys::history as keys;
     let p = theme::get();
     let whole = history.message.is_some();
     let mut x = 0;
     for (key, name, action) in [
-        ("↵", "Changes", HistoryAction::Open),
+        ("↵".into(), "Changes", HistoryAction::Open),
         (
-            "Space",
+            keys::MESSAGE.key(),
             if whole { "List" } else { "Message" },
             HistoryAction::Message,
         ),
-        ("y", "Copy ID", HistoryAction::Copy),
-        ("w", "New worktree", HistoryAction::Worktree),
+        (keys::COPY.key(), "Copy ID", HistoryAction::Copy),
+        (
+            keys::WORKTREE.key(),
+            "New worktree",
+            HistoryAction::Worktree,
+        ),
     ] {
-        let key = if keys && area.width >= 76 { key } else { "" };
+        let key = if shown && area.width >= 76 {
+            key.as_str()
+        } else {
+            ""
+        };
         let keycap = if key.is_empty() { 0 } else { key.width() + 3 };
         let width = (name.width() + keycap + 2) as u16;
         if x + width > area.width {

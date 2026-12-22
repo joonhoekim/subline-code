@@ -6,6 +6,7 @@ use crate::automation::{
     runs::{Outcome, Run},
     schedule,
 };
+use crate::keys::automations as keys;
 use jiff::Timestamp;
 use ratatui::widgets::{Paragraph, Wrap};
 
@@ -290,24 +291,24 @@ fn buttons(f: &mut Frame, layout: &mut Layout, bar: Rect, page: &Page) {
             button("Enter", "Log", true, Action::Submit);
         }
         if session {
-            button("o", "Open", false, Action::Choice(OPEN));
+            button(&keys::OPEN.key(), "Open", false, Action::Choice(OPEN));
         }
         if stop {
-            button("s", "Stop", false, Action::Choice(STOP));
+            button(&keys::STOP.key(), "Stop", false, Action::Choice(STOP));
         }
-        button("n", "Run", false, Action::Choice(RUN));
+        button(&keys::RUN.key(), "Run", false, Action::Choice(RUN));
         return;
     }
     button("Enter", "Runs", true, Action::Submit);
     if let Ok(d) = &item.definition {
         let title = if d.enabled { "Off" } else { "On" };
-        button("Space", title, false, Action::Choice(SWITCH));
-        button("n", "Run", false, Action::Choice(RUN));
+        button(&keys::SWITCH.key(), title, false, Action::Choice(SWITCH));
+        button(&keys::RUN.key(), "Run", false, Action::Choice(RUN));
     }
     if session {
-        button("o", "Open", false, Action::Choice(OPEN));
+        button(&keys::OPEN.key(), "Open", false, Action::Choice(OPEN));
     } else if stop {
-        button("s", "Stop", false, Action::Choice(STOP));
+        button(&keys::STOP.key(), "Stop", false, Action::Choice(STOP));
     }
-    button("e", "File", false, Action::Choice(FILE));
+    button(&keys::FILE.key(), "File", false, Action::Choice(FILE));
 }

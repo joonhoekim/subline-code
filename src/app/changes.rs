@@ -14,18 +14,23 @@ pub enum ChangeAction {
 }
 
 pub const TREE: Command = Command {
+    id: "changes.tree",
     name: "Show changes as list or tree",
-    key: "o",
+    place: Place::Changes,
     bindings: &[char('o')],
-    help: HelpRow::Group(|_| ("o / Backspace", "List or tree / fold parent in Changes")),
+    help: HelpRow::Row(
+        &["changes.tree", "changes.fold-parent"],
+        "List or tree / fold parent in Changes",
+    ),
     action: |app| {
         in_changes(app).then(|| Action::Changes(ChangeAction::Tree(!app.current().change_tree)))
     },
     available: in_changes,
 };
 pub const FOLD_PARENT: Command = Command {
+    id: "changes.fold-parent",
     name: "Fold parent folder",
-    key: "Backspace",
+    place: Place::Changes,
     bindings: &[Binding::new(Key::Backspace)],
     help: HelpRow::Shared,
     action: |app| in_changes(app).then_some(Action::Changes(ChangeAction::FoldParent)),
@@ -33,16 +38,18 @@ pub const FOLD_PARENT: Command = Command {
 };
 
 pub const FILTER: Command = Command {
+    id: "changes.filter",
     name: "Filter changes",
-    key: "Ctrl+F",
-    bindings: &[ctrl('f').once(), ctrl('F').once()],
-    help: HelpRow::Group(|_| ("Ctrl+F in Changes", "Filter files by name")),
+    place: Place::Changes,
+    bindings: &[ctrl('f').once()],
+    help: HelpRow::Row(&["changes.filter"], "Filter the files in Changes"),
     action: |app| in_changes(app).then_some(Action::Changes(ChangeAction::Filter)),
     available: in_changes,
 };
 pub const UNFILTER: Command = Command {
+    id: "changes.unfilter",
     name: "Show all changes",
-    key: "Esc",
+    place: Place::Changes,
     bindings: &[Binding::new(Key::Esc)],
     help: HelpRow::Shared,
     action: |app| filtered(app).then_some(Action::Changes(ChangeAction::Unfilter)),

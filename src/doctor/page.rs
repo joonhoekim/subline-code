@@ -3,6 +3,7 @@
 use super::{Change, Check, State, checks, look, make};
 use crate::{
     Action, App,
+    keys::setup::AGAIN,
     overlay::{Flow, Overlay},
     sessions::clean,
     theme,
@@ -10,7 +11,9 @@ use crate::{
     ui::{ClearOverlay, Layout, cut, inset, paint, row, strip},
     widgets::List,
 };
-use crossterm::event::{Event, KeyCode as Key, KeyModifiers as Mod, MouseButton, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode as Key, KeyEvent, KeyModifiers as Mod, MouseButton, MouseEventKind,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -21,7 +24,7 @@ use ratatui::{
 use std::{sync::mpsc, thread};
 
 /// Apart from the rows among the positions of `Action::Choice`.
-const AGAIN: usize = usize::MAX;
+const CHECK: usize = usize::MAX;
 
 enum Done {
     Checked(Vec<Check>),
@@ -157,10 +160,10 @@ impl Page {
         }
     }
 
-    fn key(&mut self, key: Key, ctrl: bool, room: Rect) -> Flow {
+    fn key(&mut self, k: KeyEvent, room: Rect) -> Flow {
         let page = isize::from(room.height.max(1) as i16);
-        match key {
-            Key::Char('c') if ctrl => return Flow::Close,
+        match k.code {
+            Key::Char('c') if k.modifiers.contains(Mod::CONTROL) => return Flow::Close,
             Key::Esc if self.preview.as_ref().is_some_and(|p| p.made) => self.again(),
             Key::Esc if self.preview.is_some() => {
                 // A change that is being made reports back first.
@@ -175,10 +178,16 @@ impl Page {
             Key::Down => self.scroll(1, room),
             Key::PageUp => self.scroll(-page, room),
             Key::PageDown => self.scroll(page, room),
-            Key::Char('r') if self.preview.is_none() && self.work.is_none() => self.again(),
+            _ if AGAIN.pressed(&k) => self.recheck(),
             _ => {}
         }
         Flow::Stay
+    }
+
+    fn recheck(&mut self) {
+        if self.preview.is_none() && self.work.is_none() {
+            self.again();
+        }
     }
 
     fn draw_preview(&self, f: &mut Frame, layout: &mut Layout, r: Rect, preview: &Preview) {
@@ -285,7 +294,14 @@ impl Page {
         }
         layout.shortcut(f, cut(bar, 0, 11), "Esc", "Close", false, Action::Cancel);
         let again = cut(bar, 12, 11);
-        layout.shortcut(f, again, "r", "Again", false, Action::Choice(AGAIN));
+        layout.shortcut(
+            f,
+            again,
+            &AGAIN.key(),
+            "Again",
+            false,
+            Action::Choice(CHECK),
+        );
     }
 }
 
@@ -358,19 +374,22 @@ impl Overlay for Page {
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
         let room = app.layout.picker_list;
         Ok(match event {
-            Event::Key(k) => self.key(k.code, k.modifiers.contains(Mod::CONTROL), room),
+            Event::Key(k) => self.key(k, room),
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::ScrollUp => self.key(Key::Up, false, room),
-                MouseEventKind::ScrollDown => self.key(Key::Down, false, room),
+                MouseEventKind::ScrollUp => self.key(Key::Up.into(), room),
+                MouseEventKind::ScrollDown => self.key(Key::Down.into(), room),
                 MouseEventKind::Down(MouseButton::Left) => {
                     match app.layout.hit((m.column, m.row).into()) {
-                        Some(Action::Choice(AGAIN)) => self.key(Key::Char('r'), false, room),
+                        Some(Action::Choice(CHECK)) => {
+                            self.recheck();
+                            Flow::Stay
+                        }
                         Some(Action::Choice(i)) => {
                             self.list.select(i);
                             Flow::Stay
                         }
-                        Some(Action::Submit) => self.key(Key::Enter, false, room),
-                        Some(Action::Cancel) => self.key(Key::Esc, false, room),
+                        Some(Action::Submit) => self.key(Key::Enter.into(), room),
+                        Some(Action::Cancel) => self.key(Key::Esc.into(), room),
                         _ => Flow::Stay,
                     }
                 }
@@ -511,7 +530,7 @@ mod tests {
                 Action::Submit,
                 Action::Cancel,
                 Action::Choice(0),
-                Action::Choice(AGAIN),
+                Action::Choice(CHECK),
             ] {
                 assert!(
                     visible(&app, screen, action),

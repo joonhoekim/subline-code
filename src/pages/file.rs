@@ -15,6 +15,7 @@ use crate::{
 };
 use ratatui::{Frame, layout::Rect, style::Stylize};
 use std::path::Path;
+use unicode_width::UnicodeWidthStr;
 
 pub fn title(path: &Path) -> String {
     label(path)
@@ -92,11 +93,11 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         }
         end -= width;
         let key = if app.show_keys() && label == "Edit" && !compact {
-            command::files::EDIT.key
+            command::files::EDIT.key()
         } else {
-            ""
+            String::new()
         };
-        layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
+        layout.shortcut(f, cut(crumb, end, width), &key, label, selected, action);
     };
     if app.file_preview(index).is_some_and(Preview::has_selection) {
         use SelectionAction::{Copy, Send};
@@ -111,7 +112,13 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
     } else if compact || !app.show_keys() {
         control(5, "Edit", true, Action::Files(FileAction::Edit(index)));
     } else {
-        control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
+        let key = command::files::EDIT.key().width() as u16;
+        control(
+            if key == 0 { 6 } else { 7 + key },
+            "Edit",
+            true,
+            Action::Files(FileAction::Edit(index)),
+        );
     }
     if !compact && !picture {
         let note = Action::Review(ReviewAction::Note(index));

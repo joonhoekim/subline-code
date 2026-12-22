@@ -1,5 +1,6 @@
 //! The page for one project's settings.
 use super::*;
+use crate::keys::project_settings as keys;
 use crate::project_settings::{
     Source,
     page::{APPROVE, FILE, Page, RESET, ROWS},
@@ -122,12 +123,33 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, page: &Page) {
     }
     let Some(item) = page.row() else { return };
     if item.waits {
-        button(f, layout, "a", "Read", true, Action::Choice(APPROVE));
+        button(
+            f,
+            layout,
+            &keys::APPROVE.key(),
+            "Read",
+            true,
+            Action::Choice(APPROVE),
+        );
     } else {
         button(f, layout, "Enter", "Edit", true, Action::Submit);
     }
-    button(f, layout, "e", "File", false, Action::Choice(FILE));
+    button(
+        f,
+        layout,
+        &keys::FILE.key(),
+        "File",
+        false,
+        Action::Choice(FILE),
+    );
     if item.source == Source::Private {
-        button(f, layout, "Del", "Reset", false, Action::Choice(RESET));
+        button(
+            f,
+            layout,
+            &keys::RESET.key(),
+            "Reset",
+            false,
+            Action::Choice(RESET),
+        );
     }
 }

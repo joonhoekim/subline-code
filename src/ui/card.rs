@@ -1,6 +1,7 @@
 //! A question for the user: the card, the count at a worktree and the lines
 //! in its overview.
 use super::{ask::wrap, *};
+use crate::keys::decision;
 use crate::{
     decisions::card::{Card, NEXT, OPTION, REFUSE, WRITE, Writing},
     tree::fit,
@@ -203,15 +204,19 @@ fn buttons(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card, bar: Rect
     } else {
         "Close"
     };
-    let mut left = vec![("Esc", back, Action::Cancel)];
+    let mut left = vec![("Esc".into(), back, Action::Cancel)];
     if card.over.is_none() && !card.busy() {
         if card.part().other {
-            left.push(("w", "Write", Action::Choice(WRITE)));
+            left.push((decision::WRITE.key(), "Write", Action::Choice(WRITE)));
         }
-        left.push(("x", card.item.refusal(), Action::Choice(REFUSE)));
+        left.push((
+            decision::REFUSE.key(),
+            card.item.refusal(),
+            Action::Choice(REFUSE),
+        ));
     }
     if app.board.after(&card.item).is_some() {
-        left.push(("n", "Next", Action::Choice(NEXT)));
+        left.push((decision::NEXT.key(), "Next", Action::Choice(NEXT)));
     }
     let more = card.at + 1 < card.parts.len() && card.writing != Some(Writing::Reason);
     let submit = if more { "Continue" } else { "Send" };
@@ -223,7 +228,7 @@ fn buttons(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card, bar: Rect
     let keys = wide <= usize::from(room);
     let mut x = 0;
     for (key, title, action) in left {
-        let key = if keys { key } else { "" };
+        let key = if keys { key.as_str() } else { "" };
         let size = (title.width() + if keys { key.width() + 3 } else { 1 }) as u16;
         if x + size > room {
             break;
