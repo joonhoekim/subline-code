@@ -1,5 +1,5 @@
 //! A tab in the layout file.
-use crate::changes::load::Scope;
+use crate::{changes::load::Scope, forge::requests::Address};
 use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +21,8 @@ pub enum Saved {
         number: u64,
     },
     Pull {},
+    Requests {},
+    Request(Address),
     Past {},
     Tokens {},
     /// The folder of the checkout, or empty for the worktree itself.
@@ -45,6 +47,8 @@ enum Known {
     Issues {},
     Issue { number: u64 },
     Pull {},
+    Requests {},
+    Request(Address),
     Past {},
     Tokens {},
     Commit(PathBuf),
@@ -52,9 +56,9 @@ enum Known {
     History(PathBuf),
 }
 
-const KNOWN: [&str; 12] = [
-    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Past", "Tokens", "Commit",
-    "Branch", "History",
+const KNOWN: [&str; 14] = [
+    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Requests", "Request",
+    "Commit", "Branch", "History", "Past", "Tokens",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -77,6 +81,8 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Issues {} => Self::Issues {},
                 Known::Issue { number } => Self::Issue { number },
                 Known::Pull {} => Self::Pull {},
+                Known::Requests {} => Self::Requests {},
+                Known::Request(address) => Self::Request(address),
                 Known::Past {} => Self::Past {},
                 Known::Tokens {} => Self::Tokens {},
                 Known::Commit(dir) => Self::Commit(dir),
@@ -110,6 +116,8 @@ mod tests {
             r#"{"Issues":{}}"#,
             r#"{"Issue":{"number":12}}"#,
             r#"{"Pull":{}}"#,
+            r#"{"Requests":{}}"#,
+            r#"{"Request":{"repo":{"kind":"github","host":"github.com","path":"o/r"},"number":7}}"#,
             r#"{"Past":{}}"#,
             r#"{"Tokens":{}}"#,
         ] {

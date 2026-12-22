@@ -1,8 +1,10 @@
 //! Issues and pull requests of the service that hosts a repository, read with
 //! the user's own `gh` and `glab`. Those programs hold the credentials. This
-//! crate never sees a token and changes nothing on the service.
+//! crate never sees a token. `act` is the only module that changes something
+//! on the service.
 //!
 //! "Pull request" also stands for a GitLab merge request in names and types.
+pub mod act;
 pub mod change;
 pub mod clock;
 mod github;
@@ -10,18 +12,23 @@ mod gitlab;
 pub mod issue;
 pub mod link;
 pub mod local;
+pub mod log;
 pub mod problem;
+pub mod pull;
 pub mod remote;
 pub mod run;
 pub mod status;
 pub mod text;
 pub mod watch;
 
+pub use act::{Act, Sent, Subject};
 pub use change::Change;
 pub use issue::Issue;
 pub use link::{Link, Reference};
 pub use local::Local;
+pub use log::Log;
 pub use problem::Problem;
+pub use pull::Pull;
 pub use remote::{Kind, Repo};
 pub use run::Programs;
 
@@ -155,6 +162,57 @@ impl Client {
         match self.repo.kind {
             Kind::GitHub => github::conversation(self, number, since),
             Kind::GitLab => gitlab::conversation(self, number, since),
+        }
+    }
+
+    /// Everything about one pull request.
+    pub fn pull(&self, number: u64) -> Result<Pull, Problem> {
+        let mut pull = match self.repo.kind {
+            Kind::GitHub => github::pull::read(self, number)?,
+            Kind::GitLab => gitlab::pull::read(self, number)?,
+        };
+        pull.sort_jobs();
+        Ok(pull)
+    }
+
+    /// Pull requests of several repositories of this host, the last changed
+    /// first.
+    pub fn pulls(&self, repos: &[String], query: &change::Query) -> Result<Vec<Change>, Problem> {
+        match self.repo.kind {
+            Kind::GitHub => github::pull::list(self, repos, query),
+            Kind::GitLab => gitlab::pull::list(self, repos, query),
+        }
+    }
+
+    /// The changes of a pull request in the format of `git diff`.
+    pub fn diff(&self, number: u64) -> Result<Vec<u8>, Problem> {
+        match self.repo.kind {
+            Kind::GitHub => github::pull::diff(self, number),
+            Kind::GitLab => gitlab::pull::diff(self, number),
+        }
+    }
+
+    /// The end of a job's log.
+    pub fn log(&self, handle: &pull::Handle) -> Result<Log, Problem> {
+        let client = self.at(&handle.repo);
+        let place = match self.repo.kind {
+            Kind::GitHub => format!("repos/{}/actions/jobs/{}/logs", handle.repo, handle.job),
+            Kind::GitLab => gitlab::place(&handle.repo, &format!("/jobs/{}/trace", handle.job)),
+        };
+        let limits = run::Limits {
+            time: run::REQUEST.time * 2,
+            bytes: log::BYTES,
+        };
+        let output = client.raw(&client.api(&place), limits, true)?;
+        Ok(Log::read(&output.stdout, output.cut))
+    }
+
+    /// What a checkout can offer for review: the default branch of the
+    /// service's repository.
+    pub fn default_branch(&self) -> Result<String, Problem> {
+        match self.repo.kind {
+            Kind::GitHub => github::pull::default_branch(self),
+            Kind::GitLab => gitlab::pull::default_branch(self),
         }
     }
 }

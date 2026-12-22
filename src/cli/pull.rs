@@ -1,4 +1,7 @@
 //! Pull requests of worktrees, and a wait for news about one.
+mod act;
+mod read;
+
 use super::Command;
 use crate::forge::pulls;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -18,9 +21,20 @@ use subline_forge::{
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc pr status [--repo FOLDER] [--json]
+slc pr view|checks|diff [NUMBER|URL] [--repo FOLDER] [--json]
+slc pr log [NUMBER|URL] [--job NAME|ID] [--all] [--repo FOLDER] [--json]
+slc pr list [SEARCH ...] [--state open|closed|all] [--mine|--to-review] [--everywhere] [--limit N] [--repo FOLDER] [--json]
+slc pr create [--title TEXT] [--body TEXT|--body-file FILE|-] [--base BRANCH] [--draft] [--yes] [--repo FOLDER] [--json]
+slc pr comment [NUMBER|URL] --body TEXT|--body-file FILE|- [--thread ID] [--yes] [--repo FOLDER] [--json]
+slc pr resolve|unresolve [NUMBER|URL] --thread ID [--yes] [--repo FOLDER] [--json]
+slc pr rerun [NUMBER|URL] --job NAME|ID|failed [--yes] [--repo FOLDER] [--json]
+slc pr merge [NUMBER|URL] [--method merge|squash|rebase] [--auto|--cancel-auto] [--head COMMIT] [--delete-branch|--keep-branch] [--yes] [--repo FOLDER] [--json]
+slc pr ready|close|reopen [NUMBER|URL] [--yes] [--repo FOLDER] [--json]
 slc pr watch [NUMBER|URL] [--until checks|review|merged|any] [--timeout SECONDS] [--after CURSOR|now|start] [--repo FOLDER] [--json]",
     notes: "pr watch waits until something happens to the pull request of the worktree and
-prints it with a cursor. Pass the cursor to --after to continue without a gap.",
+prints it with a cursor. Pass the cursor to --after to continue without a gap.
+The commands from pr create to pr reopen change the service. They show what is
+sent and ask. Without a terminal they do nothing unless --yes is there.",
     own_help: false,
     claims: |args| args[0] == "pr",
     run,
@@ -60,6 +74,8 @@ fn run(args: &[OsString]) -> Result<()> {
             let mut out = io::stdout().lock();
             watch.run(&client, number, &mut out, || clock.elapsed(), thread::sleep)
         }
+        word if read::WORDS.contains(&word) => read::run(word, &root, options, as_json),
+        word if act::WORDS.contains(&word) => act::run(word, &root, options, as_json),
         _ => Err(super::invalid()),
     }
 }
