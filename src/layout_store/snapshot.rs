@@ -1,8 +1,9 @@
 //! Only view coordinates and resource identifiers cross the persistence boundary.
 use crate::{
-    App, Page, Panel, Session, Worktree,
+    App, Page, Panel, Worktree,
     changes::{self, Kind},
     dock::Dock,
+    sessions::Session,
     workspace::Tab,
 };
 use serde::{Deserialize, Serialize};

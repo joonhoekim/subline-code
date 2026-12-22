@@ -26,7 +26,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
             cut(strip(a, 0), a.width - 4, 4),
             "+",
             false,
-            Action::Project,
+            Action::Projects(ProjectAction::Open),
         );
     }
     let mut items = Vec::new();
@@ -110,7 +110,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                         cut(r, end - button_width, button_width),
                         "−",
                         false,
-                        Action::RemoveProject(i),
+                        Action::Projects(ProjectAction::Remove(i)),
                     )
                 }
                 let selected = collapsed && active_project(app, &w.tree.project);
@@ -128,7 +128,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                             .bold(),
                     ]),
                 );
-                layout.add(header, Action::Toggle(i));
+                layout.add(header, Action::Projects(ProjectAction::Fold(i)));
                 if git {
                     let button = cut(r, end, button_width);
                     row(
@@ -137,7 +137,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                         0,
                         Line::from("+".fg(palette.mint).bold()).centered(),
                     );
-                    layout.add(button, Action::Add(i));
+                    layout.add(button, Action::Worktrees(WorktreeAction::Add(i)));
                 }
             }
             Item::Branch => {
@@ -163,7 +163,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                     )
                     .fg(color),
                 );
-                layout.add(r, Action::Switch(i))
+                layout.add(r, Action::Worktrees(WorktreeAction::Switch(i)))
             }
             Item::Agent(member, _, count) => {
                 draw_agent(f, layout, app, content, member, count);
@@ -240,11 +240,17 @@ fn draw_agent(
         let arrow = if expanded { "▾" } else { "▸" };
         let label = format!("{arrow}{} ", count + 1);
         let size = label.width() as u16;
-        layout.add(cut(r, 0, size), Action::ToggleTeam(session.id));
+        layout.add(
+            cut(r, 0, size),
+            Action::Sessions(SessionAction::Team(session.id)),
+        );
         spans.push(label.fg(palette.mint).bold());
         width = width.saturating_sub(size);
     }
-    layout.add(cut(r, r.width - width, width), Action::Session(session.id));
+    layout.add(
+        cut(r, r.width - width, width),
+        Action::Sessions(SessionAction::Open(session.id)),
+    );
     spans.push(
         layout
             .indicators
@@ -321,7 +327,10 @@ mod tests {
         };
         assert!(text(3).starts_with("├▾ alpha"));
         assert!(text(4).starts_with("│└─ main"));
-        assert_eq!(layout.hit((0, 4).into()), Some(Action::Switch(1)));
+        assert_eq!(
+            layout.hit((0, 4).into()),
+            Some(Action::Worktrees(WorktreeAction::Switch(1)))
+        );
     }
 
     #[test]
@@ -357,28 +366,28 @@ mod tests {
         let mut app = App::new(vec![folder]).unwrap();
         app.shared = true;
         let rows = actions(&app);
-        assert!(rows.contains(&Action::Switch(0)));
-        assert!(rows.contains(&Action::RemoveProject(0)));
-        assert!(rows.contains(&Action::Switch(1)));
-        assert!(rows.contains(&Action::Add(1)));
-        assert!(!rows.contains(&Action::RemoveProject(1)));
+        assert!(rows.contains(&Action::Worktrees(WorktreeAction::Switch(0))));
+        assert!(rows.contains(&Action::Projects(ProjectAction::Remove(0))));
+        assert!(rows.contains(&Action::Worktrees(WorktreeAction::Switch(1))));
+        assert!(rows.contains(&Action::Worktrees(WorktreeAction::Add(1))));
+        assert!(!rows.contains(&Action::Projects(ProjectAction::Remove(1))));
 
         app.paths.push(repo);
-        assert!(actions(&app).contains(&Action::RemoveProject(1)));
-        app.act(Action::Toggle(1)).unwrap();
-        app.act(Action::Toggle(0)).unwrap();
+        assert!(actions(&app).contains(&Action::Projects(ProjectAction::Remove(1))));
+        app.act(Action::Projects(ProjectAction::Fold(1))).unwrap();
+        app.act(Action::Projects(ProjectAction::Fold(0))).unwrap();
         let folded = actions(&app);
-        assert!(folded.contains(&Action::Toggle(0)));
-        assert!(!folded.contains(&Action::Switch(0)));
-        assert!(!folded.contains(&Action::Toggle(1)));
-        assert!(!folded.contains(&Action::Add(1)));
+        assert!(folded.contains(&Action::Projects(ProjectAction::Fold(0))));
+        assert!(!folded.contains(&Action::Worktrees(WorktreeAction::Switch(0))));
+        assert!(!folded.contains(&Action::Projects(ProjectAction::Fold(1))));
+        assert!(!folded.contains(&Action::Worktrees(WorktreeAction::Add(1))));
 
-        app.act(Action::Toggle(0)).unwrap();
+        app.act(Action::Projects(ProjectAction::Fold(0))).unwrap();
         let reopened = actions(&app);
-        assert!(reopened.contains(&Action::Toggle(1)));
-        assert!(!reopened.contains(&Action::Switch(1)));
-        app.act(Action::Toggle(0)).unwrap();
+        assert!(reopened.contains(&Action::Projects(ProjectAction::Fold(1))));
+        assert!(!reopened.contains(&Action::Worktrees(WorktreeAction::Switch(1))));
+        app.act(Action::Projects(ProjectAction::Fold(0))).unwrap();
         app.switch(1).unwrap();
-        assert!(actions(&app).contains(&Action::Switch(1)));
+        assert!(actions(&app).contains(&Action::Worktrees(WorktreeAction::Switch(1))));
     }
 }

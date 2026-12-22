@@ -315,6 +315,7 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::ViewAction;
     use crossterm::event::{KeyCode as Key, MouseEvent};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -387,7 +388,7 @@ mod tests {
         let mut layout = Layout::default();
         let mut draw = |finder: &Finder, layout: &mut Layout| {
             let frame = terminal
-                .draw(|f| finder.draw(f, layout, f.area(), Action::Open))
+                .draw(|f| finder.draw(f, layout, f.area(), |i| Action::View(ViewAction::Open(i))))
                 .unwrap();
             let row = |y| {
                 (0..20)
@@ -405,7 +406,10 @@ mod tests {
             row.starts_with("› …") && row.trim_end().ends_with("file-99999.rs"),
             "{row}"
         );
-        assert_eq!(layout.hit((3, 1).into()), Some(Action::Open(99_999)));
+        assert_eq!(
+            layout.hit((3, 1).into()),
+            Some(Action::View(ViewAction::Open(99_999)))
+        );
     }
 
     #[test]

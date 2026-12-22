@@ -1,0 +1,148 @@
+//! Selecting, adding and refreshing worktrees.
+use super::*;
+
+use crate::projects;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WorktreeAction {
+    Add(usize),
+    Switch(usize),
+    Refresh,
+}
+
+pub const ADD: Command = Command {
+    name: "Add worktree",
+    key: "w",
+    bindings: &[char('w'), char('+')],
+    help: HelpRow::Group(|_| ("w  /  +", "Add a worktree to this project")),
+    action: |app| Some(Action::Worktrees(WorktreeAction::Add(app.selected))),
+    available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
+};
+pub const NEXT: Command = Command {
+    name: "Next worktree",
+    key: "→",
+    bindings: &[Binding::new(Key::Right), char('l')],
+    help: HelpRow::Group(|_| ("← →  /  h l", "Switch worktree")),
+    action: |app| cycle(app, 1),
+    available: |app| app.trees.len() > 1,
+};
+pub const PREVIOUS: Command = Command {
+    name: "Previous worktree",
+    key: "←",
+    bindings: &[Binding::new(Key::Left), char('h')],
+    help: HelpRow::Shared,
+    action: |app| cycle(app, app.trees.len().saturating_sub(1)),
+    available: |app| app.trees.len() > 1,
+};
+pub const REFRESH: Command = Command {
+    name: "Refresh",
+    key: "r",
+    bindings: &[char('r')],
+    help: HelpRow::Shared,
+    action: |_| Some(Action::Worktrees(WorktreeAction::Refresh)),
+    available: |_| true,
+};
+
+fn cycle(app: &App, step: usize) -> Option<Action> {
+    let next = (app.selected + step).checked_rem(app.trees.len())?;
+    Some(Action::Worktrees(WorktreeAction::Switch(next)))
+}
+
+impl WorktreeAction {
+    pub fn run(self, app: &mut App) -> Result<(), String> {
+        match self {
+            Self::Add(i) => {
+                let project = &app.trees[i].tree;
+                let source = if project.project == app.current().tree.project {
+                    &app.current().tree
+                } else {
+                    project
+                };
+                if !source.git {
+                    return Err("Choose a Git project to add a worktree".into());
+                }
+                let form = add::Form::new(source.clone());
+                app.overlay.open(form);
+            }
+            Self::Switch(i) => {
+                app.switch(i)?;
+                if app.current().tabs.is_empty()
+                    && let Some(id) = app.current().lead()
+                {
+                    app.current_mut().open(Page::Terminal(id));
+                    app.load()?;
+                }
+                if !app
+                    .terminal()
+                    .is_some_and(|id| app.current().restored.contains_key(&id))
+                {
+                    app.request_focus();
+                }
+            }
+            Self::Refresh => app.refresh()?,
+        }
+        Ok(())
+    }
+}
+
+impl App {
+    pub fn switch(&mut self, index: usize) -> Result<(), String> {
+        self.starting = None;
+        self.remember();
+        self.current_mut().files.show(None, 0)?;
+        self.selected = index;
+        self.workspace_view.follow();
+        self.collapsed.remove(&self.trees[index].tree.project);
+        if let Some(folder) = &self.trees[index].tree.folder {
+            self.collapsed.remove(folder);
+        }
+        self.focus_right = false;
+        self.wide = false;
+        self.pending = None;
+        let w = self.current_mut();
+        w.files.refresh();
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+            w.refresh_changes()
+        }
+        self.load()
+    }
+
+    pub fn rediscover(&mut self) -> Result<(), String> {
+        let paths = if self.shared {
+            registry::read().map_err(|e| clean(&e.to_string()))?
+        } else {
+            self.paths.clone()
+        };
+        let trees = if self.shared {
+            projects::registered(&paths)
+        } else {
+            projects::discover(&paths)
+        };
+        self.replace_catalog(paths, trees)
+    }
+
+    pub fn refresh(&mut self) -> Result<(), String> {
+        self.rediscover()?;
+        if self.trees.is_empty() {
+            return Ok(());
+        }
+        let w = self.current_mut();
+        w.files.show(None, 0)?;
+        w.files.refresh();
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+            w.refresh_changes()
+        }
+        self.load()
+    }
+
+    pub fn reveal(&mut self, path: PathBuf) -> Result<(), String> {
+        self.rediscover()?;
+
+        let index = self
+            .roots
+            .iter()
+            .position(|p| *p == path)
+            .ok_or_else(|| format!("Worktree at {}. Refresh with r.", path.display()))?;
+        self.switch(index)
+    }
+}

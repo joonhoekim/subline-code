@@ -1,0 +1,259 @@
+//! The window's state, divided into areas. Each area has a file with its
+//! actions, its commands and what they do.
+mod changes;
+mod commands;
+pub mod files;
+mod input;
+pub mod projects;
+mod run;
+pub mod sessions;
+pub mod tabs;
+pub mod tools;
+pub mod view;
+pub mod worktrees;
+
+pub use changes::ChangeAction;
+pub use commands::{Command, HelpRow, help};
+pub use files::FileAction;
+pub use projects::ProjectAction;
+pub use run::run;
+pub use sessions::SessionAction;
+pub use tabs::TabAction;
+pub use tools::ToolAction;
+pub use view::ViewAction;
+pub use worktrees::WorktreeAction;
+
+/// The commands of each area, for menus, buttons and the help page.
+pub mod command {
+    pub use super::commands::general;
+    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+}
+
+use crate::{
+    add, catalog, context_menu, dock, editor,
+    live::{self, Live},
+    overlay, panes, picker, pointer, registry, saved,
+    sessions::{Session, clean},
+    settings, theme, ui, usage, viewport,
+    workspace::{self, Page, Panel, Worktree},
+};
+use commands::{Binding, alt_key, char, ctrl};
+use crossterm::event::{Event, KeyCode as Key, KeyModifiers, MouseButton, MouseEventKind};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+/// What a click, a key or a menu can ask for. An area adds one variant with
+/// its own actions and one line in each match below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Projects(ProjectAction),
+    Worktrees(WorktreeAction),
+    Sessions(SessionAction),
+    Files(FileAction),
+    Changes(ChangeAction),
+    Tabs(TabAction),
+    View(ViewAction),
+    Tools(ToolAction),
+    Usage,
+    Settings,
+    Saved,
+    Help,
+    Theme,
+    Quit,
+    // The dialogs that offer these handle them.
+    Preference(settings::Control),
+    Browse(saved::Choice),
+    Picker(picker::Command),
+    Input(add::Field),
+    Existing(bool),
+    Submit,
+    Cancel,
+}
+
+impl Action {
+    /// Whether a focused terminal keeps the keyboard and a shell that is
+    /// starting still opens. Other actions take the focus away first.
+    fn keeps_terminal(self) -> bool {
+        match self {
+            Action::Projects(a) => a.keeps_terminal(),
+            Action::Sessions(a) => a.keeps_terminal(),
+            Action::Files(a) => a.keeps_terminal(),
+            Action::Changes(a) => a.keeps_terminal(),
+            Action::Tabs(a) => a.keeps_terminal(),
+            Action::View(a) => a.keeps_terminal(),
+            Action::Tools(_)
+            | Action::Usage
+            | Action::Settings
+            | Action::Saved
+            | Action::Theme
+            | Action::Preference(_) => true,
+            _ => false,
+        }
+    }
+}
+
+pub struct App {
+    pub motion_start: Instant,
+    pub preferences: settings::Preferences,
+    pub usage: usage::Usage,
+    pub edit: Option<editor::Request>,
+    pub shared: bool,
+    pub interrupted: bool,
+    pub interrupted_session: Option<u64>,
+    pub focus_session: Option<u64>,
+    pub collapsed: HashSet<PathBuf>,
+    pub paths: Vec<PathBuf>,
+    pub reports: Vec<Session>,
+    pub workers: Vec<crate::sessions::Worker>,
+    pub expanded_teams: HashSet<u64>,
+    pub roots: Vec<PathBuf>,
+    pub trees: Vec<Worktree>,
+    pub selected: usize,
+    pub workspace_view: viewport::Viewport,
+    pub focus_right: bool,
+    pub wide: bool,
+    pub overlay: overlay::Slot,
+    pub reply: sessions::Reply,
+    pub error: Option<String>,
+    pub offline: bool,
+    pub live: Live,
+    pub attached: bool,
+    pub pending: Option<(u64, Instant)>,
+    pub starting: Option<Receiver<io::Result<u64>>>,
+    pub preview_at: Instant,
+    pub diff: Vec<String>,
+    pub layout: ui::Layout,
+    pub feedback: ui::Feedback,
+    pub drag: Option<pointer::Drag>,
+    pub tools: tools::Tools,
+    pub passive: HashMap<usize, panes::Passive>,
+    pub widths: [Option<u16>; 2],
+}
+
+impl App {
+    #[cfg(test)]
+    pub fn new(paths: Vec<PathBuf>) -> io::Result<Self> {
+        Self::from_paths(paths, false)
+    }
+
+    pub fn from_paths(paths: Vec<PathBuf>, shared: bool) -> io::Result<Self> {
+        let trees: Vec<_> = if shared {
+            crate::projects::registered(&paths)
+        } else {
+            crate::projects::discover(&paths)
+        }
+        .into_iter()
+        .map(Worktree::new)
+        .collect();
+        let roots: Vec<_> = trees.iter().map(|w| w.tree.root.clone()).collect();
+        let selected = roots
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| paths[0].starts_with(p))
+            .max_by_key(|(_, p)| p.components().count())
+            .map_or(0, |(i, _)| i);
+        Ok(Self {
+            motion_start: Instant::now(),
+            usage: usage::Usage::default(),
+            preferences: Default::default(),
+            edit: None,
+            shared,
+            interrupted: false,
+            interrupted_session: None,
+            focus_session: None,
+            collapsed: Default::default(),
+            paths,
+            reports: vec![],
+            workers: vec![],
+            expanded_teams: Default::default(),
+            roots,
+            trees,
+            selected,
+            workspace_view: Default::default(),
+            focus_right: false,
+            wide: false,
+            overlay: Default::default(),
+            reply: Default::default(),
+            error: None,
+            offline: true,
+            live: Live::default(),
+            attached: false,
+            pending: None,
+            starting: None,
+            preview_at: Instant::now(),
+            diff: vec![],
+            layout: ui::Layout::default(),
+            feedback: Default::default(),
+            drag: None,
+            tools: tools::Tools::load(),
+            passive: Default::default(),
+            widths: [None; 2],
+        })
+    }
+
+    pub fn current(&self) -> &Worktree {
+        &self.trees[self.selected]
+    }
+
+    pub fn current_mut(&mut self) -> &mut Worktree {
+        &mut self.trees[self.selected]
+    }
+
+    /// False ends the program.
+    pub fn act(&mut self, action: Action) -> Result<bool, String> {
+        if action.starts_shell() && (self.starting.is_some() || self.pending.is_some()) {
+            return Ok(true);
+        }
+        if !action.keeps_terminal() {
+            self.starting = None;
+            self.error = None;
+            self.pending = None;
+            if self.attached {
+                self.detach()
+            }
+        }
+        match action {
+            Action::Projects(a) => a.run(self)?,
+            Action::Worktrees(a) => a.run(self)?,
+            Action::Sessions(a) => a.run(self)?,
+            Action::Files(a) => a.run(self)?,
+            Action::Changes(a) => a.run(self),
+            Action::Tabs(a) => a.run(self)?,
+            Action::View(a) => a.run(self)?,
+            Action::Tools(a) => a.run(self)?,
+            Action::Usage => self.overlay.open(usage::Details),
+            Action::Settings => self.open_settings(),
+            Action::Saved => {
+                let project = &self.current().tree.project;
+                let browser = saved::Browser::open(project).map_err(|e| clean(&e.to_string()))?;
+                self.overlay.open(browser);
+            }
+            Action::Help => self.overlay.open(ui::Help::default()),
+            Action::Theme => theme::toggle(),
+            Action::Quit => return Ok(false),
+            Action::Preference(_)
+            | Action::Browse(_)
+            | Action::Picker(_)
+            | Action::Input(_)
+            | Action::Existing(_)
+            | Action::Submit
+            | Action::Cancel => {}
+        }
+        Ok(true)
+    }
+
+    pub fn tick(&mut self) -> bool {
+        self.poll_tools()
+            || self.poll_overlay()
+            || !self.trees.is_empty()
+                && (self.poll_start() || self.poll_reply() || self.poll_terminal())
+    }
+}
+
+#[cfg(test)]
+mod tests;

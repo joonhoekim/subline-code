@@ -1,0 +1,388 @@
+//! Terminals, the sessions behind them and keyboard focus.
+use super::*;
+
+use crate::sessions;
+use subline_terminal_proto::{SessionId, web_wait};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SessionAction {
+    Open(u64),
+    /// Show or hide the members of a team.
+    Team(u64),
+    AllTeams,
+    Connect,
+    New,
+    /// A new shell in the pane of a tab.
+    NewIn(usize),
+}
+
+/// The link of a program that waits for an answer in a web page.
+pub struct Reply {
+    pub link: Option<(u64, String)>,
+    checked: Instant,
+}
+
+impl Default for Reply {
+    fn default() -> Self {
+        Self {
+            link: None,
+            checked: Instant::now(),
+        }
+    }
+}
+
+pub const TEAMS: Command = Command {
+    name: "Expand or fold teams",
+    key: "o",
+    bindings: &[char('o')],
+    help: HelpRow::Group(|_| ("o", "Expand or fold teams in Workspace")),
+    action: |app| (!app.focus_right).then_some(Action::Sessions(SessionAction::AllTeams)),
+    available: |app| !app.focus_right,
+};
+pub const NEW: Command = Command {
+    name: "New shell",
+    key: "n",
+    bindings: &[char('n')],
+    help: HelpRow::Group(|app| {
+        if (tools::FIRST.available)(app) {
+            ("n  /  r  /  b", "New shell / refresh / first tool")
+        } else {
+            ("n  /  r", "New shell / refresh")
+        }
+    }),
+    action: |_| Some(Action::Sessions(SessionAction::New)),
+    available: |_| true,
+};
+
+impl Action {
+    pub fn starts_shell(self) -> bool {
+        matches!(
+            self,
+            Action::Sessions(SessionAction::New | SessionAction::NewIn(_))
+        )
+    }
+}
+
+impl SessionAction {
+    pub fn keeps_terminal(self) -> bool {
+        matches!(self, Self::Team(_))
+    }
+
+    pub fn run(self, app: &mut App) -> Result<(), String> {
+        match self {
+            Self::Team(id) => {
+                app.workspace_view.hold();
+                if !app.expanded_teams.remove(&id) {
+                    app.expanded_teams.insert(id);
+                }
+            }
+            Self::AllTeams => {
+                app.workspace_view.follow();
+                let groups = crate::agents::teams(&app.trees, &app.workers);
+                let ids = groups[app.selected]
+                    .iter()
+                    .filter(|team| !team.members.is_empty())
+                    .map(|team| team.lead.id);
+                let expand = ids.clone().any(|id| !app.expanded_teams.contains(&id));
+                for id in ids {
+                    if expand {
+                        app.expanded_teams.insert(id);
+                    } else {
+                        app.expanded_teams.remove(&id);
+                    }
+                }
+            }
+            Self::Open(id) => {
+                let Some(owner) = app.trees.iter().position(|w| w.session(id).is_some()) else {
+                    return Ok(());
+                };
+                let page = Page::Terminal(id);
+                if app.selected != owner {
+                    app.switch(owner)?;
+                }
+                app.remember();
+                app.current_mut().open(page);
+                app.focus_right = false;
+                app.load()?;
+                app.request_focus();
+            }
+            Self::Connect => app.request_focus(),
+            Self::NewIn(i) => {
+                app.remember();
+                app.current_mut().select(i);
+                app.focus_right = false;
+                app.load()?;
+                return Self::New.run(app);
+            }
+            Self::New => {
+                let root = app.current().tree.root.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(sessions::new_shell(&root));
+                });
+                app.starting = Some(rx);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl App {
+    pub fn terminal(&self) -> Option<u64> {
+        match self.trees.get(self.selected)?.page() {
+            Some(Page::Terminal(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub fn detach(&mut self) {
+        self.focus_session = None;
+        self.attached = false;
+        self.live.disconnect();
+        self.preview_at = Instant::now();
+    }
+
+    pub fn regroup(&mut self) {
+        if !self.offline {
+            let rows = std::mem::take(&mut self.reports);
+            self.update(Ok(rows));
+        }
+    }
+
+    pub fn end_sessions(&mut self, ended: &HashSet<u64>) -> bool {
+        if ended.is_empty() {
+            return false;
+        }
+        let mut changed = self.pending.is_some_and(|(id, _)| ended.contains(&id));
+        if changed {
+            self.pending = None;
+        }
+        let active = self.terminal().is_some_and(|id| ended.contains(&id));
+        if active && self.interrupted_session == self.terminal() {
+            // A socket error can precede the subscription's exit report.
+            self.interrupted = false;
+            self.interrupted_session = None;
+            self.error = None;
+        }
+        let mut local = false;
+        for (owner, w) in self.trees.iter_mut().enumerate() {
+            for i in (0..w.tabs.len()).rev() {
+                if let Page::Terminal(id) = w.tabs[i].page
+                    && ended.contains(&id)
+                {
+                    w.close_at(i);
+                    changed = true;
+                    local |= owner == self.selected;
+                }
+            }
+        }
+        if active {
+            // Never transfer keyboard input to the tab revealed by an exit.
+            if let Err(error) = self.load() {
+                self.error = Some(clean(&error));
+            }
+        } else if local {
+            self.drag = None;
+            self.prepare_panes();
+        }
+        changed
+    }
+
+    pub fn live_ended(&mut self, id: u64) {
+        self.end_sessions(&[id].into());
+        self.reports.retain(|s| s.id != id);
+        self.regroup();
+    }
+
+    pub fn update(&mut self, update: Result<Vec<Session>, String>) -> bool {
+        let offline = update.is_err();
+        let rows = update.unwrap_or_default();
+        let mut changed = self.offline != offline;
+        if !offline {
+            changed |= self.refresh_layout(&rows);
+        }
+        let tabs = self.trees.iter().enumerate().flat_map(|(i, w)| {
+            w.tabs.iter().filter_map(move |t| match t.page {
+                Page::Terminal(id) if !w.disconnected.contains_key(&id) => Some((id, i)),
+                _ => None,
+            })
+        });
+        let groups = sessions::group(&self.roots, &rows, tabs);
+        let history = workspace::history(&self.roots, &rows, &groups);
+        self.expanded_teams
+            .retain(|id| rows.iter().any(|s| s.id == *id));
+        self.reports = rows;
+        if offline {
+            self.workers.clear();
+            self.interrupted_session = None;
+            if changed {
+                self.pending = None;
+                self.starting = None;
+            }
+        }
+        self.offline = offline;
+        for ((w, list), past) in self.trees.iter_mut().zip(groups).zip(history) {
+            if offline {
+                for tab in &w.tabs {
+                    if let Page::Terminal(id) = tab.page {
+                        w.disconnected.entry(id).or_insert_with(|| {
+                            w.sessions.iter().find(|s| s.id == id)?.identity.clone()
+                        });
+                    }
+                }
+            } else {
+                for (id, identity) in &mut w.disconnected {
+                    let live = self.reports.iter().find(|s| s.id == *id);
+                    if live.and_then(|s| s.identity.as_ref()) != identity.as_ref() {
+                        *identity = None;
+                    }
+                }
+            }
+            if list == w.sessions && past == w.history {
+                continue;
+            }
+            changed = true;
+            let selected = w.agent_page(w.agent);
+            w.sessions = list;
+            w.history = past;
+            w.restore_agent(selected);
+        }
+        if let Some(id) = self.terminal()
+            && self.current().session(id).is_none()
+        {
+            if self.attached {
+                // The list and the attachment arrive over separate sockets.
+                if !offline
+                    && matches!(self.live.poll(self.layout.body), Err(live::Failure::Exited))
+                {
+                    return self.end_sessions(&[id].into());
+                }
+                self.interrupted = true;
+                self.interrupted_session = (!offline).then_some(id);
+            }
+            self.detach();
+        }
+        changed
+    }
+
+    /// Open the tab of a shell that was asked for.
+    pub fn poll_start(&mut self) -> bool {
+        if let Some(receiver) = &self.starting {
+            let result = receiver.try_recv();
+            if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                self.starting = None;
+                match result {
+                    Ok(Ok(id)) => self.pending = Some((id, Instant::now())),
+                    Ok(Err(e)) => self.error = Some(clean(&e.to_string())),
+                    Err(_) => self.error = Some("Shell launcher unavailable".into()),
+                }
+                return true;
+            }
+        }
+        if let Some((id, time)) = self.pending {
+            // The first directory report may already be outside this worktree.
+            if self.reports.iter().any(|s| s.id == id) {
+                self.pending = None;
+                self.remember();
+                self.current_mut().open(Page::Terminal(id));
+                self.regroup();
+                self.focus_right = false;
+                if let Err(e) = self.load() {
+                    self.error = Some(clean(&e))
+                } else {
+                    self.request_focus()
+                }
+                return true;
+            }
+            if time.elapsed() > Duration::from_secs(6) {
+                self.pending = None;
+                self.error = Some("Shell started. Check Agents.".into());
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn poll_reply(&mut self) -> bool {
+        if self.reply.checked.elapsed() < Duration::from_millis(400) {
+            return false;
+        }
+        self.reply.checked = Instant::now();
+        let id = self.terminal().filter(|_| live::supports_web());
+        let next = id.and_then(|id| Some((id, web_wait::pending(SessionId(id))?)));
+        if self.reply.link == next {
+            return false;
+        }
+        self.reply.link = next;
+        true
+    }
+
+    pub fn poll_terminal(&mut self) -> bool {
+        let area = self.layout.body;
+        let Some(id) = self.terminal() else {
+            return false;
+        };
+        if self.current().session(id).is_none() {
+            return false;
+        }
+        if !self.attached {
+            return false;
+        }
+        match self.live.poll(area) {
+            Ok(changed) => changed,
+            Err(live::Failure::Exited) => {
+                self.live_ended(id);
+                true
+            }
+            Err(live::Failure::Interrupted(e)) => {
+                self.interrupted = true;
+                self.interrupted_session = Some(id);
+                self.detach();
+                self.preview_at += Duration::from_secs(2);
+                self.error = Some(clean(&e));
+                true
+            }
+        }
+    }
+
+    pub fn request_focus(&mut self) {
+        if let Some(id) = self.terminal()
+            && self.current().session(id).is_some()
+        {
+            self.focus_right = false;
+            self.focus_session = Some(id);
+        }
+    }
+
+    // Apply focus after drawing so the selected pane's new dimensions reach the PTY.
+    pub fn focus_after_layout(&mut self) -> bool {
+        let Some(id) = self.focus_session.take() else {
+            return false;
+        };
+        if self.terminal() != Some(id)
+            || self.current().session(id).is_none()
+            || self.layout.body.is_empty()
+        {
+            return false;
+        }
+        let expected = self.trees[self.selected]
+            .restored
+            .get(&id)
+            .map(String::as_str);
+        match self.live.attach(id, self.layout.body, expected) {
+            Ok(()) => {
+                self.attached = true;
+                if let Some(i) = self.current().active {
+                    self.current_mut().tabs[i].top = 0;
+                }
+            }
+            Err(live::Failure::Exited) => self.live_ended(id),
+            Err(live::Failure::Interrupted(error)) => {
+                self.interrupted = true;
+                self.interrupted_session = Some(id);
+                self.error = Some(clean(&error));
+            }
+        }
+        true
+    }
+}

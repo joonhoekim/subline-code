@@ -98,7 +98,7 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
             "Detached"
         };
         session_labels(f, layout, r, 2, s, (color, state), detail);
-        layout.add(r, Action::Session(s.id));
+        layout.add(r, Action::Sessions(SessionAction::Open(s.id)));
         link_source(layout, r, s);
     }
 
@@ -120,7 +120,11 @@ fn commands(f: &mut Frame, layout: &mut Layout, area: Rect, keys: bool) {
         (29.., true) => (["Shell", "Files", "Saved"], true),
         _ => (["Shell", "Files", "Saved"], false),
     };
-    let actions = [Action::New, Action::Select(Panel::Files), Action::Saved];
+    let actions = [
+        Action::Sessions(SessionAction::New),
+        Action::View(ViewAction::Select(Panel::Files)),
+        Action::Saved,
+    ];
     let padding = if area.width >= 23 { 2 } else { 0 };
     let mut x = 0;
     for ((title, action), key) in titles.into_iter().zip(actions).zip(["n", "1", "i"]) {
@@ -190,7 +194,7 @@ fn repositories(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) {
             0,
             Line::from(branch.fg(palette.muted)).right_aligned(),
         );
-        layout.add(r, Action::Switch(index));
+        layout.add(r, Action::Worktrees(WorktreeAction::Switch(index)));
     }
 }
 
@@ -234,8 +238,11 @@ mod tests {
             assert_eq!(
                 controls(&app, 44, 10),
                 [
-                    ("Shell".into(), Action::New),
-                    ("Files".into(), Action::Select(Panel::Files)),
+                    ("Shell".into(), Action::Sessions(SessionAction::New)),
+                    (
+                        "Files".into(),
+                        Action::View(ViewAction::Select(Panel::Files))
+                    ),
                     ("Saved".into(), Action::Saved),
                 ]
             );
@@ -281,7 +288,7 @@ mod tests {
         let links: Vec<_> = controls(&app, 120, 24)
             .into_iter()
             .filter_map(|(_, action)| {
-                if let Action::Switch(i) = action {
+                if let Action::Worktrees(WorktreeAction::Switch(i)) = action {
                     Some(i)
                 } else {
                     None

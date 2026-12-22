@@ -117,7 +117,7 @@ fn changes_staged_and_committed_open_three_different_patches_for_one_file() {
     }
     let mut app = App::new(vec![root]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Select(Panel::Changes));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
     for (i, (old, new)) in [
         ("index", "working"),
         ("branch", "index"),
@@ -126,12 +126,12 @@ fn changes_staged_and_committed_open_three_different_patches_for_one_file() {
     .into_iter()
     .enumerate()
     {
-        click(&mut app, Action::Open(i));
+        click(&mut app, Action::View(ViewAction::Open(i)));
         assert_eq!(app.current().tabs.len(), i + 1);
         assert!(app.diff.contains(&format!("-{old}")));
         assert!(app.diff.contains(&format!("+{new}")));
     }
-    click(&mut app, Action::Tab(0));
+    click(&mut app, Action::Tabs(TabAction::Select(0)));
     assert!(app.diff.contains(&"+working".to_string()));
 }
 
@@ -157,9 +157,9 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
     git(&alpha, &["add", "shared.rs"]);
     fs::write(folder.join("omega/shared.rs"), "last\n").unwrap();
     let mut app = App::new(vec![folder]).unwrap();
-    let mut worker = sync::Updates::start();
+    let mut worker = crate::sync::Updates::start();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Select(Panel::Changes));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.current().changes_requested {
         worker.tick(&mut app);
@@ -184,13 +184,13 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
     assert!(line(6).contains("omega"));
     assert!(line(7).contains("Changes"));
     assert_eq!(app.layout.hit((panel.x + 3, panel.y + 5).into()), None);
-    click(&mut app, Action::ToggleChanges(0));
-    assert!(!visible(&app, panel, Action::Open(0)));
-    assert!(visible(&app, panel, Action::Open(1)));
+    click(&mut app, Action::Changes(ChangeAction::Fold(0)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.current().tabs.is_empty());
     key(&mut app, Key::Enter);
     draw(&mut app, 120, 24);
-    assert!(visible(&app, panel, Action::Open(0)));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(0))));
     key(&mut app, Key::Down);
     key(&mut app, Key::Enter);
     assert_eq!(
@@ -198,12 +198,12 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
         Some(&Page::Diff("omega/shared.rs".into()))
     );
     assert!(app.diff.iter().any(|s| s == "+last"));
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(
         app.current().page(),
-        Some(&Page::Diff(changes::Key {
+        Some(&Page::Diff(crate::changes::Key {
             path: "alpha/shared.rs".into(),
-            kind: changes::Kind::Staged
+            kind: crate::changes::Kind::Staged
         }))
     );
     assert!(app.diff.iter().any(|s| s == "+first"));
@@ -224,7 +224,10 @@ fn scrolling_a_folder_keeps_the_repository_visible_and_folding_keeps_input() {
     let mut app = App::new(vec![root.clone()]).unwrap();
     let w = app.current_mut();
     w.panel = Panel::Changes;
-    w.set_changes(changes::scan(&root, Some(&["alpha".into(), "beta".into()])));
+    w.set_changes(crate::changes::scan(
+        &root,
+        Some(&["alpha".into(), "beta".into()]),
+    ));
     app.attached = true;
     draw(&mut app, 120, 24);
     let panel = app.layout.right;
@@ -237,19 +240,19 @@ fn scrolling_a_folder_keeps_the_repository_visible_and_folding_keeps_input() {
     assert_eq!(app.current().change, 0);
     assert_eq!(
         app.layout.hit((panel.x + 3, panel.y + 2).into()),
-        Some(Action::ToggleChanges(0))
+        Some(Action::Changes(ChangeAction::Fold(0)))
     );
     assert_eq!(
         app.layout.hit((panel.x + 3, panel.y + 3).into()),
-        Some(Action::Open(1))
+        Some(Action::View(ViewAction::Open(1)))
     );
-    click(&mut app, Action::ToggleChanges(0));
+    click(&mut app, Action::Changes(ChangeAction::Fold(0)));
     assert!(app.attached);
     assert_eq!(
         app.layout.hit((panel.x + 3, panel.y + 3).into()),
-        Some(Action::ToggleChanges(1))
+        Some(Action::Changes(ChangeAction::Fold(1)))
     );
-    assert!(visible(&app, panel, Action::Open(25)));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(25))));
 }
 
 #[test]
@@ -269,35 +272,35 @@ fn switching_trees_restores_tabs_and_inspectors_by_root() {
     assert_eq!(app.trees.len(), 2);
     assert_eq!(app.selected, 1);
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
-    click(&mut app, Action::Select(Panel::Changes));
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(app.current().tabs.len(), 2);
     assert!(app.diff.iter().any(|s| s == "+topic only"));
-    click(&mut app, Action::Switch(0));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(0)));
     assert!(app.current().tabs.is_empty());
     assert_eq!(app.current().panel, Panel::Files);
     assert!(app.diff.is_empty());
-    click(&mut app, Action::Open(0));
-    click(&mut app, Action::Select(Panel::Agents));
-    click(&mut app, Action::Switch(1));
+    click(&mut app, Action::View(ViewAction::Open(0)));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(1)));
     assert_eq!(app.current().panel, Panel::Changes);
     assert_eq!(app.current().active, Some(1));
     assert!(app.diff.iter().any(|s| s == "+topic only"));
-    click(&mut app, Action::Tab(0));
+    click(&mut app, Action::Tabs(TabAction::Select(0)));
     assert_eq!(
         app.current().files.path(),
         Some(topic.join("file").as_path())
     );
-    click(&mut app, Action::Tab(1));
-    click(&mut app, Action::Close);
+    click(&mut app, Action::Tabs(TabAction::Select(1)));
+    click(&mut app, Action::Tabs(TabAction::CloseActive));
     assert_eq!(app.current().tabs.len(), 1);
     git(&main, &["worktree", "add", "-b", "extra", "../extra"]);
     key(&mut app, Key::Char('r'));
     assert_eq!(app.trees.len(), 3);
     assert_eq!(app.current().tree.root, topic);
     assert_eq!(app.current().tabs.len(), 1);
-    click(&mut app, Action::Switch(0));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(0)));
     assert_eq!(app.current().panel, Panel::Agents);
     assert_eq!(
         app.current().files.path(),
@@ -317,13 +320,13 @@ fn empty_window_can_start_adding_a_project() {
     assert!(app.overlay.is::<crate::catalog::Prompt>());
     key(&mut app, Key::Esc);
     assert!(!app.overlay.is::<crate::catalog::Prompt>());
-    click(&mut app, Action::Project);
+    click(&mut app, Action::Projects(ProjectAction::Open));
     assert!(app.overlay.is::<crate::catalog::Prompt>());
 }
 
 #[test]
 fn hide_workbench_hosts() {
-    use sessions::is_workbench;
+    use crate::sessions::is_workbench;
     assert!(is_workbench("slc-view-123-1", None));
     assert!(is_workbench("shell", Some("/bin/subline-code")));
     assert!(is_workbench("shell", Some("/bin/slc")));
@@ -362,8 +365,8 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
         windows: 0,
     }]));
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Select(Panel::Agents));
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(app.terminal(), Some(7));
     assert_eq!(app.focus_session, Some(7));
     app.detach();
@@ -378,20 +381,20 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
     assert!(!app.attached);
     app.handle(Event::Paste("qn".into())).unwrap();
     app.attached = true;
-    click(&mut app, Action::Switch(1));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(1)));
     assert!(!app.attached);
     assert_eq!(app.current().history.len(), 1);
     assert!(app.current().sessions.is_empty());
-    click(&mut app, Action::Select(Panel::Agents));
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert!(matches!(app.current().page(), Some(Page::Conversation(_))));
-    click(&mut app, Action::Switch(0));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(0)));
     assert_eq!(app.terminal(), Some(7));
     assert_eq!(app.focus_session, Some(7));
     assert!(!app.attached);
     app.attached = true;
     let paths = vec![b.clone(), a.clone()];
-    app.replace_catalog(paths.clone(), projects::discover(&paths))
+    app.replace_catalog(paths.clone(), crate::projects::discover(&paths))
         .unwrap();
     assert!(app.attached);
     assert_eq!(app.current().tree.root, a);
@@ -404,7 +407,7 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
     key(&mut app, Key::Esc);
     app.update(Ok(reports));
     assert!(app.current().session(7).is_none());
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(app.focus_session, Some(7));
     app.attached = true;
     app.replace_catalog(vec![], vec![]).unwrap();
@@ -427,11 +430,11 @@ fn agents_keep_sessions_and_history_distinct() {
         at: 0,
     });
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Select(Panel::Agents));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
     key(&mut app, Key::Enter);
     assert_eq!(app.terminal(), Some(9));
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(1));
+    click(&mut app, Action::View(ViewAction::Open(1)));
     assert!(matches!(app.current().page(), Some(Page::Conversation(_))));
     assert!(!app.attached);
 }
@@ -467,13 +470,13 @@ fn duplicate_tabs_keep_their_own_scroll_and_survive_overview() {
     }
     let mut app = App::new(vec![temp.path().to_owned()]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     key(&mut app, Key::PageDown);
     let top = app.current().files.top();
     assert!(top > 0);
-    click(&mut app, Action::Open(1));
+    click(&mut app, Action::View(ViewAction::Open(1)));
     assert_eq!(app.current().files.top(), 0);
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(app.current().tabs.len(), 2);
     assert_eq!(app.current().files.top(), top);
     key(&mut app, Key::Esc);
@@ -513,9 +516,9 @@ fn project_plus_adds_and_reveals_a_tree_without_losing_other_tabs() {
     );
     let mut app = App::new(vec![other.clone(), repo.clone()]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
-    click(&mut app, Action::Toggle(1));
-    click(&mut app, Action::Add(1));
+    click(&mut app, Action::View(ViewAction::Open(0)));
+    click(&mut app, Action::Projects(ProjectAction::Fold(1)));
+    click(&mut app, Action::Worktrees(WorktreeAction::Add(1)));
     app.handle(Event::Paste("feature/panes".into())).unwrap();
     assert_eq!(
         app.overlay
@@ -542,12 +545,12 @@ fn project_plus_adds_and_reveals_a_tree_without_losing_other_tabs() {
     assert_eq!(app.trees.len(), 3);
     assert_eq!(app.current().tree.root, dest);
     assert!(app.collapsed.is_empty());
-    click(&mut app, Action::Switch(0));
+    click(&mut app, Action::Worktrees(WorktreeAction::Switch(0)));
     assert_eq!(
         app.current().files.path(),
         Some(other.join("readme").as_path())
     );
-    click(&mut app, Action::Add(1));
+    click(&mut app, Action::Worktrees(WorktreeAction::Add(1)));
     click(&mut app, Action::Existing(true));
     app.handle(Event::Paste("feature/panes".into())).unwrap();
     key(&mut app, Key::Enter);
@@ -611,7 +614,7 @@ fn tab_at(app: &App, n: usize) -> (u16, u16) {
         .iter()
         .flat_map(|(r, _)| r.positions())
         .map(|p| (p.x, p.y))
-        .find(|p| app.layout.hit((*p).into()) == Some(Action::Tab(n)))
+        .find(|p| app.layout.hit((*p).into()) == Some(Action::Tabs(TabAction::Select(n))))
         .unwrap()
 }
 
@@ -628,7 +631,7 @@ fn dock_files_with_pointer_resize_restore_and_reorder() {
     let mut app = App::new(vec![a, b]).unwrap();
     draw(&mut app, 120, 24);
     for i in 0..3 {
-        click(&mut app, Action::Open(i))
+        click(&mut app, Action::View(ViewAction::Open(i)))
     }
     let initial = app.current().page().cloned();
     let body = app.layout.body;
@@ -668,9 +671,9 @@ fn dock_files_with_pointer_resize_restore_and_reorder() {
     assert_eq!(app.current().active, Some(0));
     assert_eq!(app.current().group_tabs(0), [0, 1]);
     assert_eq!(app.layout.geometry.panes.len(), 2);
-    click(&mut app, Action::Tab(0));
+    click(&mut app, Action::Tabs(TabAction::Select(0)));
     assert_eq!(app.current().files.top(), 3);
-    click(&mut app, Action::Close);
+    click(&mut app, Action::Tabs(TabAction::CloseActive));
     assert_eq!(app.layout.geometry.panes.len(), 2);
     key(&mut app, Key::Char('u'));
     draw(&mut app, 120, 24);
@@ -683,7 +686,7 @@ fn dock_files_with_pointer_resize_restore_and_reorder() {
     key(&mut app, Key::Esc);
     draw(&mut app, 120, 24);
     assert!(app.layout.geometry.panes.is_empty());
-    click(&mut app, Action::Tab(0));
+    click(&mut app, Action::Tabs(TabAction::Select(0)));
     assert_eq!(app.layout.geometry.panes.len(), 2);
 }
 
@@ -703,14 +706,22 @@ fn stacked_panes_keep_their_own_tabs_selection_and_close_buttons() {
     for (i, group) in [[0, 3], [1, 2]].iter().enumerate() {
         for index in 0..4 {
             assert_eq!(
-                visible(&app, strips[i].0, Action::Tab(index)),
+                visible(&app, strips[i].0, Action::Tabs(TabAction::Select(index))),
                 group.contains(&index)
             );
         }
     }
-    assert!(visible(&app, strips[0].0, Action::NewIn(3)));
-    assert!(visible(&app, strips[1].0, Action::New));
-    click(&mut app, Action::Tab(1));
+    assert!(visible(
+        &app,
+        strips[0].0,
+        Action::Sessions(SessionAction::NewIn(3))
+    ));
+    assert!(visible(
+        &app,
+        strips[1].0,
+        Action::Sessions(SessionAction::New)
+    ));
+    click(&mut app, Action::Tabs(TabAction::Select(1)));
     key(&mut app, Key::Char(']'));
     assert_eq!(app.current().active, Some(2));
     key(&mut app, Key::Char(']'));
@@ -721,11 +732,11 @@ fn stacked_panes_keep_their_own_tabs_selection_and_close_buttons() {
     select_tab(&mut app, 0, KeyModifiers::SHIFT);
     assert_eq!(app.current().marked, [0, 3].into());
     draw(&mut app, 120, 24);
-    click(&mut app, Action::CloseTab(1));
+    click(&mut app, Action::Tabs(TabAction::Close(1)));
     assert_eq!(app.current().active, Some(0));
     assert_eq!(app.layout.geometry.panes.len(), 2);
     assert_eq!(app.current().group_tabs(0), [0, 2]);
-    click(&mut app, Action::CloseTab(1));
+    click(&mut app, Action::Tabs(TabAction::Close(1)));
     assert_eq!(app.layout.geometry.panes.len(), 1);
     assert_eq!(app.current().group_tabs(0), [0, 1]);
 }
@@ -748,16 +759,24 @@ fn a_bottom_strip_accepts_a_tab_and_scrolls_independently() {
     let (x, y) = (lower.x + 6, lower.y);
     pointer_event(&mut app, (x, y), MouseEventKind::ScrollUp);
     draw(&mut app, 120, 24);
-    assert!(!visible(&app, lower, Action::Tab(15)));
-    assert!(visible(&app, app.layout.tab_strips[0].0, Action::Tab(7)));
+    assert!(!visible(&app, lower, Action::Tabs(TabAction::Select(15))));
+    assert!(visible(
+        &app,
+        app.layout.tab_strips[0].0,
+        Action::Tabs(TabAction::Select(7))
+    ));
     assert_eq!(app.terminal(), Some(16));
     let (from, to) = (tab_at(&app, 7), tab_at(&app, 14));
     drag(&mut app, from, to);
     assert_eq!(app.terminal(), Some(8));
     assert_eq!(app.layout.geometry.panes.len(), 2);
     assert_eq!(app.current().group_tabs(14).len(), 9);
-    assert!(visible(&app, lower, Action::Tab(14)));
-    assert!(visible(&app, app.layout.tab_strips[0].0, Action::Tab(6)));
+    assert!(visible(&app, lower, Action::Tabs(TabAction::Select(14))));
+    assert!(visible(
+        &app,
+        app.layout.tab_strips[0].0,
+        Action::Tabs(TabAction::Select(6))
+    ));
     app.current_mut().open(Page::Terminal(17));
     assert_eq!(app.current().group_tabs(16).len(), 10);
     assert_eq!(app.current().group_tabs(6).len(), 7);
@@ -771,7 +790,7 @@ fn drag_cannot_cross_worktrees_or_steal_input_focus() {
     fs::write(root.join("file"), "text").unwrap();
     let mut app = App::new(vec![root.into(), second.path().into()]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     let grip = app.layout.grips[0];
     drag(&mut app, (grip.x, grip.y + 1), (30, grip.y + 1));
     assert_eq!(app.layout.left.width, 30);
@@ -1035,9 +1054,9 @@ fn working_moves_in_place_and_stops_when_hidden_or_finished() {
             previous = spinner;
             assert_eq!(unicode_width::UnicodeWidthStr::width(spinner), 1);
             assert!(
-                cells
-                    .iter()
-                    .any(|(s, hit)| s == spinner && *hit == Some(Action::Tab(0)))
+                cells.iter().any(
+                    |(s, hit)| s == spinner && *hit == Some(Action::Tabs(TabAction::Select(0)))
+                )
             );
             assert_eq!(app.terminal(), Some(7));
             assert!(app.attached);
@@ -1058,7 +1077,7 @@ fn working_moves_in_place_and_stops_when_hidden_or_finished() {
     assert!(
         waiting
             .iter()
-            .any(|(mark, hit)| mark == "?" && *hit == Some(Action::Tab(0)))
+            .any(|(mark, hit)| mark == "?" && *hit == Some(Action::Tabs(TabAction::Select(0))))
     );
     assert_eq!(waiting, render(&mut app, 138, 24, start + step * 12));
     app.preferences.waiting_effect = subline_terminal_proto::activity::TextEffect::Off;
@@ -1131,13 +1150,25 @@ fn wheel_can_hide_the_active_worktree_without_moving_input() {
     draw(&mut app, 120, 12);
     assert!(app.attached && !app.focus_right);
     assert_eq!(app.selected, 0);
-    assert!(!visible(&app, app.layout.left, Action::Switch(0)));
-    assert!(visible(&app, app.layout.left, Action::Switch(11)));
+    assert!(!visible(
+        &app,
+        app.layout.left,
+        Action::Worktrees(WorktreeAction::Switch(0))
+    ));
+    assert!(visible(
+        &app,
+        app.layout.left,
+        Action::Worktrees(WorktreeAction::Switch(11))
+    ));
     key(&mut app, Key::F(6));
     key(&mut app, Key::Down);
     draw(&mut app, 120, 12);
     assert_eq!(app.selected, 1);
-    assert!(visible(&app, app.layout.left, Action::Switch(1)));
+    assert!(visible(
+        &app,
+        app.layout.left,
+        Action::Worktrees(WorktreeAction::Switch(1))
+    ));
 }
 
 #[test]
@@ -1151,10 +1182,10 @@ fn side_panels_scroll_independently_and_click_the_displayed_item() {
         .map(|i| session_row(i, None, temp.path()))
         .collect()));
     app.current_mut().changes.items = (0..40)
-        .map(|i| changes::Change {
-            key: changes::Key {
+        .map(|i| crate::changes::Change {
+            key: crate::changes::Key {
                 path: format!("file-{i:02}").into(),
-                kind: changes::Kind::Changes,
+                kind: crate::changes::Kind::Changes,
             },
             status: "M".into(),
             comparison: None,
@@ -1174,21 +1205,25 @@ fn side_panels_scroll_independently_and_click_the_displayed_item() {
         assert_eq!(app.current_mut().panel_view().first(), 3);
         if panel != Panel::Files {
             let first = if panel == Panel::Changes { 2 } else { 3 };
-            assert!(visible(&app, right, Action::Open(first)));
-            assert!(!visible(&app, right, Action::Open(0)));
+            assert!(visible(&app, right, Action::View(ViewAction::Open(first))));
+            assert!(!visible(&app, right, Action::View(ViewAction::Open(0))));
         }
     }
     assert_eq!((app.current().agent, app.current().change), (0, 0));
     app.current_mut().panel = Panel::Files;
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert!(app.current().files.path().unwrap().ends_with("file-03"));
     app.current_mut().panel = Panel::Agents;
     app.focus_right = true;
     key(&mut app, Key::Down);
     draw(&mut app, 120, 24);
     assert_eq!(app.current().agent, 1);
-    assert!(visible(&app, app.layout.right, Action::Open(1)));
+    assert!(visible(
+        &app,
+        app.layout.right,
+        Action::View(ViewAction::Open(1))
+    ));
 }
 
 #[test]
@@ -1206,8 +1241,16 @@ fn wheel_over_tabs_and_overview_preserves_the_active_page() {
         MouseEventKind::ScrollDown,
     );
     draw(&mut app, 120, 24);
-    assert!(!visible(&app, body, Action::Session(1)));
-    assert!(visible(&app, body, Action::Session(2)));
+    assert!(!visible(
+        &app,
+        body,
+        Action::Sessions(SessionAction::Open(1))
+    ));
+    assert!(visible(
+        &app,
+        body,
+        Action::Sessions(SessionAction::Open(2))
+    ));
     assert!(app.current().active.is_none());
     for i in 1..=12 {
         app.current_mut().open(Page::Terminal(i))
@@ -1217,10 +1260,10 @@ fn wheel_over_tabs_and_overview_preserves_the_active_page() {
     pointer_event(&mut app, (tabs.x + 9, tabs.y), MouseEventKind::ScrollUp);
     draw(&mut app, 120, 24);
     assert_eq!(app.terminal(), Some(12));
-    assert!(!visible(&app, tabs, Action::Tab(11)));
+    assert!(!visible(&app, tabs, Action::Tabs(TabAction::Select(11))));
     key(&mut app, Key::Char(']'));
     draw(&mut app, 120, 24);
-    assert!(visible(&app, tabs, Action::Tab(0)));
+    assert!(visible(&app, tabs, Action::Tabs(TabAction::Select(0))));
 }
 
 #[test]
@@ -1298,8 +1341,12 @@ fn clicking_the_inherited_state_opens_a_nested_shell_in_its_own_checkout() {
     app.update(Ok(vec![parent, child]));
     app.current_mut().panel = Panel::Agents;
     draw(&mut app, 120, 24);
-    assert!(visible(&app, app.layout.right, Action::Session(2)));
-    click(&mut app, Action::Session(2));
+    assert!(visible(
+        &app,
+        app.layout.right,
+        Action::Sessions(SessionAction::Open(2))
+    ));
+    click(&mut app, Action::Sessions(SessionAction::Open(2)));
     assert_eq!(app.selected, 1);
     assert_eq!(app.focus_session, Some(2));
 }
@@ -1331,34 +1378,70 @@ fn workspace_keeps_a_folder_team_together_without_moving_input() {
         let rows = vec![nested, shell, child, lead.clone()];
         app.update(Ok(rows.clone()));
         draw(&mut app, width, 18);
-        assert!(visible(&app, app.layout.left, Action::Session(1)));
-        assert!(!visible(&app, app.layout.left, Action::Session(2)));
-        assert!(visible(&app, app.layout.left, Action::Switch(2)));
-        click(&mut app, Action::Session(1));
+        assert!(visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(1))
+        ));
+        assert!(!visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(2))
+        ));
+        assert!(visible(
+            &app,
+            app.layout.left,
+            Action::Worktrees(WorktreeAction::Switch(2))
+        ));
+        click(&mut app, Action::Sessions(SessionAction::Open(1)));
         app.attached = true;
         draw(&mut app, width, 18);
-        click(&mut app, Action::ToggleTeam(1));
+        click(&mut app, Action::Sessions(SessionAction::Team(1)));
         assert!(app.attached);
         assert_eq!(app.terminal(), Some(1));
         assert_eq!(app.selected, 0);
         app.update(Ok(rows));
         draw(&mut app, width, 18);
-        assert!(visible(&app, app.layout.left, Action::Session(2)));
-        assert!(!visible(&app, app.layout.left, Action::Session(3)));
-        assert!(visible(&app, app.layout.left, Action::Session(4)));
+        assert!(visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(2))
+        ));
+        assert!(!visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(3))
+        ));
+        assert!(visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(4))
+        ));
         key(&mut app, Key::F(6));
         key(&mut app, Key::Char('o'));
         draw(&mut app, width, 18);
-        assert!(!visible(&app, app.layout.left, Action::Session(4)));
+        assert!(!visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(4))
+        ));
         key(&mut app, Key::Char('o'));
         draw(&mut app, width, 18);
-        click(&mut app, Action::Session(4));
+        click(&mut app, Action::Sessions(SessionAction::Open(4)));
         assert_eq!(app.current().tree.root, repo);
         assert_eq!(app.focus_session, Some(4));
         app.update(Ok(vec![lead]));
         draw(&mut app, width, 18);
-        assert!(!visible(&app, app.layout.left, Action::ToggleTeam(1)));
-        assert!(visible(&app, app.layout.left, Action::Session(1)));
+        assert!(!visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Team(1))
+        ));
+        assert!(visible(
+            &app,
+            app.layout.left,
+            Action::Sessions(SessionAction::Open(1))
+        ));
     }
 }
 
@@ -1376,7 +1459,7 @@ fn expanding_above_the_selected_worktree_keeps_the_arrow_in_place() {
     let mut lead = session_row(1, None, &paths[0]);
     lead.agent_program = Some("aider".into());
     app.workers = (2..12)
-        .map(|id| sessions::Worker {
+        .map(|id| crate::sessions::Worker {
             id,
             parent: 1,
             name: format!("slc-worker-R{id}"),
@@ -1389,7 +1472,7 @@ fn expanding_above_the_selected_worktree_keeps_the_arrow_in_place() {
         .layout
         .left
         .positions()
-        .find(|p| app.layout.hit(*p) == Some(Action::ToggleTeam(1)))
+        .find(|p| app.layout.hit(*p) == Some(Action::Sessions(SessionAction::Team(1))))
         .unwrap();
     pointer_event(
         &mut app,
@@ -1397,11 +1480,18 @@ fn expanding_above_the_selected_worktree_keeps_the_arrow_in_place() {
         MouseEventKind::Down(MouseButton::Left),
     );
     draw(&mut app, 80, 10);
-    assert_eq!(app.layout.hit(arrow), Some(Action::ToggleTeam(1)));
+    assert_eq!(
+        app.layout.hit(arrow),
+        Some(Action::Sessions(SessionAction::Team(1)))
+    );
     assert_eq!(app.selected, 2);
     key(&mut app, Key::Up);
     draw(&mut app, 80, 10);
-    assert!(visible(&app, app.layout.left, Action::Switch(1)));
+    assert!(visible(
+        &app,
+        app.layout.left,
+        Action::Worktrees(WorktreeAction::Switch(1))
+    ));
 }
 
 #[test]
@@ -1410,12 +1500,12 @@ fn nested_workers_show_only_their_names_in_the_expanded_team() {
     let root = tmp.path().canonicalize().unwrap();
     let mut app = App::new(vec![root.clone()]).unwrap();
     app.workers = vec![
-        sessions::Worker {
+        crate::sessions::Worker {
             id: 3,
             parent: 2,
             name: "slc-worker-R3".into(),
         },
-        sessions::Worker {
+        crate::sessions::Worker {
             id: 2,
             parent: 1,
             name: "slc-worker-R2".into(),
@@ -1442,7 +1532,7 @@ fn nested_workers_show_only_their_names_in_the_expanded_team() {
             .any(|row| row.contains("▸3 ") && row.contains("job-1"))
     );
     assert!(!folded.iter().any(|row| row.contains("Worker")));
-    click(&mut app, Action::ToggleTeam(1));
+    click(&mut app, Action::Sessions(SessionAction::Team(1)));
     let expanded = sidebar(&mut app);
     let first = expanded
         .iter()
@@ -1450,9 +1540,13 @@ fn nested_workers_show_only_their_names_in_the_expanded_team() {
         .unwrap();
     assert!(expanded[first + 1].contains("└· Worker R3"));
     assert!(expanded[first + 1].find('·') > expanded[first].find('·'));
-    assert!(!visible(&app, app.layout.left, Action::Session(2)));
+    assert!(!visible(
+        &app,
+        app.layout.left,
+        Action::Sessions(SessionAction::Open(2))
+    ));
     assert_eq!(app.current().agent_count(), 1);
-    click(&mut app, Action::Toggle(0));
+    click(&mut app, Action::Projects(ProjectAction::Fold(0)));
     assert!(!sidebar(&mut app).iter().any(|row| row.contains("Worker")));
     app.update(Err("offline".into()));
     assert!(app.workers.is_empty() && app.expanded_teams.is_empty());
@@ -1468,11 +1562,15 @@ fn workspace_navigation_stays_identical_as_ordinary_jobs_arrive() {
             .draw(|frame| app.layout = ui::draw(frame, app))
             .unwrap();
         let area = app.layout.left;
-        assert!(visible(app, area, Action::Switch(0)));
-        assert!(
-            area.positions()
-                .all(|p| !matches!(app.layout.hit(p), Some(Action::Session(_))))
-        );
+        assert!(visible(
+            app,
+            area,
+            Action::Worktrees(WorktreeAction::Switch(0))
+        ));
+        assert!(area.positions().all(|p| !matches!(
+            app.layout.hit(p),
+            Some(Action::Sessions(SessionAction::Open(_)))
+        )));
         area.positions()
             .map(|p| terminal.backend().buffer()[p].symbol())
             .collect::<String>()
@@ -1495,12 +1593,12 @@ fn file_tab_offers_the_same_editor_by_keyboard_and_pointer() {
     fs::write(&path, "fn main() {}\n").unwrap();
     let mut app = App::new(vec![root]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert!(app.edit.is_none());
     key(&mut app, Key::Char('e'));
     assert_eq!(app.edit.take().unwrap().path, path);
     draw(&mut app, 44, 10);
-    click(&mut app, Action::Edit(0));
+    click(&mut app, Action::Files(FileAction::Edit(0)));
     assert_eq!(app.edit.take().unwrap().path, path);
     assert_eq!(app.current().tabs.len(), 1);
 }
@@ -1519,12 +1617,14 @@ fn terminal_created_outside_roots_stays_with_its_tab_until_closed() {
     app.update(Ok(vec![session_row(7, None, b.path())]));
     assert!(app.attached && !app.interrupted);
     assert!(app.trees[1].sessions.is_empty());
-    app.act(Action::Switch(1)).unwrap();
+    app.act(Action::Worktrees(WorktreeAction::Switch(1)))
+        .unwrap();
     app.update(Ok(vec![session_row(7, None, outside.path())]));
-    app.act(Action::Switch(0)).unwrap();
+    app.act(Action::Worktrees(WorktreeAction::Switch(0)))
+        .unwrap();
     assert_eq!(app.focus_session, Some(7));
     app.update(Ok(vec![session_row(7, None, b.path())]));
-    app.act(Action::Close).unwrap();
+    app.act(Action::Tabs(TabAction::CloseActive)).unwrap();
     assert!(app.current().sessions.is_empty());
     assert!(app.trees[1].session(7).is_some());
 }
@@ -1563,7 +1663,7 @@ fn terminal_missing_without_exit_stops_input_even_if_name_is_reused() {
     let mut app = App::new(vec![root.path().into()]).unwrap();
     let mut row = session_row(7, None, root.path());
     app.update(Ok(vec![row.clone()]));
-    app.act(Action::Session(7)).unwrap();
+    app.act(Action::Sessions(SessionAction::Open(7))).unwrap();
     app.attached = true;
     row.id = 8;
     app.update(Ok(vec![row]));
@@ -1585,8 +1685,8 @@ fn terminal_background_exit_keeps_the_other_worktree_attached() {
         session_row(1, None, a.path()),
         session_row(2, None, b.path()),
     ]));
-    app.act(Action::Session(1)).unwrap();
-    app.act(Action::Session(2)).unwrap();
+    app.act(Action::Sessions(SessionAction::Open(1))).unwrap();
+    app.act(Action::Sessions(SessionAction::Open(2))).unwrap();
     app.focus_session = None;
     app.attached = true;
     assert!(app.end_sessions(&[1].into()));
@@ -1615,34 +1715,34 @@ fn changes_tree_preserves_diff_selection_and_separate_section_folds() {
     fs::remove_dir_all(root.join("src")).unwrap();
     let mut app = App::new(vec![root.clone()]).unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Select(Panel::Changes));
-    click(&mut app, Action::ChangeTree(true));
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    click(&mut app, Action::Changes(ChangeAction::Tree(true)));
     let panel = app.layout.right;
-    click(&mut app, Action::Open(0));
+    click(&mut app, Action::View(ViewAction::Open(0)));
     assert!(app.diff.iter().any(|line| line == "-index"));
     // Collapse src/ui for the deletion. Staged and committed use the same path.
     key(&mut app, Key::Backspace);
     draw(&mut app, 120, 24);
-    assert!(!visible(&app, panel, Action::Open(0)));
-    assert!(visible(&app, panel, Action::Open(1)));
-    assert!(visible(&app, panel, Action::Open(2)));
-    click(&mut app, Action::Open(2));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(2))));
+    click(&mut app, Action::View(ViewAction::Open(2)));
     assert!(app.diff.iter().any(|line| line == "+branch"));
     let patch = app.diff.clone();
     let diff = app.current().page().cloned();
-    click(&mut app, Action::ToggleChanges(0));
-    click(&mut app, Action::ChangeTree(false));
-    assert!(!visible(&app, panel, Action::Open(0)));
-    assert!(visible(&app, panel, Action::Open(2)));
+    click(&mut app, Action::Changes(ChangeAction::Fold(0)));
+    click(&mut app, Action::Changes(ChangeAction::Tree(false)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(2))));
     key(&mut app, Key::Backspace);
     draw(&mut app, 120, 24);
-    assert!(!visible(&app, panel, Action::Open(2)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(2))));
     key(&mut app, Key::Enter);
     key(&mut app, Key::Char('o'));
     draw(&mut app, 120, 24);
-    click(&mut app, Action::ToggleChanges(0));
-    assert!(!visible(&app, panel, Action::Open(0)));
-    assert!(visible(&app, panel, Action::Open(2)));
+    click(&mut app, Action::Changes(ChangeAction::Fold(0)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(2))));
     assert_eq!(app.current().page(), diff.as_ref());
     assert_eq!(app.diff, patch);
     fs::write(root.join("another"), "new").unwrap();
@@ -1667,21 +1767,24 @@ fn changes_tree_uses_checkout_relative_folders_and_keeps_terminal_focus() {
     let mut app = App::new(vec![root.clone()]).unwrap();
     let w = app.current_mut();
     w.panel = Panel::Changes;
-    w.set_changes(changes::scan(&root, Some(&["alpha".into(), "beta".into()])));
+    w.set_changes(crate::changes::scan(
+        &root,
+        Some(&["alpha".into(), "beta".into()]),
+    ));
     app.attached = true;
     draw(&mut app, 120, 24);
-    click(&mut app, Action::ChangeTree(true));
+    click(&mut app, Action::Changes(ChangeAction::Tree(true)));
     let panel = app.layout.right;
     // Each checkout has a heading, a section, one directory and one file.
     assert_eq!(app.current().change_rows().lines.len(), 8);
-    click(&mut app, Action::ToggleChanges(2));
+    click(&mut app, Action::Changes(ChangeAction::Fold(2)));
     assert!(app.attached);
-    assert!(!visible(&app, panel, Action::Open(0)));
-    assert!(visible(&app, panel, Action::Open(1)));
-    click(&mut app, Action::ToggleChanges(1));
-    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
+    click(&mut app, Action::Changes(ChangeAction::Fold(1)));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.attached);
-    click(&mut app, Action::Open(1));
+    click(&mut app, Action::View(ViewAction::Open(1)));
     assert!(app.diff.iter().any(|line| line == "+beta"));
     assert_eq!(
         app.current().page(),
@@ -1696,10 +1799,10 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     app.focus_right = true;
     let w = app.current_mut();
     w.panel = Panel::Changes;
-    w.set_changes(changes::Report {
+    w.set_changes(crate::changes::Report {
         items: ["a.txt", "src/z.rs", "src/a.rs"]
             .into_iter()
-            .map(|path| changes::Change {
+            .map(|path| crate::changes::Change {
                 key: path.into(),
                 status: "M".into(),
                 comparison: None,
@@ -1712,7 +1815,11 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     draw(&mut app, 44, 10);
     let panel = app.layout.right;
     for mode in [true, false] {
-        assert!(visible(&app, panel, Action::ChangeTree(mode)));
+        assert!(visible(
+            &app,
+            panel,
+            Action::Changes(ChangeAction::Tree(mode))
+        ));
     }
     key(&mut app, Key::Up);
     assert_eq!(app.current().change, 1);
@@ -1720,13 +1827,13 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     assert_eq!(app.current().change, 2);
     key(&mut app, Key::Backspace);
     draw(&mut app, 44, 10);
-    assert!(!visible(&app, panel, Action::Open(1)));
+    assert!(!visible(&app, panel, Action::View(ViewAction::Open(1))));
     key(&mut app, Key::Down);
     assert_eq!(app.current().change, 0);
     key(&mut app, Key::Up);
     key(&mut app, Key::Enter);
     draw(&mut app, 44, 10);
-    assert!(visible(&app, panel, Action::Open(1)));
+    assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.current().tabs.is_empty());
 }
 
@@ -1737,7 +1844,7 @@ fn tab_fixture(root: &Path) -> App {
     let mut app = App::new(vec![root.into()]).unwrap();
     draw(&mut app, 150, 24);
     for i in 0..4 {
-        app.act(Action::Open(i)).unwrap();
+        app.act(Action::View(ViewAction::Open(i))).unwrap();
     }
     draw(&mut app, 150, 24);
     app
@@ -1923,10 +2030,11 @@ fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
     fs::write(root.join("src/main.rs"), "hello").unwrap();
     let mut app = App::new(vec![root.clone()]).unwrap();
     app.current_mut().panel = Panel::Changes;
-    app.current_mut().set_changes(changes::scan(&root, None));
+    app.current_mut()
+        .set_changes(crate::changes::scan(&root, None));
     draw(&mut app, 120, 24);
     let row = (0..24)
-        .find(|&y| app.layout.hit((119, y).into()) == Some(Action::Open(0)))
+        .find(|&y| app.layout.hit((119, y).into()) == Some(Action::View(ViewAction::Open(0))))
         .unwrap();
     pointer_event(
         &mut app,
@@ -1939,7 +2047,7 @@ fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
     draw(&mut app, 120, 24);
     let at = (0..24)
         .flat_map(|y| (0..20).map(move |x| (x, y)))
-        .find(|&p| app.layout.hit(p.into()) == Some(Action::Switch(0)))
+        .find(|&p| app.layout.hit(p.into()) == Some(Action::Worktrees(WorktreeAction::Switch(0))))
         .unwrap();
     pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
     rendered_point(&mut app, "New shell here", 120, 24);
@@ -2069,7 +2177,7 @@ fn file_panes_pan_and_wrap_independently_without_changing_focus() {
     app.current_mut().select(1);
     app.load().unwrap();
     draw(&mut app, 120, 24);
-    click(&mut app, Action::Pan(0, 8));
+    click(&mut app, Action::Files(FileAction::Pan(0, 8)));
     rendered_point(&mut app, "Col 9", 180, 24);
     draw(&mut app, 120, 24);
     let body = app
@@ -2090,7 +2198,7 @@ fn file_panes_pan_and_wrap_independently_without_changing_focus() {
     assert_eq!(app.file_preview(0).unwrap().view().left, 12);
     pointer_event(&mut app, (body.x, body.y), MouseEventKind::ScrollLeft);
     assert_eq!(app.file_preview(0).unwrap().view().left, 8);
-    click(&mut app, Action::Wrap(0));
+    click(&mut app, Action::Files(FileAction::Wrap(0)));
     pointer_event(&mut app, (body.x, body.y), MouseEventKind::ScrollDown);
     let passive = app.file_preview(0).unwrap().view();
     assert!(passive.wrap && passive.byte > 0);
@@ -2106,10 +2214,10 @@ fn file_panes_pan_and_wrap_independently_without_changing_focus() {
     )))
     .unwrap();
     assert!(app.file_preview(1).unwrap().view().wrap);
-    app.act(Action::Tab(0)).unwrap();
+    app.act(Action::Tabs(TabAction::Select(0))).unwrap();
     draw(&mut app, 120, 24);
     assert_eq!(app.file_preview(0).unwrap().view(), passive);
-    click(&mut app, Action::Wrap(1));
+    click(&mut app, Action::Files(FileAction::Wrap(1)));
     let view = app.file_preview(1).unwrap().view();
     assert!(!view.wrap);
     assert_eq!(view.left, 8);
@@ -2124,15 +2232,15 @@ fn compact_file_preview_has_pan_and_wrap_controls() {
     app.current_mut().open(Page::File(path));
     app.load().unwrap();
     draw(&mut app, 44, 10);
-    click(&mut app, Action::Pan(0, 8));
+    click(&mut app, Action::Files(FileAction::Pan(0, 8)));
     assert_eq!(app.file_preview(0).unwrap().view().left, 8);
     draw(&mut app, 44, 10);
-    click(&mut app, Action::Wrap(0));
+    click(&mut app, Action::Files(FileAction::Wrap(0)));
     assert!(app.file_preview(0).unwrap().view().wrap);
     draw(&mut app, 44, 10);
-    click(&mut app, Action::Wrap(0));
+    click(&mut app, Action::Files(FileAction::Wrap(0)));
     draw(&mut app, 44, 10);
-    click(&mut app, Action::Pan(0, -8));
+    click(&mut app, Action::Files(FileAction::Pan(0, -8)));
     assert_eq!(app.file_preview(0).unwrap().view().left, 0);
 }
 
@@ -2324,7 +2432,7 @@ fn new_file_wrap_default_never_overwrites_a_tab_choice() {
     app.preferences.choose(&crate::files::WRAP, 1);
     app.open_right(Some(0)).unwrap();
     assert!(app.current().tabs[0].text_view.wrap);
-    app.act(Action::Wrap(0)).unwrap();
+    app.act(Action::Files(FileAction::Wrap(0))).unwrap();
     app.open_right(Some(0)).unwrap();
     assert!(!app.current().tabs[0].text_view.wrap);
 }
@@ -2394,7 +2502,9 @@ fn hover_and_tap_change_the_control_without_activating_on_motion() {
     };
     let initial = render(&mut app);
     let at = (0..140)
-        .find(|&x| app.layout.hit((x, 0).into()) == Some(Action::Select(Panel::Agents)))
+        .find(|&x| {
+            app.layout.hit((x, 0).into()) == Some(Action::View(ViewAction::Select(Panel::Agents)))
+        })
         .unwrap();
     let hover = pointer_at((at, 0), MouseEventKind::Moved);
     assert!(app.redraw_for_input(&hover));
@@ -2421,6 +2531,6 @@ fn hover_and_tap_change_the_control_without_activating_on_motion() {
     assert_ne!(idle[(key, 0)].bg, idle[(key + 3, 0)].bg);
     assert_eq!(
         app.layout.hit((key, 0).into()),
-        Some(Action::Select(Panel::Agents))
+        Some(Action::View(ViewAction::Select(Panel::Agents)))
     );
 }

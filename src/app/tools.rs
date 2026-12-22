@@ -1,0 +1,61 @@
+//! Executables from the user's configuration, started in the worktree.
+use super::*;
+
+use crate::{
+    config_dir,
+    tools::{Running, Tool, discover},
+};
+
+#[derive(Default)]
+pub struct Tools {
+    pub list: Vec<Tool>,
+    running: Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ToolAction {
+    Launch(usize),
+}
+
+pub const FIRST: Command = Command {
+    name: "Start first tool",
+    key: "b",
+    bindings: &[char('b').once()],
+    help: HelpRow::Shared,
+    action: |app| available(app).then_some(Action::Tools(ToolAction::Launch(0))),
+    available,
+};
+
+fn available(app: &App) -> bool {
+    !app.tools.list.is_empty()
+}
+
+impl Tools {
+    pub fn load() -> Self {
+        Self {
+            list: config_dir()
+                .map(|dir| discover(&dir.join("tools")))
+                .unwrap_or_default(),
+            running: Running::default(),
+        }
+    }
+}
+
+impl ToolAction {
+    pub fn run(self, app: &mut App) -> Result<(), String> {
+        let Self::Launch(index) = self;
+        app.error = None;
+        let root = &app.trees[app.selected].tree.root;
+        app.tools.running.launch(&app.tools.list[index], root)
+    }
+}
+
+impl App {
+    pub fn poll_tools(&mut self) -> bool {
+        let Some(error) = self.tools.running.poll() else {
+            return false;
+        };
+        self.error = Some(error);
+        true
+    }
+}

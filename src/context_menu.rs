@@ -1,10 +1,15 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
-use crate::{Action, App, Event, Key, MouseButton, MouseEventKind, Page, Panel, Worktree, theme};
+use crate::app::{
+    ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction, ViewAction,
+    WorktreeAction, command,
+};
+use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
     overlay::{Flow, Overlay},
     ui::{ClearOverlay, Layout},
 };
+use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -158,9 +163,13 @@ impl App {
         let mut add = |label: &str, item| rows.push((label.to_owned(), item));
         use Item::*;
         match self.layout.hit(at) {
-            Some(action @ (Action::Tab(_) | Action::CloseTab(_) | Action::Close)) => {
+            Some(
+                action @ (Action::Tabs(TabAction::Select(_))
+                | Action::Tabs(TabAction::Close(_))
+                | Action::Tabs(TabAction::CloseActive)),
+            ) => {
                 let i = match action {
-                    Action::Tab(i) | Action::CloseTab(i) => i,
+                    Action::Tabs(TabAction::Select(i)) | Action::Tabs(TabAction::Close(i)) => i,
                     _ => w.active?,
                 };
                 let scope = TabScope::new(w, i)?;
@@ -171,7 +180,7 @@ impl App {
                         CloseTabs(i, Close::Selected),
                     );
                 } else {
-                    add("Close tab", CloseTabs(i, Close::Selected));
+                    add(command::tabs::CLOSE.name, CloseTabs(i, Close::Selected));
                 }
                 if count < scope.indices.len() {
                     add("Close other tabs", CloseTabs(i, Close::Others));
@@ -187,12 +196,15 @@ impl App {
                 }
                 tabs = Some(scope);
                 if let Page::File(path) = &w.tabs[i].page {
-                    add("Edit file", Run(Action::Edit(i)));
+                    add(
+                        command::files::EDIT.name,
+                        Run(Action::Files(FileAction::Edit(i))),
+                    );
                     add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
                 }
             }
-            Some(Action::Open(i)) => match w.panel {
+            Some(Action::View(ViewAction::Open(i))) => match w.panel {
                 Panel::Files => {
                     let (path, directory, expanded) = w.files.entry_at(i)?;
                     if directory {
@@ -202,11 +214,11 @@ impl App {
                             } else {
                                 "Expand folder"
                             },
-                            Run(Action::Open(i)),
+                            Run(Action::View(ViewAction::Open(i))),
                         );
                     } else {
-                        add("Open file", Run(Action::Open(i)));
-                        add("Edit file", EditFile(i));
+                        add("Open file", Run(Action::View(ViewAction::Open(i))));
+                        add(command::files::EDIT.name, EditFile(i));
                         add("Save snapshot", Save(path.into()));
                     }
                     add("Copy path", Copy(path.into()));
@@ -214,7 +226,7 @@ impl App {
                 Panel::Changes => {
                     let key = &w.changes.items.get(i)?.key;
                     pages.push(Page::Diff(key.clone()));
-                    add("Open diff", Run(Action::Open(i)));
+                    add("Open diff", Run(Action::View(ViewAction::Open(i))));
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -222,21 +234,24 @@ impl App {
                         } else {
                             "Show tree"
                         },
-                        Run(Action::ChangeTree(!w.change_tree)),
+                        Run(Action::Changes(ChangeAction::Tree(!w.change_tree))),
                     );
                 }
                 Panel::Agents => {
                     pages.push(w.agent_page(i)?);
-                    add("Open conversation", Run(Action::Open(i)));
-                    add("New shell", Run(Action::New));
+                    add("Open conversation", Run(Action::View(ViewAction::Open(i))));
+                    add(
+                        command::sessions::NEW.name,
+                        Run(Action::Sessions(SessionAction::New)),
+                    );
                 }
             },
-            Some(Action::ToggleChanges(line)) => {
+            Some(Action::Changes(ChangeAction::Fold(line))) => {
                 let row = w.change_rows().lines.get(line)?;
                 pages.push(Page::Diff(w.changes.items.get(row.index)?.key.clone()));
                 add(
                     if row.folded { "Expand" } else { "Collapse" },
-                    Run(Action::ToggleChanges(line)),
+                    Run(Action::Changes(ChangeAction::Fold(line))),
                 );
                 add(
                     if w.change_tree {
@@ -244,11 +259,14 @@ impl App {
                     } else {
                         "Show tree"
                     },
-                    Run(Action::ChangeTree(!w.change_tree)),
+                    Run(Action::Changes(ChangeAction::Tree(!w.change_tree))),
                 );
-                add("Refresh", Run(Action::Refresh));
+                add(
+                    command::worktrees::REFRESH.name,
+                    Run(Action::Worktrees(WorktreeAction::Refresh)),
+                );
             }
-            Some(Action::Toggle(i)) => {
+            Some(Action::Projects(ProjectAction::Fold(i))) => {
                 let tree = &self.trees.get(i)?.tree;
                 add(
                     if self.collapsed.contains(&tree.project) {
@@ -256,35 +274,58 @@ impl App {
                     } else {
                         "Collapse project"
                     },
-                    Run(Action::Toggle(i)),
+                    Run(Action::Projects(ProjectAction::Fold(i))),
                 );
                 if tree.git {
-                    add("Add worktree", Run(Action::Add(i)));
+                    add(
+                        command::worktrees::ADD.name,
+                        Run(Action::Worktrees(WorktreeAction::Add(i))),
+                    );
                 }
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
-                    add("Remove project…", Run(Action::RemoveProject(i)));
+                    add(
+                        command::projects::REMOVE.name,
+                        Run(Action::Projects(ProjectAction::Remove(i))),
+                    );
                 }
             }
-            Some(Action::Switch(i)) => {
+            Some(Action::Worktrees(WorktreeAction::Switch(i))) => {
                 let tree = &self.trees.get(i)?.tree;
-                add("Open worktree", Run(Action::Switch(i)));
+                add(
+                    "Open worktree",
+                    Run(Action::Worktrees(WorktreeAction::Switch(i))),
+                );
                 add("New shell here", Shell(i));
                 if tree.git {
-                    add("Add worktree", Run(Action::Add(i)));
+                    add(
+                        command::worktrees::ADD.name,
+                        Run(Action::Worktrees(WorktreeAction::Add(i))),
+                    );
                 }
                 add("Copy path", Copy(tree.root.clone()));
             }
-            Some(Action::Session(id)) => {
+            Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;
-                add("Open session", Run(Action::Session(id)));
+                add(
+                    "Open session",
+                    Run(Action::Sessions(SessionAction::Open(id))),
+                );
                 add("New shell here", Shell(owner));
             }
             _ => {
                 let pane = self.layout.tab_strip(at)?;
-                add("New shell", Run(pane.map_or(Action::New, Action::NewIn)));
-                for (i, tool) in self.tools.iter().enumerate() {
-                    add(&format!("Open {}", tool.name), Run(Action::Tool(i)));
+                add(
+                    command::sessions::NEW.name,
+                    Run(pane.map_or(Action::Sessions(SessionAction::New), |i| {
+                        Action::Sessions(SessionAction::NewIn(i))
+                    })),
+                );
+                for (i, tool) in self.tools.list.iter().enumerate() {
+                    add(
+                        &format!("Open {}", tool.name),
+                        Run(Action::Tools(ToolAction::Launch(i))),
+                    );
                 }
                 // In the overview, a combined strip identifies a pane only if there is one.
                 let target = pane.or(w.active).or_else(|| {
@@ -348,14 +389,14 @@ impl App {
             Item::CloseTabs(i, how) => self.close_tabs(i, how)?,
             Item::Range(i) => self.mark_tab(i, true)?,
             Item::EditFile(i) => {
-                self.act(Action::Open(i))?;
+                self.act(Action::View(ViewAction::Open(i)))?;
                 if let Some(tab) = self.current().active {
-                    return self.act(Action::Edit(tab));
+                    return self.act(Action::Files(FileAction::Edit(tab)));
                 }
             }
             Item::Shell(i) => {
                 self.switch(i)?;
-                return self.act(Action::New);
+                return self.act(Action::Sessions(SessionAction::New));
             }
             Item::Save(path) => self.overlay.open(
                 crate::saved::Browser::capture(&self.current().tree, &path)

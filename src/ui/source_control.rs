@@ -12,7 +12,7 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
             cut(bar, 1 + width * i as u16, width),
             name,
             tree == mode,
-            Action::ChangeTree(mode),
+            Action::Changes(ChangeAction::Tree(mode)),
         );
     }
 }
@@ -86,9 +86,9 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
             Node::Repo(_) | Node::Section(_) => heading(f, layout, w, area, line, false),
             Node::Directory(_) | Node::File => {
                 let action = if matches!(entry.node, Node::File) {
-                    Action::Open(entry.index)
+                    Action::View(ViewAction::Open(entry.index))
                 } else {
-                    Action::ToggleChanges(line)
+                    Action::Changes(ChangeAction::Fold(line))
                 };
                 layout.add(area, action);
                 path_row(f, w, area, line, marked);
@@ -163,7 +163,7 @@ fn heading(
         );
     }
     if enabled {
-        layout.add(area, Action::ToggleChanges(line));
+        layout.add(area, Action::Changes(ChangeAction::Fold(line)));
     }
 }
 

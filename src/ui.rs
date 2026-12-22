@@ -1,3 +1,7 @@
+use crate::app::{
+    ChangeAction, Command, FileAction, ProjectAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
+};
 use crate::{
     Action, App,
     panes::{Geometry, Passive},
@@ -122,7 +126,10 @@ fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
             area.width.saturating_sub(width),
             width.min(area.width),
         );
-        layout.add(target, Action::Session(s.activity.source.0));
+        layout.add(
+            target,
+            Action::Sessions(SessionAction::Open(s.activity.source.0)),
+        );
     }
 }
 
@@ -228,11 +235,18 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             if i == 2 { a.width } else { third },
         );
         let key = if app.show_keys() {
-            ["1", "2", "3"][i]
+            command::view::PANELS[i].key
         } else {
             ""
         };
-        layout.shortcut(f, slot, key, title, w.panel == panel, Action::Select(panel));
+        layout.shortcut(
+            f,
+            slot,
+            key,
+            title,
+            w.panel == panel,
+            Action::View(ViewAction::Select(panel)),
+        );
     }
     let body = Rect::new(a.x, a.y + 2, a.width, a.height - 2);
     if w.panel == Panel::Changes {
@@ -261,7 +275,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         cut(strip(a, 1), a.width - 4, 4),
         "↻",
         false,
-        Action::Refresh,
+        Action::Worktrees(WorktreeAction::Refresh),
     );
     let message = match w.panel {
         Panel::Files => {
@@ -272,7 +286,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 if w.files.entry_at(i).is_none() {
                     break;
                 }
-                layout.add(r, Action::Open(i))
+                layout.add(r, Action::View(ViewAction::Open(i)))
             }
             return;
         }
@@ -319,7 +333,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 ]),
             );
             session_labels(f, layout, r, 4, s, (tone, state), detail);
-            layout.add(r, Action::Open(i));
+            layout.add(r, Action::View(ViewAction::Open(i)));
             link_source(layout, r, s);
             continue;
         } else {
@@ -337,7 +351,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
                 .unwrap_or_else(|| format!("#{}", rec.at));
             row(f, r, 1, format!("    {name}").fg(palette.muted))
         }
-        layout.add(r, Action::Open(i))
+        layout.add(r, Action::View(ViewAction::Open(i)))
     }
 }
 
@@ -372,11 +386,19 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     let button = if a.width < 27 { 2 } else { 3 };
     let start = if home { button } else { 0 };
     if home {
-        layout.button(f, cut(a, 0, button), "⌂", w.active.is_none(), Action::Home);
+        layout.button(
+            f,
+            cut(a, 0, button),
+            "⌂",
+            w.active.is_none(),
+            Action::View(ViewAction::Home),
+        );
     }
     let new = pane
         .filter(|&i| Some(i) != w.active)
-        .map_or(Action::New, Action::NewIn);
+        .map_or(Action::Sessions(SessionAction::New), |i| {
+            Action::Sessions(SessionAction::NewIn(i))
+        });
     layout.button(f, cut(a, a.width - button, button), "+", false, new);
     if w.tabs.is_empty() {
         row(
@@ -455,12 +477,12 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             Line::from(name.fg(ink))
         };
         row(f, text, 0, if active || shown { line.bold() } else { line });
-        layout.add(r, Action::Tab(index));
+        layout.add(r, Action::Tabs(TabAction::Select(index)));
         if shown {
             let close = if active {
-                Action::Close
+                Action::Tabs(TabAction::CloseActive)
             } else {
-                Action::CloseTab(index)
+                Action::Tabs(TabAction::Close(index))
             };
             layout.button(f, cut(r, width - 3, 3), "×", false, close)
         }
@@ -474,14 +496,14 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             cut(a, start, inset),
             "‹",
             false,
-            Action::ShowTab(previous),
+            Action::Tabs(TabAction::Show(previous)),
         );
         layout.button(
             f,
             cut(a, a.width - button - inset, inset),
             "›",
             false,
-            Action::ShowTab(next),
+            Action::Tabs(TabAction::Show(next)),
         );
     }
 }
@@ -666,7 +688,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             cut(strip(r, 5), 0, 18),
             "+ Open project",
             true,
-            Action::Project,
+            Action::Projects(ProjectAction::Open),
         );
         let bottom = strip(a, a.height - 1);
         paint(f, bottom, palette.rule);
@@ -764,7 +786,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             };
             let title = if selected
                 && let Page::Terminal(id) = page
-                && let Some((session, link)) = &app.reply
+                && let Some((session, link)) = &app.reply.link
                 && session == id
                 && crumb.width >= 10
             {
@@ -783,9 +805,9 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
                     layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
                 };
                 if compact || !app.show_keys() {
-                    control(5, "Edit", true, Action::Edit(pane.tab));
+                    control(5, "Edit", true, Action::Files(FileAction::Edit(pane.tab)));
                 } else {
-                    control(8, "Edit", true, Action::Edit(pane.tab));
+                    control(8, "Edit", true, Action::Files(FileAction::Edit(pane.tab)));
                 }
                 if let Some(file) = app.file_preview(pane.tab) {
                     let wrap = file.view().wrap;
@@ -793,12 +815,22 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
                         if compact { 5 } else { 8 },
                         if wrap && !compact { "✓ Wrap" } else { "Wrap" },
                         wrap,
-                        Action::Wrap(pane.tab),
+                        Action::Files(FileAction::Wrap(pane.tab)),
                     );
                     if file.max_left() > 0 {
                         let width = if compact { 2 } else { 3 };
-                        control(width, "›", false, Action::Pan(pane.tab, 8));
-                        control(width, "‹", false, Action::Pan(pane.tab, -8));
+                        control(
+                            width,
+                            "›",
+                            false,
+                            Action::Files(FileAction::Pan(pane.tab, 8)),
+                        );
+                        control(
+                            width,
+                            "‹",
+                            false,
+                            Action::Files(FileAction::Pan(pane.tab, -8)),
+                        );
                         if file.view().left > 0 && crumb.width >= 48 {
                             let position = format!("Col {}", file.view().left + 1);
                             end -= position.len() as u16 + 1;
@@ -933,38 +965,43 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
-        buttons.push(("Enter", "Terminal", Action::Connect))
+        let connect = Action::Sessions(SessionAction::Connect);
+        buttons.push((command::view::ENTER.key, "Terminal", connect))
     }
+    if !app.wide && left == 0 {
+        let show = Action::View(ViewAction::Workspace);
+        buttons.push((command::view::SIDEBAR.key, "Workspace", show))
+    } else if !app.wide && right == 0 {
+        let show = Action::View(ViewAction::Select(w.panel));
+        buttons.push((command::view::SIDEBAR.key, "Panels", show));
+    }
+    let mut offer = |command: &Command, title| {
+        if (command.available)(app)
+            && let Some(action) = (command.action)(app)
+        {
+            buttons.push((command.key, title, action));
+        }
+    };
     if app.wide {
-        buttons.push(("Space", "Restore", Action::Wide))
-    } else if left == 0 {
-        buttons.push(("Tab", "Workspace", Action::Workspace))
-    } else if right == 0 {
-        buttons.push(("Tab", "Panels", Action::Select(w.panel)));
+        offer(&command::view::WIDE, "Restore");
     }
-    buttons.extend([
-        ("i", "Saved", Action::Saved),
-        ("?", "Keys", Action::Help),
-        ("n", "Shell", Action::New),
-    ]);
-    if let Some(tool) = app.tools.first() {
-        buttons.push(("b", tool.name.as_str(), Action::Tool(0)));
+    offer(&command::general::SAVED, "Saved");
+    offer(&command::general::HELP, "Keys");
+    offer(&command::sessions::NEW, "Shell");
+    if let Some(tool) = app.tools.list.first() {
+        offer(&command::tools::FIRST, tool.name.as_str());
     }
     if !app.wide {
-        buttons.push(("Space", "Focus", Action::Wide));
+        offer(&command::view::WIDE, "Focus");
     }
-    if w.active.is_some()
-        && let Some(tree) = &w.dock
-    {
-        if matches!(tree, crate::dock::Dock::Split { .. }) {
-            buttons.push(("u", "Unsplit", Action::Unsplit));
-        }
-        if w.active.is_some_and(|i| w.group_tabs(i).len() > 1) {
-            buttons.push(("v", "Split right", Action::Split(crate::dock::Edge::Right)));
-            buttons.push(("s", "Split below", Action::Split(crate::dock::Edge::Bottom)));
-        }
+    for command in [
+        &command::tabs::UNSPLIT,
+        &command::tabs::SPLIT_RIGHT,
+        &command::tabs::SPLIT_BELOW,
+    ] {
+        offer(command, command.name);
     }
-    buttons.push(("t", "Theme", Action::Theme));
+    offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;
     let quit_width = if show { 10 } else { 6 };
@@ -982,7 +1019,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     layout.shortcut(
         f,
         cut(bottom, x, quit_width),
-        if show { "q" } else { "" },
+        if show { command::general::QUIT.key } else { "" },
         "Quit",
         false,
         Action::Quit,

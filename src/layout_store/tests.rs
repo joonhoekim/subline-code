@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
-    Action, Page, Panel, Session,
+    Action, Page, Panel,
+    app::WorktreeAction,
     dock::{Dock, Edge},
+    sessions::Session,
     ui, workspace,
 };
 use ratatui::{Terminal, backend::TestBackend};
@@ -346,7 +348,8 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
     assert_eq!(next.terminal(), Some(42));
     assert_eq!(next.layout.geometry.panes.len(), 2);
     assert!(!next.attached && !next.focus_after_layout());
-    next.act(Action::Switch(0)).unwrap();
+    next.act(Action::Worktrees(WorktreeAction::Switch(0)))
+        .unwrap();
     assert!(!next.focus_after_layout());
     next.handle(crossterm::event::Event::Paste("do not send".into()))
         .unwrap();

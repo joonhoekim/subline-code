@@ -171,7 +171,7 @@ mod tests {
             match event {
                 Event::Key(k) if k.code == Key::Esc => Ok(Flow::Close),
                 Event::Key(_) => Ok(Flow::then(|app| {
-                    app.overlay.open(crate::ui::Help);
+                    app.overlay.open(crate::ui::Help::default());
                     Ok(true)
                 })),
                 _ => Err("no".into()),

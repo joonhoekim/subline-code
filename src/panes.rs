@@ -1,9 +1,10 @@
 //! Convert a saved dock tree to cell rectangles. A temporary screen resize
 //! never rewrites the worktree's layout or closes a tab.
 use crate::{
-    App, Live, Page,
+    App, Page,
     dock::{Dock, Edge},
     files::Preview,
+    live::Live,
     sessions::clean,
 };
 use ratatui::layout::{Position, Rect};

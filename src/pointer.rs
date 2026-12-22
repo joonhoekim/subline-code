@@ -1,3 +1,4 @@
+use crate::app::{FileAction, TabAction};
 use crate::{Action, App, panes::Divider};
 use crossterm::event::{
     KeyModifiers,
@@ -35,7 +36,7 @@ impl App {
             Down(Left) => {
                 self.drag = None;
                 if let Some(action) = self.layout.hit(p) {
-                    if let Action::Tab(index) = action {
+                    if let Action::Tabs(TabAction::Select(index)) = action {
                         if m.modifiers.intersects(
                             KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
                         ) {
@@ -58,7 +59,7 @@ impl App {
                     self.drag = Some(Drag::Sidebar(i));
                 } else if let Some(pane) = self.layout.geometry.at(p) {
                     if Some(pane.tab) != self.current().active {
-                        return self.act(Action::Tab(pane.tab));
+                        return self.act(Action::Tabs(TabAction::Select(pane.tab)));
                     }
                     self.focus_right = false;
                     if !self.attached {
@@ -97,14 +98,17 @@ impl App {
                             if let Some(strip) = self.layout.tab_strip(p) {
                                 let w = self.current();
                                 let to = match self.layout.hit(p) {
-                                    Some(Action::Tab(i) | Action::CloseTab(i)) => i,
-                                    Some(Action::Close) => w.active.unwrap(),
+                                    Some(
+                                        Action::Tabs(TabAction::Select(i))
+                                        | Action::Tabs(TabAction::Close(i)),
+                                    ) => i,
+                                    Some(Action::Tabs(TabAction::CloseActive)) => w.active.unwrap(),
                                     _ => strip
                                         .and_then(|i| w.group_tabs(i).last().copied())
                                         .unwrap_or(index),
                                 };
                                 if index == to {
-                                    return self.act(Action::Tab(index));
+                                    return self.act(Action::Tabs(TabAction::Select(index)));
                                 }
                                 let destination = w.tabs[to].group;
                                 let move_pane =
@@ -149,7 +153,7 @@ impl App {
                 } else {
                     4
                 };
-                return self.act(Action::Pan(pane.tab, delta));
+                return self.act(Action::Files(FileAction::Pan(pane.tab, delta)));
             }
             ScrollUp | ScrollDown if self.drag.is_none() => {
                 let by = if matches!(m.kind, ScrollUp) { -1 } else { 1 };
