@@ -9,6 +9,7 @@ mod changes;
 pub mod commands;
 pub mod commit;
 pub mod decisions;
+pub mod explorer;
 pub mod files;
 pub mod forge;
 pub mod history;
@@ -39,6 +40,7 @@ pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use decisions::DecisionAction;
+pub use explorer::ExplorerAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use history::HistoryAction;
@@ -62,8 +64,9 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, blame, branch, commit, files, forge, history, projects, quick,
-        resources, review, search, selection, sessions, tabs, tools, transcript, view, worktrees,
+        agents, automations, before, blame, branch, commit, explorer, files, forge, history,
+        projects, quick, resources, review, search, selection, sessions, tabs, tools, transcript,
+        view, worktrees,
     };
 }
 
@@ -99,6 +102,7 @@ pub enum Action {
     Quick(QuickAction),
     Read(ReadAction),
     Files(FileAction),
+    Explorer(ExplorerAction),
     Changes(ChangeAction),
     Review(ReviewAction),
     Selection(SelectionAction),
@@ -145,6 +149,7 @@ impl Action {
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
+            Action::Explorer(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
@@ -223,6 +228,8 @@ pub struct App {
     pub links: links::Links,
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
+    pub explorer: explorer::Explorer,
+    pub pictures: crate::pictures::Pictures,
     pub board: crate::decisions::Board,
     pub resources: resources::Resources,
     /// The session that got the last selection.
@@ -305,6 +312,8 @@ impl App {
             links: Default::default(),
             jump: Default::default(),
             forge: Default::default(),
+            explorer: Default::default(),
+            pictures: Default::default(),
             board: Default::default(),
             resources: Default::default(),
             sent_to: None,
@@ -330,12 +339,7 @@ impl App {
             return Ok(true);
         }
         if !action.keeps_terminal() {
-            self.starting = None;
-            self.error = None;
-            self.pending = None;
-            if self.attached {
-                self.detach()
-            }
+            self.leave_terminal();
         }
         match action {
             Action::Projects(a) => a.run(self)?,
@@ -346,6 +350,7 @@ impl App {
             Action::Quick(a) => a.run(self)?,
             Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
+            Action::Explorer(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
             Action::Selection(a) => a.run(self)?,
@@ -391,6 +396,8 @@ impl App {
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
             || self.staging.busy()
+            || self.explorer.progress().is_some()
+            || self.pictures.waiting()
             || self.find_waits()
             || self.links.waiting()
             || crate::sync::reads(self)
@@ -409,6 +416,8 @@ impl App {
             || self.poll_reopening()
             || self.poll_notes()
             || self.poll_staging()
+            || self.poll_explorer()
+            || self.poll_pictures()
             || self.poll_commits()
             || self.poll_branches()
             || self.poll_resources()

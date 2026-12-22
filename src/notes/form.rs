@@ -80,14 +80,19 @@ impl Form {
         Self::new(About::Code(place), root, "")
     }
 
-    /// `line` is where the reader is. The numbers can be changed.
-    pub fn file(root: PathBuf, path: PathBuf, line: usize) -> Self {
+    /// `lines` are the selected ones, or where the reader is. The numbers can
+    /// be changed.
+    pub fn file(root: PathBuf, path: PathBuf, lines: RangeInclusive<usize>) -> Self {
         let (send, read) = mpsc::channel();
         let (from, name) = (root.clone(), path.clone());
         thread::spawn(move || send.send(store::source(&from, &name)));
         let about = About::File {
             path,
-            lines: line.to_string().into(),
+            lines: if lines.start() == lines.end() {
+                lines.start().to_string().into()
+            } else {
+                format!("{}-{}", lines.start(), lines.end()).into()
+            },
             text: None,
             read,
         };
