@@ -73,7 +73,8 @@ impl Account {
 
     pub fn permit(&mut self, on: bool, now: u64) {
         if on && !self.permissions {
-            self.permissions_ms = now;
+            // Never the same twice, as buttons are told apart by it.
+            self.permissions_ms = now.max(self.permissions_ms + 1);
         }
         self.permissions = on;
     }

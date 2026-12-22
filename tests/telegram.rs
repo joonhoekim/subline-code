@@ -24,6 +24,9 @@ struct Phone {
     calls: Vec<(String, Value)>,
     /// It blocked the bot.
     blocked: Option<i64>,
+    /// How long the answer to a message takes, which is there at once.
+    slow: Duration,
+    unanswered: usize,
 }
 
 #[derive(Clone)]
@@ -92,6 +95,7 @@ impl Telegram {
         self.sent().iter().filter(|(_, m)| has(m)).count()
     }
 
+    #[track_caller]
     fn wait_for(&self, text: &str) -> (i64, Value) {
         let mut found = None;
         until(|| {
@@ -149,13 +153,15 @@ fn serve(stream: TcpStream, phone: &Mutex<Phone>) {
             None
         }
         Some(method) => {
-            let mut phone = phone.lock().unwrap();
-            phone.calls.push((method.into(), body));
-            let count = phone
-                .calls
-                .iter()
-                .filter(|(m, _)| m == "sendMessage")
-                .count();
+            let mut now = phone.lock().unwrap();
+            now.calls.push((method.into(), body));
+            let sent = now.calls.iter().filter(|(m, _)| m == "sendMessage");
+            let count = sent.count();
+            now.unanswered += 1;
+            let slow = now.slow;
+            drop(now);
+            thread::sleep(slow);
+            phone.lock().unwrap().unanswered -= 1;
             Some(json!({"message_id": count}))
         }
     };
@@ -599,5 +605,39 @@ fn a_hot_restart_of_the_daemon_sends_nothing_twice_and_keeps_the_buttons() {
     let data = &message["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
     telegram.press(CHAT, number, data.as_str().unwrap());
     assert_eq!(decided(&mut held), Decision::Allow);
+    fs::write(root.join("end"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_message_counts_from_the_moment_it_is_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let telegram = Telegram::start();
+    let _server = paired(root, &telegram);
+    done(root, &telegram, &["permissions", "on"]);
+    shell(
+        root,
+        "one",
+        &["sh", "-c", "until [ -e end ]; do sleep 0.05; done"],
+    );
+    // The phone has a message before the server hears that it was sent.
+    telegram.phone.lock().unwrap().slow = Duration::from_secs(1);
+    ok(root, &["ask", "Which?", "--later"]);
+    let (number, _) = telegram.wait_for("Which?");
+    let reply = json!({"reply_to_message": {"message_id": number}});
+    telegram.write(CHAT, "at once", reply);
+    telegram.wait_for("Sent: at once");
+
+    let _held = hold(root, "one", |_| {});
+    let (number, message) = telegram.wait_for("make clean");
+    done(root, &telegram, &["permissions", "off"]);
+    done(root, &telegram, &["permissions", "on"]);
+    until(|| telegram.phone.lock().unwrap().unanswered == 0);
+    let data = &message["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
+    telegram.press(CHAT, number, data.as_str().unwrap());
+    telegram.wait_for("was turned off after this message");
+    assert_eq!(session(root, "one").permissions.len(), 1);
     fs::write(root.join("end"), "").unwrap();
 }

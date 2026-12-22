@@ -52,6 +52,7 @@ pub fn ok(root: &Path, args: &[&str]) -> String {
         .trim_end()
         .to_owned()
 }
+#[track_caller]
 pub fn until(mut test: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(12);
     while !test() {
@@ -248,6 +249,7 @@ pub fn hold_again(
     socket
 }
 
+#[track_caller]
 pub fn decided(socket: &mut wire::Stream) -> Decision {
     loop {
         match wire::read(socket).unwrap().unwrap() {

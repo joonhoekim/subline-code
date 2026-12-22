@@ -48,7 +48,8 @@ struct Offer {
     chat: i64,
     message: i64,
     item: Item,
-    made_ms: u64,
+    /// When answering permissions was turned on, as of this message.
+    permissions_ms: u64,
     until_ms: u64,
 }
 
@@ -257,16 +258,17 @@ impl Desk {
             account.api().send(chat, &piece, &[])?;
         }
         debug_assert!(last.encode_utf16().count() <= MESSAGE);
+        // An answer can be here before the number of the message is. It waits.
+        let mut offers = self.offers.lock().unwrap();
         let message = account.api().send(chat, &last, buttons)?;
         let now = now_ms();
-        let mut offers = self.offers.lock().unwrap();
         offers.retain(|_, o| o.until_ms > now);
         let offer = Offer {
             bot: account.bot.clone(),
             chat,
             message,
             item: item.clone(),
-            made_ms: now,
+            permissions_ms: account.permissions_ms,
             until_ms: until_ms.min(now + OFFER_MS),
         };
         offers.insert(nonce, offer);
@@ -309,11 +311,11 @@ impl Desk {
         let Offer {
             chat,
             item,
-            made_ms,
+            permissions_ms,
             ..
         } = offer;
         // The user may have turned it off after the buttons were sent.
-        let on = account.permissions && account.permissions_ms <= made_ms;
+        let on = account.permissions && account.permissions_ms == permissions_ms;
         if matches!(item, Item::Request(_)) && !on {
             let text = "Answering permissions from here was turned off after this message. The computer has the request.";
             return self.say(account, chat, text);
