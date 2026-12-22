@@ -12,11 +12,12 @@ use std::io::{self, Write};
 use subline_core::{Approval, Held, Place, Store};
 use subline_terminal_proto::{Decision, Pending, Permission};
 
-/// Changes with anything the lead decides on. The daemon counts anew when it
-/// starts, so the number alone does not tell.
+/// Changes with anything the lead decides on. A daemon does not give a number
+/// twice while the sessions live, and a run ends with its session. The time is
+/// left out, as a hot restart works it out anew.
 fn mark(p: &Pending) -> String {
     let asked = serde_json::to_string(&p.asked).unwrap_or_default();
-    subline_core::fingerprint(format!("{}:{}:{asked}", p.id, p.since_ms).as_bytes())
+    subline_core::fingerprint(format!("{}:{asked}", p.id).as_bytes())
 }
 
 fn held(p: &Pending) -> Held {

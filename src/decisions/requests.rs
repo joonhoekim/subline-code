@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use subline_core::Store;
 use subline_terminal_proto::{
@@ -29,9 +29,12 @@ pub struct Request {
 }
 
 /// Whether two are the same request with the same contents. The session may
-/// have another name by now.
+/// have another name by now. A hot restart of the daemon keeps the number and
+/// works out anew when it was asked, which differs a little. Without a hot
+/// restart the numbers start over, and then the time is another one.
 pub fn same(a: &Pending, b: &Pending) -> bool {
-    (a.id, a.since_ms, &a.asked) == (b.id, b.since_ms, &b.asked)
+    const APART_MS: u64 = 10_000;
+    (a.id, &a.asked) == (b.id, &b.asked) && a.since_ms.abs_diff(b.since_ms) < APART_MS
 }
 
 /// In a line: the tool and the start of what it runs or changes.
@@ -146,6 +149,11 @@ pub fn answer(socket: &mut Stream, shown: &Pending, decision: Decision) -> Resul
     Ok(())
 }
 
+/// How long hooks try to reach a daemon that went away.
+const RESTART: Duration = Duration::from_secs(5);
+/// By then they are back at a daemon that answers again.
+const HOOKS_WITHIN: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 struct Shared {
     list: Mutex<Vec<Request>>,
@@ -161,11 +169,23 @@ impl Watch {
         let shared = Arc::new(Shared::default());
         let weak = Arc::downgrade(&shared);
         thread::spawn(move || {
+            let mut lost = None;
             while weak.strong_count() > 0 {
                 // An older daemon knows no requests, and then there are none.
-                let _ = follow(&weak);
-                publish(&weak, vec![]);
-                thread::sleep(Duration::from_secs(3));
+                if let Ok(socket) = sessions::connect() {
+                    if lost.is_some() {
+                        thread::sleep(HOOKS_WITHIN);
+                    }
+                    let _ = follow(socket, &weak, &mut lost);
+                }
+                // A hot restart is over within moments, and hooks hold on to
+                // their requests meanwhile. So does this.
+                let since = *lost.get_or_insert_with(Instant::now);
+                let gone = since.elapsed() > RESTART;
+                if gone {
+                    publish(&weak, vec![]);
+                }
+                thread::sleep(Duration::from_secs(if gone { 3 } else { 1 }));
             }
         });
         Self(shared)
@@ -189,8 +209,7 @@ fn publish(shared: &Weak<Shared>, list: Vec<Request>) {
     }
 }
 
-fn follow(shared: &Weak<Shared>) -> io::Result<()> {
-    let mut socket = sessions::connect()?;
+fn follow(mut socket: Stream, shared: &Weak<Shared>, lost: &mut Option<Instant>) -> io::Result<()> {
     wire::write(&mut socket, &wire::Request::Permissions { watch: true })?;
     socket.set_read_timeout(None)?;
     let mut held: Vec<Pending> = vec![];
@@ -198,7 +217,10 @@ fn follow(shared: &Weak<Shared>) -> io::Result<()> {
     let mut known: HashMap<u64, Option<Request>> = HashMap::new();
     while shared.strong_count() > 0 {
         match sessions::receive(&mut socket)? {
-            Notice::Permissions(list) => held = list,
+            Notice::Permissions(list) => {
+                held = list;
+                *lost = None;
+            }
             Notice::Asked(pending) => {
                 held.retain(|p| p.id != pending.id);
                 held.push(pending);
@@ -344,6 +366,12 @@ mod tests {
         };
         let renamed = Pending {
             name: "two".into(),
+            // As after a hot restart.
+            since_ms: 9,
+            ..shown.clone()
+        };
+        let another = Pending {
+            since_ms: 60_000,
             ..shown.clone()
         };
         let mut other = shown.clone();
@@ -357,6 +385,11 @@ mod tests {
             ),
             (
                 vec![other],
+                Decision::Allow,
+                Some("not the one that was shown"),
+            ),
+            (
+                vec![another],
                 Decision::Allow,
                 Some("not the one that was shown"),
             ),

@@ -82,6 +82,29 @@ fn a_lead_decides_for_its_worker_after_reading_the_request() {
 
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
+fn a_request_stays_the_same_through_a_hot_restart_of_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let task = ok(root, &["task", "new", "build it"]);
+    let run = ok(root, &["task", "start", &task, "--", "sh", "-c", WAIT]);
+    let name = format!("slc-worker-{run}");
+    until(|| sessions(root).iter().any(|s| s.name == name));
+    let first = hold(root, &name, |_| {});
+    until(|| approvals(root).len() == 1);
+    let number = session(root, &name).permissions[0];
+    hot_restart(root);
+    drop(first);
+    let mut held = hold_again(root, &name, Some(number), |_| {});
+    until(|| approvals(root).len() == 1);
+    assert_eq!(approvals(root)[0]["id"], 1);
+    ok(root, &["task", "approve", "P1"]);
+    assert_eq!(decided(&mut held), Decision::Allow);
+    fs::write(root.join("done"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
 fn nobody_but_the_lead_of_the_run_decides_and_the_user_can_keep_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
