@@ -136,6 +136,10 @@ pub struct Staging {
 }
 
 impl Staging {
+    pub fn keep_marks(&mut self, keep: impl Fn(&changes::Key) -> bool) {
+        self.marks.retain(|key| keep(key));
+    }
+
     pub fn busy(&self) -> bool {
         !self.waiting.is_empty()
     }
@@ -559,15 +563,15 @@ impl Worktree {
             None => all,
         };
         if let Node::Repo(_) = row.node {
-            return self.changes.items[range]
-                .iter()
-                .map(|c| c.key.clone())
+            return range
+                .filter(|&i| rows.selected(i).is_some())
+                .map(|i| self.changes.items[i].key.clone())
                 .collect();
         }
         let own = &self.changes.items[row.index].key;
-        self.changes.items[range]
-            .iter()
-            .map(|c| &c.key)
+        let shown = range.filter(|&i| rows.selected(i).is_some());
+        shown
+            .map(|i| &self.changes.items[i].key)
             .filter(|key| match &row.node {
                 Node::File => *key == own,
                 Node::Directory(dir) => key.kind == own.kind && key.path.starts_with(dir),

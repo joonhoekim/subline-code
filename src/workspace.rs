@@ -83,6 +83,7 @@ pub struct Worktree {
     pub folded_changes: std::collections::HashSet<PathBuf>,
     pub change_tree: bool,
     pub change_folds: std::collections::BTreeSet<changes::view::Fold>,
+    pub change_filter: changes::filter::Filter,
     pub change_rows: std::cell::OnceCell<changes::view::Rows>,
     pub change: usize,
     pub changes_requested: bool,
@@ -131,6 +132,7 @@ impl Worktree {
             folded_changes: Default::default(),
             change_tree: false,
             change_folds: Default::default(),
+            change_filter: Default::default(),
             change_rows: Default::default(),
             change: 0,
             changes_requested: false,
@@ -482,6 +484,7 @@ impl Worktree {
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
         self.change_rows.take();
         self.changes = report;
+        self.select_shown();
         true
     }
     pub fn panel_view(&mut self) -> &mut Viewport {

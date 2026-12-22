@@ -1,6 +1,7 @@
 pub mod act;
 pub mod commit;
 mod committed;
+pub mod filter;
 pub mod follow;
 pub mod load;
 pub mod measure;

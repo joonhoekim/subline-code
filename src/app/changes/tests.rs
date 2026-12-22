@@ -337,3 +337,64 @@ fn rows_show_the_size_of_a_change_and_the_former_name_where_they_fit() {
             .any(|l| l.contains("+2 ??"))
     );
 }
+
+#[test]
+fn a_filter_limits_the_list_and_what_a_heading_acts_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::create_dir(root.join("src")).unwrap();
+    for name in ["src/One.rs", "src/two.rs", "notes.md", "한글.md"] {
+        fs::write(root.join(name), "text\n").unwrap();
+    }
+    let mut app = App::new(vec![root]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    let press = |app: &mut App, code, modifiers| {
+        let event = crossterm::event::KeyEvent::new(code, modifiers);
+        app.handle(Event::Key(event)).unwrap();
+        draw(app, 120, 24);
+    };
+    let names = |app: &App| {
+        let w = app.current();
+        let keys = app.current().keys_below(0).into_iter();
+        assert_eq!(w.section_items(0).count(), w.keys_below(0).len());
+        keys.map(|k| k.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    app.current_mut().change = 0;
+    press(&mut app, Key::Char('f'), KeyModifiers::CONTROL);
+    // Letters are text now, also those that are commands of the window.
+    for c in "rs O".chars() {
+        press(&mut app, Key::Char(c), KeyModifiers::NONE);
+    }
+    assert_eq!(names(&app), ["src/One.rs", "src/two.rs"]);
+    press(&mut app, Key::Char('n'), KeyModifiers::NONE);
+    assert_eq!(names(&app), ["src/One.rs"]);
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("⌕ rs On")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("notes.md")));
+    // The selection is on a file that is shown, and Enter opens that one.
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    let page = app.current().page().cloned();
+    assert!(matches!(page, Some(Page::Diff(k)) if k.path.ends_with("One.rs")));
+
+    app.focus_right = true;
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Changes(ChangeAction::Filter));
+    for c in "zz".chars() {
+        press(&mut app, Key::Char(c), KeyModifiers::NONE);
+    }
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("No changed file")));
+    // Nothing is selected, so nothing opens and nothing is staged.
+    let before = app.current().tabs.len();
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    assert_eq!(app.current().tabs.len(), before);
+    press(&mut app, Key::Esc, KeyModifiers::NONE);
+    assert_eq!(names(&app).len(), 4);
+}

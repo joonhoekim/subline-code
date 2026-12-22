@@ -22,11 +22,21 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
     let slot = cut(bar, bar.width.saturating_sub(review + 3), review);
     let all = Action::Review(crate::app::ReviewAction::Choose);
     layout.button(f, slot, "Review", false, all);
+    let (from, to) = (1 + width * 2, slot.x - bar.x);
+    if to >= from + 3 {
+        let on = app.current().change_filter.open;
+        let action = Action::Changes(ChangeAction::Filter);
+        layout.button(f, cut(bar, from, 3), "⌕", on, action);
+    }
 }
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
-    let body = super::staging::footer(f, layout, app, body);
+    let mut body = super::staging::footer(f, layout, app, body);
     let w = app.current();
+    if w.change_filter.open && body.height > 1 {
+        filter(f, layout, app, strip(body, 0));
+        body = Rect::new(body.x, body.y + 1, body.width, body.height - 1);
+    }
     let marks = app.marks();
     let report = &w.changes;
     let rows = w.change_rows();
@@ -36,6 +46,8 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
                 "{} Checking repositories…",
                 layout.indicators.busy(body, " ")
             )
+        } else if !report.items.is_empty() {
+            "  No changed file has this name".into()
         } else {
             format!(
                 "  {}",
@@ -112,6 +124,24 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     }
 }
 
+fn filter(f: &mut Frame, layout: &mut Layout, app: &App, line: Rect) {
+    let p = theme::get();
+    let filter = &app.current().change_filter;
+    let typing = filter.typing && app.focus_right && !app.overlay.is_open();
+    paint(f, line, if typing { p.selected } else { p.rule });
+    layout.add(line, Action::Changes(ChangeAction::Filter));
+    let ink = if typing { p.mint } else { p.muted };
+    row(f, line, 0, " ⌕ ".fg(ink));
+    let close = cut(line, line.width - 3, 3);
+    let field = cut(line, 3, line.width - 3);
+    if filter.text.is_empty() {
+        row(f, cut(field, 1, field.width), 0, "File name".fg(p.muted));
+    }
+    filter.text.draw(f, field, typing, p.text);
+    let action = Action::Changes(ChangeAction::Unfilter);
+    layout.button(f, close, "×", false, action);
+}
+
 fn heading(
     f: &mut Frame,
     layout: &mut Layout,
@@ -132,9 +162,10 @@ fn heading(
             } else if group.range.is_empty() {
                 (name, "Clean".to_owned(), p.muted, false)
             } else {
-                let items = &w.changes.items[group.range.clone()];
-                lines = measure::total(items);
-                (name, group.range.len().to_string(), p.blue, true)
+                let shown = |i: &usize| w.change_rows().selected(*i).is_some();
+                let shown: Vec<_> = group.range.clone().filter(shown).collect();
+                lines = measure::total(shown.iter().map(|&i| &w.changes.items[i]));
+                (name, shown.len().to_string(), p.blue, true)
             }
         }
         Node::Section(count) => {
