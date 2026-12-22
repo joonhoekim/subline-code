@@ -8,6 +8,7 @@ mod tests;
 use super::{highlight::Highlight, place};
 use crate::{find::Marks, live, theme};
 pub(super) use layout::Row;
+pub(crate) use parse::code;
 use ratatui::{
     Frame,
     buffer::{Buffer, CellWidth},
@@ -134,8 +135,9 @@ pub(super) fn is(path: &Path) -> bool {
 }
 
 /// The rows of a text that is no file, for a page that arranges its own. Links
-/// cannot be clicked there, so web addresses follow the text.
-pub(crate) fn lines(text: &[String], width: u16) -> Vec<Line<'static>> {
+/// cannot be clicked there, so web addresses follow the text. Also the first
+/// row of each block of code, if it has one.
+pub(crate) fn lines(text: &[String], width: u16) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
     let doc = Document::new(Path::new(""), text);
     let area = Rect::new(0, 0, width.max(1), 1);
     let mut buffer = Buffer::empty(area);
@@ -145,6 +147,14 @@ pub(crate) fn lines(text: &[String], width: u16) -> Vec<Line<'static>> {
         doc.paint(&mut buffer, area, first, None, Marks::default(), None);
         lines.push(line(&buffer));
     }
+    let blocks = doc.blocks.iter();
+    let code = blocks.filter(|b| matches!(b.kind, Kind::Code(..)));
+    let starts = code.map(|block| {
+        let rows = doc.rows(area.width.into());
+        rows.iter()
+            .position(|row| row.code && row.source.0 == block.source.0)
+    });
+    let starts = starts.collect();
     let mut shown: Vec<&str> = vec![];
     for link in &doc.links {
         let web = link.target.starts_with("https://") || link.target.starts_with("http://");
@@ -157,7 +167,7 @@ pub(crate) fn lines(text: &[String], width: u16) -> Vec<Line<'static>> {
         let target = vec![(format!("↗ {target}"), muted)];
         crate::transcript::wrap(target, width, "", "  ")
     }));
-    lines
+    (lines, starts)
 }
 
 /// The first row of a buffer as text, without the room at its end.

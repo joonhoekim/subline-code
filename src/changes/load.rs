@@ -7,6 +7,7 @@ use super::{
         shape::{Shape, Unfolded},
     },
 };
+use crate::transcript::turns::Turn;
 use std::{
     ffi::OsStr,
     fs,
@@ -28,6 +29,8 @@ pub const MISSING: &str = "No remaining changes";
 pub enum Target {
     File(Key),
     All(Scope),
+    /// The edits of one turn of a conversation.
+    Turn(Turn),
 }
 
 /// All files of a section in one checkout.
@@ -150,6 +153,16 @@ impl Report {
     ) -> Result<Option<Loaded>, String> {
         let mut read = Reading::default();
         let dir = match target {
+            Target::Turn(turn) => {
+                let raw = turn.stamp();
+                if raw.is_some() && raw == old {
+                    return Ok(None);
+                }
+                let patch = turn.patch(root, LINES, shape.hide_space)?;
+                let raw = raw.unwrap_or_default();
+                let shape = shape.clone();
+                return Ok(Some(Loaded { patch, shape, raw }));
+            }
             Target::File(key) => {
                 let (base, dir) = self.place(root, &key.path, false)?;
                 let change = self.items.iter().find(|c| c.key == *key).ok_or(MISSING)?;

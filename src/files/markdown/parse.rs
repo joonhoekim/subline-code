@@ -3,6 +3,7 @@ use super::{Block, Document, Ink, Kind, Link, Look, Pieces, Run, Text};
 use crate::files::{clean, highlight::Highlight};
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, MetadataBlockKind, Options, Parser, Tag,
+    TagEnd,
 };
 use std::{
     collections::HashMap,
@@ -54,6 +55,32 @@ struct Reader<'a> {
     source: (usize, usize),
 }
 
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_FOOTNOTES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+    .union(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS)
+    .union(Options::ENABLE_GFM);
+
+/// The text inside each block of code and front matter, as it was written.
+pub(crate) fn code(text: &str) -> Vec<String> {
+    let mut all = vec![];
+    let mut inside = false;
+    for event in Parser::new_ext(text, OPTIONS) {
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::MetadataBlock(_)) => {
+                all.push(String::new());
+                inside = true;
+            }
+            Event::End(TagEnd::CodeBlock | TagEnd::MetadataBlock(_)) => inside = false,
+            Event::Text(text) if inside => all.last_mut().unwrap().push_str(&text),
+            _ => {}
+        }
+    }
+    all
+}
+
 impl Document {
     pub fn new(path: &Path, lines: &[String]) -> Self {
         let mut starts = Vec::with_capacity(lines.len());
@@ -63,13 +90,6 @@ impl Document {
             text += line;
             text.push('\n');
         }
-        let options = Options::ENABLE_TABLES
-            | Options::ENABLE_FOOTNOTES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-            | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
-            | Options::ENABLE_GFM;
         let mut reader = Reader {
             doc: Self {
                 version: crate::files::next(),
@@ -92,7 +112,7 @@ impl Document {
             raw: None,
             source: (0, 0),
         };
-        for (event, range) in Parser::new_ext(&text, options).into_offset_iter() {
+        for (event, range) in Parser::new_ext(&text, OPTIONS).into_offset_iter() {
             reader.event(event, range);
         }
         reader.close();
