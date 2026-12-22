@@ -7,13 +7,13 @@ use crate::{
         requests::{Address, Place, tag},
     },
     pages::request,
-    widgets::{Ask, Confirm, Prompt},
+    widgets::{Ask, Prompt},
 };
 use overlay::Flow;
 use subline_forge::{
     Act, Pull, Reference, Subject,
     act::Order,
-    change::{Role, State},
+    change::{Outcome, Role, State},
     issue::Which,
     pull::{Fate, Gate},
 };
@@ -132,6 +132,7 @@ impl RequestAction {
             Self::Search => app.search_requests(),
             Self::Create => {
                 let root = app.current().tree.root.clone();
+                app.forge.requests.free(&Place::New(root.clone()))?;
                 app.overlay
                     .open(Preparing::new(&root, app.forge.requests.programs.clone()));
             }
@@ -175,7 +176,7 @@ impl RequestAction {
                 let (address, pull) = app.known(tab)?;
                 let heading = format!("Comment on {}", address.full());
                 let context = vec![pull.change.title.clone()];
-                app.compose(What::Comment, address, pull, heading, context);
+                app.compose(What::Comment, address, pull, heading, context)?;
             }
             Self::Reply(tab, thread) => {
                 let (address, pull) = app.known(tab)?;
@@ -187,7 +188,7 @@ impl RequestAction {
                 let what = What::Reply {
                     thread: thread.id.clone(),
                 };
-                app.compose(what, address, pull, heading, context);
+                app.compose(what, address, pull, heading, context)?;
             }
             Self::Resolve(tab, thread, resolved) => {
                 let (address, pull) = app.known(tab)?;
@@ -208,7 +209,13 @@ impl RequestAction {
                     job: handle.job,
                 };
                 let items = vec![job.name];
-                app.confirm(address, act, "Run this job again?", "Run again", items)?;
+                app.confirm(
+                    address,
+                    act,
+                    "Run this job again?",
+                    ('r', "Run again"),
+                    items,
+                )?;
             }
             Self::RerunFailed(tab) => {
                 let (address, pull) = app.known(tab)?;
@@ -219,23 +226,24 @@ impl RequestAction {
                     address,
                     act,
                     "Run the failed jobs again?",
-                    "Run again",
+                    ('r', "Run again"),
                     names,
                 )?;
             }
             Self::Ready(tab) => {
                 let address = app.known(tab)?.0;
                 let title = "Mark it as ready for review?";
-                app.confirm(address, Act::Ready, title, "Mark ready", vec![])?;
+                app.confirm(address, Act::Ready, title, ('m', "Mark ready"), vec![])?;
             }
             Self::Close(tab) => {
                 let address = app.known(tab)?.0;
                 let title = "Close it without merging?";
-                app.confirm(address, Act::Close, title, "Close it", vec![])?;
+                app.confirm(address, Act::Close, title, ('c', "Close it"), vec![])?;
             }
             Self::Reopen(tab) => {
                 let address = app.known(tab)?.0;
-                app.confirm(address, Act::Reopen, "Open it again?", "Reopen", vec![])?;
+                let title = "Open it again?";
+                app.confirm(address, Act::Reopen, title, ('o', "Reopen"), vec![])?;
             }
             Self::CancelAuto(tab) => {
                 let (address, pull) = app.known(tab)?;
@@ -243,7 +251,7 @@ impl RequestAction {
                     queue: pull.merge.queued,
                 };
                 let title = "Stop the automatic merge?";
-                app.confirm(address, act, title, "Stop", vec![])?;
+                app.confirm(address, act, title, ('s', "Stop"), vec![])?;
             }
             Self::Merge(tab) => {
                 let (address, pull) = app.known(tab)?;
@@ -293,12 +301,15 @@ impl App {
         pull: Pull,
         heading: String,
         context: Vec<String>,
-    ) {
+    ) -> Result<(), String> {
         let client = address.client(&self.forge.requests.programs);
         let subject = Subject::of(&pull);
         let place = Place::Request(address);
+        // The text that is on its way would stand here again.
+        self.forge.requests.free(&place)?;
         let form = Composer::new(self, what, place, (client, subject), heading, context);
         self.overlay.open(form);
+        Ok(())
     }
 
     fn transmit(&mut self, address: Address, pull: &Pull, act: Act) -> Result<(), String> {
@@ -312,29 +323,28 @@ impl App {
         )
     }
 
-    /// Ask before `act`. The dialog names what it is about.
+    /// Ask before `act`. The dialog names what it is about. Enter pressed the
+    /// button on the page, so a second Enter does not answer here.
     fn confirm(
         &mut self,
         address: Address,
         act: Act,
         title: &str,
-        button: &'static str,
+        choice: (char, &'static str),
         items: Vec<String>,
     ) -> Result<(), String> {
         let pull = self.forge.requests.pull(&address).cloned();
         let pull = pull.ok_or("Still asking the service")?;
         let mut all = vec![format!("{}  {}", address.short(), pull.change.title)];
         all.extend(items);
-        self.overlay.open(Confirm {
-            title: title.into(),
-            note: address.full(),
-            items: all,
-            button,
-            run: Box::new(move |app| {
-                app.transmit(address.clone(), &pull, act.clone())?;
-                Ok(Flow::Close)
-            }),
+        let note = address.full();
+        let ask = Ask::new(title, note, all, vec![choice], move |app, choice| {
+            if choice.is_some() {
+                app.transmit(address, &pull, act)?;
+            }
+            Ok(true)
         });
+        self.overlay.open(ask);
         Ok(())
     }
 
@@ -357,13 +367,13 @@ impl App {
                 text.extend(merge.needs.iter().map(|n| format!("  · {n}")));
             }
         }
-        let failed = pull
-            .jobs
-            .iter()
-            .filter(|j| j.outcome == subline_forge::change::Outcome::Failed && !j.required);
-        let failed: Vec<_> = failed.map(|j| j.name.as_str()).collect();
-        if !failed.is_empty() && !later {
-            text.push(format!("Failed, but not required: {}", failed.join(", ")));
+        for (outcome, word) in [(Outcome::Failed, "Failed"), (Outcome::Pending, "Running")] {
+            let jobs = pull.jobs.iter();
+            let jobs = jobs.filter(|j| j.outcome == outcome && !j.required);
+            let names: Vec<_> = jobs.map(|j| j.name.as_str()).collect();
+            if !names.is_empty() && !later {
+                text.push(format!("{word}, but not required: {}", names.join(", ")));
+            }
         }
         if pull.change.unresolved > 0 && !later {
             text.push(format!("{} threads are not resolved", change.unresolved));
@@ -503,7 +513,11 @@ impl App {
 
     /// Whether the worktree at `i` has served its purpose.
     pub fn is_finished(&self, i: usize, pull: &Pull) -> bool {
-        pull.change.state == State::Merged && worktrees::linked(&self.trees[i].tree)
+        let tree = &self.trees[i].tree;
+        let project = self.forge.pulls.projects.get(&tree.project);
+        pull.change.state == State::Merged
+            && worktrees::linked(tree)
+            && project.is_some_and(|p| p.done.contains(&tree.root))
     }
 }
 

@@ -52,8 +52,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
     cut(crumb, 0, start)
 }
 
-fn describe(text: &mut Document, change: &Change, size: &str) {
-    text.add(&format!("#{}  {}", change.number, change.title), Ink::Title);
+fn describe(text: &mut Document, change: &Change, sign: char, size: &str) {
+    let title = format!("{sign}{}  {}", change.number, change.title);
+    text.add(&title, Ink::Title);
     let from = match &change.source {
         Some(source) if *source != change.repo => format!("{source}:{}", change.branch),
         _ => change.branch.clone(),
@@ -87,8 +88,8 @@ fn review(text: &mut Document, change: &Change) {
 }
 
 /// What the marks know, until the rest arrives.
-fn summary(text: &mut Document, change: &Change) {
-    describe(text, change, "");
+fn summary(text: &mut Document, change: &Change, sign: char) {
+    describe(text, change, sign, "");
     if !change.state.is_open() {
         return;
     }
@@ -145,6 +146,12 @@ fn time(started: Option<u64>, ended: Option<u64>) -> String {
     }
 }
 
+/// The server of a web address as `text::address` writes it.
+fn host(url: &str) -> Option<&str> {
+    let place = url.split('/').nth(2)?;
+    place.rsplit('@').next().filter(|h| !h.is_empty())
+}
+
 struct Writer<'a> {
     text: Document,
     detail: &'a Detail,
@@ -184,6 +191,12 @@ impl Writer<'_> {
         line += &time(job.started, job.ended);
         if job.required {
             line += "  required";
+        }
+        // Another program chose this address, and Browser leads there.
+        if job.handle.is_none()
+            && let Some(host) = host(&job.url)
+        {
+            line += &format!("  on {host}");
         }
         if job.steps.is_empty() {
             self.text.add(&line, ink);
@@ -436,6 +449,7 @@ fn write(app: &App, index: usize, width: u16) -> Document {
     let known = app.forge.pulls.projects.get(&tree.project).filter(|_| own);
     let checked = known.and_then(|p| p.checked);
     let address = app.request_at(index);
+    let sign = address.as_ref().map_or('#', |a| a.repo.kind.sign());
     let detail = address
         .as_ref()
         .and_then(|a| app.forge.requests.details.get(a));
@@ -452,9 +466,9 @@ fn write(app: &App, index: usize, width: u16) -> Document {
                 }
                 _ => String::new(),
             };
-            describe(&mut text, &pull.change, &size);
+            describe(&mut text, &pull.change, sign, &size);
         }
-        (None, Some(change)) => summary(&mut text, change),
+        (None, Some(change)) => summary(&mut text, change, sign),
         (None, None) if checked.is_some() => {
             let branch = clean(&tree.branch);
             text.add(&format!("No pull request for {branch}"), Ink::Text);
@@ -573,6 +587,49 @@ pub fn scroll(app: &mut App, index: usize, height: u16, delta: i32) {
     let tab = &mut app.current_mut().tabs[index];
     let top = text.top(tab.top, height);
     tab.top = text.top(top.saturating_add_signed(delta as isize), height);
+}
+
+/// The rows on screen of each pull request, to find them again after a change.
+pub struct Held(Vec<(usize, Rect, usize, Document)>);
+
+pub fn hold(app: &App) -> Held {
+    let Some(w) = app.trees.get(app.selected) else {
+        return Held(vec![]);
+    };
+    let panes = app.layout.geometry.panes.iter().filter_map(|p| {
+        let tab = w.tabs.get(p.tab)?;
+        // At the top the news is what the user wants to see.
+        let shows = matches!(tab.page, Page::Pull | Page::Request(_)) && tab.top > 0;
+        let area = pane(app, p.tab).filter(|_| shows)?;
+        let text = write(app, p.tab, area.width);
+        Some((p.tab, area, text.top(tab.top, area.height), text))
+    });
+    Held(panes.collect())
+}
+
+impl Held {
+    /// Scroll so that the first row that is still there stays where it was.
+    pub fn restore(self, app: &mut App) {
+        for (index, area, top, old) in self.0 {
+            let new = write(app, index, area.width);
+            let shown = old.rows.iter().enumerate().skip(top);
+            let mut shown = shown.take(usize::from(area.height));
+            let place = shown.find_map(|(i, row)| {
+                if row.text.trim().is_empty() && row.buttons.is_empty() {
+                    return None;
+                }
+                let once = |all: &Document| {
+                    let mut found = all.rows.iter().enumerate().filter(|(_, r)| *r == row);
+                    let first = found.next()?.0;
+                    found.next().is_none().then_some(first)
+                };
+                once(&old)?;
+                Some((once(&new)? + top).saturating_sub(i))
+            });
+            let tab = &mut app.current_mut().tabs[index];
+            tab.top = new.top(place.unwrap_or(top), area.height);
+        }
+    }
 }
 
 /// Rows that ↑ and ↓ move when no button is near.

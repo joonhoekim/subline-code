@@ -296,10 +296,7 @@ fn a_comment_names_its_target_goes_out_once_and_is_kept_when_refused() {
     let place = Place::Request(address());
     assert!(app.forge.requests.running(&place).is_some());
     // Nothing else goes out meanwhile.
-    app.act(comment).unwrap();
-    ctrl_s(&mut app);
-    assert!(app.overlay.is_open());
-    key(&mut app, Key::Esc);
+    assert!(app.act(comment).is_err() && !app.overlay.is_open());
     settle(&mut app);
     assert_eq!(writes(fake.path()), 1);
     let text = screen(&mut app, 140, 70);
@@ -318,7 +315,8 @@ fn a_comment_names_its_target_goes_out_once_and_is_kept_when_refused() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["variables"]["input"]["body"], "한 줄\nq\nx");
     assert_eq!(sent[0]["variables"]["input"]["subjectId"], "PR_7");
-    assert!(app.forge.requests.drafts.is_empty());
+    let name = crate::forge::drafts::name(&place, "comment");
+    assert_eq!(app.forge.requests.drafts.get(&name), None);
     assert!(screen(&mut app, 140, 70).contains("Comment sent"));
     ctrl_s(&mut app);
     app.act(comment).unwrap();
@@ -415,6 +413,11 @@ fn a_new_answer_never_moves_a_button_to_another_thread_or_job() {
     assert!(screen(&mut app, 100, 30).contains("CI / test"));
     assert_eq!(writes(fake.path()), 1, "a run is asked about first");
     key(&mut app, Key::Enter);
+    assert!(
+        app.overlay.is_open(),
+        "the second of two presses is no answer"
+    );
+    key(&mut app, Key::Char('r'));
     settle(&mut app);
     let log = fs::read_to_string(fake.path().join("log")).unwrap();
     assert!(log.contains("repos/o/r/actions/jobs/3/rerun"), "{log}");
@@ -546,9 +549,20 @@ fn a_merged_pull_request_offers_to_remove_its_worktree() {
         .position(|w| w.tree.branch == "side")
         .unwrap();
     let tree = app.trees[side].tree.clone();
-    let project = app.forge.pulls.projects.entry(tree.project).or_default();
+    let project = app
+        .forge
+        .pulls
+        .projects
+        .entry(tree.project.clone())
+        .or_default();
     project.repo = Some(address().repo);
-    project.changes.insert(tree.root, merged.change);
+    project.changes.insert(tree.root.clone(), merged.change);
+    assert!(
+        !screen(&mut app, 120, 40).contains("no longer needed"),
+        "newer commits may be there"
+    );
+    let project = app.forge.pulls.projects.get_mut(&tree.project).unwrap();
+    project.done.insert(tree.root);
     screen(&mut app, 120, 40);
     click(&mut app, Action::Worktrees(WorktreeAction::Remove(side)));
     assert!(app.overlay.is_open());
@@ -623,4 +637,100 @@ fn a_branch_without_a_pull_request_offers_one_and_says_when_a_push_is_missing() 
         (&json!("o:topic"), &json!(false))
     );
     assert!(screen(&mut app, 100, 24).contains("Created #8"));
+}
+
+#[test]
+fn a_text_belongs_to_its_branch_and_says_when_it_was_sent_before() {
+    let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let state = tempfile::tempdir().unwrap();
+    let mut app = window(temp.path(), fake.path());
+    app.forge.requests.drafts.dir = Some(state.path().join("forge"));
+    let mut open = |branch: &str| {
+        let proposal = crate::forge::propose::Proposal {
+            client: address().client(&app.forge.requests.programs),
+            source: "o/r".into(),
+            branch: branch.into(),
+            base: "main".into(),
+            title: format!("Title of {branch}"),
+            body: String::new(),
+            notes: vec![],
+        };
+        let place = Place::New(temp.path().into());
+        let to = (proposal.client.clone(), Subject::default());
+        let what = What::Create(Box::new(proposal));
+        let form = Composer::new(&app, what, place, to, "New".into(), vec![]);
+        app.overlay.open(form);
+        screen(&mut app, 80, 20)
+    };
+    assert!(open("one").contains("Title of one"));
+    assert!(open("two").contains("Title of two"));
+    assert!(open("one").contains("Title of one"));
+    key(&mut app, Key::Char('!'));
+    key(&mut app, Key::Esc);
+    know(&mut app, pull());
+    app.show_forge(Page::Request(address())).unwrap();
+    let tab = app.current().active.unwrap();
+    let comment = Action::Request(RequestAction::Comment(tab));
+    app.act(comment).unwrap();
+    app.handle(Event::Paste("a\u{202e}b".into())).unwrap();
+    // The connection breaks, and the window is closed before the answer.
+    fs::write(fake.path().join("gh"), "echo EOF >&2; exit 1").unwrap();
+    ctrl_s(&mut app);
+    drop(app);
+    assert_eq!(writes(fake.path()), 1);
+    let mut app = App::new(vec![temp.path().to_owned()]).unwrap();
+    app.forge.requests.drafts.dir = Some(state.path().join("forge"));
+    know(&mut app, pull());
+    app.show_forge(Page::Request(address())).unwrap();
+    app.act(comment).unwrap();
+    let text = screen(&mut app, 80, 20);
+    assert!(
+        text.contains("ab") && text.contains("Look for it first"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_page_keeps_its_place_when_something_appears_above() {
+    let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fs::write(fake.path().join("gh"), DONE).unwrap();
+    let mut app = window(temp.path(), fake.path());
+    let mut long = pull();
+    let first = long.threads[0].clone();
+    long.threads = (0..200)
+        .map(|i| {
+            let mut thread = first.clone();
+            thread.id = format!("T{i}");
+            thread.remarks[0].body = format!("Remark number {i}.");
+            thread
+        })
+        .collect();
+    know(&mut app, long.clone());
+    app.show_forge(Page::Request(address())).unwrap();
+    let tab = app.current().active.unwrap();
+    for (width, height) in [(120, 36), (80, 24), (44, 10)] {
+        know(&mut app, long.clone());
+        app.current_mut().tabs[tab].top = 600;
+        screen(&mut app, width, height);
+        let first = |app: &mut App| {
+            let text = screen(app, width, height);
+            let at = text.find("Remark number").expect("a remark on screen");
+            text[at..at + 18].to_owned()
+        };
+        let before = first(&mut app);
+        let mut newer = long.clone();
+        newer.jobs.push(job(9, "CI / more", Outcome::Failed));
+        let answer = crate::forge::requests::RequestUpdate::One(
+            address(),
+            app.forge.requests.details[&address()].sent,
+            Box::new(Ok(newer)),
+        );
+        assert!(RequestJob::apply(answer, &mut app));
+        assert_eq!(first(&mut app), before);
+        let resolve = RequestAction::Resolve(tab, tag("T150"), true);
+        app.act(Action::Request(resolve)).unwrap();
+        assert_eq!(first(&mut app), before);
+        settle(&mut app);
+        assert_eq!(first(&mut app), before);
+    }
 }

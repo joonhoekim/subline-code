@@ -1,14 +1,15 @@
 //! Write a comment, a reply or a new pull request. The dialog names where the
 //! text goes, and what stands in it is what is sent. Leaving keeps the text.
 use super::{
+    drafts::{self, Text},
     propose::{self, Hurdle, Proposal},
-    requests::{Place, Text},
+    requests::Place,
 };
 use crate::{
     Action, App,
     app::{BranchAction, RequestAction},
     overlay::{Flow, Overlay},
-    sessions::clean,
+    sessions::{clean, reorders},
     theme, tree,
     ui::{self, ClearOverlay, Layout, cut, inset, row, strip},
     widgets::TextField,
@@ -50,7 +51,10 @@ pub struct Composer {
     heading: String,
     notes: Vec<String>,
     /// The name of the kept text.
-    key: u64,
+    name: String,
+    /// The text without a word of the user. It is not worth keeping, and a
+    /// newer one can say more.
+    blank: Text,
     title: TextField,
     base: TextField,
     draft: bool,
@@ -69,21 +73,25 @@ impl Composer {
         heading: String,
         context: Vec<String>,
     ) -> Self {
-        let key = match &what {
-            What::Comment => 0,
-            What::Reply { thread } => super::requests::tag(thread),
-            What::Create(_) => 1,
+        let name = match &what {
+            What::Comment => "comment".into(),
+            What::Reply { thread } => format!("reply {thread}"),
+            // The worktree can be on another branch by the next time.
+            What::Create(proposal) => format!("create {}:{}", proposal.source, proposal.branch),
         };
-        let kept = app.forge.requests.drafts.get(&(place.clone(), key));
-        let text = kept.cloned().unwrap_or_else(|| match &what {
+        let name = drafts::name(&place, &name);
+        let blank = match &what {
             What::Create(proposal) => Text {
-                title: proposal.title.clone(),
+                title: clean(&proposal.title).trim().to_owned(),
                 base: proposal.base.clone(),
                 draft: false,
                 body: proposal.body.clone(),
             },
             _ => Text::default(),
-        });
+        };
+        let kept = app.forge.requests.drafts.get(&name);
+        let sent = kept.as_ref().is_some_and(|d| d.sent);
+        let text = kept.map_or_else(|| blank.clone(), |d| d.text);
         let mut body = TextArea::from(text.body.lines());
         if !matches!(what, What::Create(_)) {
             body.move_cursor(CursorMove::Bottom);
@@ -99,13 +107,14 @@ impl Composer {
             subject,
             heading,
             notes: context,
-            key,
+            name,
+            blank,
             title: clean(&text.title).as_str().into(),
             base: clean(&text.base).as_str().into(),
             draft: text.draft,
             body,
             focus: if creates { Field::Title } else { Field::Body },
-            error: None,
+            error: sent.then(|| "This was sent, but no answer came. Look for it first".into()),
             what,
         }
     }
@@ -123,14 +132,20 @@ impl Composer {
         }
     }
 
-    fn keep(&self, app: &mut App) {
+    /// Keep the text for the next time. One that was sent before stays marked
+    /// until somebody changes it.
+    fn keep(&self, app: &mut App) -> Result<(), String> {
         let text = self.text();
-        let key = (self.place.clone(), self.key);
-        if text.body.is_empty() && !self.creates() {
-            app.forge.requests.drafts.remove(&key);
-        } else {
-            app.forge.requests.drafts.insert(key, text);
+        let drafts = &mut app.forge.requests.drafts;
+        let kept = drafts.get(&self.name);
+        if kept.as_ref().is_some_and(|d| d.text == text) {
+            return Ok(());
         }
+        if text == self.blank {
+            // Most dialogs are left without a word.
+            return kept.map_or(Ok(()), |_| drafts.forget(&self.name));
+        }
+        drafts.keep(&self.name, text, false)
     }
 
     fn act(&self) -> Result<Act, String> {
@@ -165,14 +180,18 @@ impl Composer {
 
     fn send(&mut self, app: &mut App) -> Flow {
         let sent = self.act().and_then(|act| {
-            // It is forgotten once the service has it.
-            self.keep(app);
+            let requests = &mut app.forge.requests;
+            requests.free(&self.place)?;
+            // It is forgotten once the service has it. A text that cannot be
+            // saved can still go out.
+            let kept = requests.drafts.keep(&self.name, self.text(), true);
+            app.error = kept.err();
             app.send_change(
                 self.place.clone(),
                 self.client.clone(),
                 self.subject.clone(),
                 act,
-                Some(self.key),
+                Some(self.name.clone()),
             )
         });
         match sent {
@@ -197,7 +216,7 @@ impl Composer {
         self.error = None;
         match (key.code, self.focus) {
             (Key::Esc, _) => {
-                self.keep(app);
+                app.error = self.keep(app).err();
                 return Flow::Close;
             }
             (Key::Char('s'), _) if ctrl => return self.send(app),
@@ -224,7 +243,7 @@ impl Composer {
 
     fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let line = || text.trim().replace(['\n', '\t'], " ");
+        let line = || clean(&text.trim().replace(['\n', '\t'], " "));
         match self.focus {
             Field::Title => {
                 let _ = self.title.insert(&line());
@@ -234,7 +253,11 @@ impl Composer {
             }
             Field::Draft => {}
             Field::Body => {
-                let allowed = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+                // What stands here is what is sent, in the order it is read.
+                let allowed = |c: &char| match c {
+                    '\n' | '\t' => true,
+                    c => !c.is_control() && !reorders(*c),
+                };
                 let text: String = text.chars().filter(allowed).collect();
                 self.body.insert_str(text);
             }
@@ -336,7 +359,7 @@ impl Overlay for Composer {
                 MouseEventKind::Down(MouseButton::Left) => {
                     match app.layout.hit((m.column, m.row).into()) {
                         Some(Action::Cancel) => {
-                            self.keep(app);
+                            app.error = self.keep(app).err();
                             return Ok(Flow::Close);
                         }
                         Some(Action::Submit) => return Ok(self.send(app)),

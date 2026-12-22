@@ -211,9 +211,11 @@ A branch name alone does not identify a pull request. Another fork can use the s
 
 The page of one pull request is a request of its own, because threads, steps and what a merge needs are too much to ask for every branch. Logs and diffs have a second reader, so a slow one does not hold the page back. A diff of the service has the same `Scope` as a local one, with the pull request as its set. Git skips it and `forge::requests` reads it again when the newest commit changes.
 
-`forge::act` is the only place that changes something on a service. One change is one run of `gh` or `glab`, with the body on standard input. Only an answer of the service, or a connection that never came about, counts as a refusal. After anything else the change may have happened, so it reads the pull request and looks for it. It does not send again, since a second comment or merge cannot be taken back. A merge names the commit the user saw, and the service refuses another one.
+`forge::act` is the only place that changes something on a service. One change is one run of `gh` or `glab`, with the body on standard input. Only an answer of the service, or a connection that never came about, counts as a refusal. After anything else the change may have happened, so it reads the pull request and looks for it. It does not send again, since a second comment or merge cannot be taken back. A merge names the commit the user saw, and the service refuses another one. The services do not compare the base branch, so it is read once more right before the merge.
 
-An action on the page names a thread or a job by a hash of its identity. A position would point to the next one when an answer arrives between drawing and the click. Whether a change is allowed comes from the service with the page. What it does not allow has no button.
+A text is saved in the private state folder before it is sent and marked as sent. The mark goes with a refusal, and the text with a success. After a window or a connection ended in between, the next dialog says that the text may have arrived.
+
+An action on the page names a thread or a job by a hash of its identity. A position would point to the next one when an answer arrives between drawing and the click. Whether a change is allowed comes from the service with the page. What it does not allow has no button. When an answer changes the page, the first row on screen that is still there keeps its place.
 
 Squashed commits are on no branch, so the look before a removal would only call them lost. It merges the branch into the main branch in memory, with a temporary folder for the objects. If the result is the main branch as it is, that branch has their changes. The commits stay in the list, because the fact is only as new as the last fetch.
 

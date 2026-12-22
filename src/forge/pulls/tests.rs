@@ -105,6 +105,7 @@ fn update(answer: Result<Answer, Failure>) -> PullUpdate {
         links: vec![],
         saved_only: false,
         wish: 0,
+        done: HashSet::new(),
         answer,
     }
 }
@@ -236,4 +237,26 @@ fn saved_states_keep_names_that_are_not_text() {
     let back: Saved = serde_json::from_slice(&text).unwrap();
     assert_eq!(back.trees, names(&trees));
     assert_eq!(back.answer(&trees).changes[&path].number, 1);
+}
+
+#[test]
+fn a_worktree_is_done_only_when_the_merge_had_all_its_commits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q", "-b", "topic"]);
+    let commit = ["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "a"];
+    git(root, &commit);
+    let head = local::read(root, &["rev-parse", "HEAD"]).unwrap();
+    let trees = [(root.to_owned(), "topic".to_owned())];
+    let is_done = |state, head: &str| {
+        let answer = answered(state, 0, 5).answer.unwrap_or_else(|_| panic!());
+        let mut change = answer.changes.into_values().next().unwrap();
+        change.head = head.to_owned();
+        !done(&trees, &[(root.to_owned(), change)].into()).is_empty()
+    };
+    assert!(is_done(State::Merged, &head));
+    assert!(!is_done(State::Open, &head));
+    assert!(!is_done(State::Merged, &"0123456789".repeat(4)));
+    git(root, &commit);
+    assert!(!is_done(State::Merged, &head), "a commit came after it");
 }

@@ -2,6 +2,7 @@
 //! `subline_forge` reads them with the user's `gh` and `glab`. Here is what
 //! the window and the commands keep about them.
 pub mod compose;
+pub mod drafts;
 pub mod issues;
 pub mod links;
 pub mod propose;
@@ -46,7 +47,7 @@ pub fn client(root: &Path) -> Result<Client, Problem> {
 }
 
 /// Where the last known states are kept for other windows and the next start.
-fn state() -> io::Result<PathBuf> {
+pub fn state() -> io::Result<PathBuf> {
     let dir = tasks::state_dir().map_err(io::Error::other)?;
     Ok(dir.join("forge"))
 }

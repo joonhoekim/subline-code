@@ -144,23 +144,23 @@ slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
 ```
 
-The page shows what the merge still waits for, each check with its steps and times, the review threads with their code, the comments and your links. Press ↑ and ↓ to go from button to button and Enter to press one. A click on a check shows all of its steps. **Log** opens the log of a job at the failure, and **Whole log** adds the rest, up to the last 4 MiB. **Files** shows the changes without a checkout, with the same view, notes and marks as your own changes. A note belongs to the worktree it was written in, so it can be called outdated there when that worktree has other files.
+The page shows what the merge still waits for, each check with its steps and times, the review threads with their code, the comments and your links. Press ↑ and ↓ to go from button to button and Enter to press one. A click on a check shows all of its steps. A check of another service names the server that **Browser** leads to. **Log** opens the log of a job at the failure, and **Whole log** adds the rest, up to the last 4 MiB. **Files** shows the changes without a checkout, with the same view, notes and marks as your own changes. A note belongs to the worktree it was written in, so it can be called outdated there when that worktree has other files.
 
 These buttons change something on the service. Each names the repository and the number first, and appears only when the service allows it.
 
 | Button | What it does |
 | --- | --- |
 | **Create a pull request…** | For a branch without one. The title and the text come from its commits and the repository's template. The branch has to be pushed, which its [branch tab](#branches-and-remotes) does. |
-| **Comment…**, **Reply…** | Write with Enter for a new line and send with Ctrl+S. Esc keeps the text until the window closes. |
+| **Comment…**, **Reply…** | Write with Enter for a new line and send with Ctrl+S. Esc keeps the text for the next time, also after the window closes. |
 | **Resolve**, **Open again** | Acts at once, since the other button takes it back |
 | **Run again…** | One failed job, or all failed jobs of a run |
-| **Merge…** | Shows the methods the repository allows, what is missing and what happens to the branch there. GitLab lets you choose about the branch for each merge. GitHub follows the repository's setting. It is refused if there are newer commits than you saw. |
+| **Merge…** | Shows the methods the repository allows, what is missing and what happens to the branch there. GitLab lets you choose about the branch for each merge. GitHub follows the repository's setting. It is refused if there are newer commits than you saw or if it now goes into another branch. |
 | **Merge when ready…** | The service merges it by itself once nothing is missing |
 | **Mark ready…**, **Close…**, **Reopen…** | Ask first |
 
-Every change is sent once. If the connection breaks after sending, the workbench asks the service whether it arrived and tells you. It never sends again by itself, and the text stays in the dialog.
+Every change is sent once. If the connection breaks after sending, the workbench asks the service whether it arrived and tells you. It never sends again by itself. The text is there when you open the dialog again, and the dialog says if it was sent without an answer. Only one change of a pull request goes out at a time.
 
-Once a pull request is merged, the page of a linked worktree offers to remove it. The usual list of what would be lost comes first. When the commits were squashed or rebased, the list says that the main branch has their changes, as far as the last fetch shows.
+Once a pull request is merged with all commits of a linked worktree, its page offers to remove that worktree. The usual list of what would be lost comes first. When the commits were squashed or rebased, the list says that the main branch has their changes, as far as the last fetch shows.
 
 **All pull requests of the project** at the end of the page, or the menu of the worktree, opens a list with the state of each. **mine** and **to review** narrow it, and **all projects** adds the other projects of the sidebar. Every pull request opens in a tab, where **New worktree** checks it out.
 

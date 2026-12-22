@@ -1,6 +1,6 @@
 //! Pull requests in full: the ones open in tabs, lists over repositories,
 //! logs, diffs, and what the user sends to them.
-use super::issues::Schedule;
+use super::{drafts::Drafts, issues::Schedule};
 use crate::{
     App, Page,
     background::{Job, Pace},
@@ -9,6 +9,7 @@ use crate::{
         patch::{Hash, Patch, shape::Shape},
     },
     diff,
+    pages::request,
     widgets::List,
 };
 use serde::{Deserialize, Serialize};
@@ -168,17 +169,9 @@ struct Sending {
     act: Act,
     /// What a number starts with.
     sign: char,
-    /// The text to forget once it arrived.
-    draft: Option<u64>,
+    /// The name of the text to forget once it arrived.
+    draft: Option<String>,
     answer: Receiver<Sent>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Text {
-    pub title: String,
-    pub base: String,
-    pub draft: bool,
-    pub body: String,
 }
 
 struct DiffState {
@@ -194,8 +187,7 @@ pub struct Requests {
     pub logs: HashMap<(Address, String), JobLog>,
     pub lists: HashMap<PathBuf, Listing>,
     pub reports: HashMap<Place, Report>,
-    /// Unsent texts by what they are for.
-    pub drafts: HashMap<(Place, u64), Text>,
+    pub drafts: Drafts,
     /// The button of the active page that Enter presses.
     pub cursor: Option<crate::Action>,
     sending: Vec<Sending>,
@@ -216,7 +208,7 @@ impl Default for Requests {
             logs: HashMap::new(),
             lists: HashMap::new(),
             reports: HashMap::new(),
-            drafts: HashMap::new(),
+            drafts: Drafts::default(),
             cursor: None,
             sending: vec![],
             diffs: HashMap::new(),
@@ -243,6 +235,14 @@ impl Requests {
         running.map(|s| s.act.doing())
     }
 
+    /// Only one change of a pull request is on its way at a time.
+    pub fn free(&self, place: &Place) -> Result<(), String> {
+        match self.running(place) {
+            Some(doing) => Err(format!("Wait for the last change ({doing})")),
+            None => Ok(()),
+        }
+    }
+
     pub fn busy(&self) -> bool {
         !self.sending.is_empty()
     }
@@ -253,9 +253,13 @@ impl Requests {
 impl Drop for Requests {
     fn drop(&mut self) {
         let end = Instant::now() + Duration::from_secs(10);
-        for sending in &self.sending {
+        for sending in std::mem::take(&mut self.sending) {
             let left = end.saturating_duration_since(Instant::now());
-            let _ = sending.answer.recv_timeout(left);
+            let Ok(sent) = sending.answer.recv_timeout(left) else {
+                continue;
+            };
+            // Nobody reads an error here. The text says it the next time.
+            let _ = sending.draft.map(|name| self.drafts.settle(&name, &sent));
         }
     }
 }
@@ -292,17 +296,15 @@ impl App {
         client: Client,
         subject: Subject,
         act: Act,
-        draft: Option<u64>,
+        draft: Option<String>,
     ) -> Result<(), String> {
-        let requests = &mut self.forge.requests;
-        if let Some(doing) = requests.running(&place) {
-            return Err(format!("Wait for the last change ({doing})"));
-        }
+        self.forge.requests.free(&place)?;
+        let held = request::hold(self);
         let (send, answer) = mpsc::channel();
         let request = act.clone();
         let sign = client.repo.kind.sign();
         thread::spawn(move || send.send(client.act(&subject, &request)));
-        requests.reports.remove(&place);
+        self.forge.requests.reports.remove(&place);
         let project = self.current().tree.project.clone();
         self.forge.requests.sending.push(Sending {
             place,
@@ -312,6 +314,7 @@ impl App {
             draft,
             answer,
         });
+        held.restore(self);
         Ok(())
     }
 
@@ -331,27 +334,30 @@ impl App {
                 sending.project.clone(),
                 sending.act.clone(),
                 sending.sign,
-                sending.draft,
+                sending.draft.clone(),
                 sent,
             ));
             false
         });
-        let any = !done.is_empty();
+        if done.is_empty() {
+            return false;
+        }
+        let held = request::hold(self);
         for (place, project, act, sign, draft, sent) in done {
             let requests = &mut self.forge.requests;
+            if let Some(name) = draft
+                && let Err(error) = requests.drafts.settle(&name, &sent)
+            {
+                self.error = Some(error);
+            }
             let report = match sent.message() {
-                None => {
-                    if let Some(draft) = draft {
-                        requests.drafts.remove(&(place.clone(), draft));
-                    }
-                    Report {
-                        good: true,
-                        text: match &sent {
-                            Sent::Done(Some(number)) => format!("{} {sign}{number}", act.done()),
-                            _ => act.done().into(),
-                        },
-                    }
-                }
+                None => Report {
+                    good: true,
+                    text: match &sent {
+                        Sent::Done(Some(number)) => format!("{} {sign}{number}", act.done()),
+                        _ => act.done().into(),
+                    },
+                },
                 Some(text) => {
                     self.error = Some(text.clone());
                     Report { good: false, text }
@@ -368,7 +374,8 @@ impl App {
             lists.for_each(|l| l.schedule.restart());
             self.forge.pulls.hurry(&project);
         }
-        any
+        held.restore(self);
+        true
     }
 
     /// The pull request that tab `index` shows, if the tab has one.
@@ -477,7 +484,10 @@ impl Job for RequestJob {
     }
 
     fn apply(reply: RequestUpdate, app: &mut App) -> bool {
-        app.forge.requests.apply(reply, clock::now())
+        let held = request::hold(app);
+        let changed = app.forge.requests.apply(reply, clock::now());
+        held.restore(app);
+        changed
     }
 }
 
@@ -650,15 +660,18 @@ impl Job for SlowJob {
             }
             Page::Review(scope) => {
                 let address = pull_of(scope)?;
-                let head = state.pull(address).map(|p| p.change.head.clone());
+                let detail = state.details.get(address);
+                let head = detail.and_then(|d| Some(d.pull.as_ref()?.change.head.clone()));
+                if head.is_none() && detail.is_none_or(|d| d.problem.is_none()) {
+                    // Without its commit nothing tells later that it is old.
+                    return None;
+                }
                 let hide_space = w.tabs[i].text_view.hide_space;
                 let known = state.diffs.get(&(w.tree.root.clone(), address.clone()));
                 let shown = app.diffs.get(&w.tree.root, &Target::All(scope.clone()));
                 let due = match (known, shown) {
                     (Some(known), Some(_)) => {
-                        // The commit it was read at was not known then.
-                        let moved = head.is_some() && known.head != head;
-                        moved && known.head.is_some()
+                        head.is_some() && known.head != head
                             || known.hide_space != hide_space
                             || known.due <= clock::now()
                     }
