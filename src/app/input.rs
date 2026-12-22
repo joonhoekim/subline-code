@@ -67,6 +67,9 @@ impl App {
             }
             return Ok(true);
         }
+        if let Some(result) = self.find_input(&e) {
+            return result;
+        }
         if let Some(result) = self.search_input(&e) {
             return result;
         }

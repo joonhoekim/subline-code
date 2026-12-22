@@ -1,6 +1,6 @@
 //! File positions use source lines and bytes. Only scrolling and drawing use visual rows.
 use super::{Preview, place};
-use crate::theme;
+use crate::{find::Marks, theme};
 use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 use std::cell::{Cell, OnceCell, RefCell};
 use unicode_segmentation::UnicodeSegmentation;
@@ -260,7 +260,12 @@ impl Preview {
         }
     }
 
+    #[cfg(test)]
     pub fn draw(&self, frame: &mut Frame, area: Rect) {
+        self.draw_marked(frame, area, Marks::default());
+    }
+
+    pub fn draw_marked(&self, frame: &mut Frame, area: Rect, marks: Marks) {
         if area.is_empty() {
             return;
         }
@@ -341,6 +346,8 @@ impl Preview {
                 byte,
                 visible,
             );
+            let area = Rect::new(x, row.y, end - x, 1);
+            place::paint_marks(buffer, area, byte, visible, index, marks);
         }
     }
 }

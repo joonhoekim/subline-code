@@ -14,6 +14,7 @@ mod discovery;
 mod dock;
 mod editor;
 mod files;
+mod find;
 mod launch;
 mod layout_store;
 mod live;

@@ -109,6 +109,8 @@ Click **Search** above the tree or press `/` with workbench focus to search the 
 
 Results appear by file as they are found, up to 5,000 lines. Use the arrow keys and Enter, or click a match, to open the file there. The results stay in their tab. Press F4 or Shift+F4 anywhere outside a terminal, or click **‹** and **›**, to open the next or previous match. Click a file name to fold its matches. The search uses `rg`, or `git grep` when `rg` is not installed, and skips binary files and files that Git ignores. The two differ in some details of regular expressions, so the line above the results names the one in use.
 
+Click **Find** beside the file name or press Ctrl+F to find text in the open file. The bar shows the number of the current match and how many there are, up to 10,000. Press Enter or Shift+Enter, F3 or Shift+F3, or click **‹** and **›** to move between them. **Aa** (Alt+C) matches case. Finding covers the whole file, not only the part shown first. For a file over 8 MiB the bar says that it covered the first 8 MiB. Click the page to use its keys while the matches stay marked, and press Esc to close the bar.
+
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
@@ -321,6 +323,8 @@ gold=215
 | Ctrl+P | Open a file by name, path or `path:line` |
 | / | Search the contents of the worktree |
 | F4 / Shift+F4 | Open the next / previous search result |
+| Ctrl+F | Find text in the open file |
+| F3 / Shift+F3 | Next / previous match in the file |
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |

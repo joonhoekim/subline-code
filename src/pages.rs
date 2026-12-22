@@ -12,7 +12,8 @@ pub use conversation::Record;
 pub use saved::Saved;
 
 use crate::{
-    App, Worktree, changes, panes::Passive, sessions::Session, ui::Layout, workspace::Tab,
+    App, Worktree, changes, find::Text, panes::Passive, sessions::Session, ui::Layout,
+    workspace::Tab,
 };
 use ratatui::{Frame, layout::Rect};
 use std::path::PathBuf;
@@ -73,7 +74,7 @@ impl Page {
     pub fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
         let area = layout.body;
         match self {
-            Self::File(_) => file::draw(f, app, index, area),
+            Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
@@ -99,6 +100,14 @@ impl Page {
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
             Self::Conversation(_) | Self::Search => None,
+        }
+    }
+
+    /// What a search in the page reads, when the page has text to search.
+    pub fn text<'a>(&self, app: &'a App, index: usize) -> Option<&'a dyn Text> {
+        match self {
+            Self::File(_) => file::text(app, index),
+            Self::Terminal(_) | Self::Diff(_) | Self::Conversation(_) | Self::Search => None,
         }
     }
 

@@ -3,6 +3,7 @@ use super::*;
 
 use crate::{
     files::{Place, Preview},
+    find::Control,
     quick_open,
 };
 use std::path::Path;
@@ -14,6 +15,7 @@ pub enum FileAction {
     Pan(usize, i32),
     /// Ask for a file by name.
     Open,
+    Find(Control),
 }
 
 pub const OPEN: Command = Command {
@@ -25,6 +27,30 @@ pub const OPEN: Command = Command {
     available: has_tree,
 };
 
+pub const FIND: Command = Command {
+    name: "Find in file",
+    key: "Ctrl+F",
+    bindings: &[ctrl('f').once(), ctrl('F').once()],
+    help: HelpRow::Own,
+    action: |app| app.searchable().map(|i| find(Control::Show(i))),
+    available: |app| app.searchable().is_some(),
+};
+pub const FIND_NEXT: Command = Command {
+    name: "Next match",
+    key: "F3",
+    bindings: &[Binding::new(Key::F(3))],
+    help: HelpRow::Group(|_| ("F3 / Shift+F3", "Next / previous match in the file")),
+    action: |app| app.finding().map(|_| find(Control::Step(1))),
+    available: |app| app.finding().is_some(),
+};
+pub const FIND_PREVIOUS: Command = Command {
+    name: "Previous match",
+    key: "Shift+F3",
+    bindings: &[alt_key(Key::F(3), KeyModifiers::SHIFT)],
+    help: HelpRow::Shared,
+    action: |app| app.finding().map(|_| find(Control::Step(-1))),
+    available: |app| app.finding().is_some(),
+};
 pub const EDIT: Command = Command {
     name: "Edit file",
     key: "e",
@@ -59,6 +85,10 @@ pub const PAN_RIGHT: Command = Command {
     available: |app| open_file(app).is_some(),
 };
 
+fn find(control: Control) -> Action {
+    Action::Files(FileAction::Find(control))
+}
+
 fn has_tree(app: &App) -> bool {
     app.trees.get(app.selected).is_some()
 }
@@ -80,6 +110,7 @@ impl FileAction {
         match self {
             Self::Wrap(i) => app.adjust_file(i, Preview::toggle_wrap),
             Self::Pan(i, delta) => app.adjust_file(i, |file| file.scroll_x(delta)),
+            Self::Find(control) => app.run_find(control)?,
             Self::Open => {
                 let dialog = quick_open::Dialog::open(app);
                 app.overlay.open(dialog);

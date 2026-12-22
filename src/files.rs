@@ -1,3 +1,4 @@
+mod find;
 mod highlight;
 mod place;
 mod text;
@@ -12,7 +13,10 @@ use std::{
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use crate::{
@@ -85,6 +89,11 @@ impl Stamp {
     }
 }
 
+fn next() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct TreeWatch {
     root: PathBuf,
     expanded: Vec<PathBuf>,
@@ -144,7 +153,9 @@ impl TreeWatch {
 #[derive(Debug)]
 pub struct Preview {
     path: PathBuf,
-    lines: Vec<String>,
+    lines: Arc<Vec<String>>,
+    /// Differs between any two reads.
+    version: u64,
     highlight: highlight::Highlight,
     truncated: bool,
     top: Cell<usize>,
@@ -280,8 +291,7 @@ impl Files {
     }
 
     fn invalidate(&mut self) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        self.generation = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.generation = next();
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -417,9 +427,7 @@ impl Files {
     }
 
     pub fn draw_file(&self, frame: &mut Frame, area: Rect) {
-        if let Some(preview) = &self.preview {
-            preview.draw(frame, area);
-        } else if !area.is_empty() {
+        if !area.is_empty() {
             let message = self.error.as_deref().unwrap_or("Select a file to preview");
             frame.render_widget(
                 Line::styled(format!("  {message}"), Style::new().fg(theme::get().muted)),
@@ -462,7 +470,8 @@ impl Preview {
         });
         Some(read.unwrap_or_else(|error| Self {
             path: path.to_owned(),
-            lines: vec![],
+            lines: Default::default(),
+            version: next(),
             highlight: Default::default(),
             truncated: false,
             top: Cell::new(0),
@@ -625,7 +634,8 @@ impl Preview {
         Ok(Self {
             path: path.to_owned(),
             highlight: highlight::Highlight::new(path, &lines),
-            lines,
+            lines: Arc::new(lines),
+            version: next(),
             truncated,
             top: Cell::new(0),
             height: Cell::new(1),
@@ -670,7 +680,8 @@ mod tests {
         let draw = |terminal: &mut Terminal<TestBackend>, files: &Files, passive: &Preview| {
             terminal
                 .draw(|frame| {
-                    files.draw_file(frame, Rect::new(0, 0, 20, 1));
+                    let file = files.preview().unwrap();
+                    file.draw(frame, Rect::new(0, 0, 20, 1));
                     passive.draw(frame, Rect::new(20, 0, 20, 1));
                 })
                 .unwrap();
@@ -787,7 +798,7 @@ mod tests {
         fs::write(root.join("temporary"), "new").unwrap();
         fs::rename(root.join("temporary"), &path).unwrap();
         let new = Preview::changed(&path, Some(old.known())).unwrap();
-        assert_eq!(new.lines, ["new"]);
+        assert_eq!(*new.lines, ["new"]);
         fs::remove_file(&path).unwrap();
         let missing = Preview::changed(&path, Some(new.known())).unwrap();
         assert!(missing.error.is_some() && missing.lines.is_empty());
@@ -798,12 +809,8 @@ mod tests {
         assert!(unsafe_file.error.is_some() && unsafe_file.lines.is_empty());
         fs::remove_file(&path).unwrap();
         fs::write(&path, "back").unwrap();
-        assert_eq!(
-            Preview::changed(&path, Some(missing.known()))
-                .unwrap()
-                .lines,
-            ["back"]
-        );
+        let back = Preview::changed(&path, Some(missing.known())).unwrap();
+        assert_eq!(*back.lines, ["back"]);
     }
 
     #[test]
@@ -826,7 +833,7 @@ mod tests {
             files.path(),
             Some(files.entries[files.selected].path.as_path())
         );
-        assert_eq!(files.preview.as_ref().unwrap().lines, ["new"]);
+        assert_eq!(*files.preview.as_ref().unwrap().lines, ["new"]);
         files.navigate(i32::MIN);
         assert!(!files.open().unwrap());
         assert_eq!(files.entries.len(), 2);

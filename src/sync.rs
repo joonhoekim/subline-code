@@ -4,6 +4,7 @@ use crate::{
     background::{Job, Pace, Reader, Source},
     changes,
     files::{Known, Listing, Preview, TreeWatch},
+    find,
     panes::Passive,
     sessions::clean,
 };
@@ -15,7 +16,11 @@ pub struct Updates(Vec<Box<dyn Source>>);
 
 impl Updates {
     pub fn start() -> Self {
-        Self(vec![Reader::<FileJob>::start(), Reader::<GitJob>::start()])
+        Self(vec![
+            Reader::<FileJob>::start(),
+            Reader::<GitJob>::start(),
+            Reader::<find::Request>::start(),
+        ])
     }
 
     pub fn tick(&mut self, app: &mut App) -> bool {

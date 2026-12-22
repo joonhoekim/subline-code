@@ -32,7 +32,7 @@ pub mod command {
 }
 
 use crate::{
-    add, catalog, context_menu, dock, editor,
+    add, catalog, context_menu, dock, editor, find,
     live::{self, Live},
     overlay, panes, picker, pointer, quick_open, registry, saved,
     sessions::{Session, clean},
@@ -106,6 +106,7 @@ pub struct App {
     pub preferences: settings::Preferences,
     pub usage: usage::Usage,
     pub edit: Option<editor::Request>,
+    pub find: Option<find::Find>,
     pub shared: bool,
     pub interrupted: bool,
     pub interrupted_session: Option<u64>,
@@ -166,6 +167,7 @@ impl App {
             usage: usage::Usage::default(),
             preferences: Default::default(),
             edit: None,
+            find: None,
             shared,
             interrupted: false,
             interrupted_session: None,
@@ -256,6 +258,7 @@ impl App {
     /// Whether a thread is about to answer something the user asked for.
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
+            || self.find_waits()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
     }
 

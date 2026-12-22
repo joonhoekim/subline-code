@@ -1,6 +1,6 @@
 //! A position in a file that another tool named, and the mark it leaves.
 use super::{FULL_LIMIT, Preview, clean};
-use crate::theme;
+use crate::{find::Marks, theme};
 use ratatui::{
     buffer::{Buffer, CellWidth},
     layout::Rect,
@@ -168,6 +168,32 @@ impl Preview {
             mark.start..mark.end,
             Style::new().fg(p.gold).bold().underlined(),
         );
+    }
+}
+
+/// Show the matches of a search in line `line` of a text.
+pub(super) fn paint_marks(
+    buffer: &mut Buffer,
+    area: Rect,
+    byte: usize,
+    visible: &str,
+    line: usize,
+    marks: Marks,
+) {
+    let p = theme::get();
+    let hits = marks.line(line);
+    // A long line can have thousands of matches, and few of them on screen.
+    let from = hits.partition_point(|hit| hit.end <= byte);
+    for hit in &hits[from..] {
+        if hit.start >= byte + visible.len() {
+            break;
+        }
+        let style = if marks.current == Some(*hit) {
+            Style::new().bg(p.gold).fg(p.base)
+        } else {
+            Style::new().bg(p.selected).fg(p.gold)
+        };
+        paint(buffer, area, byte, visible, hit.start..hit.end, style);
     }
 }
 

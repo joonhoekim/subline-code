@@ -4,6 +4,7 @@ use crate::{
     Action, App, Worktree,
     app::{FileAction, command},
     files::Preview,
+    find::{Control, Text},
     panes::Passive,
     sessions::clean,
     theme,
@@ -26,9 +27,14 @@ pub fn heading(w: &Worktree, path: &Path) -> String {
     )
 }
 
-pub fn draw(f: &mut Frame, app: &App, index: usize, area: Rect) {
-    if let Some(Passive::File(file)) = app.passive.get(&index) {
-        file.draw(f, area)
+pub fn text(app: &App, index: usize) -> Option<&dyn Text> {
+    app.file_preview(index).map(|file| file as &dyn Text)
+}
+
+pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: Rect) {
+    let area = app.draw_find(f, layout, index, area);
+    if let Some(file) = app.file_preview(index) {
+        file.draw_marked(f, area, app.find_marks(index));
     } else {
         app.current().files.draw_file(f, area)
     }
@@ -37,8 +43,12 @@ pub fn draw(f: &mut Frame, app: &App, index: usize, area: Rect) {
 pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, crumb: Rect) -> Rect {
     let compact = crumb.width < 32;
     let mut end = crumb.width;
-    let mut control = |width, label, selected, action| {
-        end = end.saturating_sub(width);
+    let mut control = |width: u16, label, selected, action| {
+        // Every button has a key, so a narrow pane can leave some out.
+        if end < width {
+            return;
+        }
+        end -= width;
         let key = if app.show_keys() && label == "Edit" && !compact {
             command::files::EDIT.key
         } else {
@@ -52,6 +62,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
     }
     if let Some(file) = app.file_preview(index) {
+        let (width, label) = if compact { (3, "⌕") } else { (6, "Find") };
+        let show = Action::Files(FileAction::Find(Control::Show(index)));
+        control(width, label, false, show);
         let wrap = file.view().wrap;
         control(
             if compact { 5 } else { 8 },
@@ -65,7 +78,7 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
             control(width, "‹", false, Action::Files(FileAction::Pan(index, -8)));
             if file.view().left > 0 && crumb.width >= 48 {
                 let position = format!("Col {}", file.view().left + 1);
-                end -= position.len() as u16 + 1;
+                end = end.saturating_sub(position.len() as u16 + 1);
                 row(
                     f,
                     cut(crumb, end, position.len() as u16),
