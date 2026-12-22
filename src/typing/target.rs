@@ -297,8 +297,14 @@ mod tests {
                         taken: !(unless_draft && shell.draft),
                         draft: shell.draft,
                     },
-                    Request::Session(_, Act::Send { bytes, .. }) => {
-                        typed.push_str(std::str::from_utf8(&bytes).unwrap());
+                    Request::Session(_, act @ (Act::Send { .. } | Act::Paste { .. })) => {
+                        let (Act::Send { bytes, .. } | Act::Paste { bytes, .. }) = &act else {
+                            unreachable!()
+                        };
+                        // The daemon takes no text for a draft that comes as keys.
+                        let text = bytes.iter().any(|b| *b >= b' ');
+                        assert_eq!(matches!(act, Act::Paste { .. }), text, "{act:?}");
+                        typed.push_str(std::str::from_utf8(bytes).unwrap());
                         shell.info.active_ms += u64::from(shell.echo);
                         continue;
                     }

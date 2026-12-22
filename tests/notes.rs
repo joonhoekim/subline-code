@@ -125,7 +125,7 @@ impl Double {
                                     taken: !(unless_draft && self.draft),
                                     draft: self.draft,
                                 },
-                                Act::Send { bytes, .. } => {
+                                Act::Send { bytes, .. } | Act::Paste { bytes, .. } => {
                                     if let Some((_, list)) =
                                         self.next.take_if(|(at, _)| *at == Next::Paste)
                                     {
@@ -187,7 +187,9 @@ fn screen(text: &str) -> Screen {
 
 fn typed(acts: &[Act]) -> Vec<String> {
     let sent = acts.iter().filter_map(|act| match act {
-        Act::Send { bytes, .. } => Some(String::from_utf8(bytes.clone()).unwrap()),
+        Act::Send { bytes, .. } | Act::Paste { bytes, .. } => {
+            Some(String::from_utf8(bytes.clone()).unwrap())
+        }
         _ => None,
     });
     sent.collect()
