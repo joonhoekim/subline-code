@@ -6,8 +6,9 @@ mod place;
 mod reading;
 mod text;
 
-pub(crate) use highlight::Highlight;
+pub(crate) use highlight::{Highlight, Ink};
 pub use place::{Column, Place};
+pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};
 pub(crate) use reading::{Ready, Unread};
 pub use text::{TextView, breaks};

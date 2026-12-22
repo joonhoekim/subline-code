@@ -177,7 +177,20 @@ Markdown files open for reading, with headings, lists, tables, quotes, footnotes
 
 Click a link to follow it, or press Shift+L to choose one from a list. A link to a file opens it in a tab, at the heading or line it names. Links outside the worktree stay closed. A web link opens in the default browser. Images show as **▧** and their description. In a subline-terminal window, a local image inside the worktree also gets a thumbnail where the terminal has room for one. Click the name to follow it like any other link. Nothing is fetched from the web to draw a document.
 
-Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
+Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window and is meant for quick fixes:
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+S / Esc | Save / return to the preview |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Shift+arrows, Ctrl+A | Select |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste what was copied here. Your terminal's own paste works as well |
+| Ctrl+F | Find and replace. Tab switches the fields, Enter goes on or replaces, Alt+Enter replaces all, Alt+C matches case |
+| F3 / Shift+F3 | Next / previous match |
+| Ctrl+G | Wrap long lines |
+| Ctrl+D | Compare your text with the file on disk |
+
+If you have unsaved changes, choose Save, Discard or Back when you leave. When the file changes on disk while you edit it, a bar offers four answers. F5 compares both texts, F6 merges what does not overlap, F7 takes the file and F8 keeps your text. Nothing is written before you save, and undo brings your text back after F6 and F7.
 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
 

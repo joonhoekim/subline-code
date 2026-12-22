@@ -173,6 +173,7 @@ impl FileAction {
                     path,
                     root: app.current().tree.root.clone(),
                     top: app.current().files.top(),
+                    wrap: app.current().tabs[i].text_view.wrap,
                 });
             }
         }

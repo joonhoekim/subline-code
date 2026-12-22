@@ -13,7 +13,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 const QUERY: usize = 1024;
 /// Enough to mark and count. More matches show as this many and a plus.
-const LIMIT: usize = 10_000;
+pub const LIMIT: usize = 10_000;
 
 /// A match, in bytes of a line of the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -157,7 +157,7 @@ impl Find {
 }
 
 /// Matches of one line may not overlap. `fold` gives the comparable form.
-fn search(lines: &[String], query: &str, case: bool) -> (Vec<Hit>, bool) {
+pub fn search(lines: &[String], query: &str, case: bool, limit: usize) -> (Vec<Hit>, bool) {
     let needle = if case {
         query.to_owned()
     } else {
@@ -188,7 +188,7 @@ fn search(lines: &[String], query: &str, case: bool) -> (Vec<Hit>, bool) {
             &folded
         };
         for (start, _) in haystack.match_indices(&needle) {
-            if hits.len() == LIMIT {
+            if hits.len() == limit {
                 return (hits, true);
             }
             let mut end = start + needle.len();
@@ -225,7 +225,7 @@ impl Job for Request {
     }
 
     fn read(self) -> Self::Reply {
-        let (hits, more) = search(&self.lines, &self.question.text, self.question.case);
+        let (hits, more) = search(&self.lines, &self.question.text, self.question.case, LIMIT);
         (Asked(self.question), hits, more)
     }
 

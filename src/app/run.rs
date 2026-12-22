@@ -20,7 +20,9 @@ pub fn run(
     loop {
         if let Some(request) = app.edit.take() {
             let result = editor::run(terminal, request);
-            terminal.clear()?;
+            // Draw everything again. `clear` would wait for the terminal to tell
+            // where the cursor is, and end the window when it does not answer.
+            terminal.resize(terminal.size()?.into())?;
             app.current_mut().files.refresh();
             app.error = result.err().map(|e| clean(&e.to_string()));
             dirty = true;

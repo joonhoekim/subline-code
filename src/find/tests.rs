@@ -9,7 +9,7 @@ fn lines(text: &str) -> Vec<String> {
 fn letters_match_in_either_case_and_positions_stay_in_the_text() {
     let text = lines("Foo foofoo\nİstanbul ΣΑΣ 한글FOO\n\nẞ");
     let found = |query: &str, case| {
-        let (hits, _) = search(&text, query, case);
+        let (hits, _) = search(&text, query, case, LIMIT);
         hits.iter()
             .map(|h| (h.line, &text[h.line][h.start..h.end]))
             .collect::<Vec<_>>()
@@ -20,7 +20,7 @@ fn letters_match_in_either_case_and_positions_stay_in_the_text() {
     assert_eq!(found("글foo", false), [(1, "글FOO")]);
     assert_eq!(found("i", false), [(1, "İ")]);
     assert_eq!(found("st", false), [(1, "st")]);
-    let (hits, more) = search(&vec!["aaaa".into(); LIMIT], "a", false);
+    let (hits, more) = search(&vec!["aaaa".into(); LIMIT], "a", false, LIMIT);
     assert_eq!((hits.len(), more), (LIMIT, true));
 }
 

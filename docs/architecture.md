@@ -194,7 +194,7 @@ A place in a file is a request until the pane is drawn. Only then are the height
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
-The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
+The built-in editor reads the complete file independently because previews can be clipped or sanitised. Colours come from a thread that reads the whole text. Until it answers, each line keeps its colours and moves with the text around it, so typing in a long file never waits. Another thread watches the file. A change there is compared with the text the editor last read. Lines changed on one side only are merged, and the others are left to the person. The editor keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
 ## Jumping
 
