@@ -1,5 +1,7 @@
 //! The records of Codex, `sessions/YEAR/MONTH/DAY/rollout-TIME-ID.jsonl`.
-use super::{Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, parts, summary, text};
+use super::{
+    Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, edits, parts, summary, text,
+};
 use serde_json::Value;
 
 pub struct Codex;
@@ -29,7 +31,14 @@ impl Format for Codex {
                 wrote: 0,
             }),
             "compacted" => Some(Event::Note("Earlier messages were summarised".into())),
-            "session_meta" | "world_state" | "inter_agent_communication_metadata" => None,
+            "session_meta"
+            | "world_state"
+            | "inter_agent_communication"
+            | "inter_agent_communication_metadata"
+            | "token_usage_record"
+            | "retained_context"
+            | "security_risk_score"
+            | "dynamic_tools_updated" => None,
             _ => return Decoded::Unknown,
         };
         event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
@@ -92,7 +101,7 @@ fn item(payload: &Value) -> Decoded {
                     cut(input, TOOL_LIMIT)
                 },
                 diff: if patch {
-                    cut(input, TOOL_LIMIT)
+                    edits::proposed(input)
                 } else {
                     "".into()
                 },
@@ -116,7 +125,11 @@ fn item(payload: &Value) -> Decoded {
             let output = &payload["output"];
             let (words, failed) = match output.as_object() {
                 Some(_) => (parts(&output["content"]), output["success"] == false),
-                None => (parts(output), false),
+                None => {
+                    let words = parts(output);
+                    let failed = failed(&words);
+                    (words, failed)
+                }
             };
             Some(Event::Result {
                 id: id(),
@@ -130,6 +143,37 @@ fn item(payload: &Value) -> Decoded {
     event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
 }
 
+/// Whether the text a tool gave back says that it failed or was refused. The
+/// record has no field for it.
+fn failed(output: &str) -> bool {
+    if output.starts_with('{')
+        && let Ok(old) = serde_json::from_str::<Value>(output)
+        && let Some(code) = old["metadata"]["exit_code"].as_i64()
+    {
+        return code != 0;
+    }
+    // A few lines about the run stand before the output itself.
+    let code = output.lines().take(6).find_map(|line| {
+        line.strip_prefix("Exit code: ")
+            .or_else(|| line.strip_prefix("Process exited with code "))
+    });
+    if let Some(code) = code {
+        return code.trim() != "0";
+    }
+    [
+        "patch rejected",
+        "apply_patch verification failed",
+        "exec command rejected",
+        "execution error:",
+        "aborted by user",
+    ]
+    .iter()
+    .any(|start| {
+        let said = |line: &str| line.starts_with(start);
+        output.lines().take(2).any(said)
+    })
+}
+
 /// The files a patch touches.
 fn changed(patch: &str) -> String {
     let files = patch.lines().filter_map(|line| {
@@ -137,6 +181,15 @@ fn changed(patch: &str) -> String {
         matches!(what, "Add" | "Update" | "Delete").then_some(path)
     });
     files.take(10).collect::<Vec<_>>().join(", ")
+}
+
+/// What a patch changed: nothing when it failed or was refused.
+fn landed(of: &Value, applied: bool) -> std::sync::Arc<str> {
+    if applied {
+        edits::applied(&of["changes"])
+    } else {
+        "".into()
+    }
 }
 
 fn event(payload: &Value) -> Decoded {
@@ -154,6 +207,11 @@ fn event(payload: &Value) -> Decoded {
         "error" => Some(Event::Error(
             text(&payload["message"]).chars().take(2000).collect(),
         )),
+        // The patch that was applied, with the numbers of its lines.
+        "patch_apply_end" => Some(Event::Edit {
+            id: text(&payload["call_id"]).into(),
+            diff: landed(payload, payload["success"] != false),
+        }),
         // Some records hold finished items in place of messages. A message
         // found in both is shown once.
         "item_completed" => {
@@ -162,6 +220,13 @@ fn event(payload: &Value) -> Decoded {
             match text(&item["type"]) {
                 "UserMessage" => message("user", &words),
                 "AgentMessage" => message("assistant", &words),
+                "FileChange" => Some(Event::Edit {
+                    id: text(&item["id"]).into(),
+                    diff: landed(
+                        item,
+                        item["status"] != "failed" && item["status"] != "declined",
+                    ),
+                }),
                 _ => None,
             }
         }

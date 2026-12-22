@@ -53,7 +53,8 @@ impl File {
     /// Whether there can be more of the file than the patch shows.
     pub fn unfolds(&self) -> bool {
         use Status::{Conflicted, Copied, Modified, Renamed};
-        self.content == Content::Text
+        !self.fixed
+            && self.content == Content::Text
             && matches!(self.status, Modified | Renamed | Copied | Conflicted)
             // A file that became a link is there with all lines of both.
             && !self.hunks.iter().any(|h| h.old.1 == 0 && h.old.0 == 0 || h.new == (0, 0))
