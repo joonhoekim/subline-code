@@ -23,6 +23,9 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 ratatui-textarea = "0.9.5"
 
+[dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["time"] }
+
 [profile.release]
 strip = true
 opt-level = "s"

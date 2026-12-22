@@ -6,7 +6,7 @@ use crate::{
     ui::Layout,
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
-use std::time::Instant;
+use std::time::Duration;
 
 fn document(text: &str) -> Document {
     let patch = Patch::parse(text.as_bytes(), usize::MAX);
@@ -333,9 +333,9 @@ fn a_large_patch_draws_and_scrolls_within_a_frame() {
         // The fastest frame, so that a busy machine does not matter.
         let frame = |i| {
             view.scroll(if i % 10 == 9 { 9000 } else { 3 });
-            let start = Instant::now();
+            let start = worked();
             screen.buffer(&view);
-            start.elapsed()
+            worked() - start
         };
         let best = (0..50).map(frame).min().unwrap();
         assert!(best.as_millis() < 40, "{best:?}");
@@ -355,6 +355,13 @@ fn a_saved_row_is_where_reading_starts_and_not_where_it_returns_to() {
     assert_eq!(view.top_row(), 0);
 }
 
+/// The time this thread has run. Unlike the clock it stands still while other
+/// programs have the processor.
+fn worked() -> Duration {
+    let clock = nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID;
+    clock.now().unwrap().into()
+}
+
 #[test]
 fn a_large_patch_that_is_all_new_does_not_hold_the_window() {
     let text = |word: &str| -> Document {
@@ -371,9 +378,9 @@ fn a_large_patch_that_is_all_new_does_not_hold_the_window() {
     let best = ["one", "two", "three"].map(|word| {
         view.scroll(25_000);
         let new = text(word);
-        let start = Instant::now();
+        let start = worked();
         view.refresh(new);
-        start.elapsed()
+        worked() - start
     });
     let best = best.iter().min().unwrap();
     assert!(best.as_millis() < 500, "{best:?}");
