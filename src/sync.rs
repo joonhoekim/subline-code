@@ -32,6 +32,8 @@ impl Updates {
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
+            Reader::<crate::transcript::job::RecordJob>::start(),
+            Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
             Reader::<SampleJob>::start(),

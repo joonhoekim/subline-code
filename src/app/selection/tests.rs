@@ -57,7 +57,7 @@ fn lines_are_selected_with_keys_and_the_dialog_shows_the_exact_text() {
     let name = app.trees[0].sessions[0].name.clone();
     for (width, height) in [(44, 10), (120, 24)] {
         draw(&mut app, width, height);
-        key(&mut app, Key::Char('T'));
+        key(&mut app, Key::Char('H'));
         let text = screen(&mut app, width, height).join("\n");
         for part in ["without Enter", &name, "a.rs:1-2", "Send"] {
             assert!(text.contains(part), "{part}: {text}");

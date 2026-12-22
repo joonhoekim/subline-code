@@ -2,7 +2,7 @@
 use super::{checkout, one_line, value};
 use crate::{
     add::{Prepared, Program, Request},
-    agent_command,
+    agents::catalog,
     cli::terminal,
     forge::start,
     include::Progress,
@@ -222,7 +222,7 @@ fn parse(args: &[OsString]) -> Result<(Request, Answers)> {
             ensure!(
                 prompt.is_none(),
                 "--prompt goes with --agent: {}",
-                agent_command::names()
+                catalog::names()
             );
             Program::None
         }

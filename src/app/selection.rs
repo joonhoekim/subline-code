@@ -82,14 +82,14 @@ pub const COPY: Command = Command {
     name: "Copy selection",
     key: "Y",
     bindings: &[char('Y')],
-    help: HelpRow::Group(|_| ("Y  /  T", "Copy selected text / send it to a session")),
+    help: HelpRow::Group(|_| ("Y  /  H", "Copy selected text / send it to a session")),
     action: |app| shows(app).map(|i| Action::Selection(SelectionAction::Copy(i))),
     available: |app| shows(app).is_some_and(|i| app.selection(i).is_some()),
 };
 pub const SEND: Command = Command {
     name: "Send to session…",
-    key: "T",
-    bindings: &[char('T')],
+    key: "H",
+    bindings: &[char('H')],
     help: HelpRow::Shared,
     action: |app| shows(app).map(|i| Action::Selection(SelectionAction::Send(i))),
     available: |app| shows(app).is_some_and(|i| app.selection(i).is_some()),
