@@ -7,7 +7,13 @@ use crate::{
 };
 use crossterm::event::{Event, KeyCode as Key, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::Frame;
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
+
+/// Long enough to notice that something appeared.
+const NOTICE: Duration = Duration::from_millis(500);
 
 pub struct Ask {
     pub title: String,
@@ -22,6 +28,9 @@ pub struct Ask {
     pub page: Cell<usize>,
     /// The end of the text was on the screen.
     read: bool,
+    /// It opens while the user does something else. The time is that of its
+    /// first frame.
+    unexpected: Option<Cell<Option<Instant>>>,
     /// Receives the position in `choices`, or None for Back.
     pub answer: Option<Answer>,
 }
@@ -45,8 +54,23 @@ impl Ask {
             last: Cell::new(0),
             page: Cell::new(1),
             read: false,
+            unexpected: None,
             answer: Some(Box::new(answer)),
         }
+    }
+
+    /// Take no answer for a moment, since a key or click that was already on
+    /// its way is not one.
+    pub fn unexpected(self) -> Self {
+        Self {
+            unexpected: Some(Cell::default()),
+            ..self
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        let seen = self.unexpected.as_ref().map(Cell::get);
+        seen.is_none_or(|at| at.is_some_and(|at| at.elapsed() >= NOTICE))
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -58,6 +82,9 @@ impl Ask {
 
 impl Overlay for Ask {
     fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+        if let Some(at) = &self.unexpected {
+            at.set(at.get().or_else(|| Some(Instant::now())));
+        }
         ui::ask::draw(f, layout, self);
     }
 
@@ -105,6 +132,9 @@ impl Overlay for Ask {
             },
             _ => return Ok(Flow::Stay),
         };
+        if choice.is_some() && !self.ready() {
+            return Ok(Flow::Stay);
+        }
         if choice.is_some() && !self.read && self.first < self.last.get() {
             // Nobody can agree to lines they have not seen.
             self.scroll(self.page.get() as isize);
@@ -130,6 +160,27 @@ impl Overlay for Ask {
 mod tests {
     use super::*;
     use crate::testing::{draw, key};
+
+    #[test]
+    fn a_key_on_its_way_does_not_answer_a_question_that_just_appeared() {
+        let mut app = App::new(vec![]).unwrap();
+        let ask = Ask::new("Title", "", vec![], vec![('a', "Agree")], |app, _| {
+            app.wide = true;
+            Ok(true)
+        });
+        app.overlay.open(ask.unexpected());
+        for _ in 0..2 {
+            // Before the first frame, and right after it.
+            key(&mut app, Key::Char('a'));
+            assert!(app.overlay.is_open() && !app.wide);
+            draw(&mut app, 44, 10);
+        }
+        while !app.overlay.get::<Ask>().unwrap().ready() {
+            std::thread::yield_now();
+        }
+        key(&mut app, Key::Char('a'));
+        assert!(app.wide);
+    }
 
     #[test]
     fn a_choice_waits_until_the_whole_text_was_shown() {

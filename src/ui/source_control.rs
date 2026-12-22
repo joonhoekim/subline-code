@@ -34,7 +34,8 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
 }
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
-    let mut body = super::staging::footer(f, layout, app, body);
+    let body = super::staging::footer(f, layout, app, body);
+    let mut body = super::branch::line(f, layout, app, body);
     let w = app.current();
     if w.change_filter.open && body.height > 1 {
         filter(f, layout, app, strip(body, 0));
@@ -163,12 +164,13 @@ fn heading(
             if group.error.is_some() {
                 (name, "Unavailable".to_owned(), p.red, false)
             } else if group.range.is_empty() {
-                (name, "Clean".to_owned(), p.muted, false)
+                (name, super::branch::beside(group, "Clean"), p.muted, false)
             } else {
                 let shown = |i: &usize| w.change_rows().selected(*i).is_some();
                 let shown: Vec<_> = group.range.clone().filter(shown).collect();
                 lines = measure::total(shown.iter().map(|&i| &w.changes.items[i]));
-                (name, shown.len().to_string(), p.blue, true)
+                let count = shown.len().to_string();
+                (name, super::branch::beside(group, &count), p.blue, true)
             }
         }
         Node::Section(count) => {

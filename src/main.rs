@@ -6,6 +6,7 @@ mod automation;
 mod background;
 mod before;
 mod blame;
+mod branch;
 mod browser;
 mod catalog;
 mod changes;

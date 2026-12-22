@@ -1,5 +1,6 @@
 use super::*;
 use crate::{changes::Report, testing::git};
+use std::time::Instant;
 use std::{fs, os::unix::fs::PermissionsExt};
 
 struct Fixture {

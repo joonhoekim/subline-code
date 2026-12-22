@@ -2,6 +2,7 @@
 //! and one line in each match here. The compiler names a match that misses it.
 //! Keys and buttons on a tab are commands and actions of its area.
 mod blame;
+mod branch;
 mod commit;
 mod conversation;
 mod diff;
@@ -52,6 +53,8 @@ pub enum Page {
     Pull,
     /// The checkout by its folder name, or empty for the worktree itself.
     Commit(PathBuf),
+    /// The branch of a checkout, named the same way.
+    Branch(PathBuf),
     /// The search of the worktree, which has one.
     Search,
     /// The commits of a checkout, by its folder name like `Commit`.
@@ -72,6 +75,7 @@ impl Page {
             | Self::Terminal(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Branch(_)
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
@@ -90,6 +94,7 @@ impl Page {
             Self::Diff(key) => diff::title(w, key),
             Self::Review(scope) => diff::review_title(scope),
             Self::Commit(dir) => commit::title(dir),
+            Self::Branch(dir) => branch::title(dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("#{number}"),
@@ -109,6 +114,7 @@ impl Page {
             Self::Diff(key) => diff::heading(key),
             Self::Review(scope) => diff::review_heading(w, scope),
             Self::Commit(dir) => commit::heading(w, dir),
+            Self::Branch(dir) => branch::heading(w, dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("Issue #{number}"),
@@ -135,7 +141,11 @@ impl Page {
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
-            Self::Commit(_) | Self::Search | Self::History(_) | Self::Blame(_) => line,
+            Self::Commit(_)
+            | Self::Branch(_)
+            | Self::Search
+            | Self::History(_)
+            | Self::Blame(_) => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -152,6 +162,7 @@ impl Page {
             Self::Diff(_) | Self::Review(_) => diff::draw(f, layout, app, index, area),
             Self::Conversation(record) => conversation::draw(f, layout, app, index, record, area),
             Self::Commit(dir) => commit::draw(f, layout, app, index, dir, area),
+            Self::Branch(_) => branch::draw(f, layout, app, index, area),
             Self::Issues => issues::draw(f, layout, app, area),
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
@@ -177,6 +188,10 @@ impl Page {
                 Ok(())
             }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search | Self::Blame(_) => Ok(()),
+            Self::Branch(dir) => {
+                app.show_branch(dir);
+                Ok(())
+            }
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => Ok(()),
         }
     }
@@ -191,6 +206,7 @@ impl Page {
             | Self::Review(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Branch(_)
             | Self::Search
             | Self::History(_)
             | Self::Blame(_)
@@ -212,6 +228,7 @@ impl Page {
             | Self::Commit(_)
             | Self::History(_)
             | Self::Blame(_)
+            | Self::Branch(_)
             | Self::Search => None,
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => None,
         }
@@ -225,6 +242,7 @@ impl Page {
             Self::Diff(_) | Self::Review(_) => diff::scroll(app, index, delta),
             Self::Conversation(record) => conversation::scroll(app, record, delta),
             Self::Commit(dir) => commit::scroll(app, dir, delta),
+            Self::Branch(_) => branch::scroll(app, index, delta),
             Self::Issues => issues::scroll(app, delta),
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
@@ -245,6 +263,7 @@ impl Page {
             Self::Commit(dir) => commit::save(dir),
             Self::Conversation(_) | Self::Search | Self::Resources | Self::Blame(_) => None,
             Self::History(dir) => history::save(dir),
+            Self::Branch(dir) => branch::save(dir),
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -252,9 +271,10 @@ impl Page {
     }
 
     /// What ↑ and ↓ do on the page itself. None leaves them to the sidebar.
-    pub fn step(&self, delta: i32) -> Option<Action> {
+    pub fn step(&self, app: &App, delta: i32) -> Option<Action> {
         match self {
             Self::Issues => Some(Action::Forge(ForgeAction::Step(delta))),
+            Self::Branch(_) => branch::step(app, delta),
             Self::Resources => Some(Action::Resources(ResourceAction::Step(delta))),
             _ => None,
         }
@@ -263,6 +283,7 @@ impl Page {
     /// What Enter does on the page itself.
     pub fn enter(&self, app: &App) -> Option<Action> {
         match self {
+            Self::Branch(_) => branch::enter(app),
             Self::Issues => issues::selected(app).map(|n| Action::Forge(ForgeAction::Issue(n))),
             Self::Resources => Some(Action::Resources(ResourceAction::Enter)),
             _ => None,
@@ -283,6 +304,7 @@ impl Saved {
             Self::Pull {} => w.tree.git.then_some(Page::Pull),
             Self::Commit(dir) => commit::restore(w, dir),
             Self::History(dir) => history::restore(dir),
+            Self::Branch(dir) => branch::restore(w, dir),
             Self::Unknown(_) => None,
         }
     }

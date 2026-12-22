@@ -2,11 +2,13 @@
 use crate::{
     App, Page, Panel,
     app::{
+        branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
     },
     background::{Job, Pace, Reader, Source},
     blame::BlameJob,
+    branch::fetch::FetchJob,
     changes::{self, load::Target, patch::shape::Shape},
     decisions::QuestionJob,
     diff::{Document, View, scope::Scopes},
@@ -37,6 +39,8 @@ impl Updates {
             Reader::<BlameJob>::start(),
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
+            Reader::<BranchJob>::start(),
+            Reader::<FetchJob>::start(),
             Reader::<find::Request>::start(),
             Reader::<crate::transcript::job::RecordJob>::start(),
             Reader::<crate::before::job::NoteJob>::start(),
