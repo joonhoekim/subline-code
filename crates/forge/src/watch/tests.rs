@@ -114,6 +114,23 @@ fn a_start_decides_how_much_of_the_present_is_news() {
 }
 
 #[test]
+fn a_wait_for_a_review_goes_on_until_somebody_reviews() {
+    let mut now = snapshot(&[]);
+    now.change.review = Review::Required;
+    let cursor = Cursor::start(Start::Present, &now, 0);
+    let (events, cursor) = step(&cursor, &now, 9000);
+    assert!(events.is_empty(), "{events:?}");
+    now.change.review = Review::Approved;
+    let (events, cursor) = step(&cursor, &now, 9000);
+    assert_eq!(kinds(&events), ["review_decision"]);
+    assert!(events[0].ends(Until::Review));
+    // A new commit can take the approval away.
+    now.change.review = Review::Required;
+    let (events, _) = step(&cursor, &now, 9000);
+    assert_eq!(kinds(&events), ["review_decision"]);
+}
+
+#[test]
 fn a_failure_is_news_at_once_and_again_after_another_attempt() {
     let mut now = snapshot(&[]);
     let cursor = Cursor::start(Start::Present, &now, 0);

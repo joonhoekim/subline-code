@@ -215,7 +215,12 @@ pub fn step(cursor: &Cursor, snapshot: &Snapshot, now: u64) -> (Vec<Event>, Curs
     let change = &snapshot.change;
     if change.review != cursor.review {
         next.review = change.review;
-        events.push(Event::Decision(change.review));
+        // Many repositories want a review of everything. That nobody has
+        // reviewed yet is not news, but a decision that was taken back is.
+        let decided = |r: Review| !matches!(r, Review::None | Review::Required);
+        if decided(change.review) || decided(cursor.review) {
+            events.push(Event::Decision(change.review));
+        }
     }
     if let Some(conflict) = change.conflict
         && conflict != cursor.conflict
