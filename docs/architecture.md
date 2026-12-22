@@ -47,6 +47,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/agents/` | The known agents, the dialog for a new session and resuming a conversation |
 | `src/quick.rs`, `src/quick/`, `src/shell.rs` | Quick commands, their approval and quoting |
 | `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
+| `src/history.rs`, `src/history/` | The index of all conversations, searching it, tokens and prices |
 | `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
@@ -171,6 +172,14 @@ A user opts in by placing executables in their configuration directory. The laun
 The terminal daemon decodes the program's image output. On an SLT host, the attached pane uses the terminal protocol crate to relay visible pixels and position the cells inside the pane. An inactive snapshot has no attachment for requesting pixels. It shows a marker at the start of a picture. Input follows the usual paste path.
 
 A command with captured stdout cannot draw on its PTY. After checking the attached session ID, SLC holds a lock naming it in the local host's private picture folder. The host can then collect a thumbnail directly from that session. Disconnecting drops the lock. The workbench never parses image paths in terminal output.
+
+## Past conversations
+
+Reading several gigabytes of records for each search would take many seconds, so an SQLite database keeps an inverted index of what the user and the agents wrote. It stores words with their positions and the byte offset of each message, not a second copy of the text. The line that a match shows is read from the record again, which also means that a match in a record that is gone disappears. Letters of Korean, Chinese and Japanese are indexed one by one, because these languages do not put spaces around the words people look for.
+
+An update compares the records by device, inode and size and goes on where it stopped. A hash of the first bytes notices a file that was written again in place. The newest records come first and each part is committed within half a second, so the page can answer while the rest is read. Up to four threads read and one writes. A lock on the folder keeps windows and commands from doing the same work twice. Nothing depends on the index: one that is damaged, of another version or missing is built again.
+
+The same pass collects the tokens of each request. Agents copy earlier lines into the record of a resumed or split conversation, some with new times and session names, so a request is stored under what stays equal in a copy: the message and request number of Claude Code, the turn with the counter of Codex, the message number of Gemini CLI. OpenCode gives copies new numbers but keeps their time, which lies before the start of the conversation they are in. With searching turned off the database holds only these counts.
 
 ## Issues and pull requests
 

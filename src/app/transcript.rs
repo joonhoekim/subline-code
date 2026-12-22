@@ -120,7 +120,7 @@ impl ReadAction {
 
 impl App {
     /// Open the record in the tab that already shows it, or in a new one.
-    fn read(&mut self, record: crate::workspace::Record) -> Result<(), String> {
+    pub fn read(&mut self, record: crate::workspace::Record) -> Result<(), String> {
         self.remember();
         let w = self.current_mut();
         let path = &record.transcript;

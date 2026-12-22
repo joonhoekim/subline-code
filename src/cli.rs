@@ -6,6 +6,7 @@ mod auto;
 mod browser;
 mod context;
 mod forge;
+mod history;
 mod issue;
 mod notes;
 mod open;
@@ -55,6 +56,7 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     notes::COMMAND,
     usage::COMMAND,
+    history::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
     pull::COMMAND,

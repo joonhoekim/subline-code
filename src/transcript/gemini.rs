@@ -154,6 +154,27 @@ pub fn read(path: &Path) -> io::Result<(Value, Vec<Value>)> {
     Ok(replay.finish())
 }
 
+/// The folder from the context that opens a conversation.
+pub fn folder(message: &Value) -> Option<String> {
+    let all = parts(&message["content"]);
+    let (_, list) = all
+        .starts_with("<session_context>")
+        .then(|| all.split_once("**Workspace Directories:**"))??;
+    let line = list.lines().find_map(|l| l.trim().strip_prefix("- "))?;
+    Some(line.trim().to_owned())
+}
+
+/// The folder that a record's place stands for.
+pub fn project(path: &Path) -> Option<String> {
+    let mut above = path.ancestors();
+    let chats = above.find(|dir| dir.file_name().is_some_and(|n| n == "chats"))?;
+    let mut text = String::new();
+    let file = File::open(chats.with_file_name(".project_root")).ok()?;
+    file.take(16 * 1024).read_to_string(&mut text).ok()?;
+    let text = text.trim();
+    text.starts_with('/').then(|| text.to_owned())
+}
+
 impl Format for Gemini {
     fn decode(&self, message: &Value) -> Decoded {
         let shown = if message["displayContent"].is_null() {

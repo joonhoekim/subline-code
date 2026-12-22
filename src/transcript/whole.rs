@@ -35,7 +35,7 @@ pub fn messages(path: &Path, kind: Kind) -> io::Result<Vec<Value>> {
     }
 }
 
-fn lines(path: &Path, kind: Kind) -> io::Result<(u64, Vec<Line>)> {
+pub fn lines(path: &Path, kind: Kind) -> io::Result<(u64, Vec<Line>)> {
     let format = kind.format();
     let all = messages(path, kind)?;
     let decode = |(i, message): (usize, &Value)| {

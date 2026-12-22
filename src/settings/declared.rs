@@ -16,6 +16,7 @@ pub const DECLARED: &[&Setting] = &[
     &crate::forge::PULLS,
     &crate::files::READ,
     &crate::before::SCREENS,
+    &crate::history::WORDS,
     &crate::files::WRAP,
     &crate::diff::SPLIT,
 ];

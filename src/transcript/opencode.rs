@@ -34,7 +34,7 @@ fn failed(error: rusqlite::Error) -> io::Error {
 }
 
 /// Open the database for reading only. OpenCode may be writing to it.
-fn open(path: &Path) -> io::Result<Connection> {
+pub fn open(path: &Path) -> io::Result<Connection> {
     if !path.metadata()?.is_file() {
         return Err(io::Error::other("Not a file"));
     }
@@ -44,7 +44,7 @@ fn open(path: &Path) -> io::Result<Connection> {
     Ok(db)
 }
 
-fn has(db: &Connection, table: &str) -> bool {
+pub fn has(db: &Connection, table: &str) -> bool {
     let query = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?";
     let found = db.query_row(query, [table], |_| Ok(())).optional();
     found.is_ok_and(|f| f.is_some())

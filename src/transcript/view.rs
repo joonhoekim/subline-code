@@ -413,6 +413,18 @@ impl View {
         self.ask(Want::Find { query, from, back });
     }
 
+    /// Go to the message at a line of the record, which has this text.
+    pub fn go(&mut self, at: u64, text: &str) {
+        self.note = None;
+        self.query = text.to_lowercase();
+        self.following = false;
+        self.ask(Want::Find {
+            query: self.query.clone(),
+            from: at,
+            back: false,
+        });
+    }
+
     fn next_line(&self, at: u64) -> u64 {
         let next = self.lines.partition_point(|l| l.at <= at);
         let end = self.have.map_or(0, |h| h.end);

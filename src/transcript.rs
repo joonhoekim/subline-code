@@ -4,16 +4,17 @@
 mod claude;
 mod codex;
 mod edits;
-mod entries;
+pub mod entries;
+pub mod excerpt;
 pub mod find;
-mod gemini;
+pub(crate) mod gemini;
 pub mod job;
-mod layout;
+pub mod layout;
 mod markdown;
-mod opencode;
+pub(crate) mod opencode;
 mod reader;
 pub mod view;
-mod whole;
+pub(crate) mod whole;
 
 use crate::agents::resume;
 pub(crate) use layout::wrap;
@@ -93,6 +94,15 @@ impl Kind {
             Self::Codex => "codex",
             Self::Gemini => "gemini",
             Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini CLI",
+            Self::OpenCode => "OpenCode",
         }
     }
 

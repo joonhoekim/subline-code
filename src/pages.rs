@@ -7,13 +7,16 @@ mod diff;
 mod file;
 mod issue;
 mod issues;
+mod past;
 mod pull;
 mod saved;
 mod search;
 mod terminal;
+mod tokens;
 
 pub use conversation::Record;
 pub use saved::Saved;
+pub use tokens::{dollars, short};
 
 use crate::{
     Action, App, Worktree,
@@ -50,6 +53,10 @@ pub enum Page {
     Commit(PathBuf),
     /// The search of the worktree, which has one.
     Search,
+    /// All conversations of the agents on this machine.
+    Past,
+    /// The tokens they took.
+    Tokens,
 }
 
 impl Page {
@@ -65,6 +72,8 @@ impl Page {
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
+            | Self::Past
+            | Self::Tokens
             | Self::Search => None,
         }
     }
@@ -82,6 +91,8 @@ impl Page {
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => search::title(w),
+            Self::Past => "Past conversations".into(),
+            Self::Tokens => "Tokens".into(),
         }
     }
 
@@ -98,6 +109,8 @@ impl Page {
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => "Search in files".into(),
+            Self::Past => "Past conversations".into(),
+            Self::Tokens => "Tokens and cost".into(),
         }
     }
 
@@ -117,6 +130,8 @@ impl Page {
             Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
             Self::Commit(_) | Self::Search => line,
+            Self::Past => past::controls(f, layout, line),
+            Self::Tokens => tokens::controls(f, layout, line),
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -136,6 +151,8 @@ impl Page {
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
             Self::Search => search::draw(f, layout, app, index, area),
+            Self::Past => past::draw(f, layout, app, index, area),
+            Self::Tokens => tokens::draw(f, layout, app, area),
         }
     }
 
@@ -150,6 +167,7 @@ impl Page {
                 Ok(())
             }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
+            Self::Past | Self::Tokens => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull => Ok(()),
         }
     }
@@ -165,6 +183,8 @@ impl Page {
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search
+            | Self::Past
+            | Self::Tokens
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull => None,
@@ -180,6 +200,8 @@ impl Page {
             | Self::Review(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::Past
+            | Self::Tokens
             | Self::Search => None,
             Self::Issues | Self::Issue(_) | Self::Pull => None,
         }
@@ -197,6 +219,8 @@ impl Page {
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
             Self::Search => search::scroll(app, delta),
+            Self::Past => past::scroll(app, delta),
+            Self::Tokens => tokens::scroll(app, delta),
         }
     }
 
@@ -209,6 +233,8 @@ impl Page {
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
             Self::Conversation(_) | Self::Search => None,
+            Self::Past => Some(Saved::Past {}),
+            Self::Tokens => Some(Saved::Tokens {}),
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -240,6 +266,8 @@ impl Saved {
             Self::Issues {} => w.tree.git.then_some(Page::Issues),
             Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
             Self::Pull {} => w.tree.git.then_some(Page::Pull),
+            Self::Past {} => Some(Page::Past),
+            Self::Tokens {} => Some(Page::Tokens),
             Self::Commit(dir) => commit::restore(w, dir),
             Self::Unknown(_) => None,
         }

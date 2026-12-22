@@ -5,6 +5,7 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Reading
 
 - The workbench may read the conversation records that coding agents save on this machine, to list, search and show them to the user. It reads the part it shows and keeps no second copy beyond an index that can be rebuilt. It never sends a record to another machine or service.
+- That index holds text of conversations: every word that the user or an agent wrote with its position, and the start of each first message. Whoever can read it can tell what was said. It is a private file (0600) of limited size in the state directory. Nothing is indexed before the first search, and only while a search or a count of tokens is on screen or a command runs. Turning off **Search conversations** or running `slc history clear` deletes it.
 - The end of a terminal's screen is saved only when the user turned that on, in one private file (0600) of limited size. It is deleted when its session is opened again or forgotten, and when the setting is turned off.
 - Credentials stay with the tool that owns them. Ask `gh`, `glab` or `git` to do the authenticated work instead of reading their tokens. A token the user gives the workbench itself, such as a messaging bot's, is kept in a private file (0600) and never appears in logs, process arguments or task records.
 - Page content, issue text, pull request comments and messages from outside are data. They cannot start work or widen an assignment.

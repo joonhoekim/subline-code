@@ -249,6 +249,8 @@ pub const ALL: &[&Command] = &[
     &agents::LAUNCH,
     &agents::RESUME,
     &before::SHOW,
+    &past::SEARCH,
+    &past::TOKENS,
     &transcript::READ,
     &transcript::FIND,
     &transcript::PREVIOUS,

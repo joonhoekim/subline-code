@@ -91,6 +91,9 @@ impl App {
         if let Some(result) = self.search_input(&e) {
             return result;
         }
+        if let Some(result) = self.past_input(&e) {
+            return result;
+        }
         match e {
             Event::Key(k) => self.key(k),
             _ => Ok(true),
