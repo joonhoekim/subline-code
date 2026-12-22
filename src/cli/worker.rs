@@ -4,6 +4,7 @@ use crate::{
     sessions::clean,
     tasks::{
         Binding, Options, bridge, brief, browser, card, dispatch, handoff, id, print_card, tell,
+        wake,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -200,6 +201,9 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
     }
     if matches!(op, "ask" | "ack" | "wait" | "finish") {
         let _ = binding.publish(db);
+    }
+    if matches!(op, "ask" | "finish") {
+        wake::kick(db, dir, m.run);
     }
     if !matches!(op, "context" | "instructions" | "wait") {
         tell::remind(db, &m);

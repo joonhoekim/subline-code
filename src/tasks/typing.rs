@@ -58,34 +58,62 @@ fn rows_with(screen: &Screen, line: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Whose session it is.
+#[derive(Clone, Copy)]
+pub(super) enum Who<'a> {
+    /// Its program as launched. An agent queues what is typed while it works.
+    Worker(&'a str),
+    /// The agent that asked to be woken. Only between two of its turns.
+    Lead(&'a str),
+}
+
+/// A person who used the session this recently may be about to type.
+const JUST_USED_MS: u64 = 3_000;
+
 /// Whether a line may be typed now, or why not.
-fn ready(s: &SessionInfo, program: &str, at_rest: bool) -> std::result::Result<(), &'static str> {
-    if !activity::agent(program) && !observe::hooked(s) {
-        return Err("no known agent runs in its session");
-    }
-    match observe::doing(s, program, observe::now_ms()).0 {
-        Doing::Waiting => Err("its session waits for a permission or an answer"),
-        Doing::Idle | Doing::Error => Ok(()),
-        _ if at_rest => Err("it is working"),
-        _ => Ok(()),
+fn ready(s: &SessionInfo, who: Who<'_>) -> std::result::Result<(), &'static str> {
+    let now = observe::now_ms();
+    match who {
+        Who::Worker(program) => {
+            if !activity::agent(program) && !observe::hooked(s) {
+                return Err("no known agent runs in its session");
+            }
+            match observe::doing(s, program, now).0 {
+                Doing::Waiting => Err("its session waits for a permission or an answer"),
+                _ => Ok(()),
+            }
+        }
+        Who::Lead(program) => {
+            // Without the agent in front, a shell would run the line. Without a
+            // report, a permission prompt looks like rest.
+            if s.program.as_deref() != Some(program) || s.status.is_none() {
+                return Err("the agent is not in front in its session");
+            }
+            match observe::doing(s, program, now).0 {
+                Doing::Waiting => Err("the lead waits for a permission or an answer"),
+                Doing::Idle | Doing::Error if now.saturating_sub(s.used_ms) < JUST_USED_MS => {
+                    Err("a person is using the session")
+                }
+                Doing::Idle | Doing::Error => Ok(()),
+                _ => Err("the lead is working"),
+            }
+        }
     }
 }
 
-/// Type `line` and Enter. With `at_rest` only between two turns of the agent.
-/// `claim` runs last before the first key. Its false leaves the session alone.
+/// Type `line` and Enter. `claim` runs last before the first key. Its false leaves the session alone.
 pub(super) fn line(
     stream: &mut Stream,
     place: &Place,
-    program: &str,
+    who: Who<'_>,
     line: &str,
-    at_rest: bool,
     claim: impl FnOnce() -> Result<bool>,
 ) -> Result<Typed> {
     let id = SessionId(place.session);
     let look = |stream: &mut Stream| -> Result<std::result::Result<(), &'static str>> {
         let list = crate::sessions::list(stream)?;
         Ok(match place::session(&list, place) {
-            Some(session) => ready(session, program, at_rest),
+            Some(session) => ready(session, who),
             None => Err("its session is gone"),
         })
     };

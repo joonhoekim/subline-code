@@ -9,6 +9,8 @@ CREATE TABLE task_events (
   question INTEGER REFERENCES questions(id),
   stall INTEGER REFERENCES run_stalls(id),
   message INTEGER REFERENCES run_messages(id),
+  -- Its lead read it, so it needs no waking.
+  seen INTEGER NOT NULL DEFAULT 0,
   -- NULL for events recorded before times were kept.
   at_ms INTEGER DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER))
 );

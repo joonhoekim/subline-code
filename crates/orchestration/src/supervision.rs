@@ -39,7 +39,7 @@ pub struct Assigned {
     pub program: Option<String>,
     pub parent_run: Option<i64>,
     pub started_ms: Option<i64>,
-    /// The newest event of this run.
+    /// The newest event that the run itself caused.
     pub last_event: Option<(String, Option<i64>)>,
     /// The oldest question without an answer.
     pub question: Option<(i64, String)>,
@@ -127,7 +127,9 @@ impl Store {
              LEFT JOIN run_leads l ON l.root_run=rr.root
              LEFT JOIN run_processes p ON p.run=r.id
              LEFT JOIN delegations d ON d.task=t.id
-             LEFT JOIN task_events e ON e.seq=(SELECT max(seq) FROM task_events WHERE run=r.id)
+             LEFT JOIN task_events e ON e.seq=(
+                SELECT max(seq) FROM task_events WHERE run=r.id AND kind IN
+                  ('start','register','ask','delivery','ack','read','review'))
              LEFT JOIN questions q ON q.id=(SELECT min(id) FROM questions
                                             WHERE run=r.id AND answer IS NULL)
              LEFT JOIN run_stalls s ON s.run=r.id AND s.cleared_ms IS NULL

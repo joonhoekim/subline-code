@@ -10,7 +10,7 @@ Workers send questions, blockers and reports to the lead. The lead resolves rout
 
 Give the user a single account of what changed, what was verified and what remains uncertain. Report a problem early if it changes the expected outcome or calls for a decision. Handle ordinary retries and disagreements within the team. For example, when a worker asks which tab should retain focus, first check the existing interaction rules and tests. Escalate only if the choice requires a user preference.
 
-The lead needs to run the coordination loop. Opening the workbench does not start a lead or answer questions automatically.
+The lead runs the coordination loop. Opening the workbench does not start a lead or answer questions automatically. A lead can end its turn while its workers go on, and [be woken](#waking-the-lead) when one of them needs it.
 
 ## Lead inbox
 
@@ -61,7 +61,7 @@ R2  T2  running  busy 12s  #14 alive  output 1s ago  last ask 40s ago  tabs: Kee
 | --- | --- |
 | `busy`, `waiting`, `error`, `idle` | What the agent in the session reports through the slt hook, and for how long. Without a report, a known agent counts as busy while it writes output. `quiet` means a program that reports nothing wrote nothing for a few seconds. |
 | `alive`, `ended`, `unknown` | Whether the process that registered the run still exists. The process start time and the boot are compared too, so a reused session number or PID never counts. `unknown` means the run has no such record. |
-| `last KIND` | The newest event of the run and its age. |
+| `last KIND` | The last thing the worker itself did in the task record, and how long ago. |
 
 In a session the list holds the runs started from that session and everything delegated below them. `--all` lists every lead's runs, as does the command outside a session. Add `--finished` for stopped and accepted runs, `--repo DIR` for one worktree or `--json` for all fields. A lead that continues in another session no longer matches the session that started the runs. Use `--all` there.
 
@@ -118,6 +118,31 @@ May still run and change files:
 - `--end` also works on a run that was stopped before.
 
 Unsaved work in the session is lost, and files stay as they are. Check for unfinished edits before you start the task again.
+
+## Waking the lead
+
+An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, stalls or leaves an instruction unread:
+
+```text
+Workers need attention. Run: slc task inbox
+```
+
+It is off until the lead asks for it, and it covers only the runs that lead started and everything below them. `wake off` ends it. `wake status` shows whether it is on, how many events wait and why the last try typed nothing. After a lead continued in another session, `slc task wake on --take R1,R2` there makes it the lead of those runs.
+
+- **When it types.** Only while the lead's agent reports rest, is in front in its session and asks nothing, with no unsent text in its input and nobody using the session in the last three seconds. Otherwise it waits and tries again. The line has to show on the screen before Enter goes in.
+- **How often.** Events within about two seconds share one line. No event gets a second line. An event the lead has read with `inbox`, `watch`, `workers` or `show` in that session, or has settled with `reply`, `accept` or `stop`, gets none.
+- **No chain of leads.** Only what a worker did or failed to do wakes a lead. A worker cannot turn waking on, and nothing a woken lead does wakes another.
+
+A small helper process does this, one for each lead. `wake on`, a start, and the worker's own `ask`, `finish` and exit start it when it is missing. It looks at the lead's workers every five seconds, less often after ten quiet minutes, so it also finds stalls that no command of the lead would see in time. It ends when no run of this lead is left and every event was told, when waking goes off or when the lead's session ends.
+
+| What goes wrong | What happens |
+| --- | --- |
+| The helper is killed | The next report or start brings it back. Until then no stall is noticed. |
+| The daemon restarts | A hot restart is passed over. After a cold one the session is gone, and waking goes off with a note. |
+| The agent quits and its shell is in front | Nothing is typed, so no shell runs the line. |
+| The line does not show, for example over a menu | It is taken back. The helper tries again after the lead's next turn. |
+| The agent does not report its state | `wake on` refuses, because a permission prompt would look like rest. Set up the slt hook, or keep a `task watch --attention` in the background. |
+| The lead ignores the line | The events stay in the inbox. They do not wake it again. |
 
 ## Following events
 

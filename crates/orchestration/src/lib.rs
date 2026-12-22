@@ -23,12 +23,14 @@ mod preview;
 mod read;
 mod stalls;
 mod supervision;
+mod waking;
 pub use dependencies::Dependency;
 pub use messages::{Message, UNREAD_MS};
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 pub use stalls::Stall;
 pub use supervision::{Assigned, Place, Scope};
+pub use waking::Waking;
 
 pub struct Store(Connection);
 pub struct Worker<'a> {

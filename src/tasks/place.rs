@@ -60,7 +60,7 @@ pub(super) fn own() -> Option<(Place, SessionInfo)> {
 }
 
 /// The lead of the session this command runs in, if it started any work.
-pub(super) fn own_lead(db: &Store) -> Result<Option<i64>> {
+pub(crate) fn own_lead(db: &Store) -> Result<Option<i64>> {
     own().map_or(Ok(None), |(place, _)| db.find_lead(&place))
 }
 

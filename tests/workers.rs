@@ -294,7 +294,8 @@ fn an_instruction_is_pointed_to_once_read_by_command_and_seen_as_read() {
         "No unread instructions.\n"
     );
     assert_eq!(worker(root, 1)["unread"], 0);
-    assert!(ok(root, &["task", "show", "T1"]).contains("M1  instruction · read"));
+    let shown = ok(root, &["task", "show", "T1"]);
+    assert!(shown.contains("M1  instruction · read") && !shown.contains('\x1b'));
 
     // Waiting for an answer shows a new instruction beside the answer.
     assert!(as_worker(root, &["ask", "Which?"]).status.success());
@@ -457,4 +458,165 @@ fn a_session_with_a_reused_number_is_left_alone() {
     assert!(gone.contains("R1  had ended"), "{gone}");
     assert_eq!(session(root, "mine").id.0, mine);
     assert!(!cli(root, &["task", "stop", "R1", "old"]).status.success());
+}
+
+/// An agent that leads. Its commands run beside it, as its shell tool would.
+fn lead(root: &Path, name: &str, args: &[&str]) -> std::process::Output {
+    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_TERMINAL_ID", session(root, name).id.to_string())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn led(root: &Path, name: &str, args: &[&str]) -> String {
+    let out = lead(root, name, args);
+    assert!(out.status.success(), "{args:?} {out:?}");
+    text(&out.stdout)
+}
+
+fn start_lead(root: &Path, name: &str) {
+    shell(root, name, &["sh", "-c", &agent(name, false)]);
+    until(|| root.join(format!("up-{name}")).exists());
+    tell(root, name, Activity::Busy);
+}
+
+/// The helper has gone, so nothing runs on after a test or a team.
+fn helper_ends(root: &Path) {
+    until(|| {
+        let list = isolated(root, "ps").args(["-eo", "args"]).output().unwrap();
+        let state = root.join("state");
+        let running = text(&list.stdout).contains("__wake");
+        let file = fs::File::open(state.join("wake-1.lock"));
+        !running || file.is_ok_and(|f| f.try_lock().is_ok())
+    });
+}
+
+const ASKS: &str = "\"$SUBLINE_CODE_BIN\" ask 'secret words'";
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_resting_lead_is_woken_once_for_what_it_has_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_lead(root, "lead");
+    let go = "until [ -e go-$SUBLINE_CODE_RUN ]; do sleep 0.05; done";
+    for goal in ["one", "two", "three"] {
+        let script = format!("{go}; {ASKS}; {WAIT}");
+        led(root, "lead", &["task", "new", goal]);
+        let task = format!(
+            "T{}",
+            ["one", "two", "three"]
+                .iter()
+                .position(|g| *g == goal)
+                .unwrap()
+                + 1
+        );
+        led(
+            root,
+            "lead",
+            &["task", "start", &task, "--", "sh", "-c", &script],
+        );
+    }
+    assert!(led(root, "lead", &["task", "wake", "status"]).starts_with("off"));
+    let on = led(root, "lead", &["task", "wake", "on"]);
+    assert!(
+        on.starts_with("on  session #") && on.contains("3 running"),
+        "{on}"
+    );
+
+    // Two questions while it works: nothing is typed until its turn ends.
+    fs::write(root.join("go-1"), "").unwrap();
+    fs::write(root.join("go-2"), "").unwrap();
+    until(|| root.join("up-2").exists() && root.join("up-1").exists());
+    until(|| led(root, "lead", &["task", "wake", "status"]).contains("the lead is working"));
+    assert!(typed(root, "lead").is_empty());
+    tell(root, "lead", Activity::Waiting);
+    until(|| led(root, "lead", &["task", "wake", "status"]).contains("waits for a permission"));
+    assert!(typed(root, "lead").is_empty());
+    tell(root, "lead", Activity::Done);
+    until(|| !typed(root, "lead").is_empty());
+    let line = &typed(root, "lead")[0];
+    assert!(line.contains("Run: slc task inbox") && !line.contains("secret"));
+    let status = led(root, "lead", &["task", "wake", "status"]);
+    assert!(
+        status.contains("  0 unread events") && status.contains("last woken"),
+        "{status}"
+    );
+
+    // The lead reads the third question by itself, so it needs no line for it.
+    tell(root, "lead", Activity::Busy);
+    fs::write(root.join("go-3"), "").unwrap();
+    until(|| root.join("up-3").exists());
+    assert!(led(root, "lead", &["task", "inbox"]).contains("Q3"));
+    tell(root, "lead", Activity::Done);
+    // A report afterwards does wake it, which shows that the third was skipped.
+    until(|| led(root, "lead", &["task", "wake", "status"]).contains("0 unread events"));
+    ok(root, &["task", "stop", "R3", "enough", "--end"]);
+    let typed_lines = typed(root, "lead").len();
+    fs::write(root.join("done-1"), "").unwrap();
+    until(|| typed(root, "lead").len() > typed_lines);
+    assert_eq!(typed(root, "lead").len(), 2);
+
+    led(root, "lead", &["task", "wake", "off"]);
+    fs::write(root.join("done-2"), "").unwrap();
+    helper_ends(root);
+    fs::write(root.join("done-lead"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn waking_never_sends_a_draft_and_ends_with_the_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_lead(root, "lead");
+    start(root, "from elsewhere", &format!("{ASKS}; {WAIT}"));
+    let status = led(root, "lead", &["task", "wake", "on", "--take", "R1"]);
+    assert!(status.contains("1 running"), "{status}");
+    let mut person = person(root, "lead");
+    let key = |bytes: &[u8]| subline_terminal_proto::Request::Input(bytes.to_vec());
+    subline_terminal_proto::write(&mut person, &key(b"my thought")).unwrap();
+    tell(root, "lead", Activity::Idle);
+    until(|| led(root, "lead", &["task", "wake", "status"]).contains("unsent text"));
+    assert!(typed(root, "lead").is_empty());
+    subline_terminal_proto::write(&mut person, &key(b"\r")).unwrap();
+    until(|| typed(root, "lead").len() == 2);
+    assert_eq!(typed(root, "lead")[0], "my thought");
+
+    // Its session ends while a worker still runs.
+    let id = session(root, "lead").id;
+    let mut socket = connect(root);
+    let kill = subline_terminal_proto::Act::Kill;
+    subline_terminal_proto::write(
+        &mut socket,
+        &subline_terminal_proto::Request::numbered(id, kill),
+    )
+    .unwrap();
+    until(|| {
+        let db = subline_core::Store::open(&root.join("state")).unwrap();
+        db.waking(1).unwrap().program.is_none()
+    });
+    helper_ends(root);
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn waking_needs_an_agent_that_reports_what_it_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let outside = cli(root, &["task", "wake", "on"]);
+    assert!(text(&outside.stderr).contains("own subline-terminal session"));
+    let _daemon = daemon(root);
+    shell(root, "silent", &["sh", "-c", &agent("silent", false)]);
+    until(|| root.join("up-silent").exists());
+    let refused = lead(root, "silent", &["task", "wake", "on"]);
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("does not report what it does"),
+        "{refused:?}"
+    );
+    fs::write(root.join("done-silent"), "").unwrap();
 }

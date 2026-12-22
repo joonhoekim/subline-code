@@ -7,7 +7,10 @@ use super::{
 use crate::sessions::clean;
 use anyhow::Result;
 use serde_json::json;
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 use subline_core::{Assigned, Scope, Store};
 
 /// Something only the lead can move on, and the command that does.
@@ -100,7 +103,23 @@ fn rank(row: &Row) -> u8 {
     }
 }
 
-pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
+pub(crate) fn run(db: &mut Store, options: Options) -> Result<()> {
+    let tail = db.event_tail()?;
+    let (rows, root) = show(db, options)?;
+    // Everything up to the start was in the list, and the stalls it found.
+    if let Some(lead) = place::own_lead(db)? {
+        db.seen_until(lead, tail, root.as_deref())?;
+        for row in &rows {
+            if let Some((kind, _)) = &row.run.stall {
+                let events = db.stall_events(row.run.run, kind)?;
+                db.seen(lead, &events)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn show(db: &mut Store, mut options: Options) -> Result<(Vec<Row>, Option<PathBuf>)> {
     let all = options.flag("--all");
     let finished = options.flag("--finished");
     let as_json = options.flag("--json");
@@ -113,7 +132,10 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     // Outside a session there is no tree of one's own to show.
     let own = !all && place::in_session();
     let lead = if own { place::own_lead(db)? } else { None };
-    let scope = Scope { lead, root };
+    let scope = Scope {
+        lead,
+        root: root.clone(),
+    };
     let (seen, now) = if own && lead.is_none() {
         (Vec::new(), observe::now_ms())
     } else {
@@ -149,7 +171,8 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
                 "stopped": stopped, "accepted": accepted, "workers": workers,
             })
         )?;
-        return Ok(out.flush()?);
+        out.flush()?;
+        return Ok((rows, root));
     }
     write!(
         out,
@@ -175,7 +198,8 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
             "This session started none. {open} unfinished elsewhere (--all lists them)."
         )?;
     }
-    Ok(out.flush()?)
+    out.flush()?;
+    Ok((rows, root))
 }
 
 fn is_open(run: &Assigned) -> bool {

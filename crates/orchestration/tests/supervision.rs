@@ -168,6 +168,8 @@ fn a_stall_is_raised_once_and_ends_with_work_a_decision_or_a_new_attempt() {
         .unwrap();
     db.reply(q, "this", "reply").unwrap();
     assert_eq!(open(&db), ["waiting"], "a reply is not the worker's work");
+    let row = &db.assigned(&Scope::default()).unwrap()[0];
+    assert_eq!(row.last_event.as_ref().unwrap().0, "ask");
     assert!(db.ended(run, "exit 1", "last words").unwrap());
     assert!(!db.ended(run, "exit 1", "").unwrap());
     assert_eq!(open(&db), ["ended"]);
@@ -254,4 +256,54 @@ fn an_unread_instruction_is_raised_once_and_only_while_the_run_lives() {
     assert_eq!(unread(&db), 0);
     assert!(db.untyped().unwrap().is_empty());
     assert!(db.tell(run, "late", "m3").is_err());
+}
+
+#[test]
+fn only_events_that_still_wait_for_this_lead_wake_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut db = Store::open(&root.join("state")).unwrap();
+    let (run, token) = launch(&mut db, root, "one");
+    let (foreign, _) = launch(&mut db, root, "two");
+    let lead = db.lead(&place(1, "10:boot:5")).unwrap();
+    let other = db.lead(&place(2, "11:boot:5")).unwrap();
+    db.set_lead(run, lead).unwrap();
+    db.set_lead(foreign, other).unwrap();
+    let worker = Worker {
+        run,
+        session: "5",
+        token: &token,
+    };
+    assert_eq!(db.lead_to_wake(run).unwrap(), None, "off until asked for");
+    db.set_waking(lead, Some("agent"), None).unwrap();
+    assert_eq!(db.lead_to_wake(run).unwrap(), Some(lead));
+    let count = |db: &Store| db.pending(lead).unwrap().len();
+    assert_eq!(count(&db), 0, "a launch is the lead's own act");
+
+    let q = db.ask(&worker, "which", "ask").unwrap();
+    db.stall(foreign, "running", "idle", "", "").unwrap();
+    assert_eq!(count(&db), 1);
+    db.reply(q, "this", "reply").unwrap();
+    assert_eq!(count(&db), 0, "answered without a wake");
+
+    db.stall(run, "running", "waiting", "", "").unwrap();
+    let earlier = db.claim_wake(lead).unwrap().unwrap();
+    assert_eq!(count(&db), 0);
+    assert_eq!(db.claim_wake(lead).unwrap(), None, "one line");
+    db.unclaim_wake(lead, earlier).unwrap();
+    assert_eq!(count(&db), 1, "the line did not arrive");
+    db.end_stall(run).unwrap();
+    assert_eq!(count(&db), 0);
+
+    db.stall(run, "running", "idle", "", "").unwrap();
+    let tail = db.event_tail().unwrap();
+    db.seen_until(other, tail, None).unwrap();
+    assert_eq!(count(&db), 1, "another lead read it");
+    db.seen_until(lead, tail, Some(&root.join("state")))
+        .unwrap();
+    assert_eq!(count(&db), 1, "read for another worktree only");
+    db.seen_until(lead, tail, None).unwrap();
+    assert_eq!(count(&db), 0);
+    db.set_waking(lead, None, None).unwrap();
+    assert_eq!(db.lead_to_wake(run).unwrap(), None);
 }

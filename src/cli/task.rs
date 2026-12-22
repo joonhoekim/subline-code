@@ -4,8 +4,8 @@ use crate::{
     sessions::clean,
     tasks::{
         Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, end, id,
-        is_worker, observe, place, preview, print_card, print_inbox, roster, state_dir, tell,
-        watch, worktree,
+        is_worker, observe, place, preview, print_card, print_inbox, roster, seen, state_dir, tell,
+        wake, watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -33,6 +33,7 @@ slc task reply QUESTION ANSWER
 slc task tell RUN TEXT
 slc task accept RUN NOTE
 slc task stop RUN REASON [--end]
+slc task wake on [--take R1,R2] | off | status
 
 Worker commands (bound session only)
 slc context [--run RUN]
@@ -66,6 +67,9 @@ Watch reads one batch of events after a sequence number. The default wait is zer
 Tell records an instruction for a running worker and types one fixed line into its
 session when that is safe. The worker reads the text with instructions, context or
 wait. Workers and show say whether it was read. Unread for 5 minutes is an event.
+Wake on types one fixed line into this session when a question, report, stall or
+unread instruction arrives while its agent rests. --take makes this session the
+lead of runs started elsewhere.
 --attention returns only questions, reports, stalls, unread instructions and
 tasks that became ready.
 Workers, inbox and watch look at the worker sessions and record a stall when a run
@@ -97,11 +101,12 @@ const LEAD: &[(&str, usize)] = &[
     ("stop", 2),
     ("reply", 2),
     ("tell", 2),
+    ("wake", 1),
 ];
 
 pub(super) fn handles(args: &[OsString]) -> bool {
     match args[0].to_str() {
-        Some("task" | "__worker" | "__member" | "__tab_owner" | "--via") => true,
+        Some("task" | "__worker" | "__member" | "__tab_owner" | "__wake" | "--via") => true,
         Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
         Some(name) => worker::handles(name),
         None => false,
@@ -123,6 +128,9 @@ fn run(args: &[OsString]) -> Result<()> {
     }
     if a[0] == "__tab_owner" {
         return browser::serve();
+    }
+    if a[0] == "__wake" {
+        return wake::serve(&state_dir()?, id(a.get(1).context("missing lead")?, 'L')?);
     }
     let via = if a[0] == "--via" {
         ensure!(
@@ -282,13 +290,24 @@ fn run(args: &[OsString]) -> Result<()> {
                 .transpose()?;
             options.done()?;
             observe(&mut db, root.as_deref())?;
+            let tail = db.event_tail()?;
             for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
                 print_inbox(item);
+            }
+            if let Some(lead) = place::own_lead(&db)? {
+                db.seen_until(lead, tail, root.as_deref())?;
             }
         }
         "show" => {
             options.done()?;
-            print_card(card(db.task(id(&pos[1], 'T')?)?, true, &dir))
+            let tail = db.event_tail()?;
+            let task = db.task(id(&pos[1], 'T')?)?;
+            let run = task.runs.first().map(|r| r.id);
+            print_card(card(task, true, &dir));
+            if let Some(run) = run {
+                let read = db.events_of_run(run, tail)?;
+                seen(&mut db, &read)?;
+            }
         }
         "start" => {
             let limit = options
@@ -303,15 +322,19 @@ fn run(args: &[OsString]) -> Result<()> {
                 place::lead(&mut db, claim.id)?;
             }
             dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
+            wake::kick(&db, &dir, claim.id);
             println!("R{}", claim.id)
         }
         "reply" => {
             options.done()?;
             println!("Q{}", db.reply(id(&pos[1], 'Q')?, &pos[2], &key)?)
         }
+        "wake" => wake::run(&mut db, &dir, &pos[1], options)?,
         "tell" => {
             options.done()?;
-            tell::run(&mut db, id(&pos[1], 'R')?, &pos[2], &key)?
+            let run = id(&pos[1], 'R')?;
+            tell::run(&mut db, run, &pos[2], &key)?;
+            wake::kick(&db, &dir, run);
         }
         "accept" => {
             options.done()?;

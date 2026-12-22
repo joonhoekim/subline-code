@@ -5,6 +5,13 @@ CREATE TABLE leads (
   daemon BLOB NOT NULL,
   session INTEGER NOT NULL,
   process TEXT NOT NULL,
+  -- The agent to wake in that session. NULL while waking is off.
+  wake_program TEXT,
+  -- Events up to here were covered by a line typed into the session.
+  woken_seq INTEGER NOT NULL DEFAULT 0,
+  woken_ms INTEGER,
+  -- Why the last try typed nothing, or why waking went off.
+  wake_note TEXT,
   UNIQUE(daemon, session, process)
 );
 CREATE TABLE run_leads (

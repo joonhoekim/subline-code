@@ -82,7 +82,8 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     };
 
     let cursor = events.last().map_or(after, |e| e.seq);
-    print_batch(&events, cursor, as_json)
+    print_batch(&events, cursor, as_json)?;
+    super::seen(db, &events.iter().map(|e| e.seq).collect::<Vec<_>>())
 }
 
 fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {

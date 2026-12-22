@@ -9,6 +9,7 @@ mod process;
 pub(crate) mod roster;
 pub(crate) mod tell;
 mod typing;
+pub(crate) mod wake;
 pub(crate) mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
@@ -112,7 +113,7 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
         for message in &run.messages {
             let state = match (message.read, message.typed) {
                 (true, _) => "read",
-                (false, true) => "unread, its session was told",
+                (false, true) => "unread, a line was tried in its session",
                 (false, false) => "unread",
             };
             detail.push(format!(
@@ -368,6 +369,7 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
             .first()
             .and_then(|r| r.observation_key.as_deref())
             .and_then(|key| process::Monitor::begin(&dir, key).ok());
+        wake::kick(&db, &dir, run);
         ensure!(env::current_dir()? == task.root, "worker worktree mismatch");
         let bridge = bridge::Bridge::start(&dir, run, &session, &token)?;
         // The launch has already succeeded. Losing the list connection must
@@ -420,6 +422,7 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
                 let _ = monitor.exited();
             }
             db.ended(run, &format!("Worker setup failed: {e:#}"), "")?;
+            wake::kick(&db, &dir, run);
             return Err(e);
         }
     };
@@ -436,6 +439,7 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
         &format!("Exited without a report ({status})"),
         &screen.unwrap_or_default(),
     )?;
+    wake::kick(&db, &dir, run);
     ensure!(!missing, "worker exited without reporting");
     ensure!(status.success(), "worker exited with {status}");
     Ok(())
@@ -526,6 +530,16 @@ fn stall_lines(stall: &subline_core::Stall) -> String {
         }
     }
     text
+}
+
+/// The lead of this session read these events, so they need not wake it.
+pub(crate) fn seen(db: &mut Store, events: &[i64]) -> Result<()> {
+    if !events.is_empty()
+        && let Some(lead) = place::own_lead(db)?
+    {
+        db.seen(lead, events)?;
+    }
+    Ok(())
 }
 
 /// Look at every session before the inbox is read.
