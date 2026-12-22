@@ -3,6 +3,7 @@
 //! made before Git starts lets an interrupted removal continue.
 pub mod dialog;
 mod look;
+mod mounts;
 mod record;
 
 pub use look::{Kind, Report, look};

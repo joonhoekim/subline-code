@@ -108,6 +108,7 @@ pub fn leftover(state: &Path, root: &Path) -> Result<(), String> {
     if listed.iter().any(nested) || !same(&record, root) {
         return Err("The folder is not the one Git left behind".into());
     }
+    mounts::refuse(root)?;
     if listed.iter().any(|e| e.root == root) {
         // Git still lists it and only misses the .git file, so Git can finish.
         create::run(create::git(&project).args(["worktree", "repair"]))?;

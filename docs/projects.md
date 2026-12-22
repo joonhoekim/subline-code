@@ -87,6 +87,6 @@ Stashes and the branch stay in the repository. The answer mentions them. Build o
 
 The state is checked again just before the removal, after the sessions ended and after the archive command. Anything new stops it, so an archive command that writes a file has to be confirmed once more. A failing archive command stops it too, unless you choose to skip it.
 
-The main checkout, a locked worktree, one that contains another worktree and a path that leads through a link are refused.
+The main checkout, a locked worktree, one that contains another worktree and a path that leads through a link are refused. So is a folder with something mounted inside, because deleting would go on into the mounted folder. That check needs Linux.
 
 Only `git worktree remove` deletes the folder. If it is interrupted, run the removal again. It names what is left and continues once you confirm it. slc deletes files itself only where Git has already dropped its entry and the folder is still the same one.

@@ -1,5 +1,5 @@
 //! What a worktree holds that would go with it. Reads only.
-use super::record;
+use super::{mounts, record};
 use crate::{
     create,
     project_settings::Settings,
@@ -191,6 +191,7 @@ pub fn look(
             resumed_branch: record.delete_branch,
         })
     };
+    mounts::refuse(root)?;
     let Some(entry) = list.iter().find(|e| e.root == root) else {
         let record = started
             .ok_or_else(|| format!("{} is not a worktree of this repository", root.display()))?;
