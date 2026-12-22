@@ -342,6 +342,7 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
         name: "layout".into(),
         title: String::new(),
         dir: Some(a.clone()),
+        agent_program: None,
         agents: vec![agent(&a), agent(&b)],
         activity: subline_terminal_proto::activity::Display::direct(
             subline_terminal_proto::SessionId(7),
@@ -754,6 +755,7 @@ fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
         ports: vec![],
         parent,
         name: format!("job-{id}"),
+        agent_program: None,
         agents: vec![],
         title: String::new(),
         dir: Some(root.into()),
@@ -965,7 +967,161 @@ fn clicking_the_inherited_state_opens_a_nested_shell_in_its_own_checkout() {
 }
 
 #[test]
-fn workspace_navigation_stays_identical_as_sessions_arrive() {
+fn workspace_keeps_a_folder_team_together_without_moving_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().canonicalize().unwrap();
+    let repo = folder.join("child");
+    for name in ["child", "sibling"] {
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(folder.join(name))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    for width in [80, 140] {
+        let mut app = App::new(vec![folder.clone()]).unwrap();
+        let mut lead = session_row(1, None, &folder);
+        lead.agent_program = Some("aider".into());
+        let mut child = session_row(2, Some(1), &repo);
+        child.agent_program = Some("aider".into());
+        let shell = session_row(3, Some(2), &repo);
+        let mut nested = session_row(4, Some(3), &repo);
+        nested.agent_program = Some("aider".into());
+        let rows = vec![nested, shell, child, lead.clone()];
+        app.update(Ok(rows.clone()));
+        draw(&mut app, width, 18);
+        assert!(visible(&app, app.layout.left, Action::Session(1)));
+        assert!(!visible(&app, app.layout.left, Action::Session(2)));
+        assert!(visible(&app, app.layout.left, Action::Switch(2)));
+        click(&mut app, Action::Session(1));
+        app.attached = true;
+        draw(&mut app, width, 18);
+        click(&mut app, Action::ToggleTeam(1));
+        assert!(app.attached);
+        assert_eq!(app.terminal(), Some(1));
+        assert_eq!(app.selected, 0);
+        app.update(Ok(rows));
+        draw(&mut app, width, 18);
+        assert!(visible(&app, app.layout.left, Action::Session(2)));
+        assert!(!visible(&app, app.layout.left, Action::Session(3)));
+        assert!(visible(&app, app.layout.left, Action::Session(4)));
+        key(&mut app, Key::F(6));
+        key(&mut app, Key::Char('o'));
+        draw(&mut app, width, 18);
+        assert!(!visible(&app, app.layout.left, Action::Session(4)));
+        key(&mut app, Key::Char('o'));
+        draw(&mut app, width, 18);
+        click(&mut app, Action::Session(4));
+        assert_eq!(app.current().tree.root, repo);
+        assert_eq!(app.focus_session, Some(4));
+        app.update(Ok(vec![lead]));
+        draw(&mut app, width, 18);
+        assert!(!visible(&app, app.layout.left, Action::ToggleTeam(1)));
+        assert!(visible(&app, app.layout.left, Action::Session(1)));
+    }
+}
+
+#[test]
+fn expanding_above_the_selected_worktree_keeps_the_arrow_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..3)
+        .map(|i| {
+            let path = temp.path().join(format!("project-{i}"));
+            fs::create_dir(&path).unwrap();
+            path
+        })
+        .collect();
+    let mut app = App::new(paths.clone()).unwrap();
+    let mut lead = session_row(1, None, &paths[0]);
+    lead.agent_program = Some("aider".into());
+    app.workers = (2..12)
+        .map(|id| sessions::Worker {
+            id,
+            parent: 1,
+            name: format!("slc-worker-R{id}"),
+        })
+        .collect();
+    app.update(Ok(vec![lead]));
+    app.switch(2).unwrap();
+    draw(&mut app, 80, 10);
+    let arrow = app
+        .layout
+        .left
+        .positions()
+        .find(|p| app.layout.hit(*p) == Some(Action::ToggleTeam(1)))
+        .unwrap();
+    pointer_event(
+        &mut app,
+        (arrow.x, arrow.y),
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    draw(&mut app, 80, 10);
+    assert_eq!(app.layout.hit(arrow), Some(Action::ToggleTeam(1)));
+    assert_eq!(app.selected, 2);
+    key(&mut app, Key::Up);
+    draw(&mut app, 80, 10);
+    assert!(visible(&app, app.layout.left, Action::Switch(1)));
+}
+
+#[test]
+fn nested_workers_show_only_their_names_in_the_expanded_team() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    app.workers = vec![
+        sessions::Worker {
+            id: 3,
+            parent: 2,
+            name: "slc-worker-R3".into(),
+        },
+        sessions::Worker {
+            id: 2,
+            parent: 1,
+            name: "slc-worker-R2".into(),
+        },
+    ];
+    app.update(Ok(vec![session_row(1, None, &root)]));
+    let sidebar = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(44, 10)).unwrap();
+        terminal.draw(|f| app.layout = ui::draw(f, app)).unwrap();
+        app.layout
+            .left
+            .rows()
+            .map(|row| {
+                row.positions()
+                    .map(|p| terminal.backend().buffer()[p].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let folded = sidebar(&mut app);
+    assert!(
+        folded
+            .iter()
+            .any(|row| row.contains("▸3 ") && row.contains("job-1"))
+    );
+    assert!(!folded.iter().any(|row| row.contains("Worker")));
+    click(&mut app, Action::ToggleTeam(1));
+    let expanded = sidebar(&mut app);
+    let first = expanded
+        .iter()
+        .position(|row| row.contains("└· Worker R2"))
+        .unwrap();
+    assert!(expanded[first + 1].contains("└· Worker R3"));
+    assert!(expanded[first + 1].find('·') > expanded[first].find('·'));
+    assert!(!visible(&app, app.layout.left, Action::Session(2)));
+    assert_eq!(app.current().agent_count(), 1);
+    click(&mut app, Action::Toggle(0));
+    assert!(!sidebar(&mut app).iter().any(|row| row.contains("Worker")));
+    app.update(Err("offline".into()));
+    assert!(app.workers.is_empty() && app.expanded_teams.is_empty());
+}
+
+#[test]
+fn workspace_navigation_stays_identical_as_ordinary_jobs_arrive() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(vec![tmp.path().into()]).unwrap();
     let workspace = |app: &mut App, width| {

@@ -2,7 +2,7 @@
 
 A task belongs to a worktree. Each attempt is a run in a fresh subline-terminal session. Multiple tasks can share a worktree. A task can have only one current run awaiting launch, working or under review.
 
-The terminal daemon tracks worker processes and parent links. Task questions, evidence and decisions live in the task store. A missing terminal connection does not undo a task update. The workbench excludes worker sessions and their descendants so the lead’s status reflects the conversation the user opened.
+The terminal daemon tracks worker processes and parent links. Task questions, evidence and decisions live in the task store. A missing terminal connection does not undo a task update. Expand the lead in Workspace to see linked worker names. Worker sessions and their descendants stay out of Agents, terminal tabs and the lead’s displayed activity.
 
 ## Who makes decisions
 

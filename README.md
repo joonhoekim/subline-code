@@ -24,6 +24,10 @@ Each directory argument adds a project. For Git repositories, the workspace list
 
 Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
 
+A live agent appears below its **folder** or branch. Click its name to open the session. The number beside the arrow counts the lead and its linked agents. Click the arrow to show or hide the whole tree, or press `o` with Workspace focused to toggle all teams in the selected worktree. Expanding a team leaves terminal input where it is.
+
+An agent working in a child repository stays under its lead in this tree. Opening the agent selects its own worktree. Independent sessions each get a row. The tree follows parent links reported by the terminal daemon. Work inside a single session has no separate rows.
+
 Discovery leaves the shared project list unchanged. A separately added repository appears once under its parent and stays available if you remove the parent. Removing only the repository's registration leaves it visible through the parent. Press `r` to check for changes immediately, including in isolated mode.
 
 Run `slc` to reopen the shared project list. If the list is empty, it adds the current directory unless it is your home directory. The subline-terminal button uses `slc --window` to skip this initial addition. Press `-` to request removal of the current project from all windows. Its files, worktrees and sessions remain intact.
@@ -100,7 +104,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. Their sessions and messages stay out of the workbench.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
 
 Workers can use [local and remote web tools](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
@@ -259,6 +263,7 @@ gold=215
 | w or + | Add a worktree |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
+| o | Expand or fold teams in Workspace |
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |

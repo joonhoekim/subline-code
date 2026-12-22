@@ -1,5 +1,8 @@
 use super::*;
-use crate::tree;
+use crate::{
+    agents::{self, Member},
+    tree,
+};
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
@@ -27,6 +30,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
         );
     }
     let mut items = Vec::new();
+    let groups = agents::teams(&app.trees, &app.workers);
     let mut project = None;
     let mut active = 0;
     for (i, w) in app.trees.iter().enumerate() {
@@ -47,9 +51,22 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
             continue;
         }
         if i == app.selected {
-            active = items.len();
+            // Keep the first lead visible when navigating to the last worktree on screen.
+            active = items.len()
+                + usize::from(!groups[i].is_empty() && app.workspace_view.first() <= items.len());
         }
         items.push((i, Item::Branch));
+        for team in &groups[i] {
+            items.push((
+                i,
+                Item::Agent(Member::Session(team.lead), 0, team.members.len()),
+            ));
+            if app.expanded_teams.contains(&team.lead.id) {
+                for &(depth, member) in &team.members {
+                    items.push((i, Item::Agent(member, depth, 0)));
+                }
+            }
+        }
     }
     let first = app
         .workspace_view
@@ -61,7 +78,11 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
     let end = first + usize::from(a.height - 1);
     for (index, (i, item)) in items.iter().enumerate().skip(first).rev() {
         let depth = usize::from(app.trees[*i].tree.folder.is_some())
-            + usize::from(matches!(item, Item::Branch));
+            + match item {
+                Item::Project => 0,
+                Item::Branch => 1,
+                Item::Agent(_, depth, _) => 2 + depth,
+            };
         levels.resize(depth, false);
         if index < end {
             guides.push(tree::guides(&levels, a.width.saturating_sub(10)));
@@ -138,6 +159,9 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                 );
                 layout.add(r, Action::Switch(i))
             }
+            Item::Agent(member, _, count) => {
+                draw_agent(f, layout, app, content, member, count);
+            }
         }
         row(f, cut(r, 0, offset), 0, guide.fg(palette.muted));
     }
@@ -164,9 +188,67 @@ fn active_project(app: &App, project: &Path) -> bool {
     current.project == project || current.folder.as_deref() == Some(project)
 }
 
-enum Item {
+enum Item<'a> {
     Project,
     Branch,
+    Agent(Member<'a>, usize, usize),
+}
+
+fn draw_agent(
+    f: &mut Frame,
+    layout: &mut Layout,
+    app: &App,
+    r: Rect,
+    member: Member,
+    count: usize,
+) {
+    let palette = theme::get();
+    let session = match member {
+        Member::Worker(worker) => {
+            let name = worker
+                .name
+                .strip_prefix("slc-worker-")
+                .or_else(|| worker.name.strip_prefix("slc-member-"))
+                .unwrap_or(&worker.name);
+            row(
+                f,
+                r,
+                0,
+                tree::fit(&format!("· Worker {name}"), r.width).fg(palette.muted),
+            );
+            return;
+        }
+        Member::Session(s) => s,
+    };
+    let active = app.terminal() == Some(session.id);
+    if active {
+        paint(f, r, palette.selected);
+    }
+    let color = if active { palette.mint } else { palette.text };
+    let mut spans = Vec::new();
+    let mut width = r.width;
+    if count > 0 {
+        let expanded = app.expanded_teams.contains(&session.id);
+        let arrow = if expanded { "▾" } else { "▸" };
+        let label = format!("{arrow}{} ", count + 1);
+        let size = label.width() as u16;
+        layout.add(cut(r, 0, size), Action::ToggleTeam(session.id));
+        spans.push(label.fg(palette.mint).bold());
+        width = width.saturating_sub(size);
+    }
+    layout.add(cut(r, r.width - width, width), Action::Session(session.id));
+    spans.push("● ".fg(status(session).0));
+    width = width.saturating_sub(2);
+    let name = tree::fit(&session.name, width);
+    width = width.saturating_sub(name.width() as u16);
+    spans.push(name.fg(color));
+    if let Some(program) = &session.agent_program
+        && program != &session.name
+        && program.width() < usize::from(width)
+    {
+        spans.push(format!(" {program}").fg(palette.muted));
+    }
+    row(f, r, 0, Line::from(spans));
 }
 
 #[cfg(test)]

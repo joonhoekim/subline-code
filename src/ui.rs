@@ -586,6 +586,7 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
         ("← →  /  h l", "Switch worktree"),
         ("Tab", "Switch sidebar"),
         ("1  2  3", "Files, Agents, Changes"),
+        ("o", "Expand or fold teams in Workspace"),
         ("o / Backspace", "List or tree / fold parent in Changes"),
         ("Enter", "Open or focus the terminal"),
         ("F6", "Move focus back to the workbench"),

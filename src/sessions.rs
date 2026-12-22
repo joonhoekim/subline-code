@@ -20,6 +20,7 @@ pub struct Session {
     pub ports: Vec<u16>,
     pub parent: Option<u64>,
     pub name: String,
+    pub agent_program: Option<String>,
     pub agents: Vec<wire::Agent>,
     pub title: String,
     pub dir: Option<PathBuf>,
@@ -49,6 +50,23 @@ fn display_name(s: &wire::SessionInfo) -> String {
         format!("Shell {}", s.id)
     } else {
         clean(&s.name)
+    }
+}
+
+// Conversation records survive respawns. A foreground program or a current
+// report identifies a live agent even when there is no transcript.
+fn agent_program(s: &wire::SessionInfo) -> Option<String> {
+    if let Some(program) = s.program.as_deref().and_then(|p| p.rsplit('/').next())
+        && activity::agent(program)
+    {
+        Some(program.to_owned())
+    } else if s
+        .told
+        .is_some_and(|t| t.by == wire::Teller::Hook || !s.agents.is_empty())
+    {
+        Some("Agent".into())
+    } else {
+        None
     }
 }
 
@@ -193,6 +211,7 @@ pub(crate) fn list(socket: &mut Stream) -> io::Result<Snapshot> {
 
 #[derive(Default)]
 struct Inbox {
+    workers: Vec<Worker>,
     latest: Option<Result<Snapshot, String>>,
     ended: HashSet<u64>,
     roots: ports::Roots,
@@ -255,6 +274,7 @@ impl Inbox {
 }
 
 pub struct Update {
+    pub workers: Vec<Worker>,
     pub rows: Vec<Session>,
     pub ended: HashSet<u64>,
 }
@@ -329,6 +349,7 @@ impl Feed {
             None => return None,
         };
         let ended = std::mem::take(&mut inbox.ended);
+        let workers = inbox.workers.clone();
         inbox.changed = false;
         let roots = inbox.roots.clone();
         let listeners = inbox.listeners.clone();
@@ -364,6 +385,7 @@ impl Feed {
                         .unwrap_or_default(),
                     parent: s.parent.map(|p| p.0),
                     name: names[&s.id].clone(),
+                    agent_program: agent_program(s),
                     agents: s.agents.clone(),
                     title: work_title(s),
                     dir: s.dir.as_ref().or(s.cwd.as_ref()).map(PathBuf::from),
@@ -375,7 +397,11 @@ impl Feed {
             })
             .collect();
         self.expires = deadline.map(|d| (d, list));
-        Some(Ok(Update { rows, ended }))
+        Some(Ok(Update {
+            rows,
+            ended,
+            workers,
+        }))
     }
     fn subscribe(&self) -> io::Result<()> {
         let mut socket = connect()?;
@@ -383,14 +409,16 @@ impl Feed {
         socket.set_read_timeout(None)?;
         let own = wire::env::own_session();
         // Session IDs are scoped to this daemon connection.
-        let mut workers = HashSet::new();
+        let mut workers = Workers::default();
         loop {
             let Notice::Sessions(mut list) = receive(&mut socket)? else {
                 continue;
             };
-            exclude_workers(&mut list, &mut workers);
+            let members = exclude_workers(&mut list, &mut workers);
             let roots = ports::roots(&socket, &list);
-            self.inbox.lock().unwrap().publish(list, own, roots);
+            let mut inbox = self.inbox.lock().unwrap();
+            inbox.workers = members;
+            inbox.publish(list, own, roots);
         }
     }
 }
@@ -408,17 +436,36 @@ fn worker_name(name: &str) -> bool {
         })
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Worker {
+    pub id: u64,
+    pub parent: u64,
+    pub name: String,
+}
+
+#[derive(Default)]
+pub(crate) struct Workers {
+    runs: HashSet<wire::SessionId>,
+    hidden: HashSet<wire::SessionId>,
+}
+
 // Remove whole worker subtrees before projecting activity, history or ports.
 // Remember live descendants across renames and the exit of their supervisor.
-pub(crate) fn exclude_workers(list: &mut Snapshot, previous: &mut HashSet<wire::SessionId>) {
+pub(crate) fn exclude_workers(list: &mut Snapshot, workers: &mut Workers) -> Vec<Worker> {
+    workers.runs = list
+        .iter()
+        .filter(|s| worker_name(&s.name) || workers.runs.contains(&s.id))
+        .map(|s| s.id)
+        .collect();
+    let previous = &mut workers.hidden;
     let mut pending: Vec<_> = list
         .iter()
-        .filter(|s| worker_name(&s.name) || previous.contains(&s.id))
+        .filter(|s| workers.runs.contains(&s.id) || previous.contains(&s.id))
         .map(|s| s.id)
         .collect();
     previous.clear();
     if pending.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut children = HashMap::<_, Vec<_>>::new();
     for s in list.iter() {
@@ -433,7 +480,23 @@ pub(crate) fn exclude_workers(list: &mut Snapshot, previous: &mut HashSet<wire::
             pending.extend(group);
         }
     }
-    list.retain(|s| !previous.contains(&s.id));
+    // Only the linked run names go to Workspace. Never include their shell
+    // children, reports, transcripts or attachment information.
+    let mut members = Vec::new();
+    list.retain(|s| {
+        if workers.runs.contains(&s.id)
+            && s.ended.is_none()
+            && let Some(parent) = s.parent
+        {
+            members.push(Worker {
+                id: s.id.0,
+                parent: parent.0,
+                name: display_name(s),
+            });
+        }
+        !previous.contains(&s.id)
+    });
+    members
 }
 
 // A workbench must never offer another workbench as a terminal tab.
@@ -641,6 +704,26 @@ mod tests {
     }
 
     #[test]
+    fn workspace_identifies_foreground_agents_without_a_transcript() {
+        let mut feed = Feed::default();
+        let agent = entry(1, None, Some("aider"), None);
+        let mut shell = entry(2, None, Some("sh"), None);
+        shell.agents.push(wire::Agent {
+            transcript: Some("old".into()),
+            resume: None,
+            cwd: None,
+            at_ms: 0,
+        });
+        feed.inbox
+            .lock()
+            .unwrap()
+            .publish(vec![agent, shell], None, ports::Roots::new());
+        let rows = feed.at(1000).unwrap().unwrap().rows;
+        assert_eq!(rows[0].agent_program.as_deref(), Some("aider"));
+        assert!(rows[1].agent_program.is_none());
+    }
+
+    #[test]
     fn worker_waits_and_descendants_never_change_the_leads_activity() {
         use wire::Activity::*;
         let lead = entry(1, None, None, Some(Done));
@@ -652,9 +735,17 @@ mod tests {
         user.name = "slc-worker-Research".into();
         let mut orphan = entry(5, None, None, Some(Waiting));
         orphan.name = "slc-member-R42".into();
-        let mut workers = HashSet::new();
+        let mut workers = Workers::default();
         let mut list = vec![child.clone(), lead, worker.clone(), orphan, user];
-        exclude_workers(&mut list, &mut workers);
+        let members = exclude_workers(&mut list, &mut workers);
+        assert_eq!(
+            members,
+            [Worker {
+                id: 2,
+                parent: 1,
+                name: "slc-worker-R12-1".into()
+            }]
+        );
         let mut feed = Feed::default();
         feed.inbox
             .lock()
@@ -667,14 +758,14 @@ mod tests {
 
         worker.name = "renamed".into();
         let mut list = vec![child.clone(), worker];
-        exclude_workers(&mut list, &mut workers);
+        assert_eq!(exclude_workers(&mut list, &mut workers)[0].name, "renamed");
         assert!(list.is_empty());
         child.parent = None;
         let mut list = vec![child];
         exclude_workers(&mut list, &mut workers);
         assert!(list.is_empty());
         exclude_workers(&mut list, &mut workers);
-        assert!(workers.is_empty());
+        assert!(workers.hidden.is_empty() && workers.runs.is_empty());
     }
 
     #[test]
@@ -813,6 +904,7 @@ mod tests {
             parent,
             dir: Some(dir.into()),
             name: id.to_string(),
+            agent_program: None,
             agents: vec![],
             title: String::new(),
             note: String::new(),

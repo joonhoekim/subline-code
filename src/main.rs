@@ -1,4 +1,5 @@
 mod add;
+mod agents;
 mod artifacts;
 mod catalog;
 mod changes;
@@ -56,6 +57,7 @@ enum Action {
     Picker(picker::Command),
     RemoveProject(usize),
     Toggle(usize),
+    ToggleTeam(u64),
     ToggleChanges(usize),
     ChangeTree(bool),
     Add(usize),
@@ -97,6 +99,8 @@ struct App {
     collapsed: std::collections::HashSet<PathBuf>,
     paths: Vec<PathBuf>,
     reports: Vec<Session>,
+    workers: Vec<sessions::Worker>,
+    expanded_teams: std::collections::HashSet<u64>,
     roots: Vec<PathBuf>,
     trees: Vec<Worktree>,
     selected: usize,
@@ -149,6 +153,8 @@ impl App {
             collapsed: Default::default(),
             paths,
             reports: vec![],
+            workers: vec![],
+            expanded_teams: Default::default(),
             roots,
             trees,
             selected,
@@ -333,8 +339,11 @@ impl App {
         });
         let groups = sessions::group(&self.roots, &rows, tabs);
         let history = workspace::history(&self.roots, &rows, &groups);
+        self.expanded_teams
+            .retain(|id| rows.iter().any(|s| s.id == *id));
         self.reports = rows;
         if offline {
+            self.workers.clear();
             self.interrupted_session = None;
             if changed {
                 self.pending = None;
@@ -621,6 +630,7 @@ impl App {
                 | Action::Saved
                 | Action::ChangeTree(_)
                 | Action::Toggle(_)
+                | Action::ToggleTeam(_)
                 | Action::Tool(_)
                 | Action::Theme
                 | Action::Wide
@@ -668,6 +678,12 @@ impl App {
                     return Err("Choose a Git project to add a worktree".into());
                 }
                 self.form = Some(add::Form::new(source.clone()));
+            }
+            Action::ToggleTeam(id) => {
+                self.workspace_view.hold();
+                if !self.expanded_teams.remove(&id) {
+                    self.expanded_teams.insert(id);
+                }
             }
             Action::Toggle(i) => {
                 let p = &self.trees[i].tree.project;
@@ -1004,6 +1020,23 @@ impl App {
             Key::Char('o') if self.focus_right && self.current().panel == Panel::Changes => {
                 Action::ChangeTree(!self.current().change_tree)
             }
+            Key::Char('o') if !self.focus_right => {
+                self.workspace_view.follow();
+                let groups = agents::teams(&self.trees, &self.workers);
+                let ids = groups[self.selected]
+                    .iter()
+                    .filter(|team| !team.members.is_empty())
+                    .map(|team| team.lead.id);
+                let expand = ids.clone().any(|id| !self.expanded_teams.contains(&id));
+                for id in ids {
+                    if expand {
+                        self.expanded_teams.insert(id);
+                    } else {
+                        self.expanded_teams.remove(&id);
+                    }
+                }
+                return Ok(true);
+            }
             Key::Backspace if self.focus_right && self.current().panel == Panel::Changes => {
                 self.current_mut().fold_change_parent();
                 return Ok(true);
@@ -1125,6 +1158,8 @@ fn run(
         if let Some(update) = feed.latest() {
             let rows = update.map(|update| {
                 dirty |= app.end_sessions(&update.ended);
+                dirty |= app.workers != update.workers;
+                app.workers = update.workers;
                 update.rows
             });
             dirty |= app.update(rows);

@@ -43,6 +43,7 @@ fn row(root: &Path, id: u64, identity: Option<&str>) -> Session {
         note: "private note".into(),
         dir: Some(root.into()),
         depth: 0,
+        agent_program: None,
         agents: vec![],
         windows: 0,
         activity: wire::activity::Display::direct(wire::SessionId(id), None),

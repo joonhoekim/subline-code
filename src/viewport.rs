@@ -34,6 +34,11 @@ impl Viewport {
         }
     }
 
+    /// Keep the pointer on a disclosure button when rows appear above the selection.
+    pub fn hold(&mut self) {
+        self.manual = true;
+    }
+
     pub fn follow(&mut self) {
         self.manual = false;
     }
