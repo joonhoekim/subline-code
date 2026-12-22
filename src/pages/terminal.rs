@@ -5,7 +5,7 @@ use crate::{
     panes::Passive,
     sessions::Session,
     theme,
-    ui::{self, cut, row, tcp_label},
+    ui::{self, Layout, cut, row, tcp_label},
 };
 use ratatui::{Frame, layout::Rect, style::Stylize};
 use std::time::Instant;
@@ -51,7 +51,20 @@ pub fn draw(f: &mut Frame, app: &App, index: usize, id: u64, a: Rect) {
     }
 }
 
-pub fn controls(f: &mut Frame, app: &App, index: usize, id: u64, crumb: Rect) -> Rect {
+pub fn controls(
+    f: &mut Frame,
+    layout: &mut Layout,
+    app: &App,
+    index: usize,
+    id: u64,
+    crumb: Rect,
+) -> Rect {
+    let crumb = marks(f, app, index, id, crumb);
+    crate::app::room::controls(f, layout, app, id, crumb)
+}
+
+/// A link of the last reply, or the ports the session listens on.
+fn marks(f: &mut Frame, app: &App, index: usize, id: u64, crumb: Rect) -> Rect {
     let w = app.current();
     if w.active == Some(index)
         && let Some((session, link)) = &app.reply.link

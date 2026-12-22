@@ -254,7 +254,8 @@ fn add_project(accounts: &Accounts, folder: &str, agent: Option<&str>) -> Result
         }
     };
     // The phone always sends an instruction, and not every agent takes one.
-    catalog::command(&agent, "x").map_err(Error::msg)?;
+    let found = catalog::find(&agent).map_err(Error::msg)?;
+    found.start("x").map_err(Error::msg)?;
     println!(
         "{agent} can be started in {} from the phone.",
         clean(&root.to_string_lossy())
