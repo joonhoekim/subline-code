@@ -3,6 +3,7 @@ mod agent_command;
 mod agents;
 mod app;
 mod artifacts;
+mod automation;
 mod background;
 mod catalog;
 mod changes;

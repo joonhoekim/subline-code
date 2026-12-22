@@ -3,6 +3,8 @@ mod add;
 mod remove;
 mod setup;
 
+pub(super) use add::read;
+
 use super::Command;
 use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
@@ -48,7 +50,7 @@ fn run(args: &[OsString]) -> Result<()> {
 }
 
 /// The value after an option.
-fn value<'a>(name: &str, args: &mut std::slice::Iter<'a, OsString>) -> Result<&'a str> {
+pub(super) fn value<'a>(name: &str, args: &mut std::slice::Iter<'a, OsString>) -> Result<&'a str> {
     let value = args.next().and_then(|s| s.to_str());
     value
         .filter(|s| !s.is_empty())
@@ -56,7 +58,7 @@ fn value<'a>(name: &str, args: &mut std::slice::Iter<'a, OsString>) -> Result<&'
 }
 
 /// An error text from Git or a file, on one line.
-fn one_line(error: impl AsRef<str>) -> Error {
+pub(super) fn one_line(error: impl AsRef<str>) -> Error {
     Error::msg(crate::sessions::clean(&error.as_ref().replace('\n', " ")))
 }
 
