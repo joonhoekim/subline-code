@@ -28,12 +28,14 @@ pub fn draw(f: &mut Frame, app: &App, index: usize, id: u64, a: Rect) {
     let w = app.current();
     let passive = app.passive.get(&index);
     if w.session(id).is_none() {
-        row(
-            f,
-            a,
-            1,
-            "  Session unavailable. Select a session in Agents.".fg(palette.muted),
-        )
+        let text = match app.offline {
+            true => "The session daemon does not answer. Its sessions may have ended.",
+            false => "This session is gone. Choose another one in Agents.",
+        };
+        let room = usize::from(a.width.saturating_sub(4)).max(1);
+        for (i, line) in crate::ui::ask::wrap(text, room).iter().enumerate() {
+            row(f, a, 1 + i as u16, format!("  {line}").fg(palette.muted));
+        }
     } else {
         let live = match passive {
             Some(Passive::Terminal(live)) => live,

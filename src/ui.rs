@@ -337,7 +337,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             }
             return;
         }
-        Panel::Agents if app.offline => "slt offline",
+        Panel::Agents if app.offline => "No session daemon",
         Panel::Agents => "No sessions",
         Panel::Changes => return source_control::draw(f, layout, app, body),
     };
@@ -643,9 +643,18 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     paint(f, a, palette.base);
     if app.interrupted {
+        let why = match app.offline {
+            true => "The session daemon does not answer.",
+            false => "The session or its project is gone.",
+        };
         row(f, a, 0, "Terminal input stopped".fg(palette.gold));
-        row(f, a, 2, "Session or project unavailable.".fg(palette.text));
-        row(f, a, 3, "Click or press Esc to continue.".fg(palette.mint));
+        row(f, a, 2, why.fg(palette.text));
+        row(
+            f,
+            a,
+            3,
+            "Click or press Esc for the workbench.".fg(palette.mint),
+        );
         return layout;
     }
     if a.width < 44 || a.height < 10 {
