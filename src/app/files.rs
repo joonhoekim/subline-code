@@ -160,8 +160,8 @@ pub const COPY_PLACE: Command = Command {
     key: "",
     bindings: &[],
     help: HelpRow::Shared,
-    action: |app| open_file(app).map(|i| Action::Files(FileAction::CopyPlace(i))),
-    available: |app| open_file(app).is_some(),
+    action: |app| lines(app).map(|i| Action::Files(FileAction::CopyPlace(i))),
+    available: |app| lines(app).is_some(),
 };
 
 fn find(control: Control) -> Action {
@@ -198,6 +198,12 @@ fn markdown(app: &App) -> Option<usize> {
 fn picture(app: &App) -> Option<usize> {
     let picture = |i: &usize| app.file_preview(*i).is_some_and(|f| f.picture().is_some());
     open_file(app).filter(picture)
+}
+
+/// The active tab, when what it shows stands on lines of the file. A record of
+/// a table can take several.
+fn lines(app: &App) -> Option<usize> {
+    open_file(app).filter(|&i| app.file_preview(i).is_none_or(Preview::shows_text))
 }
 
 /// The active tab, when it shows the lines of a file as they are.

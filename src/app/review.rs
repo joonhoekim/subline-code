@@ -627,6 +627,9 @@ impl App {
                 self.remember();
                 let top = self.current().tabs[tab].top;
                 let file = self.file_preview(tab);
+                if file.is_some_and(|f| f.picture().is_some()) {
+                    return Err("A picture has no lines to note".into());
+                }
                 let lines = file.map_or(top..=top, Preview::chosen_lines);
                 let path = path.strip_prefix(&root);
                 let path = path.map_err(|_| "Notes belong to files of the worktree")?;

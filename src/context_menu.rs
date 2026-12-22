@@ -6,7 +6,7 @@ use crate::app::{
     SelectionAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
     explorer::Verb,
 };
-use crate::{Action, App, Page, Panel, Worktree, theme};
+use crate::{Action, App, Page, Panel, Worktree, files::Preview, theme};
 use crate::{
     overlay::{Flow, Overlay},
     ui::{ClearOverlay, Layout},
@@ -248,10 +248,12 @@ impl App {
                         command::explorer::COPY_RELATIVE.name,
                         Explore(Verb::CopyRelative, path.clone(), false),
                     );
-                    add(
-                        command::files::COPY_PLACE.name,
-                        Run(Action::Files(FileAction::CopyPlace(i))),
-                    );
+                    if self.file_preview(i).is_none_or(Preview::shows_text) {
+                        add(
+                            command::files::COPY_PLACE.name,
+                            Run(Action::Files(FileAction::CopyPlace(i))),
+                        );
+                    }
                     add(
                         command::explorer::REVEAL.name,
                         Run(Action::Explorer(ExplorerAction::Reveal(i))),
@@ -449,8 +451,10 @@ impl App {
                     command::files::EDIT.name,
                     Run(Action::Files(FileAction::Edit(tab))),
                 );
-                let place = Action::Files(FileAction::CopyPlace(tab));
-                add(command::files::COPY_PLACE.name, Run(place));
+                if self.file_preview(tab).is_some_and(Preview::shows_text) {
+                    let place = Action::Files(FileAction::CopyPlace(tab));
+                    add(command::files::COPY_PLACE.name, Run(place));
+                }
                 let reveal = Action::Explorer(ExplorerAction::Reveal(tab));
                 add(command::explorer::REVEAL.name, Run(reveal));
             }

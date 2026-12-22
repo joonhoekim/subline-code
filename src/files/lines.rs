@@ -59,6 +59,10 @@ impl Preview {
         if let Some(selected) = self.selected() {
             return selected.first - 1..=selected.last - 1;
         }
+        if self.shows_table() {
+            // The first line has the headings.
+            return self.top() + 1..=self.top() + 1;
+        }
         let rows = self.rows_on_screen();
         let on_screen = |line: &usize| rows.iter().any(|r| (r.first..=r.last).contains(line));
         let asked = self.mark.get().map(|mark| mark.line);
