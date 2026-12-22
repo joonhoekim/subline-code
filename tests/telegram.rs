@@ -580,8 +580,7 @@ fn a_hot_restart_of_the_daemon_sends_nothing_twice_and_keeps_the_buttons() {
     let id = session(root, "one").permissions[0];
     hot_restart(root);
     drop(first);
-    let mut held = hold_again(root, "one", Some(id), |_| {});
-    // One that comes after shows that the server follows the daemon again.
+    // Another session's request is seen before the hook of the first is back.
     shell(
         root,
         "two",
@@ -591,6 +590,11 @@ fn a_hot_restart_of_the_daemon_sends_nothing_twice_and_keeps_the_buttons() {
         asked.input = r#"{"command":"second"}"#.into()
     });
     telegram.wait_for("second");
+    let mut held = hold_again(root, "one", Some(id), |_| {});
+    let _third = hold(root, "two", |asked| {
+        asked.input = r#"{"command":"third"}"#.into()
+    });
+    telegram.wait_for("third");
     assert_eq!(telegram.count("make clean"), 1);
     let data = &message["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
     telegram.press(CHAT, number, data.as_str().unwrap());

@@ -5,9 +5,11 @@ use crate::{
     sessions::{self, clean},
     tasks::{Whose, state_dir, whose},
 };
+use nix::libc;
 use std::{
     collections::HashMap,
     io,
+    os::fd::AsRawFd,
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -151,8 +153,6 @@ pub fn answer(socket: &mut Stream, shown: &Pending, decision: Decision) -> Resul
 
 /// How long hooks try to reach a daemon that went away.
 const RESTART: Duration = Duration::from_secs(5);
-/// By then they are back at a daemon that answers again.
-const HOOKS_WITHIN: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Shared {
@@ -173,9 +173,6 @@ impl Watch {
             while weak.strong_count() > 0 {
                 // An older daemon knows no requests, and then there are none.
                 if let Ok(socket) = sessions::connect() {
-                    if lost.is_some() {
-                        thread::sleep(HOOKS_WITHIN);
-                    }
                     let _ = follow(socket, &weak, &mut lost);
                 }
                 // A hot restart is over within moments, and hooks hold on to
@@ -213,9 +210,20 @@ fn follow(mut socket: Stream, shared: &Weak<Shared>, lost: &mut Option<Instant>)
     wire::write(&mut socket, &wire::Request::Permissions { watch: true })?;
     socket.set_read_timeout(None)?;
     let mut held: Vec<Pending> = vec![];
+    // Those from before the connection ended, until their hooks are back.
+    let mut before = match (&lost, shared.upgrade()) {
+        (Some(_), Some(shared)) => shared.list.lock().unwrap().clone(),
+        _ => vec![],
+    };
+    let back = Instant::now() + RESTART;
     // Whose a session is does not change while a request of it is held.
     let mut known: HashMap<u64, Option<Request>> = HashMap::new();
     while shared.strong_count() > 0 {
+        if !before.is_empty() && !arrives(&socket, back) {
+            before.clear();
+            publish(shared, shown(&held, &known, &before));
+            continue;
+        }
         match sessions::receive(&mut socket)? {
             Notice::Permissions(list) => {
                 held = list;
@@ -225,7 +233,10 @@ fn follow(mut socket: Stream, shared: &Weak<Shared>, lost: &mut Option<Instant>)
                 held.retain(|p| p.id != pending.id);
                 held.push(pending);
             }
-            Notice::AskOver { id, .. } => held.retain(|p| p.id != id),
+            Notice::AskOver { id, .. } => {
+                held.retain(|p| p.id != id);
+                before.retain(|r| r.pending.id != id);
+            }
             _ => continue,
         }
         let same =
@@ -237,10 +248,39 @@ fn follow(mut socket: Stream, shared: &Weak<Shared>, lost: &mut Option<Instant>)
                 known.insert(pending, request);
             }
         }
-        let shown = held.iter().filter_map(|p| known.get(&p.id)?.clone());
-        publish(shared, shown.collect());
+        before.retain(|r| held.iter().all(|p| p.id != r.pending.id));
+        publish(shared, shown(&held, &known, &before));
     }
     Ok(())
+}
+
+fn shown(
+    held: &[Pending],
+    known: &HashMap<u64, Option<Request>>,
+    before: &[Request],
+) -> Vec<Request> {
+    let now = held.iter().filter_map(|p| known.get(&p.id)?.clone());
+    before.iter().cloned().chain(now).collect()
+}
+
+/// Whether the daemon says something, or goes away, until then.
+fn arrives(socket: &Stream, until: Instant) -> bool {
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut poll = libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid entry, and the socket outlives the call.
+        match unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) } {
+            0 => return false,
+            1 => return true,
+            _ if left.is_zero() => return false,
+            // A signal came in between.
+            _ => {}
+        }
+    }
 }
 
 /// Which of these come from a session the user opened.

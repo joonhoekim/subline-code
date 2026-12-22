@@ -198,10 +198,15 @@ pub fn hot_restart(root: &Path) {
         let file = dir.join("subline-terminald");
         file.is_file().then_some(file)
     });
-    let program = program.unwrap();
+    // The daemon refuses to become the file it already runs.
+    let newer = root.join("newer-terminald");
+    std::fs::copy(program.unwrap(), &newer).unwrap();
+    let program = newer;
     wire::write(&mut socket, &Request::HotRestart { program }).unwrap();
     // The connection ends with the old program.
-    while let Ok(Some(_)) = wire::read::<Notice>(&mut socket) {}
+    while let Ok(Some(notice)) = wire::read::<Notice>(&mut socket) {
+        assert!(!matches!(notice, Notice::Error(_)), "{notice:?}");
+    }
     until(|| {
         wire::Stream::connect(root.join("daemon.sock")).is_ok_and(|mut s| {
             let version = wire::VERSION;

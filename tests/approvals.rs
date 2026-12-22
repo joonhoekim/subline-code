@@ -115,10 +115,8 @@ fn a_worker_cannot_make_itself_the_lead_and_decide() {
     assert_eq!(session(root, &name).permissions.len(), 1);
     fs::write(root.join("done"), "").unwrap();
     // It ends without a decision.
-    assert!(matches!(
-        subline_terminal_proto::read::<subline_terminal_proto::Notice>(&mut held).unwrap(),
-        Some(_)
-    ));
+    let end = subline_terminal_proto::read::<subline_terminal_proto::Notice>(&mut held);
+    assert!(end.unwrap().is_some());
 }
 
 #[test]
