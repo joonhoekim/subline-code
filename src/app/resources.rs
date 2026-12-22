@@ -7,6 +7,7 @@ use crate::{
     ports::Process,
     resources::{
         Group, Meter, Owner, Program, Sample,
+        alert::{Alerts, Kinds},
         disk::{self, Walk},
         end, size,
     },
@@ -36,6 +37,7 @@ pub enum ResourceAction {
     Measure,
     Stop,
     Remove,
+    Dismiss(Kinds),
 }
 
 pub const SHOW: Command = Command {
@@ -97,6 +99,7 @@ type Outcome = Result<String, String>;
 
 #[derive(Default)]
 pub struct Resources {
+    pub alerts: Alerts,
     pub sample: Option<Result<Sample, String>>,
     meter: Arc<Mutex<Meter>>,
     pub sort: Sort,
@@ -352,6 +355,7 @@ impl ResourceAction {
                 let index = index.ok_or("The worktree is gone")?;
                 WorktreeAction::Remove(index).run(app)?;
             }
+            Self::Dismiss(kind) => app.resources.alerts.dismiss(kind),
         }
         Ok(())
     }

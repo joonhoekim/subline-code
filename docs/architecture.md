@@ -44,7 +44,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
-| `src/resources.rs`, `src/resources/` | Processor, memory and disk use and ending processes |
+| `src/resources.rs`, `src/resources/` | Processor, memory and disk use, ending processes and the alert for a shortage |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
@@ -181,6 +181,8 @@ Each process counts for one owner. The tree of a session ends where a program wi
 Linux shows PSS because resident memory counts a shared library once for each process, and the sum over a tree would be too high. The kernel gives PSS only for processes the user may trace. Others show their resident memory and the page says so.
 
 A process is named by its number, start time and boot, and on Linux signalled through a handle taken before that name is checked. A number used again by another program is never signalled.
+
+The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day.
 
 ## File views and editing
 

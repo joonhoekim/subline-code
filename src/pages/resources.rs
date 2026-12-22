@@ -5,7 +5,8 @@ use crate::{
         ResourceAction,
         resources::{Item, Row, Sort},
     },
-    resources::{MEMORY, size},
+    resources::{MEMORY, alert::KINDS, size},
+    sessions::clean,
     theme,
     ui::{Layout, cut, document::beginning, paint, row, strip},
 };
@@ -61,10 +62,31 @@ fn percent(cpu: f32) -> String {
     }
 }
 
-/// What is left of the memory, and what just happened.
-fn head(f: &mut Frame, app: &App, area: Rect) -> u16 {
+/// The alerts, what is left of the memory, and what just happened.
+fn head(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) -> u16 {
     let p = theme::get();
-    let line = strip(area, 0);
+    let mut y = 0;
+    for kind in KINDS {
+        let Some(short) = app.resources.alerts.get(kind) else {
+            continue;
+        };
+        let line = strip(area, y);
+        let place = short.place.as_ref().map_or(String::new(), |path| {
+            format!(" for {}", clean(&path.to_string_lossy()))
+        });
+        let text = format!(
+            "{} is short: {} of {} left{place}",
+            kind.word(),
+            size(short.space.free),
+            size(short.space.total)
+        );
+        let room = line.width.saturating_sub(9);
+        row(f, line, 0, beginning(&text, room).fg(p.gold).bold());
+        let action = Action::Resources(ResourceAction::Dismiss(kind));
+        layout.button(f, cut(line, room, 9), "Dismiss", false, action);
+        y += 1;
+    }
+    let line = strip(area, y);
     let text = match (&app.resources.message, &app.resources.sample) {
         _ if app.resources.ending() => "Ending…".fg(p.muted),
         (Some(Ok(text)), _) => text.clone().fg(p.mint),
@@ -82,7 +104,7 @@ fn head(f: &mut Frame, app: &App, area: Rect) -> u16 {
     };
     let text = Span::styled(beginning(&text.content, line.width), text.style);
     row(f, line, 0, text);
-    1
+    y + 1
 }
 
 fn columns(f: &mut Frame, layout: &mut Layout, app: &App, line: Rect) {
@@ -170,7 +192,7 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) {
         return;
     }
     let p = theme::get();
-    let top = head(f, app, area);
+    let top = head(f, layout, app, area);
     columns(f, layout, app, strip(area, top));
     let list = Rect::new(
         area.x,

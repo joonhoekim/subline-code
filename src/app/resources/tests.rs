@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     resources::Space,
-    testing::{click, draw, key, screen},
+    testing::{click, draw, key, rendered_point, screen},
 };
 use std::process::Command as Run;
 
@@ -192,4 +192,45 @@ fn worktrees_are_measured_when_asked_and_only_the_page_is_sampled() {
     key(&mut app, Key::Esc);
     draw(&mut app, 120, 24);
     assert!(SampleJob::visible(&app).is_none());
+}
+
+#[test]
+fn a_shortage_marks_the_status_bar_until_it_is_dismissed() {
+    use crate::resources::alert::{AlertJob, Short};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![dir.path().into()]).unwrap();
+    let low = |free| {
+        let space = Space {
+            free,
+            total: 100 << 30,
+        };
+        [Some(Short { space, place: None }), None]
+    };
+    assert!(!AlertJob::apply(low(50 << 30), &mut app));
+    assert!(AlertJob::apply(low(1 << 30), &mut app));
+    for (width, height) in [(44, 10), (80, 12), (120, 24)] {
+        let bar = screen(&mut app, width, height).pop().unwrap();
+        // The smallest bar has room for the sign alone.
+        let mark = if width < 80 { "!" } else { "! Memory 1.0 GB" };
+        assert!(bar.contains(mark), "{bar}");
+        assert!(bar.contains("Quit") && bar.contains("Settings"), "{bar}");
+    }
+    let at = rendered_point(&mut app, "! Memory", 120, 24);
+    assert_eq!(
+        app.layout.hit(at.into()),
+        Some(Action::Resources(ResourceAction::Show))
+    );
+    click(&mut app, Action::Resources(ResourceAction::Show));
+    let text = screen(&mut app, 120, 24).join("\n");
+    assert!(
+        text.contains("Memory is short: 1.0 GB of 100 GB left"),
+        "{text}"
+    );
+    click(
+        &mut app,
+        Action::Resources(ResourceAction::Dismiss(Kinds::Memory)),
+    );
+    assert!(!screen(&mut app, 120, 24).join("\n").contains("! Memory"));
+    assert!(!AlertJob::apply(low(1 << 30), &mut app));
+    assert!(AlertJob::apply(low(1 << 28), &mut app));
 }

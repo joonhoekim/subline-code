@@ -48,10 +48,7 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
         app.open_settings();
         draw(&mut app, width, height);
         if height == 10 {
-            click(
-                &mut app,
-                Action::Preference(Control::Jump(Field::Declared(&crate::diff::SPLIT))),
-            );
+            key(&mut app, Key::End);
             draw(&mut app, width, height);
         }
         for field in [Field::TextEffect, Field::WaitingEffect] {
@@ -87,6 +84,9 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
                 assert_eq!(app.preferences.waiting_effect, TextEffect::Breathe);
             }
         }
+        // At the smallest size this setting is on another page.
+        key(&mut app, Key::Home);
+        draw(&mut app, width, height);
         click(
             &mut app,
             Action::Preference(Control::Choose(Field::Motion, 0)),

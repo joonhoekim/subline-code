@@ -13,6 +13,7 @@ use crate::{
     forge::{issues::IssueJob, pulls::PullJob},
     notes::state::NotesJob,
     panes::Passive,
+    resources::alert::AlertJob,
     sessions::clean,
 };
 use std::{path::PathBuf, time::Duration};
@@ -34,6 +35,7 @@ impl Updates {
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
             Reader::<SampleJob>::start(),
+            Reader::<AlertJob>::start(),
         ])
     }
 

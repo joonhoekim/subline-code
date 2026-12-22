@@ -1,6 +1,7 @@
 //! What the sessions, the workbench and the daemon use of the processor and
 //! the memory, and what worktrees use on disk. Nothing is measured while the
 //! page is closed, except for the two numbers behind the alert.
+pub mod alert;
 pub mod disk;
 pub mod end;
 #[cfg(target_os = "linux")]
