@@ -23,6 +23,7 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     let body = super::staging::footer(f, layout, app, body);
+    let body = super::branch::line(f, layout, app, body);
     let w = app.current();
     let marks = app.marks();
     let report = &w.changes;
@@ -126,9 +127,10 @@ fn heading(
             if group.error.is_some() {
                 (name, "Unavailable".to_owned(), p.red, false)
             } else if group.range.is_empty() {
-                (name, "Clean".to_owned(), p.muted, false)
+                (name, super::branch::beside(group, "Clean"), p.muted, false)
             } else {
-                (name, group.range.len().to_string(), p.blue, true)
+                let count = group.range.len().to_string();
+                (name, super::branch::beside(group, &count), p.blue, true)
             }
         }
         Node::Section(count) => {

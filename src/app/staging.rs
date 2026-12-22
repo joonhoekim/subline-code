@@ -154,7 +154,7 @@ impl Staging {
         self.notice.as_ref().filter(|n| n.folder == folder)
     }
 
-    fn send(&mut self, folder: PathBuf, request: Request) {
+    pub fn send(&mut self, folder: PathBuf, request: Request) {
         self.notice = None;
         self.waiting.push((request.verb, request.count()));
         let trash = self.trash.clone();
