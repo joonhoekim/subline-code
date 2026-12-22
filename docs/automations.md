@@ -35,7 +35,7 @@ Cron times follow the time zone in the file, or the one of the computer. Everyth
 
 When the clocks change, a chosen hour runs once. A time that is skipped runs as soon as the change is over, and a time that comes twice runs at its first pass. A schedule for every hour goes by elapsed time instead, so `30 * * * *` neither stops for an hour nor doubles up. An `every` schedule counts from the moment it was set.
 
-A new schedule, and one that is turned on again, starts from that moment. Times before it are never made up.
+A new schedule, and one that is turned on again, starts from that moment. Times before it are never made up. A single `at` time comes once, also when the computer moves to another time zone, and a time that ran does not run again when the clock is set back.
 
 ## Runs
 
@@ -57,7 +57,7 @@ With `worktree = "new"` each run gets a branch `auto/NAME-DATE-TIME-RUN` and the
 | `succeeded`, `failed` | What the exit code or the agent said |
 | `timed-out` | Still going at its `limit`. It is asked to end, then killed after 10 seconds |
 | `stopped` | Ended by you, or replaced by a newer run |
-| `interrupted` | Its session or the computer went away |
+| `interrupted` | Its session, the computer or what was starting it went away |
 | `skipped` | The run before it was still going, with `overlap = "skip"` |
 | `not-needed` | The check said so |
 | `missed` | Nothing could start it in time |
@@ -78,7 +78,7 @@ slc auto service install
 
 It shows the files it is about to write, asks, and turns on a timer that calls `slc auto tick` every minute: a user unit of systemd in `~/.config/systemd/user` on Linux, a launchd agent in `~/Library/LaunchAgents` on macOS. `--dry-run` only shows the files. `slc auto service status` says whether anything starts automations, and `slc auto service uninstall` removes the files and the timer. Times from before the timer was turned on are not made up.
 
-Where neither exists, `slc auto serve` does the same from a terminal until you end it. Both can run at once: a time is marked as handled under a lock before its run starts, so no run starts twice.
+Where neither exists, `slc auto serve` does the same from a terminal until you end it. Both can run at once: a run is recorded with its time under a lock before it starts, so no time starts two runs. A scheduler that is cut off in between leaves a run that is `interrupted`.
 
 The files hold the path of slc and a few variables of the shell that installed them, among them `PATH`, `SHELL`, the language and the `XDG` folders. Install again after you change these. Other variables of your shell, such as a key for a service, are not there. Give them to a project in its settings, or read them in the program itself.
 

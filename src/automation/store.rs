@@ -2,7 +2,7 @@
 //! what happened to them in the state folder.
 use super::{
     definition::{self, Changes, Definition, HEADING},
-    schedule::{self, second},
+    schedule::{self, Rule, second},
 };
 use crate::{
     config_dir,
@@ -14,8 +14,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 use toml_edit::DocumentMut;
 
@@ -61,6 +61,21 @@ impl Marks {
 
     pub fn since(&self) -> Timestamp {
         second(self.since)
+    }
+
+    /// A single time comes once, although it can lie ahead again after a move
+    /// to another time zone.
+    fn over(&self, definition: &Definition) -> bool {
+        matches!(definition.schedule.rule, Rule::Once(_)) && self.done > self.since
+    }
+
+    /// The last time that is not handled yet.
+    pub fn due(&self, definition: &Definition, now: Timestamp) -> Option<Timestamp> {
+        if !definition.enabled || self.over(definition) {
+            return None;
+        }
+        let done = second(self.done);
+        definition.schedule.last(done, now, self.since())
     }
 }
 
@@ -263,10 +278,10 @@ impl Store {
         let mut marks = match self.marked(&definition.name) {
             Some(marks) if marks.schedule == definition.schedule.key() && marks.on => marks,
             _ => {
+                // Not the time of its text, which a copy or a file with a new
+                // name can have from long ago.
                 let changed = self.path(&definition.name).metadata();
-                let changed = changed.ok().and_then(|m| m.modified().ok());
-                let changed = changed.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-                let changed = changed.map_or(now, |t| second(t.as_secs() as i64));
+                let changed = changed.map_or(now, |m| second(m.ctime()));
                 Marks::new(definition, changed.min(now))
             }
         };
@@ -287,8 +302,11 @@ impl Store {
         if !definition.enabled {
             return None;
         }
-        let since = self.marks(definition, now).since();
-        definition.schedule.next(now, since)
+        let marks = self.marks(definition, now);
+        if marks.over(definition) {
+            return None;
+        }
+        definition.schedule.next(now, marks.since())
     }
 
     /// Remove the definition and everything kept about it.

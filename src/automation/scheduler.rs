@@ -1,13 +1,7 @@
 //! Start what is due. Any number of schedulers may do this at once: a time is
 //! marked as handled under the lock of its automation, before the run starts.
 use super::{
-    definition::Overlap,
-    push,
-    runner::Claim,
-    runs::Outcome,
-    schedule::{self, second},
-    service,
-    store::Store,
+    definition::Overlap, push, runner::Claim, runs::Outcome, schedule, service, store::Store,
 };
 use crate::{project_settings::Stores, state_file::Directory};
 use jiff::Timestamp;
@@ -48,9 +42,8 @@ impl Claim {
         // Most passes find nothing to do, and need no lock.
         let ready = |d: &super::Definition| {
             let marks = store.marks(d, now);
-            let done = second(marks.done);
-            let due = d.schedule.last(done, now, marks.since());
-            (marks, due.filter(|_| d.enabled))
+            let due = marks.due(d, now);
+            (marks, due)
         };
         let d = store.load(name)?;
         let (marks, due) = ready(&d);
@@ -67,14 +60,17 @@ impl Claim {
         };
         let mut runs = dir.runs(store)?;
         marks.done = due.as_second();
-        // The mark first: after a crash in between a run is lost, but none
-        // is started twice.
-        dir.mark(&marks)?;
+        // The clock was set back, or the last pass ended before its mark.
+        if runs.runs.iter().any(|r| r.due == Some(marks.done)) {
+            dir.mark(&marks)?;
+            return Ok(None);
+        }
         let late = now.as_second() - due.as_second();
         if late > (d.late * 60).max(PUNCTUAL) {
             let run = runs.add(Outcome::Missed, Some(due), now);
             run.note = format!("Was due {}", schedule::show(due));
             dir.save(store, &mut runs)?;
+            dir.mark(&marks)?;
             return Ok(None);
         }
         let going = runs.runs.iter().rfind(|r| r.outcome.going()).map(|r| r.id);
@@ -82,11 +78,15 @@ impl Claim {
             let run = runs.add(Outcome::Skipped, Some(due), now);
             run.note = format!("Run {id} was still going");
             dir.save(store, &mut runs)?;
+            dir.mark(&marks)?;
             return Ok(None);
         }
         let id = runs.add(Outcome::Starting, Some(due), now).id;
         let hold = store.hold(name, id)?;
+        // The record first: after a crash in between it says that the run was
+        // interrupted, and keeps its time from starting again.
         dir.save(store, &mut runs)?;
+        dir.mark(&marks)?;
         Ok(Some(Self::new(store, d, id, hold)))
     }
 }
@@ -234,7 +234,7 @@ pub fn serve(store: &Store) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::{definition::Changes, store::Marks};
+    use crate::automation::{definition::Changes, schedule::second, store::Marks};
 
     struct Clock {
         store: Store,
@@ -355,6 +355,81 @@ mod tests {
         }
         let last = clock.store.runs("n").unwrap().pop().unwrap();
         assert_eq!(last.id, 10);
+    }
+
+    /// `n` is due once, at `minute`, on the clock of `zone`.
+    fn once(clock: &Clock, minute: i64, zone: &str) -> Changes {
+        let tz = jiff::tz::TimeZone::get(zone).unwrap();
+        let text = tz.to_datetime(clock.at(minute)).strftime("%Y-%m-%d %H:%M");
+        vec![
+            ("every", None),
+            ("at", Some(text.to_string().into())),
+            ("timezone", Some(zone.into())),
+        ]
+    }
+
+    #[test]
+    fn a_clock_that_is_set_back_does_not_start_a_time_again() {
+        let clock = Clock::new(vec![]);
+        let claims = clock.pass(30);
+        assert_eq!(claims.len(), 1);
+        clock.end(claims);
+        // Ten minutes back, and the same half hour comes again.
+        assert!(clock.pass(20).is_empty());
+        assert!(clock.pass(30).is_empty() && clock.pass(31).is_empty());
+        let claims = clock.pass(60);
+        assert_eq!(claims.len(), 1);
+        clock.end(claims);
+        assert_eq!(clock.outcomes(), [Outcome::Succeeded; 2]);
+    }
+
+    #[test]
+    fn a_single_time_is_over_once_it_ran_also_in_another_time_zone() {
+        let clock = Clock::new(vec![]);
+        let change = |changes| clock.store.change("n", changes, &|_| Ok(())).unwrap();
+        let d = change(once(&clock, 30, "Asia/Seoul"));
+        clock.store.restart(&d, clock.at(0)).unwrap();
+        let claims = clock.pass(31);
+        assert_eq!(claims.len(), 1);
+        clock.end(claims);
+        // The computer moves west, where the same time is still to come.
+        let marks = clock.store.marked("n").unwrap();
+        let mut west = d.clone();
+        let zone = Some("Europe/Berlin".into());
+        west.schedule = schedule::Schedule::new(d.schedule.rule.clone(), zone).unwrap();
+        let later = clock.at(24 * 60);
+        assert!(
+            west.schedule
+                .last(second(marks.done), later, marks.since())
+                .is_some()
+        );
+        assert_eq!(marks.due(&west, later), None);
+        assert_eq!(clock.store.next(&d, clock.at(32)), None);
+    }
+
+    #[test]
+    fn a_crash_between_the_record_and_the_mark_starts_nothing_again() {
+        let clock = Clock::new(vec![]);
+        let before = clock.store.lock("n").unwrap();
+        let marks = clock.store.marked("n").unwrap();
+        drop(before);
+        drop(clock.pass(30));
+        // As if the mark had not been written.
+        clock.store.lock("n").unwrap().mark(&marks).unwrap();
+        assert!(clock.pass(31).is_empty());
+        assert_eq!(clock.outcomes(), [Outcome::Interrupted]);
+    }
+
+    #[test]
+    fn a_file_that_gets_a_new_name_does_not_repeat_an_old_time() {
+        let clock = Clock::new(vec![]);
+        let (from, to) = (clock.store.path("n"), clock.store.path("m"));
+        let old = std::time::SystemTime::now() - Duration::from_secs(40 * 60);
+        let file = File::options().write(true).open(&from).unwrap();
+        file.set_modified(old).unwrap();
+        std::fs::rename(from, to).unwrap();
+        let (claims, problems) = pass(&clock.store, clock.at(1));
+        assert_eq!((claims.len(), problems.len()), (0, 0));
     }
 
     #[test]
