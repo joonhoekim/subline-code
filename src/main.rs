@@ -24,6 +24,7 @@ mod layout_store;
 mod links;
 mod live;
 mod notes;
+mod notify;
 mod overlay;
 mod pages;
 mod panes;

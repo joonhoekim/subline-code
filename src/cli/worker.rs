@@ -1,6 +1,6 @@
 //! Commands of a session bound to an assignment.
 use crate::{
-    launch,
+    launch, notify,
     sessions::clean,
     tasks::{
         Binding, Options, bridge, brief, browser, card, dispatch, handoff, id, print_card, tell,
@@ -24,6 +24,7 @@ pub(super) const COMMANDS: &[(&str, usize)] = &[
     ("wait", 1),
     ("ack", 1),
     ("instructions", 0),
+    ("notify", 1),
     ("finish", 1),
     ("browser", 1),
     ("delegate", 1),
@@ -146,6 +147,23 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
                 thread::sleep(Duration::from_millis(300));
             }
         }
+        "notify" => {
+            let title = options.take("--title")?;
+            options.done()?;
+            let text = notify::text(&pos[1])?;
+            if db.may_notify(m.run)? {
+                let task = db.context(&m)?;
+                let title =
+                    notify::title(&task.root, Some((task.id, &task.goal)), title.as_deref());
+                notify::report(notify::push(Some(binding.daemon.clone()), title, text)?)?;
+            } else {
+                let text = match title {
+                    Some(title) => format!("{}: {text}", clean(&title)),
+                    None => text,
+                };
+                println!("N{} to the lead", db.notice(&m, &text, &key)?);
+            }
+        }
         "ask" => {
             options.done()?;
             println!("Q{}", db.ask(&m, &pos[1], &key)?)
@@ -202,7 +220,7 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
     if matches!(op, "ask" | "ack" | "wait" | "finish") {
         let _ = binding.publish(db);
     }
-    if matches!(op, "ask" | "finish") {
+    if matches!(op, "ask" | "notify" | "finish") {
         wake::kick(db, dir, m.run);
     }
     if !matches!(op, "context" | "instructions" | "wait") {

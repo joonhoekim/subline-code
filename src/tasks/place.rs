@@ -19,6 +19,11 @@ fn bytes(socket: &Path) -> Result<Vec<u8>> {
     Ok(path::absolute(socket)?.into_os_string().into_vec())
 }
 
+/// Tells a process from any other one that had its number.
+pub(super) fn identity(pid: u32) -> Option<String> {
+    Process::read(pid)?.identity()
+}
+
 /// The live session a place names, or None when the process behind it changed.
 pub(super) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a SessionInfo> {
     list.iter().find(|s| {

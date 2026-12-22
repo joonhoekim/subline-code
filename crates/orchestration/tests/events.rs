@@ -130,6 +130,7 @@ fn old_clients_record_only_commits_after_installation() {
             question: Some(1),
             stall: None,
             message: None,
+            notice: None,
         }]
     );
 }

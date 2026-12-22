@@ -64,6 +64,24 @@ impl Store {
         Ok(())
     }
 
+    /// The run whose supervisor is this process.
+    pub fn run_at(&self, place: &Place) -> Result<Option<i64>> {
+        // A reader may come before the first writer of this version.
+        if !self.0.table_exists(None, "run_processes")? {
+            return Ok(None);
+        }
+        Ok(self
+            .0
+            .query_row(
+                "SELECT max(p.run) FROM run_processes p JOIN runs r ON r.id=p.run
+                 WHERE p.daemon=? AND r.session=? AND p.process=?",
+                params![place.daemon, place.session.to_string(), place.process],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     pub fn find_lead(&self, place: &Place) -> Result<Option<i64>> {
         Ok(self
             .0

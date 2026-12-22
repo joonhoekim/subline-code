@@ -81,7 +81,7 @@ fn advice(run: &Assigned, kind: &str) -> String {
     }
 }
 
-pub(super) fn short(text: &str, limit: usize) -> String {
+pub(crate) fn short(text: &str, limit: usize) -> String {
     let text = clean(&text.replace('\n', " "));
     if text.chars().count() <= limit {
         return text;

@@ -11,6 +11,7 @@ pub(crate) mod tell;
 mod typing;
 pub(crate) mod wake;
 pub(crate) mod watch;
+mod whose;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -22,6 +23,10 @@ use std::{
 };
 use subline_core::{InboxItem, InboxKind, Store, Task, Worker};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
+pub(crate) use {
+    roster::short,
+    whose::{Whose, here},
+};
 
 pub(crate) struct Card {
     id: i64,
@@ -303,6 +308,7 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 {prefix} wait Q_NUMBER --timeout 60
 {prefix} ack Q_NUMBER
 {prefix} instructions
+{prefix} notify 'TEXT' --request unique-message-id
 {prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
 
 Delegate only when an independent subtask improves quality or saves time. Use a trusted program in this checkout and keep scopes separate. Check children for the shared number of remaining slots. If none remain, do the work yourself. The lead answers and reviews every worker. Wait for all your children to be closed, verify their accepted results and integrate them before finish. Ask the lead about stopped or unconfirmed runs.
@@ -312,6 +318,8 @@ Delegate only when an independent subtask improves quality or saves time. Use a 
 Send all questions, blockers and results to the lead. Resolve routine details within your assignment. Use ask for anything you cannot resolve. Include the relevant context and your recommendation when helpful. Only the lead asks the user. Use delegate for assignments and avoid direct messages to other workers.
 
 The lead can change the assignment while you work. When a line in your session says so, or a command reports unread instructions, run instructions and follow them. Unread instructions block finish.
+
+Use notify for something the lead should know that needs no answer.
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Never share session credentials.",
         task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
@@ -508,6 +516,12 @@ pub(crate) fn print_inbox(item: InboxItem) {
             message.id,
             observe::age((observe::now_ms() as i64 - message.sent_ms).max(0) as u64),
             line(&message.body)
+        ),
+        InboxKind::Notice(notice) => println!(
+            "  N{}  message {} ago  {}",
+            notice.id,
+            observe::age((observe::now_ms() as i64 - notice.sent_ms).max(0) as u64),
+            line(&notice.body)
         ),
         InboxKind::Stalled(stall) => print!("{}", stall_lines(&stall)),
     }

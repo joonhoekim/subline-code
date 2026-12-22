@@ -1,4 +1,6 @@
-use super::{Dependency, Message, Result, Stall, Store, Worker, dependencies, messages};
+use super::{
+    Dependency, Message, Notice, Result, Stall, Store, Worker, dependencies, messages, notices,
+};
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ pub enum InboxKind {
     },
     /// An instruction the worker has not read for a while.
     Unread(Message),
+    /// Something the worker told without needing an answer.
+    Notice(Notice),
     /// No progress, and nothing of the above says why.
     Stalled(Stall),
 }
@@ -161,6 +165,9 @@ impl Store {
                 .unwrap_or(items.len());
             items.splice(at..at, stalled(&tx, roots.as_deref())?);
             items.extend(overdue(&tx, roots.as_deref())?);
+        }
+        if tx.table_exists(None, "run_notices")? {
+            items.extend(notices::unread(&tx, roots.as_deref())?);
         }
         Ok(items)
     }

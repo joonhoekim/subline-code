@@ -455,7 +455,7 @@ impl Feed {
 
 pub(crate) const WORKER_PREFIX: &str = "slc-worker-R";
 
-fn worker_name(name: &str) -> bool {
+pub(crate) fn worker_name(name: &str) -> bool {
     // The daemon appends a numeric suffix on a name collision.
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     name.strip_prefix(WORKER_PREFIX)

@@ -23,6 +23,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [web links](#browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Stalled run | Read the reason and the last lines of its screen. See [stalled workers](#stalled-workers). |
 | Unread instruction | Check the session. The worker is stuck, or never runs its commands. |
+| Message | Something a worker told without needing an answer. The lead's inbox shows it once. Without a lead's session it stays until the task is accepted. |
 | Undelivered or unconfirmed reply | Check the previous process before reassigning. The notice leaves the inbox on reassignment and stays in task history. |
 
 ## Lead commands
@@ -119,9 +120,15 @@ May still run and change files:
 
 Unsaved work in the session is lost, and files stay as they are. Check for unfinished edits before you start the task again.
 
+## Messages to the user
+
+`slc notify 'The build is ready'` sends one message through `subline-terminal push`, which runs the command the user set as `push.command`. The title gets the project, and the branch in an added worktree. `--title` adds words of the sender. The command says `sent`, or why it was not and how to set it up. A repeated command sends again.
+
+A worker's `notify` leaves a message in the lead's inbox instead, as a `notice` event. The lead decides what the user hears. For work that runs long on its own, `slc task start T1 --notify` or `slc task notify R1 on` lets the whole tree of that run reach the user. Its messages then carry the task's number and goal. `slc task notify R1 off` takes it back. A session that belongs to a worker cannot get around this by dropping its variables: the program behind the session decides.
+
 ## Waking the lead
 
-An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, stalls or leaves an instruction unread:
+An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls or leaves an instruction unread:
 
 ```text
 Workers need attention. Run: slc task inbox
@@ -156,7 +163,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -184,6 +191,7 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" wait Q1 --timeout 60
 "$SUBLINE_CODE_BIN" ack Q1
 "$SUBLINE_CODE_BIN" instructions
+"$SUBLINE_CODE_BIN" notify 'The first half is in place' --request half
 "$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
 ```
 
