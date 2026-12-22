@@ -48,6 +48,7 @@ mod testing;
 mod theme;
 mod tools;
 mod tree;
+mod typing;
 mod ui;
 mod usage;
 mod viewport;

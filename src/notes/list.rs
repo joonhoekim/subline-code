@@ -3,7 +3,6 @@
 use super::{
     Note,
     form::{Form, compose},
-    send::{self, candidates},
     store::Op,
 };
 use crate::{
@@ -14,6 +13,7 @@ use crate::{
     overlay::{Flow, Overlay},
     sessions::{Session, clean},
     theme, tree,
+    typing::{To, candidates, deliver},
     ui::{ClearOverlay, Layout, cut, inset, row, strip},
     widgets::{Confirm, List},
 };
@@ -192,11 +192,11 @@ impl Dialog {
                 Some(sending) if sending.result.is_none() => {
                     let session = sending.sessions.get(sending.list.index);
                     let to = session
-                        .map(send::To::from)
+                        .map(To::from)
                         .ok_or("No live session in this worktree. Copy the text instead.")?;
                     let (text, enter) = (sending.text.clone(), app.notes.enter);
                     let (send, result) = mpsc::channel();
-                    thread::spawn(move || send.send(send::deliver(&to, &text, enter)));
+                    thread::spawn(move || send.send(deliver(&to, &text, enter)));
                     sending.result = Some(result);
                 }
                 Some(_) => {}

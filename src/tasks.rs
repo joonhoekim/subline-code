@@ -2,13 +2,12 @@
 pub(crate) mod bridge;
 pub(crate) mod browser;
 pub(crate) mod end;
-mod observe;
+pub(crate) mod observe;
 pub(crate) mod place;
 pub(crate) mod preview;
 mod process;
 pub(crate) mod roster;
 pub(crate) mod tell;
-mod typing;
 pub(crate) mod wake;
 pub(crate) mod watch;
 use crate::{cli, launch, sessions::clean};
