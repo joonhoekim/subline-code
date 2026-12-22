@@ -1,10 +1,16 @@
 //! Automations: agents and programs that start at set times.
 use super::{
-    Command,
+    Command, terminal,
     worktree::{one_line, read, value},
 };
 use crate::{
-    automation::{Changes, Definition, Program, Store, schedule},
+    automation::{
+        Changes, Definition, Program, Store,
+        runner::{self, Claim},
+        runs::Run,
+        schedule, supervise,
+    },
+    project_settings::Stores,
     sessions::clean,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,10 +24,12 @@ pub(super) const COMMAND: Command = Command {
 slc auto add NAME SCHEDULE [OPTIONS] (--agent NAME --prompt TEXT | -- PROGRAM ARGS)
 slc auto edit NAME [SCHEDULE] [OPTIONS]
 slc auto show NAME [--json]
-slc auto enable|disable|remove NAME",
+slc auto enable|disable|remove NAME
+slc auto run|runs NAME [--json]
+slc auto logs|stop NAME [RUN]",
     notes: "auto starts an agent or a program at set times. See auto --help.",
     own_help: true,
-    claims: |args| args[0] == "auto",
+    claims: |args| args[0] == "auto" || args[0] == "__auto",
     run,
 };
 
@@ -30,6 +38,10 @@ const HELP: &str =
        slc auto edit NAME [SCHEDULE] [OPTIONS]
        slc auto list | show NAME [--json]
        slc auto enable | disable | remove NAME
+       slc auto run NAME              start a run now, in a session
+       slc auto runs [NAME]           past runs and their results
+       slc auto logs NAME [RUN]       what a run printed, by default the last
+       slc auto stop NAME [RUN]       end a run and its session
 
 Schedule, one of
   --cron 'M H D M W'     minute, hour, day, month and weekday, such as
@@ -60,6 +72,11 @@ When it does not run
   --late TIME            make up for a missed run, once, if it is less late
                          than this. By default 1h
 
+run leaves out the check. A run ends when its program ends, or when the agent
+says that its turn is over. The agent's session then stays open until the next
+run, and longer if you looked at it. An agent that says nothing runs until the
+limit.
+
 edit without options opens the file in $VISUAL or $EDITOR. add takes
 --disabled to leave the automation off. Every command that prints takes
 --json. Times are shown on this computer's clock.
@@ -69,6 +86,13 @@ over, and a time that comes twice runs at the first. A schedule for every
 hour goes by elapsed time.";
 
 fn run(args: &[OsString]) -> Result<()> {
+    if let [word, name, id] = args
+        && word == "__auto"
+    {
+        let id = id.to_str().and_then(|id| id.parse().ok());
+        let (name, id) = name.to_str().zip(id).context("Unexpected arguments")?;
+        return supervise::run(name, id).map_err(one_line);
+    }
     let options = args.iter().take_while(|a| *a != "--");
     if args.len() == 1 || options.into_iter().any(|a| a == "--help" || a == "-h") {
         println!("{HELP}");
@@ -85,6 +109,10 @@ fn run(args: &[OsString]) -> Result<()> {
         "enable" => switch(&store, rest, true),
         "disable" => switch(&store, rest, false),
         "remove" => remove(&store, rest),
+        "run" => start(&store, rest),
+        "runs" => runs(&store, rest),
+        "logs" => logs(&store, rest),
+        "stop" => stop(&store, rest),
         _ => bail!("Unexpected {op:?}. See slc auto --help"),
     }
 }
@@ -116,7 +144,49 @@ fn one(args: &[OsString]) -> Result<(&str, bool)> {
 fn details(store: &Store, d: &Definition, now: Timestamp) -> Json {
     let mut json = d.json(&store.path(&d.name));
     json["next_run"] = json!(store.next(d, now).map(schedule::stamp));
+    json["last_run"] = match last(store, &d.name) {
+        Some(run) => run_json(store, &d.name, &run),
+        None => Json::Null,
+    };
     json
+}
+
+fn last(store: &Store, name: &str) -> Option<Run> {
+    store.runs(name).ok()?.pop()
+}
+
+fn run_json(store: &Store, name: &str, run: &Run) -> Json {
+    let stamp = |at: Option<i64>| at.map(|at| schedule::stamp(schedule::second(at)));
+    json!({
+        "automation": name,
+        "run": run.id,
+        "result": run.outcome,
+        "note": run.note,
+        "exit_code": run.code,
+        "due": stamp(run.due),
+        "start": stamp(Some(run.start)),
+        "end": stamp(run.end),
+        "session": store.session(name, run),
+        "folder": run.folder,
+        "conversation": run.conversation,
+        "resume": run.resume,
+    })
+}
+
+fn run_text(store: &Store, name: &str, run: &Run) -> String {
+    let mut parts = vec![
+        format!("{:>4}", run.id),
+        schedule::show(schedule::second(run.start)),
+        format!("{:11}", run.outcome.word()),
+        run.took(Timestamp::now()),
+    ];
+    if let Some(session) = store.session(name, run) {
+        parts.push(format!("session #{session}"));
+    }
+    parts.push(clean(&run.note));
+    parts.extend(run.resume.as_deref().map(clean));
+    parts.retain(|p| !p.is_empty());
+    parts.join("  ")
 }
 
 fn print(json: &Json) {
@@ -147,9 +217,10 @@ fn list(store: &Store, args: &[OsString]) -> Result<()> {
     for (name, loaded) in all {
         match loaded {
             Ok(d) => println!(
-                "{name:width$}  {:3}  next {}  ·  {}  ·  {}",
+                "{name:width$}  {:3}  next {}  ·  last {}  ·  {}  ·  {}",
                 if d.enabled { "on" } else { "off" },
                 store.next_text(&d, now),
+                last(store, &name).map_or("none".into(), |r| r.text()),
                 d.schedule.key(),
                 clean(&d.summary())
             ),
@@ -185,6 +256,10 @@ fn show(store: &Store, args: &[OsString]) -> Result<()> {
     }
     row("Schedule", &d.schedule.key());
     row("Next", &store.next_text(&d, now));
+    row(
+        "Last",
+        &last(store, name).map_or("none".into(), |r| r.text()),
+    );
     if let Some(check) = &d.check {
         row("Check", check);
     }
@@ -384,7 +459,7 @@ fn edit(store: &Store, args: &[OsString]) -> Result<()> {
 
 fn by_hand(store: &Store, name: &str) -> Result<()> {
     ensure!(
-        super::terminal::present(),
+        terminal::present(),
         "Name what to change, or run this in a terminal. See slc auto --help"
     );
     let path = store.path(name);
@@ -413,8 +488,131 @@ fn switch(store: &Store, args: &[OsString], on: bool) -> Result<()> {
 }
 
 fn remove(store: &Store, args: &[OsString]) -> Result<()> {
-    let (name, _) = one(args)?;
+    let (flags, names): (Vec<_>, Vec<_>) = args.iter().cloned().partition(|a| a == "--delete-runs");
+    let (name, _) = one(&names)?;
+    let count = store.runs(name).unwrap_or_default().len();
+    if count > 0 && flags.is_empty() {
+        let what = format!("{name} has {count} recorded runs with their output.");
+        if terminal::present() {
+            ensure!(
+                terminal::agrees(&format!("{what} Delete them too?"))?,
+                "Nothing was removed"
+            );
+        } else {
+            bail!("{what} Nothing was removed. To go ahead, add --delete-runs");
+        }
+    }
     store.remove(name).map_err(one_line)?;
     println!("Removed {name}");
+    Ok(())
+}
+
+fn start(store: &Store, args: &[OsString]) -> Result<()> {
+    let (name, json) = one(args)?;
+    let d = store.load(name).map_err(one_line)?;
+    let claim = Claim::by_hand(store, &d, Timestamp::now()).map_err(one_line)?;
+    let id = claim.id;
+    let started = claim.start(&Stores::user());
+    let session = started.map_err(|e| one_line(format!("Run {id} failed. {e}")))?;
+    if json {
+        let run = store.runs(name).map_err(one_line)?;
+        let run = run.iter().find(|r| r.id == id).context("The run is gone")?;
+        print(&run_json(store, name, run));
+    } else {
+        let session = session.unwrap_or_default();
+        println!("Run {id} of {name} started in session #{session}");
+    }
+    Ok(())
+}
+
+fn runs(store: &Store, args: &[OsString]) -> Result<()> {
+    let (names, json) = words(args)?;
+    let names = match names[..] {
+        [] => store.names().map_err(one_line)?,
+        [name] => {
+            store.load(name).map_err(one_line)?;
+            vec![name.to_owned()]
+        }
+        _ => bail!("Name one automation"),
+    };
+    let mut rows = vec![];
+    for name in names {
+        for run in store.runs(&name).map_err(one_line)? {
+            rows.push((name.clone(), run));
+        }
+    }
+    // The newest first.
+    rows.sort_by_key(|(_, run)| std::cmp::Reverse((run.start, run.id)));
+    if json {
+        let rows = rows.iter().map(|(name, run)| run_json(store, name, run));
+        print(&Json::Array(rows.collect()));
+        return Ok(());
+    }
+    if rows.is_empty() {
+        eprintln!("No runs yet");
+    }
+    let width = rows.iter().map(|(n, _)| n.chars().count()).max();
+    let width = width.unwrap_or(0);
+    for (name, run) in &rows {
+        println!("{name:width$}  {}", run_text(store, name, run));
+    }
+    Ok(())
+}
+
+/// The named run, or the last one that `fits`.
+fn pick(
+    store: &Store,
+    args: &[OsString],
+    fits: impl Fn(&Run) -> bool,
+) -> Result<(String, Option<Run>)> {
+    let (words, _) = words(args)?;
+    let (name, id) = match words[..] {
+        [name] => (name, None),
+        [name, id] => {
+            let id = id.trim_start_matches('#').parse::<u64>();
+            (name, Some(id.ok().context("Expected the number of a run")?))
+        }
+        _ => bail!("Name an automation, and a run if you mean an older one"),
+    };
+    ensure!(
+        store.path(name).exists(),
+        "No automation named {name:?}. See slc auto list"
+    );
+    let mut runs = store.runs(name).map_err(one_line)?;
+    let Some(id) = id else {
+        return Ok((name.to_owned(), runs.into_iter().rfind(fits)));
+    };
+    let i = runs.iter().position(|r| r.id == id);
+    let i = i.with_context(|| format!("No run {id} of {name}. See slc auto runs {name}"))?;
+    Ok((name.to_owned(), Some(runs.swap_remove(i))))
+}
+
+fn logs(store: &Store, args: &[OsString]) -> Result<()> {
+    let (_, json) = words(args)?;
+    let printed = |r: &Run| r.session.is_some() || !r.note.is_empty();
+    let (name, run) = pick(store, args, printed)?;
+    let run = run.with_context(|| format!("{name} has not run yet"))?;
+    let output = supervise::output(store, &name, &run).map_err(one_line)?;
+    if json {
+        print(&json!({"automation": name, "run": run.id, "output": output}));
+        return Ok(());
+    }
+    // Standard output is the run's own.
+    eprintln!("Run {} of {name} · {}", run.id, run.text());
+    match output {
+        Some(output) => println!("{output}"),
+        None => eprintln!("Nothing was kept of its output"),
+    }
+    Ok(())
+}
+
+fn stop(store: &Store, args: &[OsString]) -> Result<()> {
+    let name = args.first().and_then(|a| a.to_str()).unwrap_or_default();
+    let there = |r: &Run| r.outcome.going() || store.open(name, r.id);
+    let (name, run) = pick(store, args, there)?;
+    let run = run.filter(there);
+    let run = run.with_context(|| format!("No run of {name} has a session"))?;
+    runner::stop(store, &name, &run).map_err(one_line)?;
+    println!("Ended run {} of {name}", run.id);
     Ok(())
 }

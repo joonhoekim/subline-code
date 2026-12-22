@@ -2,7 +2,7 @@
 //! what happened to them in the state folder.
 use super::{
     definition::{self, Changes, Definition, HEADING},
-    schedule,
+    schedule::{self, second},
 };
 use crate::{
     config_dir,
@@ -48,10 +48,6 @@ pub struct Marks {
     pub done: i64,
 }
 
-fn second(at: i64) -> Timestamp {
-    Timestamp::from_second(at).unwrap_or(Timestamp::UNIX_EPOCH)
-}
-
 impl Marks {
     fn new(definition: &Definition, now: Timestamp) -> Self {
         Self {
@@ -68,17 +64,28 @@ impl Marks {
 }
 
 /// One automation's folder, locked against other commands and schedulers.
-pub struct Locked(Directory);
+pub struct Locked {
+    dir: Directory,
+    name: String,
+}
 
 impl Locked {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn write(&self, file: &StateFile, bytes: &[u8]) -> Result<(), String> {
+        let result = file.write(&self.dir, bytes);
+        result.map_err(|e| failed(self.dir.path(), e))
+    }
+
     pub fn mark(&self, marks: &Marks) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(marks).map_err(|e| e.to_string())?;
-        let result = MARKS.write(&self.0, &bytes);
-        result.map_err(|e| failed(self.0.path(), e))
+        self.write(&MARKS, &bytes)
     }
 }
 
-fn failed(path: &Path, e: io::Error) -> String {
+pub fn failed(path: &Path, e: io::Error) -> String {
     format!("{} · {e}", path.display())
 }
 
@@ -214,6 +221,11 @@ impl Store {
         Ok(definition)
     }
 
+    /// The state directory of the workbench.
+    pub fn state(&self) -> &Path {
+        self.state.parent().unwrap_or(&self.state)
+    }
+
     pub fn folder(&self, name: &str) -> PathBuf {
         self.state.join(name)
     }
@@ -222,7 +234,11 @@ impl Store {
         definition::check_name(name)?;
         let path = self.folder(name);
         let dir = Directory::private(&path).and_then(Directory::lock);
-        dir.map(Locked).map_err(|e| failed(&path, e))
+        let dir = dir.map_err(|e| failed(&path, e))?;
+        Ok(Locked {
+            dir,
+            name: name.to_owned(),
+        })
     }
 
     /// A changed schedule, or one turned on again, starts from the moment of
@@ -265,7 +281,14 @@ impl Store {
     pub fn remove(&self, name: &str) -> Result<(), String> {
         let config = Directory::config(&self.config).and_then(Directory::lock);
         let _config = config.map_err(|e| failed(&self.config, e))?;
-        let _state = self.lock(name)?;
+        let state = self.lock(name)?;
+        if let Some(run) = self.runs(name)?.iter().find(|r| self.open(name, r.id)) {
+            return Err(format!(
+                "Run {} still has a session. End it with slc auto stop {name}",
+                run.id
+            ));
+        }
+        drop(state);
         let path = self.path(name);
         fs::remove_file(&path).map_err(|e| failed(&path, e))?;
         let folder = self.folder(name);

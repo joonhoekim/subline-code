@@ -5,11 +5,17 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use subline_terminal_proto::{
+    self as wire, Act, Activity, Notice, Request, SessionId, SessionInfo, Size, Teller, Told,
 };
 
 struct Desk {
     base: PathBuf,
+    daemon: Option<Child>,
     _temp: tempfile::TempDir,
 }
 
@@ -17,13 +23,85 @@ fn errors(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+impl Drop for Desk {
+    fn drop(&mut self) {
+        if let Some(daemon) = &mut self.daemon {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
+    }
+}
+
+fn until(what: &str, mut test: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !test() {
+        assert!(Instant::now() < end, "timed out: {what}");
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+
 impl Desk {
+    fn with_daemon() -> Self {
+        let mut desk = Self::new();
+        desk.daemon = Some(desk.command("subline-terminald").spawn().unwrap());
+        until("daemon", || desk.base.join("daemon.sock").exists());
+        desk
+    }
+
+    fn socket(&self) -> wire::Stream {
+        let mut socket = wire::Stream::connect(self.base.join("daemon.sock")).unwrap();
+        let limit = Some(Duration::from_secs(5));
+        socket.set_read_timeout(limit).unwrap();
+        let version = wire::VERSION;
+        wire::write(&mut socket, &Request::Hello { version }).unwrap();
+        let hello = wire::read(&mut socket).unwrap();
+        assert!(matches!(hello, Some(Notice::Hello { .. })));
+        socket
+    }
+
+    fn sessions(&self) -> Vec<SessionInfo> {
+        let mut socket = self.socket();
+        wire::write(&mut socket, &Request::List).unwrap();
+        let Some(Notice::Sessions(rows)) = wire::read(&mut socket).unwrap() else {
+            panic!("expected sessions")
+        };
+        rows.into_iter().filter(|s| s.ended.is_none()).collect()
+    }
+
+    /// What an agent's hook tells the terminal.
+    fn tell(&self, session: u64, state: Activity) {
+        let mut socket = self.socket();
+        let told = Told {
+            status: Some((state, String::new())),
+            by: Teller::Hook,
+            taken: false,
+            dir: None,
+            agent: Some((None, Some("claude --resume abc-123".into()))),
+        };
+        let request = Request::numbered(SessionId(session), Act::SetStatus(told));
+        wire::write(&mut socket, &request).unwrap();
+        wire::write(&mut socket, &Request::List).unwrap();
+        let answer = wire::read(&mut socket).unwrap();
+        assert!(matches!(answer, Some(Notice::Sessions(_))), "{answer:?}");
+    }
+
+    fn last(&self, name: &str) -> Value {
+        self.json(&["runs", name])[0].clone()
+    }
+
+    fn ends(&self, name: &str, result: &str) -> Value {
+        until(result, || self.last(name)["end"].is_string());
+        let run = self.last(name);
+        assert_eq!(run["result"], result, "{run}");
+        run
+    }
     /// A repository `repo` with one commit, and a folder `bin` of stand-ins
     /// that comes first on PATH.
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let desk = Self {
             base: temp.path().canonicalize().unwrap(),
+            daemon: None,
             _temp: temp,
         };
         fs::create_dir(desk.base.join("bin")).unwrap();
@@ -239,4 +317,241 @@ fn a_definition_that_could_never_work_is_refused() {
     );
     assert!(desk.refused(&["show", "x"]).contains("No automation"));
     assert_eq!(desk.json(&["list"]), serde_json::json!([]));
+}
+
+/// A run that was claimed, with its program and its limit in seconds.
+fn claimed(desk: &Desk, command: &[&str], setup: Option<&str>, seconds: u64) -> PathBuf {
+    let dir = desk.base.join("state/automations/x");
+    if !dir.exists() {
+        desk.ok(&[
+            "add", "x", "--every", "9h", "--folder", "repo", "--", "true",
+        ]);
+    }
+    let write = |file: &str, value: Value| {
+        fs::write(dir.join(file), value.to_string()).unwrap();
+        fs::set_permissions(dir.join(file), fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let run = serde_json::json!({"id": 1, "outcome": "starting", "start": 1, "launched": 1});
+    write("runs.json", serde_json::json!({"last": 1, "runs": [run]}));
+    let work = serde_json::json!({
+        "command": command, "setup": setup, "seconds": seconds, "agent": false
+    });
+    write("run-1.json", work);
+    dir
+}
+
+#[test]
+fn a_run_is_ended_at_its_limit_and_a_failure_is_pushed_without_output() {
+    let desk = Desk::new();
+    let pushed = desk.base.join("pushed");
+    desk.program(
+        "subline-terminal",
+        &format!(
+            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
+             printf '%s|' \"$@\" >> '{}'",
+            pushed.display()
+        ),
+    );
+    let supervise = |command: &[&str], setup, seconds| {
+        claimed(&desk, command, setup, seconds);
+        let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+        let output = cmd.args(["__auto", "x", "1"]).output().unwrap();
+        assert!(output.status.success(), "{}", errors(&output));
+        desk.last("x")
+    };
+    let start = Instant::now();
+    // The shell ignores the first request, and so does what it started.
+    let run = supervise(&["sleep", "60"], None, 1);
+    assert_eq!(run["result"], "timed-out");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        read(&pushed),
+        "push|--title|x|Run 1 timed out. See slc auto runs x|"
+    );
+    let run = supervise(&["sh", "-c", "echo secret; exit 3"], None, 60);
+    assert_eq!(
+        (&run["result"], &run["exit_code"]),
+        (&"failed".into(), &3.into())
+    );
+    assert!(read(&pushed).contains("Run 1 failed") && !read(&pushed).contains("secret"));
+    let run = supervise(&["touch", "ran"], Some("exit 4"), 60);
+    assert_eq!(run["note"], "Setup: Ended with exit code 4");
+    assert!(!desk.base.join("ran").exists());
+    let run = supervise(&["no-such-program"], None, 60);
+    assert!(run["note"].as_str().unwrap().contains("no-such-program"));
+
+    let before = read(&pushed);
+    assert_eq!(
+        supervise(&["true"], Some("true"), 60)["result"],
+        "succeeded"
+    );
+    assert_eq!(read(&pushed), before);
+    assert_eq!(desk.json(&["show", "x"])["last_run"]["result"], "succeeded");
+}
+
+#[test]
+fn a_run_that_cannot_start_says_why_and_records_need_a_decision_to_go() {
+    let desk = Desk::new();
+    desk.ok(&[
+        "add", "x", "--every", "9h", "--folder", "repo", "--", "true",
+    ]);
+    let error = desk.refused(&["run", "x"]);
+    assert!(
+        error.contains("Run 1 failed. Could not start a session"),
+        "{error}"
+    );
+    let run = desk.last("x");
+    assert_eq!(
+        (&run["result"], &run["session"]),
+        (&"failed".into(), &Value::Null)
+    );
+    assert!(desk.refused(&["stop", "x"]).contains("No run"));
+    assert!(desk.refused(&["logs", "x", "7"]).contains("No run 7"));
+    assert!(desk.refused(&["remove", "x"]).contains("--delete-runs"));
+    desk.ok(&["remove", "x", "--delete-runs"]);
+    assert_eq!(desk.json(&["list"]), serde_json::json!([]));
+}
+
+#[test]
+#[ignore = "needs a matching subline-terminald on PATH"]
+fn a_program_runs_in_a_session_and_its_output_is_kept() {
+    let desk = Desk::with_daemon();
+    let script = "seq 300; test -t 1 && echo terminal; read line; echo \"got $line\"; exit 2";
+    desk.ok(&[
+        "add", "job", "--every", "9h", "--folder", "repo", "--", "sh", "-c", script,
+    ]);
+    let run = desk.json(&["run", "job"]);
+    let id = run["session"].as_u64().unwrap();
+    until("output", || desk.ok(&["logs", "job"]).contains("terminal"));
+    let sessions = desk.sessions();
+    assert_eq!((sessions[0].id.0, sessions[0].name.as_str()), (id, "job-1"));
+    // Its own program is in front, so that lists show it.
+    assert_eq!(desk.last("job")["result"], "running");
+    assert_eq!(
+        sessions[0].program.as_deref().map(|p| p.ends_with("slc")),
+        Some(false)
+    );
+    assert!(desk.refused(&["run", "job"]).contains("still going"));
+    assert!(
+        desk.refused(&["remove", "job", "--delete-runs"])
+            .contains("still has a session")
+    );
+    let send = Act::Send {
+        bytes: b"word\r".to_vec(),
+        from: None,
+    };
+    wire::write(&mut desk.socket(), &Request::numbered(SessionId(id), send)).unwrap();
+    let run = desk.ends("job", "failed");
+    assert_eq!(run["exit_code"], 2);
+    let log = desk.ok(&["logs", "job"]);
+    assert!(
+        log.starts_with("1\n2\n") && log.trim_end().ends_with("got word"),
+        "{log}"
+    );
+    until("session ends", || desk.sessions().is_empty());
+    assert_eq!(desk.last("job")["session"], Value::Null);
+
+    desk.ok(&["edit", "job", "--overlap", "replace", "--", "sleep", "600"]);
+    desk.ok(&["run", "job"]);
+    desk.ok(&["run", "job"]);
+    let runs = desk.json(&["runs", "job"]);
+    assert_eq!(
+        (&runs[0]["run"], &runs[1]["result"]),
+        (&3.into(), &"stopped".into())
+    );
+    desk.ok(&["stop", "job"]);
+    assert_eq!(desk.last("job")["result"], "stopped");
+
+    // The session closed by the user, and a computer that stops.
+    desk.ok(&["run", "job"]);
+    until("running", || desk.last("job")["result"] == "running");
+    let id = desk.last("job")["session"].as_u64().unwrap();
+    wire::write(
+        &mut desk.socket(),
+        &Request::numbered(SessionId(id), Act::Kill),
+    )
+    .unwrap();
+    let run = desk.ends("job", "stopped");
+    assert!(run["note"].as_str().unwrap().contains("closed"), "{run}");
+    desk.ok(&["run", "job"]);
+    until("running", || desk.last("job")["result"] == "running");
+    let pid = desk.sessions()[0].pid.unwrap().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-9", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until("interrupted", || {
+        desk.last("job")["result"] == "interrupted"
+    });
+}
+
+#[test]
+#[ignore = "needs a matching subline-terminald on PATH"]
+fn an_agents_turn_ends_the_run_and_its_unused_session_goes_with_the_next() {
+    let desk = Desk::with_daemon();
+    desk.program("claude", "echo \"asked: $1\"; exec sleep 600");
+    desk.ok(&[
+        "add",
+        "night",
+        "--every",
+        "9h",
+        "--folder",
+        "repo",
+        "--new-worktree",
+        "--agent",
+        "claude",
+        "--prompt",
+        "look around",
+    ]);
+    let start = |state| {
+        let run = desk.json(&["run", "night"]);
+        let id = run["session"].as_u64().unwrap();
+        until("prompt", || {
+            desk.ok(&["logs", "night"]).contains("asked: look around")
+        });
+        desk.tell(id, Activity::Busy);
+        assert_eq!(desk.last("night")["result"], "running");
+        desk.tell(id, state);
+        id
+    };
+    let first = start(Activity::Done);
+    let run = desk.ends("night", "succeeded");
+    assert_eq!(run["conversation"], "abc-123");
+    assert_eq!(run["resume"], "claude --resume abc-123");
+    // The session is there to be read.
+    assert_eq!(run["session"], first);
+    let one = PathBuf::from(run["folder"].as_str().unwrap());
+    assert!(one.join(".git").exists() && one != desk.base.join("repo"));
+    let second = start(Activity::Error);
+    let run = desk.ends("night", "failed");
+    let two = PathBuf::from(run["folder"].as_str().unwrap());
+    let ids = || -> Vec<_> { desk.sessions().iter().map(|s| s.id.0).collect() };
+    assert_eq!(ids(), [second]);
+    assert!(!one.exists(), "an empty worktree goes");
+    fs::write(two.join("work"), "x").unwrap();
+    // Someone looks at the second one, which then stays.
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let name = "night-2".into();
+    let mut window = desk.socket();
+    wire::write(&mut window, &Request::Attach { name, size }).unwrap();
+    until("attached", || desk.sessions()[0].attached == 1);
+    drop(window);
+    until("detached", || desk.sessions()[0].attached == 0);
+    let third = start(Activity::Done);
+    desk.ends("night", "succeeded");
+    assert_eq!(ids(), [second, third]);
+    desk.ok(&["stop", "night", "2"]);
+    desk.ok(&["stop", "night"]);
+    desk.ok(&["edit", "night", "--same-folder", "--", "true"]);
+    desk.ok(&["run", "night"]);
+    desk.ends("night", "succeeded");
+    assert!(two.join("work").exists(), "a changed worktree stays");
 }

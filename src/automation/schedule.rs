@@ -310,6 +310,11 @@ impl PartialEq for Schedule {
     }
 }
 
+/// Kept times are seconds since 1970.
+pub fn second(at: i64) -> Timestamp {
+    Timestamp::from_second(at).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
 /// A moment on the clock of the computer.
 pub fn local(at: Timestamp) -> ZonedDateTime {
     at.to_zoned_datetime(TimeZone::system())

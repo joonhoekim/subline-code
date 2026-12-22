@@ -1290,6 +1290,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "signal-hook",
  "subline-core",
  "subline-terminal-proto",
  "tempfile",
