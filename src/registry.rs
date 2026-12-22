@@ -1,17 +1,21 @@
 //! The shared list stores project roots only. Tabs and selections belong to a window.
-use crate::{cli, projects, tasks};
+use crate::{
+    cli, projects,
+    state_file::{Directory, StateFile},
+    tasks,
+};
 use std::{
     ffi::OsStr,
-    fs::{self, File},
-    io::{self, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    },
+    fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
-const LIST: &str = "projects";
+const LIST: StateFile = StateFile {
+    name: "projects",
+    label: "Project list",
+    limit: 16 * 1024 * 1024,
+};
 
 fn state() -> io::Result<PathBuf> {
     let dir = tasks::state_dir().map_err(io::Error::other)?;
@@ -27,7 +31,8 @@ pub fn read() -> io::Result<Vec<PathBuf>> {
 }
 
 fn load(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let bytes = match fs::read(dir.join(LIST)) {
+    // Written privately, but a list the user linked from elsewhere also loads.
+    let bytes = match fs::read(dir.join(LIST.name)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -47,33 +52,19 @@ fn load(dir: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn edit(dir: &Path, change: impl FnOnce(&mut Vec<PathBuf>)) -> io::Result<Vec<PathBuf>> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    // The directory stays in place when the file is replaced. Hold its lock
-    // through the read and rename so independent windows cannot lose updates.
-    let lock = File::options()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
-        .open(dir)?;
-    if lock.metadata()?.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "Use a private state directory (mode 0700)",
-        ));
-    }
-    lock.lock()?;
-    let old = load(dir)?;
+    // Hold the lock through the read and the replacement so independent
+    // windows cannot lose updates.
+    let dir = Directory::private(dir)?.lock()?;
+    let old = load(dir.path())?;
     let mut paths = old.clone();
     change(&mut paths);
     if paths != old {
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        let mut bytes = Vec::new();
         for path in &paths {
-            file.write_all(path.as_os_str().as_bytes())?;
-            file.write_all(&[0])?;
+            bytes.extend_from_slice(path.as_os_str().as_bytes());
+            bytes.push(0);
         }
-        file.as_file().sync_all()?;
-        file.persist(dir.join(LIST))?;
+        LIST.write(&dir, &bytes)?;
     }
     Ok(paths)
 }

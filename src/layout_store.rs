@@ -3,20 +3,26 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use crate::App;
+use crate::{
+    App,
+    state_file::{Directory, StateFile},
+};
 use snapshot::Layout;
 pub(crate) use snapshot::Pending;
 use std::{
     ffi::OsStr,
-    fs::{self, File, TryLockError},
-    io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    io,
+    os::unix::fs::{FileTypeExt, MetadataExt},
+    path::Path,
     time::{Duration, Instant},
 };
 use subline_terminal_proto as wire;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+const FILE: StateFile = StateFile {
+    name: "layout.json",
+    label: "Layout",
+    limit: 4 * 1024 * 1024,
+};
 const INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq)]
@@ -61,27 +67,10 @@ impl Key {
 }
 
 pub struct Store {
-    dir: PathBuf,
-    lock: File,
+    // Locked for as long as the window owns this layout.
+    dir: Directory,
     last: Option<Layout>,
     next: Instant,
-}
-
-fn private_dir(path: &Path) -> io::Result<File> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let dir = File::options()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
-        .open(path)?;
-    if dir.metadata()?.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "Use a private state directory (mode 0700)",
-        ));
-    }
-    Ok(dir)
 }
 
 impl Store {
@@ -91,43 +80,22 @@ impl Store {
     }
 
     fn open_in(root: &Path, key: Key, app: &mut App, preferred: Option<usize>) -> io::Result<Self> {
-        if !root.is_absolute() {
-            return Err(io::Error::other("Expected an absolute state directory"));
-        }
-        private_dir(root)?;
+        Directory::private(root)?;
         let layouts = root.join("layouts");
-        private_dir(&layouts)?;
-        let dir = layouts.join(key.0);
-        let lock = private_dir(&dir)?;
-        lock.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => io::Error::other("Layout already open in another window"),
-            TryLockError::Error(e) => e,
-        })?;
-        let last = match File::options()
-            .read(true)
-            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-            .open(dir.join("layout.json"))
-        {
-            Ok(file) => {
-                let metadata = file.metadata()?;
-                if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
-                    return Err(io::Error::other("Expected a private layout file"));
-                }
-                let mut bytes = vec![];
-                file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > LIMIT {
-                    return Err(io::Error::other("Layout file too large"));
-                }
+        Directory::private(&layouts)?;
+        let dir = Directory::private(&layouts.join(key.0))?
+            .try_lock()?
+            .ok_or_else(|| io::Error::other("Layout already open in another window"))?;
+        let last = match FILE.read(dir.path())? {
+            Some(bytes) => {
                 let layout: Layout = serde_json::from_slice(&bytes)?;
                 layout.restore(app, preferred)?;
                 Some(layout)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            None => None,
         };
         Ok(Self {
             dir,
-            lock,
             last,
             next: Instant::now() + INTERVAL,
         })
@@ -148,15 +116,7 @@ impl Store {
             }
         }
         snapshot.validate()?;
-        let bytes = serde_json::to_vec(&snapshot)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(io::Error::other("Layout too large to save"));
-        }
-        let mut temp = tempfile::NamedTempFile::new_in(&self.dir)?;
-        temp.write_all(&bytes)?;
-        temp.as_file().sync_all()?;
-        temp.persist(self.dir.join("layout.json"))?;
-        self.lock.sync_all()?;
+        FILE.write(&self.dir, &serde_json::to_vec(&snapshot)?)?;
         self.last = Some(snapshot);
         Ok(())
     }

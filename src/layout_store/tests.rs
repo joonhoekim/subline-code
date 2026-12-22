@@ -5,7 +5,10 @@ use crate::{
     ui, workspace,
 };
 use ratatui::{Terminal, backend::TestBackend};
-use std::os::unix::{fs::symlink, net::UnixListener};
+use std::{
+    fs,
+    os::unix::{fs::symlink, net::UnixListener},
+};
 
 fn diff_page(id: i64) -> Page {
     Page::Diff(format!("example-{id}.txt").as_str().into())
@@ -22,7 +25,7 @@ fn open(dir: &Path, name: &str, app: &mut App) -> Store {
 }
 
 fn contents(store: &Store) -> String {
-    fs::read_to_string(store.dir.join("layout.json")).unwrap()
+    fs::read_to_string(store.dir.path().join("layout.json")).unwrap()
 }
 
 fn draw(app: &mut App) {
@@ -97,8 +100,8 @@ fn independent_windows_lock_their_own_private_files() {
     b.widths = [None, Some(35)];
     left.save(&mut a).unwrap();
     right.save(&mut b).unwrap();
-    let path = left.dir.join("layout.json");
-    assert_eq!(left.dir.metadata().unwrap().mode() & 0o777, 0o700);
+    let path = left.dir.path().join("layout.json");
+    assert_eq!(left.dir.path().metadata().unwrap().mode() & 0o777, 0o700);
     assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
     let inode = path.metadata().unwrap().ino();
     left.save(&mut a).unwrap();
@@ -230,7 +233,7 @@ fn legacy_hidden_tabs_follow_focus_or_the_first_pane_in_overview() {
     }
     w.place(0, 2, Some(Edge::Right)).unwrap();
     store.save(&mut app).unwrap();
-    let path = store.dir.join("layout.json");
+    let path = store.dir.path().join("layout.json");
     let mut data: serde_json::Value = serde_json::from_str(&contents(&store)).unwrap();
     drop(store);
     data["trees"][0]["view"]
@@ -277,7 +280,7 @@ fn missing_or_escaped_files_are_pruned_without_losing_other_panes() {
     fs::write(dir.join("secret"), "outside").unwrap();
     symlink(dir.join("secret"), root.join("link")).unwrap();
     let json = contents(&store).replace("escape", "../secret");
-    fs::write(store.dir.join("layout.json"), json).unwrap();
+    fs::write(store.dir.path().join("layout.json"), json).unwrap();
     drop(store);
     let mut next = App::new(vec![root.clone()]).unwrap();
     open(&state, "desk", &mut next);
@@ -363,7 +366,7 @@ fn legacy_task_tabs_are_pruned_without_losing_the_other_pane() {
     app.current_mut().open(diff_page(2));
     app.current_mut().place(0, 1, Some(Edge::Left)).unwrap();
     store.save(&mut app).unwrap();
-    let path = store.dir.join("layout.json");
+    let path = store.dir.path().join("layout.json");
     let mut data: serde_json::Value = serde_json::from_str(&contents(&store)).unwrap();
     drop(store);
     let tree = &mut data["trees"][0];
@@ -386,7 +389,7 @@ fn malformed_layouts_cannot_partially_restore_or_replace_a_file() {
     app.widths = [Some(21), None];
     app.current_mut().open(diff_page(1));
     store.save(&mut app).unwrap();
-    let path = store.dir.join("layout.json");
+    let path = store.dir.path().join("layout.json");
     let json = contents(&store);
     drop(store);
     app.widths = [None, None];
@@ -394,7 +397,7 @@ fn malformed_layouts_cannot_partially_restore_or_replace_a_file() {
         "{".to_owned(),
         json.replace("\"version\":1", "\"version\":2"),
         json.replace("\"Tab\":0", "\"Tab\":999"),
-        "x".repeat(LIMIT as usize + 1),
+        "x".repeat(FILE.limit as usize + 1),
     ] {
         fs::write(&path, &invalid).unwrap();
         assert!(Store::open_in(&state, named("test"), &mut app, None).is_err());

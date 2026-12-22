@@ -1,11 +1,11 @@
 //! Local usage snapshots. Only the displayed percentages and reset times persist.
 mod rollout;
 
+use crate::state_file::{Directory, StateFile};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    env,
     io::{self, Read},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
@@ -76,7 +76,11 @@ pub fn start() -> mpsc::Receiver<Usage> {
     rx
 }
 
-const CACHE: &str = "claude-usage";
+const CACHE: StateFile = StateFile {
+    name: "claude-usage",
+    label: "Usage",
+    limit: 1024,
+};
 
 fn limits(json: &Value, now: u64) -> Limits {
     let parse = |w: &Value| {
@@ -93,15 +97,7 @@ fn limits(json: &Value, now: u64) -> Limits {
 }
 
 fn cached(dir: &Path, now: u64) -> Option<Limits> {
-    let file = fs::File::options()
-        .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(dir.join(CACHE))
-        .ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let data: Value = serde_json::from_reader(file.take(1024)).ok()?;
+    let data: Value = serde_json::from_slice(&CACHE.read(dir).ok()??).ok()?;
     Some(limits(&data, now))
 }
 
@@ -121,28 +117,17 @@ fn record(input: impl Read, dir: &Path, time: u64) -> io::Result<()> {
     if current == Limits::default() || cached(dir, time) == Some(current) {
         return Ok(());
     }
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let meta = dir.symlink_metadata()?;
-    if !meta.is_dir() || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "Use a private state directory (mode 0700)",
-        ));
-    }
+    let dir = Directory::private(dir)?;
     let encode = |w: Window| json!({"used_percentage": w.used, "resets_at": w.reset});
     let data =
         json!({"five_hour": current.short.map(encode), "seven_day": current.week.map(encode)});
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut tmp, &data)?;
-    tmp.persist(dir.join(CACHE))?;
-    Ok(())
+    CACHE.write(&dir, &serde_json::to_vec(&data)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn status_line_keeps_only_valid_windows_and_expires_them_independently() {
@@ -150,7 +135,7 @@ mod tests {
         let dir = tmp.path().join("state");
         let input = br#"{"cwd":"private","context_window":{"used_percentage":13},"rate_limits":{"five_hour":{"used_percentage":0,"resets_at":120},"seven_day":{"used_percentage":82.7,"resets_at":200,"extra":"private"}}}"#;
         record(&input[..], &dir, 100).unwrap();
-        let data = fs::read_to_string(dir.join(CACHE)).unwrap();
+        let data = fs::read_to_string(dir.join(CACHE.name)).unwrap();
         assert!(!data.contains("private"));
         let both = cached(&dir, 100).unwrap();
         assert_eq!(both.short.unwrap().used, 0);

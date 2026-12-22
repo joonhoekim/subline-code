@@ -1,11 +1,19 @@
 //! Window-local previews. Only Apply writes the defaults for future windows.
-use crate::{Action, App, clean, config_dir, setting, theme};
+use crate::{
+    Action, App, clean, config_dir, setting,
+    state_file::{Directory, StateFile},
+    theme,
+};
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path};
+use std::{fs, path::Path};
 use subline_terminal_proto::activity::{MotionStyle, State, TextEffect};
 
-const FILE: &str = "settings.json";
+const FILE: StateFile = StateFile {
+    name: "settings.json",
+    label: "Settings",
+    limit: 1024 * 1024,
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -102,24 +110,19 @@ impl Default for Preferences {
 
 impl Preferences {
     pub fn load() -> Result<Self, String> {
-        setting(FILE)?.map_or(Ok(Self::default()), |text| Self::parse(&text))
+        setting(FILE.name)?.map_or(Ok(Self::default()), |text| Self::parse(&text))
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|e| format!("slc/{FILE} · {e}"))
+        serde_json::from_str(text).map_err(|e| format!("slc/{} · {e}", FILE.name))
     }
 
     fn save(self, dir: &Path, original: Self) -> Result<(), String> {
-        let path = dir.join(FILE);
-        let write = || -> std::io::Result<()> {
-            fs::create_dir_all(dir)?;
-            let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-            serde_json::to_writer_pretty(&mut temp, &self)?;
-            writeln!(temp)?;
-            temp.persist(&path)?;
-            Ok(())
-        };
-        let on_disk = match fs::read_to_string(&path) {
+        let failed = |e: std::io::Error| format!("Cannot save settings · {e}");
+        let dir = Directory::config(dir)
+            .and_then(Directory::lock)
+            .map_err(failed)?;
+        let on_disk = match fs::read_to_string(dir.path().join(FILE.name)) {
             Ok(text) => Self::parse(&text)?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(err) => return Err(format!("Cannot read settings · {err}")),
@@ -127,7 +130,9 @@ impl Preferences {
         if on_disk != original && on_disk != self {
             return Err("Settings changed in another window. Reopen slc to reload.".into());
         }
-        write().map_err(|e| format!("Cannot save settings · {e}"))
+        let mut bytes = serde_json::to_vec_pretty(&self).map_err(|e| failed(e.into()))?;
+        bytes.push(b'\n');
+        FILE.write(&dir, &bytes).map_err(failed)
     }
 }
 
@@ -524,7 +529,7 @@ mod tests {
     fn saved_preferences_round_trip_without_overwriting_external_edits() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("slc");
-        let path = dir.join(FILE);
+        let path = dir.join(FILE.name);
         let initial = Preferences::default();
         let prefs = Preferences {
             theme: Theme::Terminal,

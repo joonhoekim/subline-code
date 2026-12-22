@@ -23,6 +23,7 @@ mod registry;
 mod saved;
 mod sessions;
 mod settings;
+mod state_file;
 mod sync;
 mod tasks;
 mod theme;
