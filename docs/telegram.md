@@ -11,7 +11,7 @@ A Telegram bot of your own tells you what waits and takes your answers. Nothing 
 
 `slc telegram status` shows the bot, the paired chats and whether something listens. `unpair CHAT` stops listening to one chat. `remove` forgets the bot with its token once the service is uninstalled.
 
-An agent cannot set up a bot, pair a chat, allow a project or install the service. This guards against mistakes. A program that runs as you can change the same files.
+An agent cannot set up a bot, pair a chat, allow a project, turn on permissions or install the service. This guards against mistakes. A program that runs as you can change the same files.
 
 ## In the chat
 
@@ -31,6 +31,18 @@ Allow each project on the computer first, with the agent that is started there:
 slc telegram projects add ~/work/shop --agent claude
 ```
 
+## Permission requests
+
+At first the phone only hears that a session waits for a permission, without what it is about. To answer from there, turn it on:
+
+```sh
+slc telegram permissions on
+```
+
+Then the whole request comes to every paired chat, with control characters and those that change the direction of text written as codes. Buttons allow it once, take one of the agent's lasting choices or deny it. Reply with `deny` and a reason to say why. This needs `agents.hold_permissions` in subline-terminal, as the [card in the workbench](orchestration.md#permission-requests-on-the-same-card) does.
+
+The buttons are below the end of the request, work once and end with it. slc reads the request again before it answers and refuses one that changed or is over. One that needs more than 8 messages, or that asks several questions at once, has to be answered on the computer. A worker's request goes to its lead and never to the phone. `permissions off` also voids buttons already sent.
+
 ## What protects it
 
 - Only paired private chats are heard. Groups, other people and other bots get no answer at all.
@@ -40,7 +52,7 @@ slc telegram projects add ~/work/shop --agent claude
 - `slc telegram log` lists what was done from the phone, and why something was not. It is written before anything is done and stays on this computer.
 - The token is in a private file of the state directory. It goes to `curl` on its stdin and never into a log.
 
-Messages pass through Telegram's servers, which can read what a bot sends and receives. Questions and their answers, names of sessions and projects, and your instructions go there. Screens, files and permission requests do not.
+Messages pass through Telegram's servers, which can read what a bot sends and receives. Questions and their answers, names of sessions and projects, and your instructions go there. Screens do not, and permission requests only when you turn them on. A request can hold parts of files, such as an edit.
 
 ## The service
 

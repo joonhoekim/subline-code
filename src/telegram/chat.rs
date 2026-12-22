@@ -29,6 +29,8 @@ use subline_terminal_proto::{Activity, SessionInfo};
 const OFFER_MS: u64 = 30 * 60 * 1000;
 /// A line for a session, or the first instruction of an agent.
 const TEXT: usize = 2000;
+/// Messages for one request.
+const PIECES: usize = 8;
 /// An order that waited longer than this may not be wanted any more.
 const LATE_S: u64 = 5 * 60;
 
@@ -132,10 +134,16 @@ impl Desk {
     /// Send something that waits, with buttons where it can be answered here.
     fn show(&self, account: &Account, chat: i64, item: &Item) -> Result<()> {
         let at = place(item.root());
-        let Item::Question(question) = item else {
+        let question = match item {
+            Item::Question(question) => question,
+            Item::Request(request) if account.permissions => {
+                return self.show_request(account, chat, item, request);
+            }
             // What the agent wants to do stays on the computer.
-            let text = format!("{} waits for a permission in {at}.", item.asker());
-            return self.say(account, chat, &text);
+            Item::Request(_) => {
+                let text = format!("{} waits for a permission in {at}.", item.asker());
+                return self.say(account, chat, &text);
+            }
         };
         let parts = item.parts();
         let mut text = format!("{}\n{at}\n\n{}\n", item.title(), parts[0].text.join("\n"));
@@ -158,9 +166,65 @@ impl Desk {
             label: item.refusal().into(),
             data: format!("{nonce}:x"),
         });
-        self.offer(account, chat, item, &text, nonce, &buttons)
+        self.offer(account, chat, item, &text, nonce, &buttons, u64::MAX)
     }
 
+    /// All of a request, and buttons below its end.
+    fn show_request(
+        &self,
+        account: &Account,
+        chat: i64,
+        item: &Item,
+        request: &Request,
+    ) -> Result<()> {
+        let parts = item.parts();
+        let mut text = format!("{}\n{}\n", item.title(), place(item.root()));
+        for part in &parts {
+            text += &format!("\n{}\n", part.text.join("\n"));
+            for (i, (label, detail)) in part.options.iter().enumerate() {
+                let label = crate::decisions::body::visible(label);
+                let detail = crate::decisions::body::visible(&detail.replace('\n', " "));
+                text += &format!("\n{}. {label}  {detail}", i + 1);
+            }
+        }
+        // Nobody reads that much on a phone before pressing a button.
+        if pieces(&text).len() > PIECES {
+            let text = format!(
+                "{} waits for a permission in {}. The request is too long to judge here.",
+                item.asker(),
+                place(item.root())
+            );
+            return self.say(account, chat, &text);
+        }
+        let [part] = parts.as_slice() else {
+            text += "\nAnswer these questions on the computer.";
+            return self.say(account, chat, &text);
+        };
+        if part.several {
+            text += "\nAnswer this on the computer, as it takes several options.";
+            return self.say(account, chat, &text);
+        }
+        text += match part.other {
+            true => "\n\nReply to this message to answer in your own words.",
+            false => "\n\nReply with deny and a reason to refuse it with words.",
+        };
+        let nonce: String = subline_core::random_key()?.chars().take(32).collect();
+        let options = part.options.iter().enumerate();
+        let mut buttons: Vec<_> = options
+            .map(|(i, (label, _))| Button {
+                label: short(&crate::decisions::body::visible(label), 50),
+                data: format!("{nonce}:{i}"),
+            })
+            .collect();
+        buttons.push(Button {
+            label: item.refusal().into(),
+            data: format!("{nonce}:x"),
+        });
+        let until = request.pending.until_ms;
+        self.offer(account, chat, item, &text, nonce, &buttons, until)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn offer(
         &self,
         account: &Account,
@@ -169,6 +233,7 @@ impl Desk {
         text: &str,
         nonce: String,
         buttons: &[Button],
+        until_ms: u64,
     ) -> Result<()> {
         let mut messages = pieces(text);
         // The buttons stand below the end of the text.
@@ -185,7 +250,7 @@ impl Desk {
             chat,
             message,
             item: item.clone(),
-            until_ms: now + OFFER_MS,
+            until_ms: until_ms.min(now + OFFER_MS),
         };
         offers.insert(nonce, offer);
         Ok(())
@@ -224,6 +289,11 @@ impl Desk {
 
     fn settle(&self, account: &Account, offer: Offer, verdict: Verdict) -> Result<()> {
         let Offer { chat, item, .. } = offer;
+        // The user may have turned it off after the buttons were sent.
+        if matches!(item, Item::Request(_)) && !account.permissions {
+            let text = "Permissions are not answered from here. The computer has the request.";
+            return self.say(account, chat, text);
+        }
         let said = match &verdict {
             Verdict::Refuse(why) => format!("{} {why}", item.refusal()),
             Verdict::Answers(replies) => match replies.as_slice() {
@@ -311,15 +381,31 @@ impl Desk {
             "/new" => self.act(account, m.chat, "start", rest, || start(account, rest)),
             _ if command.starts_with('/') => self.say(account, m.chat, HELP),
             _ => {
-                let to = m.reply_to;
-                let offer = to.and_then(|to| self.take(|_, o| o.chat == m.chat && o.message == to));
+                let text = m.text.trim();
+                let (first, why) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+                let deny = first.eq_ignore_ascii_case("deny");
+                let meant = |o: &Offer| o.chat == m.chat && Some(o.message) == m.reply_to;
+                // Any other word is no decision, and the buttons stay good.
+                let offers = self.offers.lock().unwrap();
+                let unclear = offers
+                    .values()
+                    .any(|o| meant(o) && !deny && !words(&o.item));
+                drop(offers);
+                if unclear {
+                    let text = "Press a button, or reply with deny and a reason.";
+                    return self.say(account, m.chat, text);
+                }
+                let offer = self.take(|_, o| meant(o));
                 let Some(offer) = offer else {
                     let text = "Reply to a question to answer it. /help lists what you can send.";
                     return self.say(account, m.chat, text);
                 };
                 let _ = account.api().strip(m.chat, offer.message);
-                let words = Reply::Words(m.text.trim().into());
-                self.settle(account, offer, Verdict::Answers(vec![words]))
+                let verdict = match words(&offer.item) {
+                    true => Verdict::Answers(vec![Reply::Words(text.into())]),
+                    false => Verdict::Refuse(why.trim().into()),
+                };
+                self.settle(account, offer, verdict)
             }
         }
     }
@@ -337,6 +423,11 @@ impl Desk {
         }
         items.iter().try_for_each(|i| self.show(account, chat, i))
     }
+}
+
+/// Whether an answer in the user's own words means something.
+fn words(item: &Item) -> bool {
+    item.parts().first().is_some_and(|part| part.other)
 }
 
 /// The first word and the rest. A command may name the bot, as in `/new@bot`.

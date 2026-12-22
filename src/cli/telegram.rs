@@ -34,6 +34,7 @@ slc telegram unpair CHAT           stop listening to a chat, by its number in st
 slc telegram projects              list where the phone can start an agent
 slc telegram projects add FOLDER [--agent NAME]
 slc telegram projects remove FOLDER
+slc telegram permissions on|off    answer permission requests from the phone, off at first
 slc telegram serve                 listen until Ctrl+C
 slc telegram service install       listen in the background, also after a login
 slc telegram service uninstall | status
@@ -77,6 +78,25 @@ fn run(args: &[OsString]) -> Result<()> {
                 Ok(())
             })?;
             println!("{chat} is no longer heard.");
+            Ok(())
+        }
+        ("permissions", [on @ ("on" | "off")]) => {
+            let on = *on == "on";
+            if on {
+                by_the_user()?;
+            }
+            accounts.edit(|a| {
+                a.permissions = on;
+                Ok(())
+            })?;
+            println!(
+                "{}",
+                match on {
+                    true =>
+                        "Permission requests are sent whole to the paired chats, which can allow them.",
+                    false => "Permissions are not answered from the phone.",
+                }
+            );
             Ok(())
         }
         ("projects", []) => list_projects(&accounts),
@@ -273,6 +293,8 @@ fn status(accounts: &Accounts) -> Result<()> {
         println!("Chat  none. Pair one with slc telegram pair");
     }
     println!("Projects  {}", account.projects.len());
+    let permissions = if account.permissions { "on" } else { "off" };
+    println!("Permissions  {permissions}");
     Ok(())
 }
 

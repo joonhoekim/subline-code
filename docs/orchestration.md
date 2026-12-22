@@ -167,7 +167,7 @@ The command prints an ID such as `D1` and waits up to 540 seconds, or `--timeout
 - **Restarts.** Questions are kept in `questions.json` in the state directory, so they outlive windows, commands and the daemon. The file keeps the last 50 finished ones. An answer nobody reads is dropped after seven days.
 - **Limits.** 50 questions can wait at once. A question has up to 16 KB and 9 options.
 
-An open workbench types the line about an answer. If none is open, the answer waits for `slc ask wait`.
+An open workbench types the line about an answer, and so does the [Telegram](telegram.md) server while it runs. Without either, the answer waits for `slc ask wait`.
 
 ### Permission requests on the same card
 

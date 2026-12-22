@@ -11,6 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use subline_terminal_proto::{Decision, Question};
 use support::*;
 
 const TOKEN: &str = "42:abcdefghijklmnopqrstuvwxyz";
@@ -393,5 +394,104 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.wait_for("claude started in");
     until(|| fs::read_to_string(root.join("started")).is_ok_and(|s| s == "fix it\n"));
     fs::write(root.join("done-lead"), "").unwrap();
+    fs::write(root.join("end"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_permission_is_answered_from_the_phone_only_where_the_user_turned_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let telegram = Telegram::start();
+    let _server = paired(root, &telegram);
+    let wait = "until [ -e end ]; do sleep 0.05; done";
+    shell(root, "one", &["sh", "-c", wait]);
+    let button = |message: &Value, row: usize| {
+        let data = &message["reply_markup"]["inline_keyboard"][row][0]["callback_data"];
+        data.as_str().unwrap().to_owned()
+    };
+
+    let quiet = hold(root, "one", |_| {});
+    let (_, message) = telegram.wait_for("waits for a permission");
+    assert!(message["reply_markup"].is_null());
+    assert!(
+        !telegram
+            .sent()
+            .iter()
+            .any(|(_, m)| m["text"].as_str().unwrap().contains("make"))
+    );
+    drop(quiet);
+
+    done(root, &telegram, &["permissions", "on"]);
+    let mut held = hold(root, "one", |_| {});
+    let (number, message) = telegram.wait_for("make clean");
+    let text = message["text"].as_str().unwrap();
+    assert!(
+        text.contains("u{202e}") && !text.contains('\u{202e}'),
+        "{text}"
+    );
+    // Once, the agent's lasting choice, deny.
+    let allow = button(&message, 0);
+    let reply = json!({"reply_to_message": {"message_id": number}});
+    telegram.write(CHAT, "sure", reply);
+    telegram.wait_for("Press a button");
+    telegram.press(9, number, &allow);
+    telegram.press(CHAT, number, &allow);
+    telegram.press(CHAT, number, &allow);
+    assert_eq!(decided(&mut held), Decision::Allow);
+    telegram.wait_for("Sent: Allow this once");
+    telegram.wait_for("no longer valid");
+
+    let mut held = hold(root, "one", |asked| {
+        asked.input = r#"{"command":"second"}"#.into()
+    });
+    let (number, _) = telegram.wait_for("second");
+    let reply = json!({"reply_to_message": {"message_id": number}});
+    telegram.write(CHAT, "Deny use the other folder", reply);
+    assert_eq!(
+        decided(&mut held),
+        Decision::Deny("use the other folder".into())
+    );
+
+    // Over before the press, and turned off before the press.
+    let gone = hold(root, "one", |asked| {
+        asked.input = r#"{"command":"third"}"#.into()
+    });
+    let (number, message) = telegram.wait_for("third");
+    drop(gone);
+    until(|| session(root, "one").permissions.is_empty());
+    telegram.press(CHAT, number, &button(&message, 0));
+    telegram.wait_for("Not done: the request is over");
+    let _held = hold(root, "one", |asked| {
+        asked.input = r#"{"command":"fourth"}"#.into()
+    });
+    let (number, message) = telegram.wait_for("fourth");
+    done(root, &telegram, &["permissions", "off"]);
+    telegram.press(CHAT, number, &button(&message, 0));
+    telegram.wait_for("not answered from here");
+    assert_eq!(session(root, "one").permissions.len(), 1);
+
+    done(root, &telegram, &["permissions", "on"]);
+    let long = format!(r#"{{"command":"{}"}}"#, "x".repeat(60_000));
+    let _long = hold(root, "one", |asked| asked.input = long);
+    telegram.wait_for("too long to judge here");
+    let _several = hold(root, "one", |asked| {
+        let question = Question {
+            text: "Which of these?".into(),
+            header: String::new(),
+            options: vec![],
+            several: false,
+            other: true,
+        };
+        asked.questions = vec![question.clone(), question];
+    });
+    let (_, message) = telegram.wait_for("Answer these questions on the computer");
+    assert!(message["reply_markup"].is_null());
+    let log = done(root, &telegram, &["log"]);
+    assert!(
+        log.contains("Bash: make clean") && log.contains("not done"),
+        "{log}"
+    );
     fs::write(root.join("end"), "").unwrap();
 }
