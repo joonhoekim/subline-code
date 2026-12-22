@@ -144,8 +144,16 @@ fn a_small_window_keeps_the_field_and_a_match() {
     let (_dir, mut app, _) = window();
     app.wide = true;
     let text = screen(&mut app, 44, 10).join("\n");
-    assert!(text.contains("needle"), "{text}");
-    assert!(text.contains("Claude Code"), "{text}");
+    assert!(
+        text.contains("⌕ needle") && text.contains("Claude Code"),
+        "{text}"
+    );
+    // Words before a match give way to it.
+    let mut found = found("/x".into(), 0);
+    found.hits[0].before = "한국어 words that fill the whole row ".into();
+    answer(&mut app, found);
+    let text = screen(&mut app, 44, 10).join("\n");
+    assert!(text.contains("row needle"), "{text}");
 }
 
 #[test]
@@ -229,7 +237,7 @@ fn tokens_are_listed_by_day_project_agent_and_model() {
     assert!(row(&mut app, "one").contains("$1.50"));
     app.wide = true;
     let small = screen(&mut app, 44, 10).join("\n");
-    assert!(small.contains("$1.50+"), "{small}");
+    assert!(small.contains("$1.50+") && small.contains("one"), "{small}");
     let alt = KeyEvent::new(Key::Char('t'), KeyModifiers::ALT);
     app.handle(Event::Key(alt)).unwrap();
     assert_eq!(app.past.narrow.span, Span::Today);

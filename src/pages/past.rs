@@ -187,6 +187,18 @@ fn words(f: &mut Frame, area: Rect, hit: &Hit) {
         Who::User => "You ".fg(p.mint),
         Who::Agent => "    ".fg(p.muted),
     };
+    // The match has to be on screen, however little stands before it.
+    let before = clean(&hit.before);
+    let room = usize::from(area.width / 3);
+    let mut from = before.len();
+    for (at, _) in before.char_indices().rev() {
+        if before[at..].width() > room {
+            break;
+        }
+        from = at;
+    }
+    let cut = if from > 0 { "…" } else { "" };
+    let before = format!("{cut}{}", &before[from..]);
     row(
         f,
         area,
@@ -194,7 +206,7 @@ fn words(f: &mut Frame, area: Rect, hit: &Hit) {
         Line::from(vec![
             "    ".into(),
             who,
-            clean(&hit.before).fg(p.text),
+            before.fg(p.text),
             clean(&hit.matched).fg(p.gold).bold(),
             clean(&hit.after).fg(p.text),
         ]),

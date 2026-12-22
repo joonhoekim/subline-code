@@ -128,11 +128,14 @@ fn cells(sum: &Sum) -> Cells {
 
 /// A name and its numbers at the right. A narrow page has the last ones.
 fn line(f: &mut Frame, area: Rect, name: &str, cells: &Cells, style: Style) {
-    let widths = [10, 8, 8, 8, 12];
+    // A day needs ten columns beside the cost.
+    let cost = if area.width < 40 { 10 } else { 12 };
+    let widths = [10, 8, 8, 8, cost];
     let first = match area.width {
         70.. => 0,
         54.. => 1,
-        _ => 3,
+        40.. => 3,
+        _ => 4,
     };
     let mut end = area.width.saturating_sub(1);
     for i in (first..5).rev() {

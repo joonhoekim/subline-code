@@ -210,7 +210,7 @@ fn repeated(turn: &[Entry], body: &Body) -> bool {
 fn changed(all: &[Entry], start: usize, key: Key) -> Option<Entry> {
     let turn = &all[start.min(all.len())..];
     let files = turns::files(turn);
-    (!files.is_empty()).then(|| Entry {
+    (!files.is_empty()).then_some(Entry {
         key,
         result_at: None,
         body: Body::Changed(files),

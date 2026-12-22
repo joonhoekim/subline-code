@@ -52,8 +52,22 @@ fn shortened(text: &str, most: usize) -> String {
     short
 }
 
-fn last<'a>(entries: &'a [Entry], text: impl Fn(&'a Body) -> Option<&'a str>) -> Option<&'a str> {
+fn last(entries: &[Entry], text: fn(&Body) -> Option<&str>) -> Option<&str> {
     entries.iter().rev().find_map(|e| text(&e.body))
+}
+
+fn user(body: &Body) -> Option<&str> {
+    match body {
+        Body::User(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn answer(body: &Body) -> Option<&str> {
+    match body {
+        Body::Answer(text) => Some(text),
+        _ => None,
+    }
 }
 
 /// What the record says about the work: the first request, the last one with
@@ -63,14 +77,6 @@ pub fn draft(path: &Path, kind: Kind, folder: Option<&str>, root: &Path) -> Resu
     let (first, _) = excerpt::from(path, kind, 0, 1).map_err(failed)?;
     let (end, more) = excerpt::last(path, kind, TURNS).map_err(failed)?;
     let (first, end) = (build(&first), build(&end));
-    let user = |body| match body {
-        &Body::User(ref text) => Some(&**text),
-        _ => None,
-    };
-    let answer = |body| match body {
-        &Body::Answer(ref text) => Some(&**text),
-        _ => None,
-    };
     let goal = first.iter().find_map(|e| user(&e.body));
     let request = last(&end, user).filter(|text| Some(*text) != goal);
     let mut brief = format!(
