@@ -285,6 +285,7 @@ pub const ALL: &[&Command] = &[
     &sessions::NEW,
     &worktrees::REFRESH,
     &tools::FIRST,
+    &decisions::SHOW,
     &view::WIDE,
     &tabs::CLEAR_MARKS,
     &view::HOME,

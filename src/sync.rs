@@ -9,6 +9,7 @@ use crate::{
     background::{Job, Pace, Reader, Source},
     branch::fetch::FetchJob,
     changes::{self, load::Target},
+    decisions::QuestionJob,
     diff::{Document, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
@@ -40,6 +41,7 @@ impl Updates {
             Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
         ])

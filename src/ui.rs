@@ -1,6 +1,7 @@
 use crate::app::{
-    AgentAction, ChangeAction, Command, FileAction, ForgeAction, IncomingAction, ProjectAction,
-    ResourceAction, SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, Command, DecisionAction, FileAction, ForgeAction, IncomingAction,
+    ProjectAction, ResourceAction, SearchAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -209,6 +210,7 @@ pub(crate) mod add;
 pub(crate) mod ask;
 pub(crate) mod automations;
 mod branch;
+pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod document;
 mod help;
@@ -822,6 +824,15 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     let mut x = mode.chars().count() as u16;
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
+    if app.board.count() > 0 {
+        // Before all others and in its own colour, so that it stays in a
+        // narrow window.
+        let title = format!(" {} for you ", app.board.count());
+        let area = cut(bottom, x, title.width() as u16);
+        row(f, area, 0, title.fg(palette.base).bg(palette.gold).bold());
+        layout.add(area, Action::Decisions(DecisionAction::First));
+        x += area.width;
+    }
     // Links are looked for in a focused terminal only.
     if app.attached && !app.overlay.is_open() {
         crate::live::take_paths(f, bottom);

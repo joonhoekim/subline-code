@@ -3,10 +3,9 @@
 use super::{
     push,
     runs::{Outcome, Run},
-    service,
     store::{Store, failed},
 };
-use crate::{live::Live, sessions, state_file::StateFile};
+use crate::{live::Live, service, sessions, state_file::StateFile};
 use jiff::Timestamp;
 use nix::libc;
 use serde::{Deserialize, Serialize};

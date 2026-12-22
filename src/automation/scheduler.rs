@@ -1,7 +1,7 @@
 //! Start what is due. Any number of schedulers may do this at once: a time is
 //! marked as handled under the lock of its automation, before the run starts.
-use super::{push, runner::Claim, runs::Outcome, schedule, service, store::Store};
-use crate::{project_settings::Stores, state_file::Directory};
+use super::{SERVICE, push, runner::Claim, runs::Outcome, schedule, store::Store};
+use crate::{project_settings::Stores, service::Service, state_file::Directory};
 use jiff::Timestamp;
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
@@ -30,7 +30,7 @@ pub fn serving(store: &Store) -> bool {
 
 /// Whether something starts the automations on this computer.
 pub fn on(store: &Store) -> bool {
-    serving(store) || service::installed()
+    serving(store) || Service::user(&SERVICE).is_ok_and(|s| s.installed())
 }
 
 impl Claim {

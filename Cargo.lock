@@ -1291,6 +1291,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "subline-connectors",
  "subline-core",
  "subline-forge",
  "subline-terminal-proto",
@@ -1298,6 +1299,15 @@ dependencies = [
  "toml_edit",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "subline-connectors"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
