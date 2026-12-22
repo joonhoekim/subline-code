@@ -132,12 +132,15 @@ impl File {
                     continue;
                 }
                 at = new.end;
-                let key = |l: &Option<Line>| {
-                    let line = l.as_ref().unwrap();
-                    let words = line.code().split_whitespace().collect::<String>();
-                    (words, line.newline)
+                let key = |i: usize| {
+                    let line = lines[i].as_ref().unwrap();
+                    // As for Git, a no-break space is not white space. It
+                    // looks like a space and breaks code.
+                    let words = line.code().split_ascii_whitespace().collect::<String>();
+                    // A line that is not known in full equals no other.
+                    (words, line.newline, (!line.exact()).then_some(i))
                 };
-                let keys = |r: &Range<usize>| lines[r.clone()].iter().map(key).collect::<Vec<_>>();
+                let keys = |r: &Range<usize>| r.clone().map(key).collect::<Vec<_>>();
                 let same = align(&keys(&old), &keys(&new));
                 self.hidden += same.len();
                 let (mut i, mut j) = (old.start, new.start);

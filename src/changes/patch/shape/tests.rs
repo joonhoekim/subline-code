@@ -170,3 +170,19 @@ fn a_lost_newline_at_the_end_is_not_white_space_and_long_replacements_align() {
     assert!(pairs.iter().all(|&(a, b)| old[a] == new[b]));
     assert!(pairs.is_sorted());
 }
+
+#[test]
+fn a_change_that_the_drawn_text_does_not_tell_is_never_called_white_space() {
+    let long = "x".repeat(5000);
+    for (old, new) in [
+        (&b"caf\xe9"[..], &b"caf\xe8"[..]),
+        (format!("{long}1").as_bytes(), format!("{long}2").as_bytes()),
+        (b"a b", "a\u{a0}b".as_bytes()),
+    ] {
+        let head = HEAD.as_bytes();
+        let text = [head, b"@@ -1 +1 @@\n-", old, b"\n+", new, b"\n"].concat();
+        let mut file = Patch::parse(&text, usize::MAX).files.remove(0);
+        file.shape(None, None, true);
+        assert_eq!((file.hidden, file.lines.len()), (0, 2));
+    }
+}

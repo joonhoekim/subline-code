@@ -65,6 +65,14 @@ impl Line {
         self.source.as_deref().unwrap_or(&self.text)
     }
 
+    /// Whether `code` is all there is: a long line is cut, and bytes that are
+    /// not UTF-8 are replaced, so that two lines can look the same.
+    fn exact(&self) -> bool {
+        let code = self.code();
+        // A cut line may have lost some \r at its end.
+        code.len() < MAX_LINE - 4 && !code.contains(char::REPLACEMENT_CHARACTER)
+    }
+
     /// The text of the file on one side.
     pub fn on(&self, side: Side) -> &str {
         match (&self.before, side) {
