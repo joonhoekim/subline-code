@@ -222,3 +222,27 @@ fn addresses_and_marked_files_are_told_apart() {
     assert_eq!(look(&screen, 23, true), Some(marked));
     assert_eq!(look(&screen, 23, false), None);
 }
+
+#[test]
+fn a_disk_that_does_not_answer_gives_the_click_back_and_lets_the_window_rest() {
+    let mut desk = desk((160, 24), &["c.rs"]);
+    let (_never, answer) = mpsc::sync_channel(1);
+    let stuck = |answer| Look {
+        session: 7,
+        at: (0, 1),
+        answer,
+        until: Instant::now(),
+    };
+    desk.app.links.hover = Some(stuck(answer));
+    assert!(!desk.app.links.waiting());
+    desk.mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        1,
+        KeyModifiers::CONTROL,
+    );
+    let (_never, answer) = mpsc::sync_channel(1);
+    desk.app.links.press.as_mut().unwrap().look = stuck(answer);
+    desk.app.poll_links();
+    assert_eq!(desk.sent(), b"\x1b[<16;2;1M");
+    assert_eq!(desk.pages().len(), 1);
+}

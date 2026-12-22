@@ -46,6 +46,7 @@ struct Look {
     session: u64,
     at: Cell,
     answer: Receiver<Found>,
+    until: Instant,
 }
 
 /// What a press waits for, with the events that belong to the program if there
@@ -53,7 +54,6 @@ struct Look {
 struct Press {
     look: Look,
     events: Vec<MouseEvent>,
-    until: Instant,
 }
 
 #[derive(Default)]
@@ -69,7 +69,9 @@ pub struct Links {
 
 impl Links {
     pub fn waiting(&self) -> bool {
-        self.press.is_some() || self.hover.is_some()
+        // An answer that is overdue is no reason to keep the window busy.
+        let due = |look: &Look| Instant::now() < look.until;
+        self.press.is_some() || self.hover.as_ref().is_some_and(due)
     }
 
     /// Text under the pointer has changed.
@@ -141,7 +143,6 @@ impl App {
             self.links.press = Some(Press {
                 look,
                 events: vec![m],
-                until: Instant::now() + PATIENCE,
             });
             return Ok(true);
         }
@@ -214,6 +215,7 @@ impl App {
             session,
             at,
             answer,
+            until: Instant::now() + PATIENCE,
         })
     }
 
@@ -263,7 +265,7 @@ impl App {
             return changed;
         };
         let found = match press.look.answer.try_recv() {
-            Err(TryRecvError::Empty) if Instant::now() < press.until => return changed,
+            Err(TryRecvError::Empty) if Instant::now() < press.look.until => return changed,
             found => found.ok().and_then(|found| found.destination),
         };
         let result = match found {
