@@ -79,6 +79,26 @@ fn only_what_the_user_allowed_is_listed_and_an_old_word_starts_nothing() {
 }
 
 #[test]
+fn a_folder_that_became_a_link_starts_nothing_and_can_be_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (shop, other) = (root.join("shop"), root.join("other"));
+    fs::create_dir(&shop).unwrap();
+    fs::create_dir(&other).unwrap();
+    let folder = shop.to_str().unwrap();
+    ok(
+        root,
+        &["phone", "projects", "add", folder, "--agent", "claude"],
+    );
+    let id = listed(root)[0]["id"].as_str().unwrap().to_owned();
+    fs::remove_dir(&shop).unwrap();
+    std::os::unix::fs::symlink(&other, &shop).unwrap();
+    refused(start(root, &[&id], "x"), "leads elsewhere now");
+    ok(root, &["phone", "projects", "remove", folder]);
+    assert!(listed(root).is_empty());
+}
+
+#[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     let dir = tempfile::tempdir().unwrap();

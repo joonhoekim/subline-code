@@ -85,12 +85,17 @@ pub fn allow(dir: &Path, folder: &str, agent: Option<&str>) -> Result<Project> {
     Ok(project)
 }
 
-/// Take back one agent of a folder, or all. The folder may be gone.
+/// Take back one agent of a folder, or all. The folder may be gone, or a link
+/// to another one by now.
 pub fn forbid(dir: &Path, folder: &str, agent: Option<&str>) -> Result<PathBuf> {
-    let path = std::path::absolute(folder)?;
-    let path = path.canonicalize().unwrap_or(path);
+    let named = std::path::absolute(folder)?;
+    let real = named.canonicalize().unwrap_or_else(|_| named.clone());
+    let mut path = real.clone();
     change(dir, |all| {
         let count = all.len();
+        if !all.iter().any(|p| p.root == real) {
+            path = named;
+        }
         all.retain(|p| p.root != path || agent.is_some_and(|a| a != p.agent));
         ensure!(all.len() < count, "that is not in the list");
         Ok(())
@@ -136,6 +141,10 @@ impl Project {
 
     fn ready(&self) -> Result<Agent> {
         ensure!(self.root.is_dir(), "the folder is gone");
+        // It was allowed as a path without links. One put there since then
+        // would start the agent in a folder that nobody allowed.
+        let real = self.root.canonicalize()?;
+        ensure!(real == self.root, "the folder leads elsewhere now");
         // A daemon started from here would end with what serves the phone.
         sessions::connect().context(NO_DAEMON)?;
         let agent = catalog::find(&self.agent).map_err(Error::msg)?;
