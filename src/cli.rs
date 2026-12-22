@@ -12,6 +12,7 @@ mod logs;
 mod notes;
 mod notify;
 mod open;
+mod phone;
 mod ports;
 mod project;
 mod pull;
@@ -62,6 +63,7 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     notes::COMMAND,
     ask::COMMAND,
+    phone::COMMAND,
     telegram::COMMAND,
     notify::COMMAND,
     usage::COMMAND,

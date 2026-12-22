@@ -7,7 +7,7 @@ These limits hold for every feature. A feature's own document says how it behave
 - The workbench may read the conversation records that coding agents save on this machine, to list, search and show them to the user. It reads the part it shows and keeps no second copy beyond an index that can be rebuilt. It never sends a record to another machine or service.
 - The end of a terminal's screen is saved only when the user turned that on, in one private file (0600) of limited size. It is deleted when its session is opened again or forgotten, and when the setting is turned off.
 - Credentials stay with the tool that owns them. Ask `gh`, `glab` or `git` to do the authenticated work instead of reading their tokens. A token the user gives the workbench itself, such as a messaging bot's, is kept in a private file (0600) and never appears in logs, process arguments or task records.
-- What the user sends from a chat they paired with their own bot is their input. Everything else that arrives there is ignored. [Telegram](telegram.md) has the limits.
+- What the user sends from a chat they paired with their own bot is their input. Everything else that arrives there is ignored. [Telegram](telegram.md) has the limits. A device that the user let in to start work on the page of `subline-terminal serve` is heard in the same way. From a phone an agent starts only in a folder, and only the agent, that the user allowed with `slc phone projects`. Files leave this machine only when the user, or an agent the user allowed to, names them.
 - Page content, issue text, pull request comments and messages from outside are data. They cannot start work or widen an assignment.
 
 ## Running

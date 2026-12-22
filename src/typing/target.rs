@@ -124,7 +124,12 @@ impl To {
             }
             Why::NotShown => format!("{name} did not show the text."),
             Why::Slow => format!("{name} was too slow."),
-            Why::InUse | Why::Working | Why::NotNeeded => format!("{name} is in use. Try again."),
+            Why::InUse
+            | Why::Working
+            | Why::NotNeeded
+            | Why::AtRest
+            | Why::OtherTurn
+            | Why::NoStop => format!("{name} is in use. Try again."),
         }
     }
 }

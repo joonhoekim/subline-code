@@ -35,6 +35,7 @@ mod notify;
 mod overlay;
 mod pages;
 mod panes;
+mod phone;
 mod picker;
 mod pointer;
 mod ports;

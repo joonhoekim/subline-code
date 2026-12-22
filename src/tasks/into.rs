@@ -3,6 +3,7 @@ use super::place;
 use crate::typing::{self, Typed, Who};
 use anyhow::{Result, bail};
 use subline_core::Place;
+use subline_terminal_proto::SessionInfo;
 
 /// Type one line and Enter for this agent, only while it rests between two
 /// turns and nobody uses its session. `claim` runs last before the first key,
@@ -25,6 +26,16 @@ pub(crate) fn type_line(
 pub(crate) fn tell_agent(to: &Place, line: &str) -> Result<()> {
     let mut stream = place::connect(&to.daemon)?;
     match typing::line(&mut stream, to, Who::User, line, || Ok(true))? {
+        Typed::Sent => Ok(()),
+        Typed::Refused(why) | Typed::Unsent(why) => bail!("{}", why.text()),
+    }
+}
+
+/// Stop what the agent of a session works on, on behalf of the user, as long as
+/// `same` says that it is still that.
+pub(crate) fn stop_agent(to: &Place, same: impl Fn(&SessionInfo) -> bool) -> Result<()> {
+    let mut stream = place::connect(&to.daemon)?;
+    match typing::stop(&mut stream, to, same)? {
         Typed::Sent => Ok(()),
         Typed::Refused(why) | Typed::Unsent(why) => bail!("{}", why.text()),
     }

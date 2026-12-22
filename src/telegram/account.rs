@@ -37,11 +37,13 @@ struct Code {
     tries: u32,
 }
 
-/// Where an agent may be started from the phone, and which.
+/// A message that is changed while an agent works. A server that starts again
+/// finds here which ones would go on saying so for ever.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Project {
-    pub root: PathBuf,
-    pub agent: String,
+pub struct Live {
+    pub chat: i64,
+    pub message: i64,
+    pub text: String,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -57,9 +59,12 @@ pub struct Account {
     pub permissions: bool,
     /// When that was turned on last. Buttons from before are void.
     pub permissions_ms: u64,
-    pub projects: Vec<Project>,
     /// Questions asked until then were sent to the phone.
     pub told_ms: u64,
+    /// Whether an agent may send files to the phone.
+    pub files: bool,
+    /// Messages that follow the work of an agent now.
+    pub live: Vec<Live>,
 }
 
 impl Account {

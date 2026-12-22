@@ -104,10 +104,20 @@ pub fn session(root: &Path, name: &str) -> SessionInfo {
 
 /// What an agent's hook tells about its session.
 pub fn tell(root: &Path, name: &str, state: Activity) {
+    told(root, name, state, false);
+}
+
+/// The hook of an agent that took a prompt.
+pub fn tell_taken(root: &Path, name: &str, state: Activity) {
+    told(root, name, state, true);
+}
+
+fn told(root: &Path, name: &str, state: Activity, taken: bool) {
     let id = session(root, name).id;
     let mut socket = connect(root);
     let told = Told {
         by: Teller::Hook,
+        taken,
         ..Told::status(Some((state, String::new())))
     };
     wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();

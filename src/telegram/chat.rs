@@ -1,16 +1,17 @@
 //! What a paired chat can ask for, and what comes of it.
 use super::{
-    account::{Account, Accounts, Project},
+    account::{Account, Accounts},
+    files::{self, Kept},
     journal::{self, Entry},
+    turns::{Given, Turns},
 };
 use crate::{
-    agents::{catalog, launcher},
     decisions::{
         Item, Question, Questions, Reply, Request, Verdict, body,
         requests::{self, Watch},
     },
     notify::place,
-    projects,
+    phone::{self, NO_DAEMON, Project, no_command},
     sessions::{self, agent_program, clean, display_name, is_workbench},
     tasks::{Whose, local_daemon, now_ms, place_at, short, tell_agent, whose},
 };
@@ -32,14 +33,13 @@ const PIECES: usize = 8;
 /// An order that waited longer than this may not be wanted any more.
 const LATE_S: u64 = 5 * 60;
 
-const NO_DAEMON: &str = "no session service runs on the computer";
-
 const HELP: &str = "/waiting  what waits for you
 /sessions  sessions and what they do
 /send NUMBER TEXT  type a line into an agent's session
 /projects  where you can start an agent
 /new NUMBER TEXT  start an agent there
-Reply to a question to answer it in your own words.";
+Reply to a question to answer it in your own words.
+A picture or a file goes along when the line stands below it.";
 
 /// A message with buttons that still counts.
 struct Offer {
@@ -77,6 +77,9 @@ pub struct Desk {
     offers: Mutex<HashMap<String, Offer>>,
     /// By chat.
     listed: Mutex<HashMap<i64, Listed>>,
+    turns: Mutex<Turns>,
+    /// By chat, the files sent together that were spoken of last.
+    albums: Mutex<HashMap<i64, String>>,
 }
 
 impl Desk {
@@ -88,7 +91,14 @@ impl Desk {
             seen: Default::default(),
             offers: Default::default(),
             listed: Default::default(),
+            turns: Default::default(),
+            albums: Default::default(),
         }
+    }
+
+    /// Change the messages about work that goes on.
+    pub fn follow(&self, account: &Account) -> Result<()> {
+        self.turns.lock().unwrap().look(&self.accounts, account)
     }
 
     pub fn refresh(&self) -> Result<()> {
@@ -293,6 +303,9 @@ impl Desk {
         // The phone shows a wait until it hears back. That may fail alone.
         let _ = account.api().pressed(&press.id);
         let (nonce, choice) = press.data.split_once(':').unwrap_or_default();
+        if choice == "stop" {
+            return self.stop(&account, press.chat, press.message, nonce);
+        }
         let offer =
             self.take(|key, o| key == nonce && (&o.bot, o.chat) == (&account.bot, press.chat));
         let _ = account.api().strip(press.chat, press.message);
@@ -305,6 +318,27 @@ impl Desk {
             Err(_) => Verdict::Refuse(String::new()),
         };
         self.settle(&account, offer, verdict)
+    }
+
+    fn stop(&self, account: &Account, chat: i64, message: i64, word: &str) -> Result<()> {
+        // Held, so that the message is not given its button again meanwhile.
+        let mut turns = self.turns.lock().unwrap();
+        let Some(name) = turns.pressed(account, chat, word).map(str::to_owned) else {
+            // One that is followed may have a new button by now.
+            if !turns.follows(chat, message) {
+                let _ = account.api().strip(chat, message);
+            }
+            return self.say(account, chat, "This button is no longer valid.");
+        };
+        let stopped = self.log(chat, "stop", &name, || {
+            turns.stop(&self.accounts, account, chat, word)
+        })?;
+        drop(turns);
+        match stopped {
+            // The message itself says so.
+            Ok(()) => Ok(()),
+            Err(why) => self.say(account, chat, &why),
+        }
     }
 
     fn settle(&self, account: &Account, offer: Offer, verdict: Verdict) -> Result<()> {
@@ -349,6 +383,40 @@ impl Desk {
         detail: &str,
         run: impl FnOnce() -> Result<String>,
     ) -> Result<()> {
+        let text = self.log(chat, action, detail, run)?;
+        self.say(account, chat, &text.unwrap_or_else(|why| why))
+    }
+
+    /// Give an agent something to do, and tell of it while it works.
+    fn give(
+        &self,
+        account: &Account,
+        m: &Message,
+        action: &str,
+        rest: &str,
+        run: impl FnOnce() -> Result<(String, Option<Given>)>,
+    ) -> Result<()> {
+        let detail = match &m.file {
+            Some(file) => format!("{rest} · {}", file.name),
+            None => rest.into(),
+        };
+        match self.log(m.chat, action, &detail, run)? {
+            Ok((text, Some(given))) => {
+                let mut turns = self.turns.lock().unwrap();
+                turns.follow(&self.accounts, account, m.chat, text, given)
+            }
+            Ok((text, None)) | Err(text) => self.say(account, m.chat, &text),
+        }
+    }
+
+    /// Do something and write it down. The inner error is what to say of it.
+    fn log<T>(
+        &self,
+        chat: i64,
+        action: &str,
+        detail: &str,
+        run: impl FnOnce() -> Result<T>,
+    ) -> Result<std::result::Result<T, String>> {
         let entry = |problem| Entry {
             at_ms: now_ms(),
             chat,
@@ -358,15 +426,40 @@ impl Desk {
         };
         // First, so that nothing happens that the log does not know of.
         journal::write(&self.accounts.0, &entry(None))?;
-        let text = match run() {
-            Ok(text) => text,
+        Ok(match run() {
+            Ok(done) => Ok(done),
             Err(e) => {
                 let why = clean(&format!("{e:#}"));
                 journal::write(&self.accounts.0, &entry(Some(why.clone())))?;
-                format!("Not done: {why}")
+                Err(format!("Not done: {why}"))
+            }
+        })
+    }
+
+    /// The file that came with a message, once what it is for was checked.
+    fn file(&self, account: &Account, m: &Message) -> Result<Option<Kept>> {
+        let file = m.file.as_ref();
+        file.map(|f| files::get(&self.accounts, account, m.chat, f))
+            .transpose()
+    }
+
+    /// Only the first of several files has the words below them.
+    fn alone(&self, account: &Account, m: &Message) -> Result<()> {
+        if let Some(album) = &m.album {
+            let mut albums = self.albums.lock().unwrap();
+            if albums.insert(m.chat, album.clone()).as_ref() == Some(album) {
+                return Ok(());
+            }
+        }
+        let text = match m.album {
+            Some(_) => {
+                "Of files sent together only the one with the line is taken. Send the others one by one."
+            }
+            None => {
+                "Nothing was done with the file. Send it with a line below it: /send NUMBER TEXT or /new NUMBER TEXT."
             }
         };
-        self.say(account, chat, &text)
+        self.say(account, m.chat, text)
     }
 
     pub fn message(&self, m: Message) -> Result<()> {
@@ -411,15 +504,16 @@ impl Desk {
                 self.say(account, m.chat, &text)
             }
             "/projects" => {
+                let projects = phone::projects(&self.accounts.0)?;
+                let text = allowed(&projects);
                 let mut listed = self.listed.lock().unwrap();
-                listed.entry(m.chat).or_default().projects = account.projects.clone();
+                listed.entry(m.chat).or_default().projects = projects;
                 drop(listed);
-                self.say(account, m.chat, &allowed(account))
+                self.say(account, m.chat, &text)
             }
-            "/send" => self.act(account, m.chat, "send", rest, || self.send(m.chat, rest)),
-            "/new" => self.act(account, m.chat, "start", rest, || {
-                self.start(account, m.chat, rest)
-            }),
+            "/send" => self.give(account, m, "send", rest, || self.send(account, m, rest)),
+            "/new" => self.give(account, m, "start", rest, || self.start(account, m, rest)),
+            "" if m.reply_to.is_none() && m.file.is_some() => self.alone(account, m),
             // An answer can be a path.
             _ if command.starts_with('/') && m.reply_to.is_none() => {
                 self.say(account, m.chat, HELP)
@@ -433,14 +527,25 @@ impl Desk {
                 };
                 // Any other word is no decision, and the buttons stay good.
                 let offers = self.offers.lock().unwrap();
-                let unclear = offers
-                    .values()
-                    .any(|o| meant(o) && !deny && !words(&o.item));
+                let asked = offers.values().find(|o| meant(o));
+                let asked = asked.map(|o| words(&o.item));
                 drop(offers);
-                if unclear {
+                if asked == Some(false) && (!deny || m.file.is_some()) {
                     let text = "Press a button, or reply with deny and a reason.";
                     return self.say(account, m.chat, text);
                 }
+                // The question can still be answered when the file fails.
+                let file = match asked {
+                    Some(true) => self.file(account, m),
+                    _ => Ok(None),
+                };
+                let file = match file {
+                    Ok(file) => file,
+                    Err(e) => {
+                        let text = format!("Not done: {}", clean(&format!("{e:#}")));
+                        return self.say(account, m.chat, &text);
+                    }
+                };
                 let offer = self.take(|_, o| meant(o));
                 let Some(offer) = offer else {
                     let text = match m.reply_to {
@@ -453,10 +558,12 @@ impl Desk {
                 };
                 let _ = account.api().strip(m.chat, offer.message);
                 let verdict = match words(&offer.item) {
-                    true => Verdict::Answers(vec![Reply::Words(text.into())]),
+                    true => Verdict::Answers(vec![Reply::Words(with(text, file.as_ref()))]),
                     false => Verdict::Refuse(why.trim().into()),
                 };
-                self.settle(account, offer, verdict)
+                // It may have been changed while the file came.
+                let account = self.accounts.read()?.unwrap_or_default();
+                self.settle(&account, offer, verdict)
             }
         }
     }
@@ -486,38 +593,94 @@ impl Desk {
         Ok(sessions_text(&list))
     }
 
-    fn send(&self, chat: i64, rest: &str) -> Result<String> {
-        let (id, text) = numbered(rest, "/send NUMBER TEXT")?;
+    fn send(&self, account: &Account, m: &Message, rest: &str) -> Result<(String, Option<Given>)> {
+        let (id, text) = numbered(rest, "/send NUMBER TEXT", m.file.is_some())?;
         let list = open_sessions()?;
         let found = list.iter().find(|s| s.id.0 == id);
         let session = found.with_context(|| format!("no session {id}, see /sessions"))?;
         let place = place_at(&local_daemon()?, session).context("its program cannot be told")?;
         // After a restart of the computer the numbers start over.
         let listed = self.listed.lock().unwrap();
-        let shown = listed.get(&chat).and_then(|l| l.sessions.get(&id));
+        let shown = listed.get(&m.chat).and_then(|l| l.sessions.get(&id));
         ensure!(
             shown == Some(&place),
             "send /sessions first, to see which session {id} is now"
         );
         drop(listed);
-        tell_agent(&place, &text)?;
-        Ok(format!("Typed into {}.", display_name(session)))
+        let file = self.file(account, m)?;
+        let since_ms = now_ms();
+        tell_agent(&place, &with(&text, file.as_ref()))?;
+        let name = display_name(session);
+        let note = file.map_or("", |f| f.note);
+        Ok((
+            format!("Typed into {name}.{note}"),
+            Some(Given {
+                place,
+                name,
+                before: session.taken_ms,
+                since_ms,
+            }),
+        ))
     }
 
-    fn start(&self, account: &Account, chat: i64, rest: &str) -> Result<String> {
-        let (number, text) = numbered(rest, "/new NUMBER TEXT")?;
+    fn start(&self, account: &Account, m: &Message, rest: &str) -> Result<(String, Option<Given>)> {
+        let (number, text) = numbered(rest, "/new NUMBER TEXT", m.file.is_some())?;
         let at = |list: &[Project]| {
             let i = (number as usize).checked_sub(1)?;
             list.get(i).cloned()
         };
-        let project = at(&account.projects).context("no such project, see /projects")?;
+        let find = || {
+            let project = at(&phone::projects(&self.accounts.0)?);
+            project.context("no such project, see /projects")
+        };
+        let project = find()?;
         let listed = self.listed.lock().unwrap();
         ensure!(
-            listed.get(&chat).and_then(|l| at(&l.projects)).as_ref() == Some(&project),
+            listed.get(&m.chat).and_then(|l| at(&l.projects)).as_ref() == Some(&project),
             "send /projects first, to see which project {number} is now"
         );
         drop(listed);
-        start(&project, &text)
+        let file = self.file(account, m)?;
+        if file.is_some() {
+            // It may have been taken off the list while the file came.
+            ensure!(find()? == project, "the list of projects was changed");
+        }
+        let since_ms = now_ms();
+        let session = project.start(&with(&text, file.as_ref()))?.session;
+        let note = file.map_or("", |f| f.note);
+        let at = place(&project.root);
+        let text = format!(
+            "{} started in {at} as session {session}.{note}",
+            project.agent
+        );
+        // It runs, also when it cannot be followed.
+        let given = started(session, since_ms).unwrap_or_default();
+        Ok((text, given))
+    }
+}
+
+/// What follows an agent that was started just now.
+fn started(id: u64, since_ms: u64) -> Result<Option<Given>> {
+    let list = sessions::list(&mut sessions::connect()?)?;
+    let daemon = local_daemon()?;
+    let session = list.iter().find(|s| s.id.0 == id);
+    Ok(session.and_then(|s| {
+        Some(Given {
+            place: place_at(&daemon, s)?,
+            name: display_name(s),
+            before: None,
+            since_ms,
+        })
+    }))
+}
+
+/// A text with the path of its file at the end. In front, an agent would read a
+/// path as one of its commands.
+fn with(text: &str, file: Option<&Kept>) -> String {
+    match file {
+        Some(file) if text.is_empty() => file.word.clone(),
+        Some(file) => format!("{text} {}", file.word),
+        None => text.into(),
     }
 }
 
@@ -579,49 +742,33 @@ fn sessions_text(list: &[SessionInfo]) -> String {
     text + "\n/send NUMBER TEXT types a line into an agent's session."
 }
 
-fn numbered(rest: &str, usage: &str) -> Result<(u64, String)> {
+/// `file` says whether one goes along, which can stand without words.
+fn numbered(rest: &str, usage: &str, file: bool) -> Result<(u64, String)> {
     let (number, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let number = number.trim_start_matches('#').parse();
     let number = number.ok().with_context(|| format!("use {usage}"))?;
     let text = clean(&text.replace(['\n', '\r', '\t'], " "));
     let text = text.trim_start_matches(|c: char| c.is_whitespace() || body::hidden(c));
     let text = text.trim_end();
+    let text = match text {
+        "" if file => "Look at this file:",
+        text => text,
+    };
     ensure!(!text.is_empty(), "use {usage}");
-    // Agents run such a line in a shell, without asking for a permission.
-    ensure!(
-        !text.starts_with(['!', '！']),
-        "a line that starts with ! would run as a command"
-    );
+    no_command(text)?;
     ensure!(text.chars().count() <= TEXT, "use up to {TEXT} characters");
     Ok((number, text.into()))
 }
 
-fn allowed(account: &Account) -> String {
-    if account.projects.is_empty() {
-        return "No project is allowed. On the computer: slc telegram projects add FOLDER".into();
+fn allowed(projects: &[Project]) -> String {
+    if projects.is_empty() {
+        return "No project is allowed. On the computer: slc phone projects add FOLDER".into();
     }
     let mut text = String::new();
-    for (i, p) in account.projects.iter().enumerate() {
+    for (i, p) in projects.iter().enumerate() {
         text += &format!("{}  {}  {}\n", i + 1, place(&p.root), p.agent);
     }
     text + "\n/new NUMBER TEXT starts the agent there."
-}
-
-fn start(project: &Project, text: &str) -> Result<String> {
-    ensure!(project.root.is_dir(), "the folder is gone");
-    // A daemon started from here would end with the service.
-    sessions::connect().context(NO_DAEMON)?;
-    let agent = catalog::find(&project.agent).map_err(anyhow::Error::msg)?;
-    let command = agent.start(text).map_err(anyhow::Error::msg)?;
-    let trees = projects::direct(std::slice::from_ref(&project.root));
-    let tree = trees.iter().find(|t| t.root == project.root);
-    let main = tree.map_or(&project.root, |t| &t.project);
-    let id = launcher::start(&agent, main, &project.root, command).map_err(anyhow::Error::msg)?;
-    Ok(format!(
-        "{} started in {} as session {id}.",
-        project.agent,
-        place(&project.root)
-    ))
 }
 
 #[cfg(test)]
@@ -633,7 +780,7 @@ mod tests {
         assert_eq!(command(" /new@my_bot 1  fix\nit "), ("/new", "1  fix\nit"));
         assert_eq!(command("hello/x there"), ("hello/x", "there"));
         assert_eq!(command(""), ("", ""));
-        let ok = |rest| numbered(rest, "/send NUMBER TEXT");
+        let ok = |rest| numbered(rest, "/send NUMBER TEXT", false);
         assert_eq!(ok("#12 fix\n\x1b[2Jit").unwrap(), (12, "fix [2Jit".into()));
         for wrong in ["", "x y", "12", "12 \u{202e}", "-1 x"] {
             assert!(ok(wrong).unwrap_err().to_string().contains("/send"));
@@ -642,5 +789,8 @@ mod tests {
             assert!(ok(command).unwrap_err().to_string().contains("a command"));
         }
         assert!(ok(&format!("1 {}", "x".repeat(TEXT + 1))).is_err());
+        let file = |rest| numbered(rest, "/send NUMBER TEXT", true).unwrap();
+        assert_eq!(file("3"), (3, "Look at this file:".into()));
+        assert_eq!(file("3 why?"), (3, "why?".into()));
     }
 }

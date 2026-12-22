@@ -1,22 +1,20 @@
 //! `slc telegram`: set up a bot and run the server for it.
-use super::{Command, words};
+use super::{Command, cut_off, words};
 use crate::{
-    agents::catalog,
-    projects,
+    phone,
     service::Service,
     sessions::{agent_program, clean},
     tasks::{age, here, is_worker, now_ms, own_place, state_dir},
     telegram::{
         SERVICE,
-        account::{Account, Accounts, CODE_MS, NO_BOT, Project},
-        journal, serve,
+        account::{Account, Accounts, CODE_MS, NO_BOT},
+        files, journal, serve,
     },
 };
 use anyhow::{Context, Error, Result, bail, ensure};
 use std::{
     ffi::OsString,
     io::{self, IsTerminal, Read, Write},
-    path::Path,
 };
 use subline_connectors::telegram;
 
@@ -33,22 +31,22 @@ const HELP: &str = "Reach slc from your phone through a Telegram bot of your own
 slc telegram setup                 save the bot's token, typed or on stdin
 slc telegram pair                  show a code that pairs your chat with the bot
 slc telegram unpair CHAT           stop listening to a chat, by its number in status
-slc telegram projects              list where the phone can start an agent
-slc telegram projects add FOLDER [--agent NAME]
-slc telegram projects remove FOLDER
 slc telegram permissions on|off    answer permission requests from the phone, off at first
+slc telegram send FILE... [--text TEXT]
+                                   send files to the paired chats
+slc telegram files on|off          let agents do that too, off at first
 slc telegram serve                 listen until Ctrl+C
 slc telegram service install       listen in the background, also after a login
 slc telegram service uninstall | status
 slc telegram status                what is set up
-slc telegram log [COUNT]           what was done from the phone
+slc telegram log [COUNT]           what was done from the phone and sent to it
 slc telegram remove                forget the bot, its chats and the token
 
 Make a bot with @BotFather in Telegram and give its token to setup. Then start
 serve or the service, run pair and send the code to the bot. Only paired chats
 are heard. From there you can answer questions, see sessions, type a line into
-an agent's session and start an agent in an allowed project. Messages pass
-through Telegram's servers.";
+an agent's session, send files and start an agent in a project allowed with slc
+phone projects. Messages pass through Telegram's servers.";
 
 fn run(args: &[OsString]) -> Result<()> {
     let mut options = words(args)?;
@@ -57,6 +55,10 @@ fn run(args: &[OsString]) -> Result<()> {
         return Ok(());
     }
     let accounts = Accounts::at(&state_dir()?);
+    let text = match options.0[0].as_str() {
+        "send" => options.take("--text")?,
+        _ => None,
+    };
     let rest = options.0.split_off(1);
     let rest: Vec<_> = rest.iter().map(String::as_str).collect();
     match (options.0[0].as_str(), rest.as_slice()) {
@@ -101,23 +103,25 @@ fn run(args: &[OsString]) -> Result<()> {
             );
             Ok(())
         }
-        ("projects", []) => list_projects(&accounts),
-        ("projects", ["add", folder]) => add_project(&accounts, folder, None),
-        ("projects", ["add", folder, "--agent", name]) => {
-            add_project(&accounts, folder, Some(name))
-        }
-        ("projects", ["remove", folder]) => {
-            let path = std::path::absolute(folder)?;
-            let path = path.canonicalize().unwrap_or(path);
+        ("files", [on @ ("on" | "off")]) => {
+            let on = *on == "on";
+            if on {
+                by_the_user()?;
+            }
             accounts.edit(|a| {
-                let count = a.projects.len();
-                a.projects.retain(|p| p.root != path);
-                ensure!(a.projects.len() < count, "that folder is not in the list");
+                a.files = on;
                 Ok(())
             })?;
-            println!("{} is no longer allowed.", clean(&path.to_string_lossy()));
+            println!(
+                "{}",
+                match on {
+                    true => "Agents can send files they name to the paired chats.",
+                    false => "Agents cannot send files to the phone.",
+                }
+            );
             Ok(())
         }
+        ("send", files) => send(&accounts, files, &text.unwrap_or_default()),
         ("serve", []) => serve::run(&accounts.0),
         ("service", [what]) => service(&accounts, what),
         ("status", []) => status(&accounts),
@@ -128,9 +132,27 @@ fn run(args: &[OsString]) -> Result<()> {
     }
 }
 
+fn send(accounts: &Accounts, files: &[&str], text: &str) -> Result<()> {
+    if is_worker() {
+        return Err(cut_off("telegram send FILE"));
+    }
+    let allowed = accounts.read()?.context(NO_BOT)?.files;
+    ensure!(
+        allowed || by_the_user().is_ok(),
+        "the user did not allow agents to send files. They can, in a shell of their own: slc telegram files on"
+    );
+    ensure!(
+        !files.iter().any(|f| f.starts_with("--")),
+        "unexpected arguments, see slc telegram --help"
+    );
+    let chats = files::send(accounts, files, text)?;
+    println!("Sent to {chats} chat{}.", if chats == 1 { "" } else { "s" });
+    Ok(())
+}
+
 /// What opens a way in from outside is the user's to do. This guards against
 /// mistakes of an agent. It is no security boundary.
-fn by_the_user() -> Result<()> {
+pub(super) fn by_the_user() -> Result<()> {
     let agent = own_place().is_some_and(|(_, info)| agent_program(&info).is_some());
     let db = subline_core::Store::reader(&state_dir()?)?;
     let user = matches!(
@@ -204,7 +226,6 @@ fn setup(accounts: &Accounts) -> Result<()> {
         if same {
             a.token = fresh.token;
         } else {
-            fresh.projects = std::mem::take(&mut a.projects);
             fresh.told_ms = now_ms();
             *a = fresh;
         }
@@ -231,57 +252,6 @@ fn pair(accounts: &Accounts) -> Result<()> {
     Ok(())
 }
 
-fn add_project(accounts: &Accounts, folder: &str, agent: Option<&str>) -> Result<()> {
-    by_the_user()?;
-    let root = Path::new(folder)
-        .canonicalize()
-        .with_context(|| folder.to_owned())?;
-    ensure!(root.is_dir(), "expected a folder");
-    ensure!(root.to_str().is_some(), "expected a path in UTF-8");
-    let tree = projects::direct(std::slice::from_ref(&root));
-    let root = tree
-        .iter()
-        .find(|t| root == t.root)
-        .map_or(root.clone(), |t| t.root.clone());
-    let agent = match agent {
-        Some(name) => name.to_owned(),
-        None => {
-            let mut installed = catalog::catalog().into_iter();
-            let first = installed.find(|a| a.prompt != catalog::Prompt::None);
-            first
-                .context("no agent that takes an instruction is installed")?
-                .id
-        }
-    };
-    // The phone always sends an instruction, and not every agent takes one.
-    catalog::command(&agent, "x").map_err(Error::msg)?;
-    println!(
-        "{agent} can be started in {} from the phone.",
-        clean(&root.to_string_lossy())
-    );
-    accounts.edit(|a| {
-        a.projects.retain(|p| p.root != root);
-        a.projects.push(Project { root, agent });
-        Ok(())
-    })
-}
-
-fn list_projects(accounts: &Accounts) -> Result<()> {
-    let account = accounts.read()?.context(NO_BOT)?;
-    if account.projects.is_empty() {
-        println!("None. Allow one with slc telegram projects add FOLDER");
-    }
-    for (i, p) in account.projects.iter().enumerate() {
-        println!(
-            "{}  {}  {}",
-            i + 1,
-            p.agent,
-            clean(&p.root.to_string_lossy())
-        );
-    }
-    Ok(())
-}
-
 fn status(accounts: &Accounts) -> Result<()> {
     let Some(account) = accounts.read()? else {
         println!("No bot is set up. Start with slc telegram setup");
@@ -297,9 +267,11 @@ fn status(accounts: &Accounts) -> Result<()> {
     if account.chats.is_empty() {
         println!("Chat  none. Pair one with slc telegram pair");
     }
-    println!("Projects  {}", account.projects.len());
+    println!("Projects  {}", phone::projects(&accounts.0)?.len());
     let permissions = if account.permissions { "on" } else { "off" };
     println!("Permissions  {permissions}");
+    let files = if account.files { "on" } else { "off" };
+    println!("Files from agents  {files}");
     Ok(())
 }
 
