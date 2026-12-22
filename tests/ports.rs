@@ -42,7 +42,9 @@ fn help_usage_and_remote_do_not_need_a_daemon() {
     }
     let out = cli(root).env(wire::remote::VAR, "remote").output().unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("unavailable"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("subline-terminal remote remote --ports")
+    );
     assert!(!root.join("daemon.sock").exists());
 }
 
