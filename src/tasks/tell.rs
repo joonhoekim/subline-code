@@ -1,8 +1,11 @@
 //! `slc task tell`: an instruction for a running worker, and its way there.
-use super::observe::{self, Observer};
+use super::{
+    into,
+    observe::{self, Observer},
+};
 use crate::{
     sessions::clean,
-    typing::{self, Typed, Who},
+    typing::{self, Interrupted, Typed, Who},
 };
 use anyhow::Result;
 use std::io::Write;
@@ -43,7 +46,18 @@ pub(super) fn point(
     })
 }
 
-pub(crate) fn run(db: &mut Store, run: i64, text: &str, key: &str) -> Result<()> {
+/// Stop the turn a worker is in, so that it reads the instruction now.
+fn interrupt(assigned: &Assigned) -> Result<Interrupted> {
+    let Some(place) = &assigned.place else {
+        return Ok(Interrupted::Refused(typing::Why::Gone));
+    };
+    let program = assigned.program.as_deref().unwrap_or_default();
+    into::interrupt(place, program)
+}
+
+/// Record an instruction and point the worker to it, after `stop` ended the turn
+/// it is in. Without `stop` it goes on and reads the line after it.
+pub(crate) fn run(db: &mut Store, run: i64, text: &str, stop: bool, key: &str) -> Result<()> {
     let id = db.tell(run, text, key)?;
     println!("M{id}");
     let runs = db.assigned(&Scope::default())?;
@@ -53,6 +67,18 @@ pub(crate) fn run(db: &mut Store, run: i64, text: &str, key: &str) -> Result<()>
     if assigned.unread == 0 {
         eprintln!("R{run} has read it.");
         return Ok(());
+    }
+    // A repeated command must not stop the turn that follows the instruction.
+    if stop && db.untyped()?.contains(&run) {
+        match interrupt(assigned) {
+            Ok(Interrupted::Stopped) => eprintln!("The turn of R{run} was stopped."),
+            Ok(Interrupted::Resting) => eprintln!("R{run} was not in a turn."),
+            Ok(Interrupted::Refused(why)) => eprintln!("R{run} was not stopped: {}.", why.text()),
+            Ok(Interrupted::Unproven) => eprintln!(
+                "The key to stop was sent, and nothing shows that R{run} stopped. Look at its session."
+            ),
+            Err(e) => eprintln!("R{run} was not stopped: {}.", clean(&format!("{e:#}"))),
+        }
     }
     // A failure to type leaves the instruction where the worker finds it.
     match point(db, &mut Observer::new(), assigned) {

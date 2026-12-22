@@ -11,10 +11,12 @@
 //! of what is typed into a shell, so any output after the text counts as showing it.
 mod choose;
 mod front;
+mod interrupt;
 mod screen;
 mod target;
 
 pub use choose::Choose;
+pub use interrupt::{Interrupted, interrupt};
 use target::candidates;
 pub use target::{LIMIT, To, command, deliver};
 
@@ -206,19 +208,9 @@ pub fn line(
     )
 }
 
-/// The keys with which a person stops the turn of an agent. A second Esc is
-/// what opencode asks for.
-fn stop_keys(program: &str) -> Option<&'static [u8]> {
-    match program {
-        "claude" | "codex" | "gemini" => Some(b"\x1b"),
-        "opencode" => Some(b"\x1b\x1b"),
-        _ => None,
-    }
-}
-
 /// Whether slc knows how to stop a turn of this agent.
 pub fn stops(program: &str) -> bool {
-    stop_keys(program).is_some()
+    interrupt::presses(program).is_some()
 }
 
 /// Press the key that stops the agent's turn, only while it is at work. `same`
@@ -245,7 +237,7 @@ pub fn stop(
         if !same(s) {
             return Ok(Err(Why::OtherTurn));
         }
-        Ok::<_, anyhow::Error>(stop_keys(program).ok_or(Why::NoStop))
+        Ok::<_, anyhow::Error>(interrupt::presses(program).ok_or(Why::NoStop))
     };
     if let Err(why) = look(stream)? {
         return Ok(Typed::Refused(why));
@@ -258,26 +250,17 @@ pub fn stop(
         shell: false,
         from: None,
     };
+    let held = Instant::now();
     if !typing.hold(stream)?.0 {
         return Ok(Typed::Refused(Why::Held));
     }
     let pressed = (|| {
         // It may have come to rest before the hold.
-        let keys = match look(stream)? {
-            Ok(keys) => keys,
+        let presses = match look(stream)? {
+            Ok(presses) => presses,
             Err(why) => return Ok(Typed::Refused(why)),
         };
-        let kitty = observe::peek(stream, typing.id, 1).is_some_and(|s| s.modes.kitty != 0);
-        for (i, key) in keys.iter().enumerate() {
-            if i > 0 {
-                thread::sleep(KEYS_APART);
-            }
-            let bytes = match kitty {
-                true => b"\x1b[27u".to_vec(),
-                false => vec![*key],
-            };
-            typing.send(stream, bytes, None)?;
-        }
+        interrupt::escape_once(stream, &typing, place, presses, held)?;
         Ok(Typed::Sent)
     })();
     let _ = wire::write(stream, &Request::numbered(typing.id, Act::Release));
@@ -332,11 +315,15 @@ impl Typing<'_> {
             _ => return Ok(Typed::Refused(Why::Held)),
         }
         let typed = self.held(stream, since, look, claim);
+        self.release(stream);
+        typed
+    }
+
+    fn release(&self, stream: &mut Stream) {
         let _ = wire::write(stream, &Request::numbered(self.id, Act::Release));
         // The answer to a list shows that the daemon took all of it. The text
         // may have ended the session, which is no failure to type it.
         let _ = sessions::list(stream);
-        typed
     }
 
     fn held(

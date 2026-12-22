@@ -24,12 +24,15 @@ mod resources;
 mod show;
 mod skill;
 mod task;
+mod task_start;
 mod telegram;
 mod terminal;
 mod usage;
 mod windows;
 mod worker;
 mod worktree;
+
+pub(crate) use worktree::read as read_text;
 
 use crate::{
     projects::{self, Tree},

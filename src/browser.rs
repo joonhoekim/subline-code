@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use subline_core::{Run, Store, Worker, browser_origin};
+use subline_core::{Link, Report, Run, Store, Worker, browser_origin};
 use users::User;
 
 /// Who a browser belongs to decides who may use it and when it ends.
@@ -531,14 +531,14 @@ pub(crate) fn running(dir: &Path) -> Result<Vec<Running>> {
 pub(crate) fn finish(
     db: &mut Store,
     worker: &Worker<'_>,
-    result: &str,
-    evidence: &str,
+    report: &Report<'_>,
     key: &str,
 ) -> Result<i64> {
     let run = current(db, worker)?;
     // A committed receipt can be replayed even if the reviewer has since closed the tab.
     if let (Some(url), Some(instance)) = (run.preview, run.tab) {
-        return db.finish_with_tab(worker, result, evidence, &url, &instance, key);
+        let link = Link::Tab(&url, &instance);
+        return db.report(worker, &Report { link, ..*report }, key);
     }
     ensure!(run.state == "running", "run no longer active");
     // The owner processes no other command until this connection closes.
@@ -550,7 +550,8 @@ pub(crate) fn finish(
     let socket = run.observation_key.context("missing registration")?;
     let (answer, guard) = request(&socket, &submit).context("original browser tab unavailable")?;
     let (url, instance): (String, String) = serde_json::from_str(&answer.said)?;
-    let submitted = db.finish_with_tab(worker, result, evidence, &url, &instance, key);
+    let link = Link::Tab(&url, &instance);
+    let submitted = db.report(worker, &Report { link, ..*report }, key);
     drop(guard);
     submitted
 }

@@ -1,7 +1,11 @@
 //! What each worker's session shows right now. Nothing in slc runs all the time,
 //! so the lead's commands look when they run and record the stalls they find.
-use super::{approvals, place, tell};
-use crate::{ports::Process, sessions::clean};
+use super::{approvals, conversation, place, tell};
+use crate::{
+    ports::Process,
+    sessions::clean,
+    transcript::{Kind, last},
+};
 use anyhow::Result;
 use std::{
     collections::HashMap,
@@ -55,13 +59,17 @@ impl Doing {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Seen {
     pub life: Life,
     pub doing: Option<Doing>,
     /// When it began doing that, in milliseconds since the Unix epoch.
     pub since_ms: Option<u64>,
     pub output_ms: Option<u64>,
+    /// The work it left running at rest. It goes on by itself when that ends.
+    pub background: Option<String>,
+    /// When the usage limit resets at which its last turn ended.
+    pub resets_ms: Option<u64>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -163,6 +171,8 @@ impl Observer {
             doing: None,
             since_ms: None,
             output_ms: None,
+            background: None,
+            resets_ms: None,
         };
         let Some(place) = &run.place else {
             return seen;
@@ -184,9 +194,25 @@ impl Observer {
             seen.doing = Some(doing);
             seen.since_ms = Some(since);
             seen.output_ms = (session.active_ms > 0).then_some(session.active_ms);
+            let background = session.background.as_deref();
+            seen.background = background.map(|text| super::short(text, 100));
+            if matches!(doing, Doing::Error | Doing::Idle) {
+                seen.resets_ms = resets(session);
+            }
         }
         seen
     }
+}
+
+/// What the agent's record says of the end of its last turn, in milliseconds.
+fn resets(session: &SessionInfo) -> Option<u64> {
+    let agent = session.agents.first()?;
+    let (path, kind) = Kind::of(agent.resume.as_deref(), agent.transcript.as_deref())?;
+    if !last::tells(kind) {
+        return None;
+    }
+    let (_, end) = last::read(&path, kind, None).ok()??;
+    end.resets?.checked_mul(1000)
 }
 
 /// Lines of a session kept with a stall, and the characters of each.
@@ -264,19 +290,34 @@ pub(super) fn pass(db: &mut Store, scope: &Scope) -> Result<(Vec<(Assigned, Seen
             && let Some(place) = &run.place
         {
             approvals::record(db, &mut observer, run.run, place)?;
+            if let Some((_, list)) = observer.daemon(&place.daemon)
+                && let Some(session) = place::session(list, place)
+            {
+                conversation::keep(db, run.run, session)?;
+            }
             run.approval = db.oldest_approval(run.run)?;
         }
         let open = run.stall.as_ref().map(|(kind, _)| kind.as_str());
+        let resets = seen.resets_ms.and_then(|ms| i64::try_from(ms).ok());
         match judge(&run, &seen, open, now, idle) {
-            Verdict::Stalled(kind, reason) if open != Some(kind.word()) => {
-                let screen = observer.last_lines(&run, kind);
-                if db.stall(run.run, &run.state, kind.word(), &reason, &screen)? {
+            Verdict::Stalled(kind, reason)
+                if open != Some(kind.word()) || kind == Stall::Limit && resets != run.resets_ms =>
+            {
+                // The reset time says all, and the screen only repeats it.
+                let screen = match kind {
+                    Stall::Limit => String::new(),
+                    _ => observer.last_lines(&run, kind),
+                };
+                let resets = resets.filter(|_| kind == Stall::Limit);
+                if db.stall(run.run, &run.state, kind.word(), &reason, &screen, resets)? {
                     run.stall = Some((kind.word().into(), reason));
+                    run.resets_ms = resets;
                 }
             }
             Verdict::Working if open.is_some() => {
                 db.end_stall(run.run)?;
                 run.stall = None;
+                run.resets_ms = None;
             }
             _ => {}
         }
@@ -299,6 +340,8 @@ pub(super) enum Stall {
     Waiting,
     Error,
     Idle,
+    /// Not stuck: its agent goes on once a usage limit has reset.
+    Limit,
 }
 
 impl Stall {
@@ -309,6 +352,7 @@ impl Stall {
             Self::Waiting => "waiting",
             Self::Error => "error",
             Self::Idle => "idle",
+            Self::Limit => subline_core::LIMIT,
         }
     }
 }
@@ -323,6 +367,9 @@ pub(super) enum Verdict {
 }
 
 const REGISTER_MS: u64 = 60_000;
+/// How long after the reset an agent may take to go on. Claude Code does so by
+/// itself after some minutes, and `slc continue` waits for that.
+const GOES_ON_MS: u64 = 10 * 60_000;
 /// A permission prompt that a rule answers is gone sooner.
 const WAITING_MS: u64 = 10_000;
 /// A worker that does not report its state may just run a long silent command.
@@ -387,6 +434,14 @@ pub(super) fn judge(
     let silent = now.saturating_sub(seen.output_ms.unwrap_or(since));
     // The lead already has the question, or the children it waits for.
     let excused = run.question.is_some() || run.open_children > 0;
+    // Waiting for a limit is no fault, and afterwards the reason says more.
+    let after = match seen.resets_ms {
+        Some(at) if now < at.saturating_add(GOES_ON_MS) => {
+            return stalled(Stall::Limit, "waits for a usage limit".into());
+        }
+        Some(_) => ", and its usage limit has reset",
+        None => "",
+    };
     match doing {
         Doing::Waiting if run.approval.is_some() => Verdict::Working,
         Doing::Waiting if lasted >= WAITING_MS => stalled(
@@ -394,12 +449,25 @@ pub(super) fn judge(
             "its session waits for a permission or an answer".into(),
         ),
         Doing::Waiting if open.is_none() => Verdict::Unknown,
-        Doing::Error => stalled(Stall::Error, "its last turn ended on an error".into()),
+        Doing::Error => stalled(
+            Stall::Error,
+            format!("its last turn ended on an error{after}"),
+        ),
         // The daemon turns an error into rest once somebody looked at the session.
         Doing::Idle if open == Some("error") => Verdict::Unknown,
+        // It may never end, for example a server that was started for a test.
+        Doing::Idle if seen.background.is_some() && lasted < idle.saturating_mul(SILENT_TIMES) => {
+            Verdict::Working
+        }
         Doing::Idle if !excused && (lasted >= idle || open == Some("idle")) => stalled(
             Stall::Idle,
-            format!("at rest for {} and no report", age(lasted)),
+            match &seen.background {
+                Some(work) => format!(
+                    "at rest for {} and no report, after it left this running: {work}",
+                    age(lasted)
+                ),
+                None => format!("at rest for {} and no report{after}", age(lasted)),
+            },
         ),
         Doing::Busy | Doing::Quiet if !excused && silent >= idle.saturating_mul(SILENT_TIMES) => {
             stalled(
@@ -422,6 +490,9 @@ mod tests {
 
     fn run(state: &str) -> Assigned {
         Assigned {
+            progress: None,
+            failed: false,
+            resets_ms: None,
             task: 1,
             run: 1,
             root: "/repo".into(),
@@ -451,7 +522,48 @@ mod tests {
             doing: Some(doing),
             since_ms: Some(NOW - lasted),
             output_ms: Some(NOW - lasted),
+            background: None,
+            resets_ms: None,
         }
+    }
+
+    #[test]
+    fn a_usage_limit_is_waited_for_and_a_stall_only_some_time_after_its_reset() {
+        let at = |doing, resets| Seen {
+            resets_ms: Some(resets),
+            ..seen(doing, IDLE)
+        };
+        let run = run("running");
+        for doing in [Doing::Error, Doing::Idle] {
+            for resets in [NOW + 9_000_000, NOW - GOES_ON_MS + 1] {
+                assert_eq!(kind(&run, at(doing, resets), None), Some(Stall::Limit));
+            }
+        }
+        let late = NOW - GOES_ON_MS;
+        let late = |doing| judge(&run, &at(doing, late), Some("limit"), NOW, IDLE);
+        for (doing, expected) in [(Doing::Error, Stall::Error), (Doing::Idle, Stall::Idle)] {
+            let Verdict::Stalled(kind, why) = late(doing) else {
+                panic!("expected a stall")
+            };
+            assert_eq!(kind, expected);
+            assert!(why.contains("usage limit has reset"), "{why}");
+        }
+    }
+
+    #[test]
+    fn rest_beside_running_work_counts_as_a_stall_only_after_the_long_time() {
+        let waits = |lasted| Seen {
+            background: Some("make".into()),
+            ..seen(Doing::Idle, lasted)
+        };
+        let run = run("running");
+        let long = IDLE * SILENT_TIMES;
+        assert_eq!(kind(&run, waits(long - 1), None), None);
+        assert_eq!(kind(&run, waits(long - 1), Some("idle")), None);
+        let Verdict::Stalled(Stall::Idle, why) = judge(&run, &waits(long), None, NOW, IDLE) else {
+            panic!("expected a stall")
+        };
+        assert!(why.contains("left this running: make"), "{why}");
     }
 
     fn kind(run: &Assigned, seen: Seen, open: Option<&str>) -> Option<Stall> {
@@ -485,7 +597,7 @@ mod tests {
             life: Life::Ended,
             ..seen(Doing::Busy, 0)
         };
-        assert_eq!(kind(&r, gone, None), Some(Stall::Ended));
+        assert_eq!(kind(&r, gone.clone(), None), Some(Stall::Ended));
         assert_eq!(kind(&run("review"), gone, None), None);
     }
 
@@ -496,11 +608,13 @@ mod tests {
             doing: None,
             since_ms: None,
             output_ms: None,
+            background: None,
+            resets_ms: None,
         };
         let mut r = run("starting");
-        assert_eq!(kind(&r, nothing, None), None);
+        assert_eq!(kind(&r, nothing.clone(), None), None);
         r.started_ms = Some(NOW as i64 - 60_000);
-        assert_eq!(kind(&r, nothing, None), Some(Stall::Unregistered));
+        assert_eq!(kind(&r, nothing.clone(), None), Some(Stall::Unregistered));
         // Without evidence a registered run is neither at work nor stalled.
         assert_eq!(
             judge(&run("running"), &nothing, None, NOW, IDLE),

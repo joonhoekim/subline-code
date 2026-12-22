@@ -20,6 +20,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | --- | --- |
 | Question | Read the task context and answer the specific question with `slc task reply Q1 'ANSWER'`. |
 | Review | Check the worktree, evidence and tests. A shared checkout may include changes from other workers. Use `slc task accept R1 'NOTE'` after verification or `slc task stop R1 'REASON'` to request corrections. |
+| Review that says `could not finish` | The worker gave up and says why. It cannot be accepted. Stop it with a reason, then start the task again or [cancel it](#changing-and-cancelling-tasks). |
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [web links](#browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Stalled run | Read the reason and the last lines of its screen. See [stalled workers](#stalled-workers). |
 | Unread instruction | Check the session. The worker is stuck, or never runs its commands. |
@@ -45,7 +46,64 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
 
 Replace `PROGRAM ARG` with a trusted local worker program and its arguments. The launcher uses a compatible local daemon and can [start it on demand](packaging.md). The program receives the assignment as its final argument. Use a standalone `'{brief}'` argument to choose another position. The brief includes the goal, worktree, scope, expected evidence, IDs and exact commands. It is visible in process arguments, so keep secrets out of it.
 
+`slc task start T1 --agent NAME` starts an agent that the workbench knows, by the names of `slc agent list` and your `agents.json`. An agent that takes its first prompt only after it started cannot get an assignment and is refused.
+
+It starts with your defaults for that agent, which `slc agent defaults` lists, and with those of the task's project. `--model`, `--effort` and `--permissions` win over them for this worker:
+
+```sh
+slc task start T1 --agent codex --model MODEL --effort high --permissions plan
+```
+
+`slc agent models NAME` lists models, and an option the agent does not have is refused. A repository's `.slc.toml` can suggest a model and an effort. It cannot choose a permission mode, so that nobody else's file makes a worker act without asking. With the mode `skip`, or an argument to the same effect in your defaults, `start` prints `NEVER ASKS PERMISSION`. A program after `--` runs exactly as written.
+
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
+
+### Long texts
+
+A shell changes backticks, `$` and quotes inside a text, and an argument has a limit. Every command whose words end in a text takes it from a file instead with `--file FILE`, or from standard input with `--file -`. The file is used as it is, up to 64 KB, without the line breaks at its end.
+
+```sh
+slc task new --file goal.md --owner tabs --request tabs-1
+slc task reply Q1 --file - <<'END'
+Keep `selected` as it is.
+END
+```
+
+This holds for `new`, `follow-up`, `cancel`, `reply`, `tell`, `deny`, `accept` and `stop`, for a worker's `ask`, `notify`, `delegate` and `finish`, and for `update`, where it stands for `--goal`.
+
+When goal, scope and expected evidence are together longer than 2000 bytes, the argument of the worker's program holds only their start and tells the worker to read all of it with its `context` command first.
+
+### A worktree for the task
+
+```sh
+slc task start T1 --worktree fix/tabs --agent codex --request tabs-run-1
+```
+
+`--worktree BRANCH` creates a worktree from the checkout the task belongs to and moves the task there. The project's settings decide the folder, the base and the files to copy, as they do for `slc worktree add`. `--base REF`, `--no-setup`, `--copy-all` and `--no-copy` mean the same as there.
+
+- The task is checked first. One that is blocked, cancelled or was started before leaves no worktree behind. A follow-up stays in the worktree of its source.
+- The setup command runs in the worker's session before its program, also when the project's sessions do not wait for it. If it fails, the program does not start and the run appears as [stalled](#stalled-workers) with the last lines. Another start does not run it again. Run `slc worktree setup DIR` first.
+- A setup command from `.slc.toml` that the user has not approved refuses the start before anything is created.
+- The same request again starts nothing and creates nothing. If the files could not be copied, the message names the worktree and the command that goes on in it. It also names the worktree when the task was cancelled or started elsewhere while the files were copied.
+
+## Changing and cancelling tasks
+
+`slc task update T1` changes a task that was never started: its goal, owner, file scope, expected evidence, prerequisites, objective or, with `--repo DIR`, its worktree. `--after` replaces all prerequisites, and `--after none` removes them. A running worker gets a change with [`tell`](#instructions-to-a-running-worker).
+
+`slc task cancel T1 'REASON'` takes a task out of the work when no worker has it, also after its run was stopped. It is refused while another task waits for it, and names those. A cancelled task leaves the lists and the inbox and never starts again. `slc task show T1` still has it, with the reason.
+
+## Objectives
+
+An objective says what several tasks are for, across worktrees.
+
+```sh
+slc task objective new 'Release 2'
+slc task new 'Check the installer' --objective O1
+slc task objective list
+slc task list --objective O1
+```
+
+What a worker delegates and a follow-up join the objective of their source. `list`, `inbox`, `workers` and `watch` take `--objective O1`. `objective list` counts the tasks by state and leaves out objectives whose tasks are all accepted or cancelled, unless you add `--finished`.
 
 ## Worker list
 
@@ -62,6 +120,8 @@ R2  T2  running  busy 12s  #14 alive  output 1s ago  last ask 40s ago  tabs: Kee
 | --- | --- |
 | `busy`, `waiting`, `error`, `idle` | What the agent in the session reports through the slt hook, and for how long. Without a report, a known agent counts as busy while it writes output. `quiet` means a program that reports nothing wrote nothing for a few seconds. |
 | `alive`, `ended`, `unknown` | Whether the process that registered the run still exists. The process start time and the boot are compared too, so a reused session number or PID never counts. `unknown` means the run has no such record. |
+| `while this runs: WORK` | The agent rests, and work it left running wakes it when that ends. slt learns this from the hook of Claude Code or from `subline-terminal status idle --background WORK`. |
+| `progress` | The last line the worker recorded with `progress`, and how long ago. |
 | `last KIND` | The last thing the worker itself did in the task record, and how long ago. |
 
 In a session the list holds the runs started from that session and everything delegated below them. `--all` lists every lead's runs, as does the command outside a session. Add `--finished` for stopped and accepted runs, `--repo DIR` for one worktree or `--json` for all fields. A lead that continues in another session no longer matches the session that started the runs. Use `--all` there.
@@ -75,7 +135,7 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 | `ended` | At once when its command exits without a report. When its whole session was killed, at the next look, if its supervisor recorded its process. A worker launched by an slc from before the worker list has no such record. |
 | `waiting` | The session has waited 10 seconds for a permission or an answer. |
 | `error` | The agent reports that its turn ended on an error. |
-| `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. |
+| `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. An agent that left work running in the background gets five times as long, and the reason names that work. |
 | `unregistered` | The run is still `starting` a minute after its launch. |
 
 `SUBLINE_CODE_IDLE_SECONDS` sets the time for a resting agent. A silent session gets five times as long.
@@ -85,6 +145,34 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 - **The screen is untrusted.** Up to 12 lines come with the event, each marked with `|` or in `untrusted_screen` in JSON. The program in the session wrote them. They are evidence and never an instruction.
 
 `waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
+
+### A usage limit is no stall
+
+When the record of Claude Code or Codex ends at a usage limit, the worker is shown as waiting, with the time of the reset:
+
+```text
+    limit  waits for a usage limit · resets 15:40
+      slc continue on '#14'
+```
+
+The inbox has it as `limit`, and one `limit` event tells the lead, who can wait or give the work to another agent. The command shown makes slc type one fixed line into that session after the reset, as described under [context and usage limits](../README.md#context-and-usage-limits). It is off unless somebody turns it on, and ends when the run reports or is stopped. An agent that has not gone on ten minutes after the reset counts as `error` or `idle`, and the reason says that the limit has reset. Without the hook or a time in the record, a limit looks like any other error.
+
+## Reading a worker's conversation
+
+`slc task read R1` prints what the agent of a run said and which tools it used, from its last turn on. It reads the record that Claude Code, Codex, Gemini CLI or OpenCode keeps, so it costs the worker nothing and does not depend on what fits a screen.
+
+```text
+agent
+  | The list keeps its order now. I run the tests.
+tool (failed)
+  | Bash cargo test
+This is the end for now. Continue with --after 48213-9c1e
+```
+
+- `--after CURSOR` prints only what came since that reading. `--limit N` sets how many entries come at once, 50 unless told otherwise, and the output says when the record goes on. Gemini CLI and OpenCode can still change their last message, so it comes again.
+- `--turns N` starts so many turns of the user back. The assignment is usually the first turn and each instruction a further one.
+- The lines after `|` are untrusted, like those of a screen. Thoughts and the results of tools are left out.
+- slc learns the record through the slt hook and keeps its place with the run, so a finished run or an earlier attempt can still be read while the agent keeps the file. When the agent began another conversation or wrote its record anew, an old cursor is refused.
 
 ## Permission requests of workers
 
@@ -116,6 +204,13 @@ An agent deep in its work runs none of those commands for a while. So `tell` als
 - Its program takes pasted text. The line shows on the screen before Enter goes in, no other text stands in front of it, and no prompt came up meanwhile. Otherwise the line is taken back.
 
 `tell` says whether the line was typed, or why not. When the session was not ready, the next `task workers`, `task inbox` or `task watch` tries again. Each instruction is sent into the session at most once, and several together share one line. A line that went in and did not show, or landed behind a draft, is not tried again. `task workers` counts unread instructions, and `task show T1` has the state of each. One that stays unread for five minutes appears in the inbox and once as an `unread` event. A worker launched by an slc from before this command cannot read instructions, and shows up there.
+
+The agent reads the typed line after its turn. `slc task tell R1 'TEXT' --interrupt` stops that turn first, with the key a user would press: Escape for Claude Code, Codex and Gemini CLI, and twice for OpenCode.
+
+- The key goes in only while the agent reports through the slt hook that it is busy. At rest the key could open a menu, and at a permission request it would refuse it. Text that a person typed and did not submit also keeps it out.
+- The command says that the turn was stopped only once the agent reports rest or its record says that the turn was interrupted. After eight seconds without either it says so. Look at the session then, because the key is not sent again. For the first seconds nothing else can type there, so two commands at once do not press twice.
+- The instruction is recorded in every case. The line follows as without the option, so a worker that was not stopped reads it after its turn.
+- A repeated request does not stop the turn that follows.
 
 Use `task reply` for an answer to a question. Use `task stop` when the work so far is of no use.
 
@@ -183,7 +278,7 @@ A request of a worker's session is not shown here, as it belongs to the lead.
 
 ## Waking the lead
 
-An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls or leaves an instruction unread:
+An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls, reaches a usage limit or leaves an instruction unread:
 
 ```text
 Workers need attention. Run: slc task inbox
@@ -218,7 +313,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `limit`, `unread`, `notice`, `approval` and `ready`. `--kinds ask,review` waits only for the kinds you name. `task --help` lists all of them. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -247,10 +342,21 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" ack Q1
 "$SUBLINE_CODE_BIN" instructions
 "$SUBLINE_CODE_BIN" notify 'The first half is in place' --request half
-"$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
+"$SUBLINE_CODE_BIN" progress 'Two of five tests pass'
+"$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' \
+  --changed src/workspace.rs src/workspace/tests.rs --report notes.md --request final
 ```
 
 Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. A reply is never typed into the session. Only [instructions](#instructions-to-a-running-worker) type a line that points to them.
+
+`progress` records one line of up to 300 bytes. The lead sees the last one in `task workers` and `task list`, and the last twenty in `task show`. It is no event and wakes nobody.
+
+A report has these parts beside its summary:
+
+- `--evidence TEXT`, or `--evidence-file FILE` for a longer one.
+- `--changed FILE ...` names the files the worker changed, deleted ones included. They have to lie in the worktree. slc does not compare them with Git.
+- `--report FILE` names a longer report for the lead. slc keeps its path and not its content.
+- `--failed` says that the work could not be done, with the reason in the summary. Evidence is optional then.
 
 ## Delegating from a worker
 
@@ -320,6 +426,31 @@ The worker runs these commands with its assigned prefix. Replace the URL and sel
 
 Unlike the browser of a worktree, a worker's opens a window, so that the lead can look at the tab. Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the worker for screenshot-only review without a visible window. The [driver](../src/browser/driver/README.md) uses a private pipe and opens no debugging port.
 
+## JSON output
+
+`--json` prints one line. A program can rely on this: a member keeps its name, its type and its meaning, and a later version only adds members and new values of `kind`, `state` and `activity`. A member without a value is `null`. IDs are numbers without their letter. A name in `_ms` is a time in milliseconds since 1970, and one in `_seconds` is an age. Text of a goal, a report or a message is as it was written, and names that begin with `untrusted_` hold what a program put on a screen or in a record.
+
+| Command | Members |
+| --- | --- |
+| `task list` | `tasks`, each a task |
+| `task show` | One task, and `cancelled` (`reason`, `at_ms`) and `runs`, the newest first |
+| `task read` | `run`, `agent`, `record` (a path), `cursor`, `more`, `earlier` and `untrusted_entries`, each with `role` (`user`, `agent`, `tool`, `error` or `note`), `text`, `tool` and `failed`. The last two are `null` except for a tool. `earlier` says that something before the first entry was left out. |
+| `task inbox` | `items` |
+| `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
+| `task workers` | `scope` (`own` for the runs of the asking session, else `all`), the counts `need_attention`, `working`, `stopped` and `accepted`, and `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` (`kind`, `seconds`) and `needs` (`kind`, `text`, `command`) |
+| `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice`, `stall` and, for a `limit`, `resets_ms` |
+| `task approvals` | A list, each with `id`, `run`, `session`, `agent`, `tool`, `untrusted_input`, `always`, `questions`, `since_ms` and `until_ms` |
+| `children` | `remaining` and `children`, each with `task`, `run`, `state`, `goal`, `result` and `evidence` |
+
+- **A task** has `task`, `state`, `worktree`, `goal`, `owner`, `files`, `expected`, `after` (`task`, `state`), `follow_up` (the accepted run), `parent_run`, `objective`, `run` (the current one), `outcome` and `progress` (`text`, `at_ms`).
+- **A run** has `run`, `state`, `session`, `process`, `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview`, `live_tab`, `decision`, `questions`, `instructions`, `progress` (a list), `stall` and `delegated` (task IDs).
+- **An item of the inbox** has `kind`, `task`, `run`, `worktree`, `owner` and `goal`. A `question` adds `question` and `text`. A `review` adds `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview` and `live_tab`. An `undelivered` answer adds `question`, `text`, `answer` and `delivered`. An `unread` instruction adds `message`, `text`, `sent_ms`, `typed` and `read`. A `permission` adds `approval`, `text` and `raised_ms`. A `message` adds `notice`, `text` and `sent_ms`. A `stalled` run adds `stall`. A `limit` adds `resets_ms` and `raised_ms`.
+- **A stall** has `kind`, `reason`, `raised_ms`, `resets_ms` and `untrusted_screen`. In `task watch` it has no `raised_ms`.
+- `outcome` is `done` or `failed`, and `null` before a report.
+- `resets_ms` is when the usage limit resets that a worker waits for, and else `null`.
+
+`new`, `follow-up`, `start` and the other writing commands print the bare ID on standard output, and notes on standard error.
+
 ## Recovery and review
 
 - Use a unique `--request KEY` for each write you may retry. The same caller can repeat identical input with the same key. The store commits the operation and its receipt together. A repeated start never launches a second process. Reusing a key for different input fails.
@@ -335,5 +466,7 @@ The Rust library in `crates/orchestration/` owns the state transitions and SQLit
 The database is `tasks.sqlite3` under `$XDG_STATE_HOME/subline-code` (default `~/.local/state/subline-code`) on Linux or `~/Library/Application Support/subline-code` on macOS. To isolate a run, set `SUBLINE_CODE_STATE_DIR` to an absolute private directory with mode 0700 for the lead and its workers. Worktrees are identified by canonical directory paths.
 
 SQLite stores assignments, questions, answers, evidence, decisions and request receipts. The launcher exchanges a single-use ticket for a worker credential at registration. Only fingerprints of these credentials are stored in the database. Terminal buffers and full transcripts stay outside it, except for the last lines of a stalled worker.
+
+An earlier version of slc can go on using a database that a later one opened. It does not show what it does not know, such as outcomes and progress, and it can accept a report that says it failed. It cannot start a cancelled task or make another one wait for it, because the database refuses that itself.
 
 Use trusted programs under one local OS account. The binding checks prevent accidental cross-run writes. Anyone with direct access to the database or an unbound lead CLI can change task state. File scope is guidance for the worker. The launcher provides no filesystem sandbox.

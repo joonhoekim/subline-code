@@ -15,24 +15,30 @@ use std::{
 
 mod approvals;
 pub mod artifacts;
+mod changes;
 mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;
 pub mod events;
 mod messages;
 mod notices;
+mod objectives;
 mod preview;
 mod read;
+mod reports;
 mod stalls;
 mod supervision;
 mod waking;
 pub use approvals::{Approval, Held};
+pub use changes::{Cancelled, Change};
 pub use dependencies::Dependency;
 pub use messages::{Message, UNREAD_MS};
 pub use notices::Notice;
+pub use objectives::Objective;
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
-pub use stalls::Stall;
+pub use reports::{Link, Outcome, PROGRESS_LIMIT, Progress, Report};
+pub use stalls::{LIMIT, Stall};
 pub use supervision::{Assigned, Place, Scope};
 pub use waking::Waking;
 
@@ -49,6 +55,18 @@ pub struct Assignment<'a> {
     pub files: &'a str,
     pub expected: &'a str,
 }
+/// What starts, and where.
+#[derive(Clone, Copy, Debug)]
+pub struct Start<'a> {
+    pub task: i64,
+    pub command: &'a [String],
+    pub max_workers: Option<u32>,
+    /// The branch of a worktree that is created for this start.
+    pub branch: Option<&'a str>,
+    /// That worktree, once it is there.
+    pub root: Option<&'a Path>,
+}
+
 pub struct Claim {
     pub id: i64,
     pub ticket: Option<String>,
@@ -69,10 +87,14 @@ fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
+/// The longest goal, answer or report.
+pub const TEXT_LIMIT: usize = 65536;
+
 fn required(s: &str) -> Result<()> {
     ensure!(
-        !s.trim().is_empty() && s.len() <= 65536,
-        "expected 1 to 65536 bytes of text"
+        !s.trim().is_empty() && s.len() <= TEXT_LIMIT,
+        "expected 1 to {TEXT_LIMIT} bytes of text, got {}",
+        s.len()
     );
     Ok(())
 }
@@ -84,6 +106,96 @@ fn utf8(path: &Path) -> Result<&str> {
 const EXIT: &str = "UPDATE runs SET state='stopped',decision=?,ticket=NULL
     WHERE id=? AND state IN ('starting','running')";
 const FILE: &str = "tasks.sqlite3";
+/// What the same request answered before.
+fn receipt(
+    db: &Connection,
+    actor: &str,
+    key: &str,
+    payload: &serde_json::Value,
+) -> Result<Option<i64>> {
+    let old = db
+        .query_row(
+            "SELECT payload,response FROM requests WHERE actor=? AND key=?",
+            params![actor, key],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    let Some((prior, response)) = old else {
+        return Ok(None);
+    };
+    ensure!(
+        prior == hash(&payload.to_string()),
+        "request ID already used for different input"
+    );
+    Ok(Some(response))
+}
+
+impl Start<'_> {
+    fn payload(&self) -> Result<serde_json::Value> {
+        ensure!(!self.command.is_empty(), "missing worker command");
+        ensure!(
+            self.max_workers != Some(0),
+            "max-workers must include at least the initial worker"
+        );
+        let (task, command) = (self.task, self.command);
+        Ok(match (self.branch, self.max_workers) {
+            (Some(branch), limit) => json!(["start", task, command, limit, branch]),
+            (None, Some(limit)) => json!(["start", task, command, limit]),
+            (None, None) => json!(["start", task, command]),
+        })
+    }
+
+    fn claim(&self, tx: &Transaction<'_>, ticket: &str) -> Result<i64> {
+        let task = self.task;
+        let state = tx
+            .query_row(
+                "SELECT coalesce(r.state,'pending') FROM tasks t
+                 LEFT JOIN runs r ON r.id=t.current_run WHERE t.id=?",
+                [task],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .with_context(|| format!("unknown task T{task}"))?;
+        ensure!(
+            matches!(state.as_str(), "pending" | "stopped"),
+            "task is {state}, cannot start another run"
+        );
+        ensure!(
+            changes::cancelled(tx, task)?.is_none(),
+            "T{task} was cancelled"
+        );
+        if self.branch.is_some() {
+            let stays: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE task=?1)
+                     OR EXISTS(SELECT 1 FROM task_dependencies WHERE task=?1 AND follow_up IS NOT NULL)",
+                [task],
+                |r| r.get(0),
+            )?;
+            ensure!(
+                !stays,
+                "T{task} already has its worktree. Start it without --worktree, or give the work to a new task"
+            );
+        }
+        dependencies::check(tx, task)?;
+        let run = Store::start_run(tx, task, ticket)?;
+        if let Some(limit) = self.max_workers {
+            ensure!(
+                tx.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM delegations WHERE task=?)",
+                    [task],
+                    |r| r.get::<_, bool>(0)
+                )?,
+                "a delegated task inherits its root limit"
+            );
+            tx.execute(
+                "INSERT INTO worker_limits(root_run,max_workers) VALUES(?,?)",
+                params![run, limit],
+            )?;
+        }
+        Ok(run)
+    }
+}
+
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
         fs::DirBuilder::new()
@@ -131,6 +243,15 @@ impl Store {
         }
         if !tx.table_exists(None, "run_approvals")? {
             tx.execute_batch(include_str!("approvals.sql"))?;
+        }
+        if !tx.table_exists(None, "cancelled_tasks")? {
+            tx.execute_batch(include_str!("changes.sql"))?;
+        }
+        if !tx.table_exists(None, "objectives")? {
+            tx.execute_batch(include_str!("objectives.sql"))?;
+        }
+        if !tx.table_exists(None, "run_reports")? {
+            tx.execute_batch(include_str!("reports.sql"))?;
         }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (
@@ -188,25 +309,13 @@ impl Store {
         } else {
             "lead".to_owned()
         };
-        let digest = hash(&payload.to_string());
-        let old = tx
-            .query_row(
-                "SELECT payload,response FROM requests WHERE actor=? AND key=?",
-                params![actor, key],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-            )
-            .optional()?;
-        if let Some((prior, response)) = old {
-            ensure!(
-                prior == digest,
-                "request ID already used for different input"
-            );
+        if let Some(response) = receipt(&tx, &actor, key, &payload)? {
             return Ok((response, false));
         }
         let response = apply(&tx)?;
         tx.execute(
             "INSERT INTO requests VALUES(?,?,?,?)",
-            params![actor, key, digest, response],
+            params![actor, key, hash(&payload.to_string()), response],
         )?;
         tx.commit()?;
         Ok((response, true))
@@ -224,6 +333,19 @@ impl Store {
         follow_up: Option<i64>,
         key: &str,
     ) -> Result<i64> {
+        self.create_in(a, after, follow_up, None, key)
+    }
+
+    /// The same as a part of an objective. A follow-up is in that of its source
+    /// unless another one is named.
+    pub fn create_in(
+        &mut self,
+        a: Assignment<'_>,
+        after: &[i64],
+        follow_up: Option<i64>,
+        objective: Option<i64>,
+        key: &str,
+    ) -> Result<i64> {
         let root = a.root.canonicalize()?;
         ensure!(root.is_dir(), "invalid worktree");
         let path = root.to_str().context("expected UTF-8 worktree path")?;
@@ -238,7 +360,11 @@ impl Store {
             required(text)?
         }
         let after = after.iter().copied().collect::<BTreeSet<_>>();
-        let payload = if after.is_empty() && follow_up.is_none() {
+        let payload = if objective.is_some() {
+            json!([
+                "create", path, goal, owner, files, expected, after, follow_up, objective
+            ])
+        } else if after.is_empty() && follow_up.is_none() {
             json!(["create", path, goal, owner, files, expected])
         } else {
             json!([
@@ -252,6 +378,9 @@ impl Store {
             )?;
             let id = tx.last_insert_rowid();
             dependencies::attach(tx, id, path, after, follow_up)?;
+            if objective.is_some() {
+                objectives::assign(tx, id, objective)?;
+            }
             Ok(id)
         })
         .map(|x| x.0)
@@ -268,50 +397,44 @@ impl Store {
         max_workers: Option<u32>,
         key: &str,
     ) -> Result<Claim> {
-        ensure!(!command.is_empty(), "missing worker command");
-        let ticket = random_key()?;
-        let payload = if let Some(limit) = max_workers {
-            ensure!(
-                limit > 0,
-                "max-workers must include at least the initial worker"
-            );
-            json!(["start", task, command, limit])
-        } else {
-            json!(["start", task, command])
+        let start = Start {
+            task,
+            command,
+            max_workers,
+            branch: None,
+            root: None,
         };
-        let (id, fresh) = self.write(None, key, payload, |tx| {
-            let state = tx
-                .query_row(
-                    "SELECT coalesce(r.state,'pending') FROM tasks t
-                 LEFT JOIN runs r ON r.id=t.current_run WHERE t.id=?",
-                    [task],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?
-                .with_context(|| format!("unknown task T{task}"))?;
-            ensure!(
-                matches!(state.as_str(), "pending" | "stopped"),
-                "task is {state}, cannot start another run"
-            );
-            dependencies::check(tx, task)?;
-            let run = Self::start_run(tx, task, &ticket)?;
-            if let Some(limit) = max_workers {
-                ensure!(
-                    tx.query_row(
-                        "SELECT NOT EXISTS(SELECT 1 FROM delegations WHERE task=?)",
-                        [task],
-                        |r| r.get::<_, bool>(0)
-                    )?,
-                    "a delegated task inherits its root limit"
-                );
+        self.start(&start, key)
+    }
+
+    pub fn start(&mut self, start: &Start<'_>, key: &str) -> Result<Claim> {
+        let ticket = random_key()?;
+        let root = start.root.map(Path::canonicalize).transpose()?;
+        let (id, fresh) = self.write(None, key, start.payload()?, |tx| {
+            if let Some(root) = &root {
                 tx.execute(
-                    "INSERT INTO worker_limits(root_run,max_workers) VALUES(?,?)",
-                    params![run, limit],
+                    "UPDATE tasks SET root=? WHERE id=?",
+                    params![utf8(root)?, start.task],
                 )?;
             }
-            Ok(run)
+            start.claim(tx, &ticket)
         })?;
-        self.launch_claim(task, id, ticket, fresh)
+        self.launch_claim(start.task, id, ticket, fresh)
+    }
+
+    /// Whether `start` has something to do, with an error when it cannot. False
+    /// when this request started the task before.
+    pub fn can_start(&mut self, start: &Start<'_>, key: &str) -> Result<bool> {
+        let payload = start.payload()?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if receipt(&tx, "lead", key, &payload)?.is_some() {
+            return Ok(false);
+        }
+        // Dropped with the transaction.
+        start.claim(&tx, "")?;
+        Ok(true)
     }
 
     fn start_run(tx: &Transaction<'_>, task: i64, ticket: &str) -> Result<i64> {
@@ -469,7 +592,14 @@ impl Store {
         preview: Option<&str>,
         key: &str,
     ) -> Result<i64> {
-        self.submit(m, result, evidence, preview.map(|url| (url, None)), key)
+        let link = preview.map_or(Link::None, Link::Page);
+        let report = Report {
+            result,
+            evidence,
+            link,
+            ..Report::default()
+        };
+        self.report(m, &report, key)
     }
 
     pub fn finish_with_tab(
@@ -481,71 +611,22 @@ impl Store {
         instance: &str,
         key: &str,
     ) -> Result<i64> {
-        ensure!(
-            instance.len() == 64 && instance.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid tab identity"
-        );
-        self.submit(
-            m,
+        let report = Report {
             result,
             evidence,
-            Some((&tab_origin(url)?, Some(instance))),
-            key,
-        )
-    }
-
-    fn submit(
-        &mut self,
-        m: &Worker<'_>,
-        result: &str,
-        evidence: &str,
-        preview: Option<(&str, Option<&str>)>,
-        key: &str,
-    ) -> Result<i64> {
-        required(result)?;
-        required(evidence)?;
-        let payload = if let Some((url, tab)) = preview {
-            validate_preview(url)?;
-            if let Some(instance) = tab {
-                json!(["finish", result, evidence, url, instance])
-            } else {
-                json!(["finish", result, evidence, url])
-            }
-        } else {
-            json!(["finish", result, evidence])
+            link: Link::Tab(url, instance),
+            ..Report::default()
         };
-        self.write(Some(m), key, payload, |tx| {
-            m.active(tx)?;
-            ensure!(
-                messages::unread(tx, m.run)? == 0,
-                "the lead sent an instruction. Read it with the instructions command before finish"
-            );
-            let n = tx.execute(
-                "UPDATE runs SET state='review',result=?,evidence=? WHERE id=?
-            AND NOT EXISTS(SELECT 1 FROM questions WHERE run=? AND acknowledged=0)",
-                params![result, evidence, m.run, m.run],
-            )?;
-            ensure!(n == 1, "outstanding decisions must be acknowledged");
-            // Older readers must never turn a missing live tab into a fresh navigation.
-            if let Some((url, Some(instance))) = preview {
-                tx.execute(
-                    "INSERT INTO run_tabs(run,url,instance) VALUES(?,?,?)",
-                    params![m.run, url, instance],
-                )?;
-            } else if let Some((url, None)) = preview {
-                tx.execute(
-                    "INSERT INTO run_previews(run,url) VALUES(?,?)",
-                    params![m.run, url],
-                )?;
-            }
-            Ok(m.run)
-        })
-        .map(|x| x.0)
+        self.report(m, &report, key)
     }
 
     pub fn decide(&mut self, run: i64, accept: bool, note: &str, key: &str) -> Result<i64> {
         required(note)?;
         self.write(None, key, json!(["decide", run, accept, note]), |tx| {
+            ensure!(
+                !accept || !reports::failed(tx, run)?,
+                "R{run} reported that it could not finish, so there is nothing to accept. Stop it with a reason, then start the task again or cancel it"
+            );
             // A run that ended by itself is stopped already. The lead's reason settles it.
             if !accept
                 && tx.execute(
