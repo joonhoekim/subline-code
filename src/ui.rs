@@ -952,18 +952,29 @@ fn workbench(f: &mut Frame, app: &App) -> Layout {
             buttons.push(("s", "Split below", Action::Split(crate::dock::Edge::Bottom)));
         }
     }
-    buttons.extend([("t", "Theme", Action::Theme), ("q", "Quit", Action::Quit)]);
+    buttons.push(("t", "Theme", Action::Theme));
+    // Keep a pointer path back to the host terminal even in a narrow window.
+    let show = app.show_keys() && bottom.width >= 65;
+    let quit_width = if show { 10 } else { 6 };
+    let room = button_end.saturating_sub(quit_width);
     for (key, title, action) in buttons {
-        let show = app.show_keys() && bottom.width >= 65;
         let key_len = if show { key.width() + 3 } else { 0 };
         let len = title.width() + key_len + 2;
-        if len > button_end.saturating_sub(x) as usize {
+        if len > room.saturating_sub(x) as usize {
             break;
         }
         let rect = cut(bottom, x, len as u16);
         layout.shortcut(f, rect, if show { key } else { "" }, title, false, action);
         x += len as u16;
     }
+    layout.shortcut(
+        f,
+        cut(bottom, x, quit_width),
+        if show { "q" } else { "" },
+        "Quit",
+        false,
+        Action::Quit,
+    );
     if let Some(error) = &app.error {
         let line = strip(main, main.height - 1);
         paint(f, line, palette.rule);

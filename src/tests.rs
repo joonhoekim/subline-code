@@ -47,6 +47,11 @@ fn usage_fits_beside_buttons_and_keeps_the_period_in_compact_windows() {
                 assert_eq!(app.layout.hit((x, 23).into()), Some(Action::Usage));
             }
         }
+        let quit = footer.find("Quit").unwrap_or_else(|| panic!("{footer}"));
+        let x = footer[..quit].chars().count() as u16;
+        for col in x..x + 4 {
+            assert_eq!(app.layout.hit((col, 23).into()), Some(Action::Quit));
+        }
         assert!(footer.ends_with(" Settings "));
         assert_eq!(
             app.layout.hit((width - 2, 23).into()),

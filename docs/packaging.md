@@ -42,7 +42,7 @@ Start a local desktop build with slc integration. The button appears beside the 
 SLC_BIN="$HOME/.local/opt/slc/bin/slc" subline-terminal
 ```
 
-The button runs `slc --window` once per window. In this view slc owns the workspace and panes. The terminal hides its session list and split controls. Click **slc** at the left of the topbar to restore the previous terminal layout and sidebar. Running `slc` from a shell keeps the host terminal's controls.
+The button runs `slc --window`. In this view slc owns the workspace and panes. The terminal hides its topbar, meters and session list. Click **Quit** in the status bar to leave the workbench and restore the previous terminal layout and sidebar. Running `slc` from a shell keeps the host terminal's controls.
 
 Switching terminal sessions does not create another workbench. To exit the workbench itself, press F6 to leave terminal input and then `q`. As with other daemon sessions, closing a window can leave the workbench running.
 
