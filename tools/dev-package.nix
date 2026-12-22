@@ -14,12 +14,9 @@ pkgs.runCommand "slc-dev" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
   cat > "$out/bin/slt-dev" <<EOF
   #!${pkgs.runtimeShell}
   export SLC_BIN="$out/bin/slc"
-  # Keep the system daemon when switching between system and development windows.
-  if [[ -z \''${SUBLINE_TERMINALD:-} && -x /run/current-system/sw/bin/subline-terminald ]]; then
-      export SUBLINE_TERMINALD=/run/current-system/sw/bin/subline-terminald
-  fi
-  exec ${client}/bin/subline-terminal "\$@"
+  client=${client}/bin/subline-terminal
   EOF
+  cat ${./slt-dev.sh} >> "$out/bin/slt-dev"
   chmod +x "$out/bin/slt-dev"
   "$out/bin/slc" --help >/dev/null
   "$out/bin/slt-dev" --version

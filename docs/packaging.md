@@ -28,7 +28,14 @@ tools/install-dev.sh
 
 The installer runs `tools/package-slc --client-only` to build just the client with Cargo and print its executable path. Nix uses that path and gets both the graphical terminal and the daemon from the subline-terminal Git checkout's flake. A single invocation updates both commands.
 
-The terminal's runtime library paths include libxkbcommon, Wayland and EGL. The development launcher selects the packaged slc by absolute path. It uses the system daemon when available so both terminal builds can share sessions. Use matching protocol versions. An explicit `SUBLINE_TERMINALD` takes precedence.
+The terminal's runtime library paths include libxkbcommon, Wayland and EGL. The development launcher selects the packaged slc by absolute path. An explicit `SUBLINE_TERMINALD` takes precedence over the choice of a daemon below.
+
+While the system terminal and this build speak the same protocol, `slt-dev` uses the system daemon, so windows of both builds share sessions. With another protocol it uses the daemon of this build. When a daemon of another protocol is running, `slt-dev` opens no window and explains the choice:
+
+- `slt-dev daemon restart` hands the running sessions over to this build. They go on. Open windows of the system build close within ten seconds, and an slc of that build shows OFFLINE until you quit it and start the new one. Use `slt-dev` and the installed `slc` until the system has the same version.
+- `SUBLINE_TERMINAL_SOCKET="$XDG_RUNTIME_DIR/slt-dev.sock" slt-dev` tries this build with sessions of its own and leaves the running daemon alone.
+
+To go back with the sessions kept, run `SUBLINE_TERMINALD=/run/current-system/sw/bin/subline-terminald slt-dev daemon restart`, then open windows with the system terminal.
 
 Run `slc` in any terminal or use the button in `slt-dev`. The existing `slt` command still starts the system version. Rerun the installer after changes to either checkout. Set `SLT_SOURCE` to use another checkout or `PREFIX` to change the default installation prefix of `~/.local`.
 
