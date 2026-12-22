@@ -50,6 +50,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/service.rs`, `src/notify.rs` | Commands that the user's service manager runs, and messages to the user through the terminal's `push` |
 | `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |

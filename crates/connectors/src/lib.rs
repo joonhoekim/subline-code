@@ -2,6 +2,7 @@
 //! service is one module that speaks its interface. What the messages mean is
 //! decided by the program that uses it.
 mod curl;
+pub use curl::local;
 pub mod telegram;
 
 /// Why a request had no result.

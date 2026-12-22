@@ -19,9 +19,11 @@ An agent cannot set up a bot, pair a chat, allow a project, turn on permissions 
 | --- | --- |
 | `/waiting` | Everything that waits for you, with buttons where you can answer |
 | `/sessions` | The sessions you opened and what they do. Those of workers are left out |
-| `/send 12 TEXT` | Types one line and Enter into session 12, if an agent runs there. A shell never gets it |
+| `/send 12 TEXT` | Types one line and Enter into session 12, if an agent is in front there. A shell never gets it |
 | `/projects` | Where you can start an agent |
 | `/new 1 TEXT` | Starts the agent of project 1 with this instruction |
+
+The numbers are those of the last `/sessions` or `/projects` in this chat. Where a number means something else by now, slc asks you to send that first. The agent needs its hook (`subline-terminal hook`) for `/send`, as a permission prompt would look like rest without one.
 
 A [question to you](orchestration.md#questions-to-the-user) arrives by itself, once. Press an option or reply to the message with your own words. The answer reaches the asker as one from the workbench does, also when no window is open.
 
@@ -30,6 +32,8 @@ Allow each project on the computer first, with the agent that is started there:
 ```sh
 slc telegram projects add ~/work/shop --agent claude
 ```
+
+The agent is one of `slc agent list` that takes a first instruction.
 
 ## Permission requests
 
@@ -49,10 +53,13 @@ The buttons are below the end of the request, work once and end with it. slc rea
 - A button works once and for 30 minutes. A question answered elsewhere in the meantime is refused.
 - `/send` and `/new` are refused when they arrive more than 5 minutes late, as after a night without a network. Nothing is done twice.
 - `/send` stops when somebody types in that session or when it asks for a permission.
+- A line that starts with `!` is refused, as agents run it in a shell without asking.
+- A forwarded message is not read. Somebody else may have written it.
+- Buttons, replies and numbers count only for the bot and the chat they were sent in.
 - `slc telegram log` lists what was done from the phone, and why something was not. It is written before anything is done and stays on this computer.
 - The token is in a private file of the state directory. It goes to `curl` on its stdin and never into a log.
 
-Messages pass through Telegram's servers, which can read what a bot sends and receives. Questions and their answers, names of sessions and projects, and your instructions go there. Screens do not, and permission requests only when you turn them on. A request can hold parts of files, such as an edit.
+Messages pass through Telegram's servers, which can read what a bot sends and receives. What goes there: questions with their options and your answers, your instructions, the names of sessions, projects and branches, which agent runs in a session and whether it works or waits, and why something was not done, which can name a folder. Screens do not go there, and permission requests only when you turn them on. A request can hold parts of files, such as an edit.
 
 ## The service
 

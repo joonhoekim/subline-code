@@ -30,10 +30,18 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// Whether an address leads to this machine. Text after the port could name
+/// another host, as in `http://127.0.0.1:80@example.org`.
+pub fn local(url: &str) -> bool {
+    let rest = url.strip_prefix("http://127.0.0.1:").unwrap_or_default();
+    let port = rest.split('/').next().unwrap_or_default();
+    port.parse::<u16>().is_ok()
+}
+
 /// Post JSON and return the body of the answer, whatever its status is.
 pub fn post(url: &str, json: &str, time: Duration) -> Result<Vec<u8>, Failure> {
     // Plain HTTP is for a server on this machine, as in the tests.
-    let local = url.starts_with("http://127.0.0.1:");
+    let local = local(url);
     let config = format!(
         "url = {}\ndata-raw = {}\nheader = \"Content-Type: application/json\"\n\
          silent\nshow-error\nproto = \"={}\"\nmax-time = {}\nconnect-timeout = 15\n",
@@ -96,6 +104,22 @@ pub fn post(url: &str, json: &str, time: Duration) -> Result<Vec<u8>, Failure> {
     }
     written.and(read).map_err(other)?;
     Ok(body)
+}
+
+#[cfg(test)]
+#[test]
+fn only_an_address_of_this_machine_is_local() {
+    assert!(local("http://127.0.0.1:8080") && local("http://127.0.0.1:8080/bot1:x/getMe"));
+    for other in [
+        "http://127.0.0.1:80@example.org/",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:x@example.org:80/",
+        "http://127.0.0.1:80?@example.org",
+        "http://127.0.0.1.example.org:80/",
+        "https://api.telegram.org/",
+    ] {
+        assert!(!local(other), "{other}");
+    }
 }
 
 #[cfg(test)]

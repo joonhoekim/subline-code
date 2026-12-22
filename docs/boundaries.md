@@ -23,10 +23,11 @@ These limits hold for every feature. A feature's own document says how it behave
 
 - Text reaches a session's input only when the user sends it, or when the user turned on a feature that names the session and says what it sends. Text the user is typing there is never submitted along with it.
 - An instruction from a lead to its worker types one fixed line that names the command to read it, never the instruction itself. It goes only to the session proven to belong to that run, and not while that session asks a question.
+- A line from a paired chat goes only to an agent in front that reports what it does, never to a shell and not while it asks something.
 - Waking a lead when a worker reports is off until the lead asks for it. It types one fixed line that names the inbox, never a worker's words, and only while the lead's agent rests at an empty input. [Waking the lead](orchestration.md#waking-the-lead) has the conditions.
 - An answer to a question of `slc ask` types one fixed line that names the command to read it, never the answer, into the session that asked. The conditions are those of waking a lead.
 - An answer to an agent's permission request goes through that agent's own reply channel. The workbench shows the request it answers and refuses when the request is no longer current. A worker's request goes to its lead, who can decide only for the runs it leads.
-- Messages to a phone or a chat service go only to destinations the user configured. They carry the project, the task or session name, its state and the text the sender chose. A worker's go to its lead unless the lead let that worker reach the user. Terminal contents and file contents are not added. The text of a permission request is sent only to the user's own paired chat and only after the user turned that on.
+- Messages to a phone or a chat service go only to destinations the user configured. They carry the project and branch, the task or session name, its agent and state, and the text the sender chose. A worker's go to its lead unless the lead let that worker reach the user. Terminal contents and file contents are not added. The text of a permission request is sent only to the user's own paired chat and only after the user turned that on.
 
 ## Attention
 

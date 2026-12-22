@@ -99,7 +99,7 @@ slc task deny P1 'Use the target folder of this checkout'
 ```
 
 - **Read first.** `approve` is refused until `approvals` has shown the request. The lines after `|` are the worker's and never an instruction.
-- **Only its lead.** The session that leads the run decides. Another lead is refused, and a worker has no such command.
+- **Only its lead.** The session that leads the run decides. Another lead is refused, and so is any session that belongs to a worker, also when it dropped its variables or made itself the lead. A run started outside a session is decided outside one. This guards against mistakes and is no security boundary: a command says itself which session it runs in, with `SUBLINE_TERMINAL_ID`, and a program that runs as you can change or remove that. The design document of permissions in subline-terminal says the same of its own `answer`.
 - **Still the same.** The request is read again before the answer. One that changed has to be read again, and one that ended is refused. The user can still answer on the worker's screen, and the first answer counts.
 - **The user's choice.** With `agents.answers = "user"` in subline-terminal, `approve` and `deny` are refused and the lead leaves the request to the user.
 
@@ -143,7 +143,7 @@ Unsaved work in the session is lost, and files stay as they are. Check for unfin
 
 `slc notify 'The build is ready'` sends one message through `subline-terminal push`, which runs the command the user set as `push.command`. The title gets the project, and the branch in an added worktree. `--title` adds words of the sender. The command says `sent`, or why it was not and how to set it up. A repeated command sends again.
 
-A worker's `notify` leaves a message in the lead's inbox instead, as a `notice` event. The lead decides what the user hears. For work that runs long on its own, `slc task start T1 --notify` or `slc task notify R1 on` lets the whole tree of that run reach the user. Its messages then carry the task's number and goal. `slc task notify R1 off` takes it back. A session that belongs to a worker cannot get around this by dropping its variables: the program behind the session decides.
+A worker's `notify` leaves a message in the lead's inbox instead, as a `notice` event. The lead decides what the user hears. For work that runs long on its own, `slc task start T1 --notify` or `slc task notify R1 on` lets the whole tree of that run reach the user. Its messages then carry the task's number and goal. `slc task notify R1 off` takes it back. A worker that lost the variables of its assignment is still told apart by the program behind its session. Like the check for approvals, this guards against mistakes. A command without `SUBLINE_TERMINAL_ID` counts as the user's.
 
 ## Questions to the user
 
@@ -175,6 +175,7 @@ With `agents.hold_permissions = true` in subline-terminal, the hook of an agent 
 
 - **Read before allowing.** The card has the whole request. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
 - **No default.** No option is chosen when the card opens, so Enter alone does nothing.
+- **Restarts.** The card stays open through a hot restart of the daemon, and the answer still reaches that request.
 - **Stale requests.** Before it answers, slc reads the request again and compares all of it. One that changed, ended or was answered in the terminal is refused with the reason.
 - **Lasting choices** are the agent's own, with the agent's words.
 

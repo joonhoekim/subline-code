@@ -91,7 +91,7 @@ impl Account {
         // Only an address of this machine, so that the variable cannot lead
         // the token elsewhere.
         let server = std::env::var(SERVER).ok();
-        let server = server.filter(|s| s.starts_with("http://127.0.0.1:"));
+        let server = server.filter(|s| subline_connectors::local(s));
         Bot::new(&self.token, server.as_deref())
     }
 
