@@ -4,15 +4,16 @@
 pub mod issues;
 pub mod links;
 pub mod pulls;
+pub mod start;
 
-use crate::{settings, tasks};
+use crate::{overlay::Flow, projects::Tree, settings, tasks};
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
 };
-use subline_forge::{Client, Problem, Programs};
+use subline_forge::{Client, Problem, Programs, Reference};
 
 pub const PULLS: settings::Setting = settings::Setting {
     key: "pull_requests",
@@ -68,4 +69,13 @@ pub fn browse(address: &str) -> Result<(), String> {
     // Some openers stay until the browser closes. The window does not wait.
     thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// From the form for a new worktree: find out what a reference stands for,
+/// then return to the form with everything filled in.
+pub fn prepare(source: Tree, reference: Reference) -> Flow {
+    Flow::then(move |app| {
+        app.prepare_worktree(source, reference);
+        Ok(true)
+    })
 }

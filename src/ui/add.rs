@@ -60,7 +60,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
             if request.existing {
                 "Local branch name"
             } else {
-                "feature/search"
+                "feature/search, #12 or an issue's address"
             },
         ),
         (Field::Base, "From", &request.base, base.as_str()),

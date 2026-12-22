@@ -139,6 +139,13 @@ slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
 ```
 
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. If a branch or worktree for it exists, that one is offered. The command prints the path.
+
+```sh
+slc worktree add --from 12
+slc worktree add --from https://github.com/OWNER/NAME/pull/41
+```
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.

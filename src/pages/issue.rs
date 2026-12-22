@@ -21,16 +21,22 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, number: u64, crum
     if detail(app, number).is_none_or(|d| d.issue.is_none()) {
         return crumb;
     }
-    let title = if crumb.width >= 40 {
-        "Open in browser"
+    let wide = crumb.width >= 48;
+    let (start, open) = if wide {
+        ("New worktree", "Open in browser")
     } else {
-        "Browser"
+        ("Worktree", "Browser")
     };
-    let width = title.len() as u16 + 2;
-    let start = crumb.width.saturating_sub(width);
-    let action = Action::Forge(ForgeAction::Open(Target::Issue(number)));
-    layout.button(f, cut(crumb, start, width), title, true, action);
-    cut(crumb, 0, start)
+    let mut end = crumb.width;
+    for (title, on, action) in [
+        (start, true, ForgeAction::Start(number)),
+        (open, false, ForgeAction::Open(Target::Issue(number))),
+    ] {
+        let width = title.len() as u16 + 2;
+        end = end.saturating_sub(width);
+        layout.button(f, cut(crumb, end, width), title, on, Action::Forge(action));
+    }
+    cut(crumb, 0, end)
 }
 
 fn write(detail: &Detail, number: u64, width: u16) -> Document {

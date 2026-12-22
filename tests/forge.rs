@@ -1,6 +1,6 @@
 //! The commands about issues and pull requests, with stand-ins for `gh` and
 //! for the server that Git fetches from.
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -79,6 +79,10 @@ impl World {
         self.git(&work, &["rev-parse", "HEAD"])
     }
 
+    fn answer(&self, value: &Value) {
+        self.script(&format!("cat <<'END'\n{value}\nEND\n"));
+    }
+
     fn script(&self, script: &str) {
         fs::write(self.temp.path().join("gh"), script).unwrap();
     }
@@ -93,6 +97,21 @@ impl World {
         let output = self.slc(args);
         assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
         text(&output.stdout)
+    }
+
+    fn pull(&self, number: u64, branch: &str, head: &str, source: &str) {
+        self.answer(&json!({"data": {"repository": {"parent": null, "n": {
+            "__typename": "PullRequest", "number": number, "title": "Fix",
+            "url": format!("https://github.com/o/r/pull/{number}"),
+            "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+            "headRefName": branch, "headRefOid": head, "baseRefName": "main",
+            "mergeable": "MERGEABLE", "reviewDecision": null,
+            "updatedAt": "2026-12-22T09:24:02Z", "maintainerCanModify": source != "o/r",
+            "isCrossRepository": source != "o/r",
+            "headRepository": {"nameWithOwner": source},
+            "baseRepository": {"nameWithOwner": "o/r"},
+            "reviewThreads": {"nodes": []}, "statusCheckRollup": null
+        }}}}));
     }
 }
 
@@ -129,6 +148,67 @@ fn links_are_stored_without_the_network() {
     let links: Value = serde_json::from_str(&world.done(&["worktree", "links", "--json"])).unwrap();
     assert_eq!(links.as_array().unwrap().len(), 1);
     assert!(!world.slc(&["worktree", "unlink", "7"]).status.success());
+}
+
+#[test]
+fn a_worktree_for_an_issue_gets_a_name_and_the_link_and_is_offered_again() {
+    let world = World::new();
+    world.answer(&json!({"data": {"repository": {"parent": null, "n": {
+        "__typename": "Issue", "number": 12, "title": "Crash on Start!", "state": "OPEN",
+        "url": "https://github.com/o/r/issues/12", "updatedAt": "2026-12-22T09:24:02Z",
+        "author": {"login": "ann"}
+    }}}}));
+    let path = world.done(&["worktree", "add", "--from", "#12"]);
+    assert_eq!(path, world.path("work-12-crash-on-start").to_str().unwrap());
+    let links = world.done(&["worktree", "links", "--repo", &path]);
+    assert!(links.starts_with("o/r#12  issue"), "{links}");
+    let again = world.slc(&["worktree", "add", "--from", "12"]);
+    assert_eq!(text(&again.stdout), path);
+    assert!(text(&again.stderr).contains("already has a worktree"));
+    world.git(&world.path("work"), &["worktree", "remove", &path]);
+    let output = world.slc(&["worktree", "add", "--from", "12"]);
+    assert_eq!(text(&output.stdout), path);
+    let said = text(&output.stderr);
+    assert!(said.contains("existing branch 12-crash-on-start"), "{said}");
+}
+
+#[test]
+fn a_worktree_for_a_pull_request_has_its_commits_and_pushes_to_its_branch() {
+    let world = World::new();
+    let work = world.path("work");
+    let head = world.commit("their work");
+    world.git(
+        &work,
+        &[
+            "push",
+            "-q",
+            "origin",
+            "HEAD:refs/heads/fix",
+            "HEAD:refs/pull/7/head",
+        ],
+    );
+    let other = world.commit("from a fork");
+    world.git(&work, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
+    world.git(&work, &["reset", "-q", "--hard", "origin/main"]);
+
+    world.pull(7, "fix", &head, "o/r");
+    let path = world.done(&["worktree", "add", "--from", "https://github.com/o/r/pull/7"]);
+    let path = PathBuf::from(path);
+    assert_eq!(world.git(&path, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        world.git(&path, &["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/fix"
+    );
+
+    // The main of a fork is not our main.
+    world.pull(8, "main", &other, "fork/r");
+    let path = PathBuf::from(world.done(&["worktree", "add", "--from", "8"]));
+    assert_eq!(world.git(&path, &["branch", "--show-current"]), "fork-main");
+    assert_eq!(world.git(&path, &["rev-parse", "HEAD"]), other);
+    let remote = world.git(&path, &["config", "branch.fork-main.pushRemote"]);
+    assert_eq!(remote, "git@github.com:fork/r.git");
+    let merge = world.git(&path, &["config", "branch.fork-main.merge"]);
+    assert_eq!(merge, "refs/heads/main");
 }
 
 #[test]

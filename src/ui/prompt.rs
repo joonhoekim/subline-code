@@ -31,6 +31,23 @@ fn message(f: &mut Frame, area: Rect, text: Span) {
     f.render_widget(ratatui::widgets::Paragraph::new(text).wrap(wrap), area);
 }
 
+/// Something that takes a while, or the reason why it failed.
+pub(crate) fn notice(
+    f: &mut Frame,
+    layout: &mut Layout,
+    title: &str,
+    note: &str,
+    error: Option<&str>,
+) {
+    let p = theme::get();
+    let r = dialog(f, layout, title);
+    let area = Rect::new(r.x, r.y + 2, r.width, 3);
+    message(f, area, error.map_or(note.fg(p.muted), |e| e.fg(p.red)));
+    let bar = strip(r, r.height - 1);
+    let button = if error.is_some() { "Close" } else { "Cancel" };
+    layout.shortcut(f, cut(bar, 0, 12), "Esc", button, false, Action::Cancel);
+}
+
 pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, ask: &Prompt) {
     let p = theme::get();
     let r = dialog(f, layout, &ask.title);

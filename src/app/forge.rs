@@ -2,7 +2,7 @@
 use super::*;
 
 use crate::{
-    forge::{self, links},
+    forge::{self, links, start},
     widgets::Prompt,
 };
 use overlay::Flow;
@@ -21,6 +21,8 @@ pub enum ForgeAction {
     Mine,
     Search,
     More,
+    /// Create a worktree for an issue of the project.
+    Start(u64),
     Open(Target),
     AddLink,
     Unlink(usize),
@@ -99,6 +101,10 @@ impl ForgeAction {
                 list.list.select(at);
             }
             Self::Search => app.search_issues(),
+            Self::Start(number) => {
+                let tree = app.current().tree.clone();
+                app.prepare_worktree(tree, Reference::Number(number));
+            }
             Self::Open(target) => {
                 let address = app.address(target).ok_or("No page to open")?;
                 forge::browse(&address)?;
@@ -216,6 +222,11 @@ impl App {
             }
             _ => Action::Forge(ForgeAction::Open(Target::Link(i))),
         }
+    }
+
+    pub fn prepare_worktree(&mut self, source: crate::projects::Tree, reference: Reference) {
+        let overlay = start::Prepare::new(source, reference);
+        self.overlay.open(overlay);
     }
 }
 

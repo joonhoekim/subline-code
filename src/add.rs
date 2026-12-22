@@ -1,6 +1,6 @@
 //! Worktree creation is shared by the interactive form and the headless command.
 use crate::{
-    Action, App, create,
+    Action, App, create, forge,
     overlay::{Flow, Overlay},
     projects::Tree,
     sessions::clean,
@@ -27,6 +27,8 @@ pub struct Request {
     pub base: TextField,
     pub existing: bool,
     pub path: TextField,
+    /// The issue or pull request it is for.
+    pub origin: Option<forge::start::Origin>,
 }
 
 impl Request {
@@ -37,6 +39,7 @@ impl Request {
             base: Default::default(),
             existing: false,
             path: Default::default(),
+            origin: None,
         }
     }
 
@@ -55,6 +58,9 @@ impl Request {
         self.source.project.with_file_name(name)
     }
     pub fn run(self) -> Result<PathBuf, String> {
+        if let Some(origin) = &self.origin {
+            return origin.create(&self);
+        }
         let base = if self.existing {
             None
         } else if self.base.is_empty() {
@@ -153,6 +159,9 @@ impl Form {
             Action::Input(field) => self.focus(field),
             Action::Submit => {
                 let req = &self.request;
+                if let Some(reference) = forge::start::reference(&req.branch) {
+                    return forge::prepare(req.source.clone(), reference);
+                }
                 if req.existing
                     && req.path.is_empty()
                     && let Some(w) = app.trees.iter().find(|w| {
