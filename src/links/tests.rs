@@ -264,3 +264,35 @@ fn a_long_document_is_read_on_a_thread_and_everything_waits_for_it() {
     settle(&mut w.app);
     assert_eq!(w.app.error.as_deref(), Some("Not found · #no"));
 }
+
+#[test]
+fn no_name_on_screen_changes_the_order_of_its_letters() {
+    let mut w = Window::new();
+    let name = "a\u{202e}gnp.md";
+    let path = w.root.join(name);
+    fs::write(&path, "[b\u{202e}c](x\u{2067}y.md)\n").unwrap();
+    w.app.current_mut().files.refresh();
+    w.app.open_file(&path, None).unwrap();
+    let screen = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal
+            .draw(|frame| app.layout = ui::draw(frame, app))
+            .unwrap();
+        let cells = terminal.backend().buffer().content().to_vec();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(!text.contains(crate::sessions::reorders), "{text}");
+        text
+    };
+    assert!(screen(&mut w.app).contains("bc"));
+    key(&mut w.app, Key::Char('L'));
+    assert!(screen(&mut w.app).contains("xy.md"));
+    key(&mut w.app, Key::Esc);
+    w.app.act(Action::Files(FileAction::Open)).unwrap();
+    w.app.handle(Event::Paste("gnp".into())).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !screen(&mut w.app).contains("agnp.md") || w.app.waits() {
+        assert!(Instant::now() < end, "timed out");
+        w.app.tick();
+        std::thread::yield_now();
+    }
+}

@@ -596,7 +596,7 @@ fn children(path: &Path, parent: Option<&[bool]>) -> io::Result<Vec<Entry>> {
         }
         entries.push(Entry {
             path: item.path(),
-            label: clean(&label),
+            label: clean(&label).replace(crate::sessions::reorders, "�"),
             levels: Vec::new(),
             directory: kind.is_dir(),
             expanded: false,

@@ -7,6 +7,7 @@ use crate::{
         link::{self, Destination},
     },
     overlay::{Flow, Overlay},
+    sessions::clean,
     theme,
     ui::{ClearOverlay, Layout, inset},
     widgets::{Finder, Reply},
@@ -52,9 +53,9 @@ impl Dialog {
         };
         let rows = links.iter().map(|link| {
             if link.text.trim() == link.target {
-                link.target.clone()
+                clean(&link.target)
             } else {
-                format!("{} · {}", link.text.trim(), link.target)
+                clean(&format!("{} · {}", link.text.trim(), link.target))
             }
         });
         self.finder.replace(rows.collect());

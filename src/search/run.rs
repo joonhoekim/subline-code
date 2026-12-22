@@ -1,7 +1,7 @@
 //! One search over the contents of a worktree: `rg`, or `git grep` without it.
 //! Dropping a `Run` ends its program.
 use super::pattern::{self, Glob};
-use crate::sessions::clean;
+use crate::sessions::{clean, reorders};
 use std::{
     ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
@@ -468,7 +468,9 @@ fn text(output: &mut impl BufRead, column: usize) -> io::Result<(String, Vec<Ran
     for (bytes, matched) in pieces {
         let start = text.len();
         let piece = String::from_utf8_lossy(&bytes);
-        text += &piece.replace('\t', "    ").replace(char::is_control, "�");
+        text += &piece
+            .replace('\t', "    ")
+            .replace(|c: char| c.is_control() || reorders(c), "�");
         if matched && text.len() > start {
             ranges.push(start..text.len());
         }
@@ -652,7 +654,7 @@ mod tests {
         fs::write(root.join("late"), late).unwrap();
         let long = format!("{}한needle{}", "é".repeat(400_000), "x".repeat(400_000));
         fs::write(root.join("long"), long).unwrap();
-        fs::write(root.join("escape"), "\x1b]0;x\x07 needle \x1b[2J").unwrap();
+        fs::write(root.join("escape"), "\x1b]0;x\x07 needle \x1b[2J\u{202e}").unwrap();
         for rg in tools() {
             let (hits, _, result) = collect(&Run::with(root.clone(), request("needle"), rg, 100));
             assert_eq!(result, Ok(false));
@@ -666,6 +668,7 @@ mod tests {
             assert_eq!(&long.text[long.ranges[0].clone()], "needle");
             let escape = find(Path::new("escape")).unwrap();
             assert!(!escape.text.contains(char::is_control));
+            assert!(!escape.text.contains(reorders));
         }
     }
 
