@@ -2,7 +2,7 @@ pub use crate::pages::{Page, Record};
 use crate::{
     changes,
     dock::{Dock, Edge},
-    files::Files,
+    files::{Files, Place, TextView},
     projects::Tree,
     sessions::{Session, clean},
     viewport::Viewport,
@@ -26,6 +26,33 @@ pub struct Tab {
     pub page: Page,
     pub top: usize,
     pub text_view: crate::files::TextView,
+    /// Opened by a command and not seen yet. The next one takes its place.
+    pub preview: bool,
+    /// Where to go in the file when the tab is shown.
+    pub goal: Option<Place>,
+}
+
+/// How many panes the window shows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Split {
+    Shown,
+    /// One, with room for another.
+    Allowed,
+    Hidden,
+}
+
+impl Tab {
+    pub fn new(page: Page, group: usize) -> Self {
+        Self {
+            group,
+            view: Default::default(),
+            page,
+            top: 0,
+            text_view: Default::default(),
+            preview: false,
+            goal: None,
+        }
+    }
 }
 
 pub struct Worktree {
@@ -130,15 +157,92 @@ impl Worktree {
                     .or_else(|| self.dock.as_ref().map(Dock::first))
                     .unwrap_or(0);
                 self.tabs.push(Tab {
-                    page,
-                    top: 0,
                     text_view,
-                    group,
-                    view: Default::default(),
+                    ..Tab::new(page, group)
                 });
                 self.tabs.len() - 1
             });
         self.select(index);
+    }
+
+    /// Whether the tab is on screen while this worktree is.
+    fn seen(&self, index: usize) -> bool {
+        let shown = |dock: &Dock| dock.contains(index);
+        self.active.is_some() && self.dock.as_ref().is_some_and(shown)
+    }
+
+    /// Add a page without showing it. It takes the tab of the one added before,
+    /// unless the user has seen that.
+    pub fn offer(&mut self, page: Page, text_view: TextView, goal: Option<Place>) {
+        if let Some(index) = self.tabs.iter().position(|t| t.page == page) {
+            // Leave the place of a page the user is reading.
+            if !self.seen(index) {
+                self.tabs[index].goal = goal;
+            }
+            return;
+        }
+        let new = |group| Tab {
+            text_view,
+            goal,
+            preview: true,
+            ..Tab::new(page, group)
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.preview) {
+            *tab = new(tab.group);
+            return;
+        }
+        let index = self.tabs.len();
+        let root = self.dock.get_or_insert(Dock::Tab(index));
+        let group = match self.active {
+            Some(active) => self.tabs[active].group,
+            None => root.first(),
+        };
+        self.tabs.push(new(group));
+    }
+
+    /// Open a page beside the active one, which stays the active one. False
+    /// when only one pane is shown and it cannot be split.
+    pub fn beside(
+        &mut self,
+        page: Page,
+        text_view: TextView,
+        goal: Option<Place>,
+        split: Split,
+    ) -> bool {
+        let (Some(active), Some(dock)) = (self.active, &self.dock) else {
+            return false;
+        };
+        let mut panes = vec![];
+        dock.visible(&mut panes);
+        panes.retain(|&pane| pane != active);
+        let old = self.tabs.iter().position(|t| t.page == page);
+        let is = |pane: &usize, file| matches!(self.tabs[*pane].page, Page::File(_)) == file;
+        let shell = |pane: &usize| matches!(self.tabs[*pane].page, Page::Terminal(_));
+        // Files go where files are. A terminal is never covered by one.
+        let target = panes.iter().find(|&&pane| Some(pane) == old);
+        let target = target.or_else(|| panes.iter().find(|pane| is(pane, true)));
+        let target = target.or_else(|| panes.iter().find(|pane| !shell(pane)));
+        let (target, edge) = match (split, target) {
+            (Split::Hidden, _) => return false,
+            (Split::Shown, None) => return false,
+            // Panes that do not fit are not shown either.
+            (Split::Allowed, _) if !panes.is_empty() => return false,
+            (Split::Allowed, _) => (active, Some(Edge::Right)),
+            (Split::Shown, Some(&target)) => (target, None),
+        };
+        let index = old.unwrap_or(self.tabs.len());
+        if old.is_none() {
+            self.tabs.push(Tab {
+                text_view,
+                ..Tab::new(page, self.tabs[active].group)
+            });
+        }
+        self.tabs[index].goal = goal;
+        if self.place(index, target, edge).is_err() {
+            return false;
+        }
+        self.select(active);
+        true
     }
 
     pub fn group_tabs(&self, index: usize) -> Vec<usize> {
@@ -209,6 +313,7 @@ impl Worktree {
             }
         }
         self.tabs[index].view.follow();
+        self.tabs[index].preview = false;
     }
 
     pub fn select(&mut self, index: usize) {

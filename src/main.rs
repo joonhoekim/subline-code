@@ -8,6 +8,7 @@ mod background;
 mod browser;
 mod catalog;
 mod changes;
+mod channel;
 mod cli;
 mod config;
 mod context_menu;
@@ -21,6 +22,7 @@ mod files;
 mod find;
 mod forge;
 mod include;
+mod jump;
 mod launch;
 mod layout_store;
 mod links;
@@ -91,6 +93,15 @@ fn start() -> io::Result<()> {
     }
     if let Err(e) = theme::init(app.preferences.theme.preset()) {
         app.error = Some(clean(&e));
+    }
+    let layout = startup.layout.as_ref().and_then(|key| key.name());
+    match channel::server::Server::start(layout.map(str::to_owned)) {
+        Ok(server) => app.incoming.server = Some(server),
+        Err(e) if app.error.is_none() => {
+            let reason = clean(&e.to_string());
+            app.error = Some(format!("slc open cannot reach this window · {reason}"));
+        }
+        Err(_) => {}
     }
     let store = startup.layout.and_then(|key| {
         layout_store::Store::open(key, &mut app, preferred)

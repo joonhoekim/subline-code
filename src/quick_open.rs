@@ -68,6 +68,19 @@ impl Dialog {
         }
     }
 
+    /// With a query typed elsewhere.
+    pub fn asking(app: &App, query: &str) -> Self {
+        let mut dialog = Self::open(app);
+        dialog.query.insert_clipped(query, QUERY);
+        dialog.search();
+        dialog
+    }
+
+    #[cfg(test)]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
     fn search(&mut self) {
         self.number += 1;
         self.chosen = false;
