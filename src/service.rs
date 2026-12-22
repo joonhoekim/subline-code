@@ -1,6 +1,6 @@
-//! The user's own timer, which calls `slc auto tick` every minute: a systemd
-//! user unit on Linux and a launchd agent on macOS. Nothing here runs unless
-//! the user installs it.
+//! A command of slc that the user's service manager runs: a systemd user unit
+//! on Linux and a launchd agent on macOS. Nothing is installed unless the user
+//! asks for it.
 use crate::config_dir;
 use std::{
     env,
@@ -12,9 +12,19 @@ use std::{
     process::Command,
 };
 
-const UNIT: &str = "slc-auto";
-const LABEL: &str = "dev.subline.slc-auto";
-const MARK: &str = "Written by slc auto service install";
+/// Which command runs, and how.
+pub struct Job {
+    /// The first word of its command and the end of its unit's name.
+    pub name: &'static str,
+    pub word: &'static str,
+    pub about: &'static str,
+    /// The same in a terminal, for a machine without the service manager.
+    pub instead: &'static str,
+    /// What a systemd timer every minute is for. Without one the command
+    /// stays, and starts again when it fails.
+    pub timer: Option<&'static str>,
+}
+
 /// Tells a start of the session daemon that a systemd service asks for it.
 const INSIDE: &str = "SLC_AUTO_SERVICE";
 /// About the service itself. Programs in a session must not believe that they
@@ -28,7 +38,7 @@ pub const VARS: [&str; 7] = [
     "MANAGERPIDFDID",
     "NOTIFY_SOCKET",
 ];
-/// What a run needs of the environment of the user's shell.
+/// What the command needs of the environment of the user's shell.
 const KEPT: [&str; 11] = [
     "SHELL",
     "LANG",
@@ -59,6 +69,7 @@ const HERE: Manager = if cfg!(target_os = "macos") {
 type Call<'a> = &'a dyn Fn(&[&str]) -> Result<(), String>;
 
 pub struct Service {
+    job: &'static Job,
     manager: Manager,
     /// Where the files go.
     folder: PathBuf,
@@ -88,11 +99,6 @@ fn find(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     let mut files = env::split_paths(&path).map(|dir| dir.join(name));
     files.find(|file| file.is_absolute() && file.is_file())
-}
-
-/// Whether the timer is there and turned on, by its files alone.
-pub fn installed() -> bool {
-    Service::user().is_ok_and(|service| service.enabled())
 }
 
 /// A garbage collection may take such a path away once slc is updated.
@@ -148,7 +154,7 @@ fn xml(text: &str) -> String {
 }
 
 impl Service {
-    pub fn user() -> Result<Self, String> {
+    pub fn user(job: &'static Job) -> Result<Self, String> {
         let config = config_dir().ok_or("No settings directory")?;
         let folder = match HERE {
             Manager::Systemd => config.with_file_name("systemd/user"),
@@ -159,6 +165,7 @@ impl Service {
             }
         };
         Ok(Self {
+            job,
             manager: HERE,
             folder,
             // SAFETY: always succeeds.
@@ -176,29 +183,60 @@ impl Service {
         Ok(self.render(program, &environment(self.manager)?))
     }
 
+    /// The unit that is turned on, or the label of launchd.
+    fn unit(&self) -> String {
+        let name = self.job.name;
+        match (self.manager, self.job.timer) {
+            (Manager::Systemd, Some(_)) => format!("slc-{name}.timer"),
+            (Manager::Systemd, None) => format!("slc-{name}.service"),
+            (Manager::Launchd, _) => format!("dev.subline.slc-{name}"),
+        }
+    }
+
+    fn mark(&self) -> String {
+        format!("Written by slc {} service install", self.job.name)
+    }
+
     fn paths(&self) -> Vec<PathBuf> {
-        let names: &[&str] = match self.manager {
-            Manager::Systemd => &["slc-auto.service", "slc-auto.timer"],
-            Manager::Launchd => &["dev.subline.slc-auto.plist"],
+        let mut names = match self.manager {
+            Manager::Systemd => vec![format!("slc-{}.service", self.job.name)],
+            Manager::Launchd => vec![format!("{}.plist", self.unit())],
         };
+        if self.manager == Manager::Systemd && self.job.timer.is_some() {
+            names.push(self.unit());
+        }
         names.iter().map(|name| self.folder.join(name)).collect()
     }
 
     fn render(&self, program: &str, vars: &[(String, String)]) -> Vec<(PathBuf, String)> {
+        let mark = self.mark();
+        let Job {
+            name: family,
+            word,
+            about,
+            timer,
+            ..
+        } = self.job;
         let texts = match self.manager {
             Manager::Systemd => {
+                let how = match timer {
+                    Some(_) => {
+                        "Type=oneshot\n\
+                         # Leave a program alone that a run started.\n\
+                         KillMode=process\n\
+                         # One line for a start or a problem, none for each minute.\n\
+                         SyslogLevel=warning\n\
+                         LogLevelMax=notice\n"
+                    }
+                    None => "Restart=on-failure\nRestartSec=60\n",
+                };
                 let mut service = format!(
-                    "# {MARK}\n\
+                    "# {mark}\n\
                      [Unit]\n\
-                     Description=Start the slc automations that are due\n\n\
+                     Description={about}\n\n\
                      [Service]\n\
-                     Type=oneshot\n\
-                     ExecStart={} auto tick\n\
-                     # Leave a program alone that a run started.\n\
-                     KillMode=process\n\
-                     # One line for a start or a problem, none for each minute.\n\
-                     SyslogLevel=warning\n\
-                     LogLevelMax=notice\n",
+                     ExecStart={} {family} {word}\n\
+                     {how}",
                     quoted(program)
                 );
                 for (name, value) in vars {
@@ -208,10 +246,14 @@ impl Service {
                         quoted(&format!("{name}={value}"))
                     );
                 }
+                let Some(about) = timer else {
+                    service += "\n[Install]\nWantedBy=default.target\n";
+                    return self.paths().into_iter().zip([service]).collect();
+                };
                 let timer = format!(
-                    "# {MARK}\n\
+                    "# {mark}\n\
                      [Unit]\n\
-                     Description=Look for slc automations every minute\n\n\
+                     Description={about}\n\n\
                      [Timer]\n\
                      OnCalendar=*-*-* *:*:00\n\
                      AccuracySec=5s\n\n\
@@ -230,27 +272,44 @@ impl Service {
                         xml(value)
                     );
                 }
+                let when = match timer {
+                    Some(_) => {
+                        "<key>StartCalendarInterval</key>
+  <dict/>
+  <key>AbandonProcessGroup</key>
+  <true/>"
+                    }
+                    None => {
+                        "<key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>"
+                    }
+                };
+                let label = self.unit();
                 vec![format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?>
-<!-- {MARK} -->
+<!-- {mark} -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>{LABEL}</string>
+  <string>{label}</string>
   <key>ProgramArguments</key>
   <array>
     <string>{}</string>
-    <string>auto</string>
-    <string>tick</string>
+    <string>{family}</string>
+    <string>{word}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>{dict}
   </dict>
-  <key>StartCalendarInterval</key>
-  <dict/>
-  <key>AbandonProcessGroup</key>
-  <true/>
+  {when}
 </dict>
 </plist>
 "#,
@@ -261,13 +320,18 @@ impl Service {
         self.paths().into_iter().zip(texts).collect()
     }
 
-    /// The link that turns the timer on.
+    /// The link that turns the unit on.
     fn link(&self) -> Option<PathBuf> {
-        let link = "timers.target.wants/slc-auto.timer";
-        (self.manager == Manager::Systemd).then(|| self.folder.join(link))
+        let target = match self.job.timer {
+            Some(_) => "timers.target.wants",
+            None => "default.target.wants",
+        };
+        let link = self.folder.join(target).join(self.unit());
+        (self.manager == Manager::Systemd).then_some(link)
     }
 
-    fn enabled(&self) -> bool {
+    /// Whether it is there and turned on, by its files alone.
+    pub fn installed(&self) -> bool {
         let there = |path: PathBuf| path.symlink_metadata().is_ok();
         self.paths().into_iter().all(there) && self.link().is_none_or(there)
     }
@@ -280,7 +344,7 @@ impl Service {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap_or_default();
-            if !text.lines().take(3).any(|line| line.contains(MARK)) {
+            if !text.lines().take(3).any(|line| line.contains(&self.mark())) {
                 return Err(format!(
                     "{} was not written by slc. Remove it yourself first",
                     path.display()
@@ -305,7 +369,7 @@ impl Service {
                 write(path, text).map_err(|e| format!("{} · {e}", path.display()))
             })
             .and_then(|()| self.turn_on(!before.is_empty(), call));
-        // Half an installation would claim that automations start.
+        // Half an installation would claim that the command runs.
         result.map_err(|e| match self.uninstall(call) {
             Ok(_) => format!("{e}. Nothing was left behind"),
             Err(other) => format!("{e}. {other}"),
@@ -315,16 +379,16 @@ impl Service {
     fn turn_on(&self, again: bool, call: Call) -> Result<(), String> {
         match self.manager {
             Manager::Systemd => {
-                let timer = format!("{UNIT}.timer");
+                let unit = self.unit();
                 call(&["systemctl", "--user", "daemon-reload"])?;
-                call(&["systemctl", "--user", "enable", &timer])?;
-                // Also takes over a timer that was there and changed.
-                call(&["systemctl", "--user", "restart", &timer])
+                call(&["systemctl", "--user", "enable", &unit])?;
+                // Also takes over a unit that was there and changed.
+                call(&["systemctl", "--user", "restart", &unit])
             }
             Manager::Launchd => {
                 let domain = format!("gui/{}", self.user);
                 if again {
-                    let _ = call(&["launchctl", "bootout", &format!("{domain}/{LABEL}")]);
+                    let _ = call(&["launchctl", "bootout", &format!("{domain}/{}", self.unit())]);
                 }
                 let file = self.paths().remove(0);
                 call(&["launchctl", "bootstrap", &domain, &file.to_string_lossy()])
@@ -342,11 +406,10 @@ impl Service {
         }
         let mut problem = match self.manager {
             Manager::Systemd => {
-                let timer = format!("{UNIT}.timer");
-                call(&["systemctl", "--user", "disable", "--now", &timer]).err()
+                call(&["systemctl", "--user", "disable", "--now", &self.unit()]).err()
             }
             Manager::Launchd => {
-                let job = format!("gui/{}/{LABEL}", self.user);
+                let job = format!("gui/{}/{}", self.user, self.unit());
                 call(&["launchctl", "bootout", &job]).err()
             }
         };
@@ -367,37 +430,41 @@ impl Service {
         }
     }
 
-    /// Whether the service manager says that the timer is running.
+    /// Whether the service manager says that it is running.
     pub fn active(&self, call: Call) -> bool {
         let result = match self.manager {
             Manager::Systemd => {
-                let timer = format!("{UNIT}.timer");
-                call(&["systemctl", "--user", "is-active", "--quiet", &timer])
+                call(&["systemctl", "--user", "is-active", "--quiet", &self.unit()])
             }
             Manager::Launchd => {
-                let job = format!("gui/{}/{LABEL}", self.user);
+                let job = format!("gui/{}/{}", self.user, self.unit());
                 call(&["launchctl", "print", &job])
             }
         };
-        self.enabled() && result.is_ok()
+        self.installed() && result.is_ok()
     }
 }
 
-/// Run a command of the service manager for real.
-pub fn call(words: &[&str]) -> Result<(), String> {
-    let output = Command::new(words[0]).args(&words[1..]).output();
-    let output = output.map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            format!("There is no {} here. Use slc auto serve instead", words[0])
+impl Job {
+    /// Run a command of the service manager for real.
+    pub fn call(&self, words: &[&str]) -> Result<(), String> {
+        let output = Command::new(words[0]).args(&words[1..]).output();
+        let output = output.map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                format!(
+                    "There is no {} here. Use {} instead",
+                    words[0], self.instead
+                )
+            }
+            _ => format!("{} · {e}", words[0]),
+        })?;
+        if output.status.success() {
+            return Ok(());
         }
-        _ => format!("{} · {e}", words[0]),
-    })?;
-    if output.status.success() {
-        return Ok(());
+        let text = String::from_utf8_lossy(&output.stderr);
+        let line = text.trim().lines().next().unwrap_or("it failed").to_owned();
+        Err(format!("{} · {line}", words.join(" ")))
     }
-    let text = String::from_utf8_lossy(&output.stderr);
-    let line = text.trim().lines().next().unwrap_or("it failed").to_owned();
-    Err(format!("{} · {line}", words.join(" ")))
 }
 
 #[cfg(test)]
@@ -405,8 +472,12 @@ mod tests {
     use super::*;
     use std::{cell::RefCell, os::unix::fs::symlink};
 
-    fn service(manager: Manager, folder: &Path) -> Service {
+    const AUTO: &Job = &crate::automation::SERVICE;
+    const TELEGRAM: &Job = &crate::telegram::SERVICE;
+
+    fn service(job: &'static Job, manager: Manager, folder: &Path) -> Service {
         Service {
+            job,
             manager,
             folder: folder.to_owned(),
             user: 7,
@@ -419,10 +490,13 @@ mod tests {
 
     #[test]
     fn an_installation_leaves_nothing_behind() {
-        for manager in [Manager::Systemd, Manager::Launchd] {
+        for (job, manager) in [AUTO, TELEGRAM]
+            .into_iter()
+            .flat_map(|job| [(job, Manager::Systemd), (job, Manager::Launchd)])
+        {
             let temp = tempfile::tempdir().unwrap();
             let folder = temp.path().join("new");
-            let service = service(manager, &folder);
+            let service = service(job, manager, &folder);
             let calls = RefCell::new(vec![]);
             let ok = |words: &[&str]| {
                 calls.borrow_mut().push(words.join(" "));
@@ -472,16 +546,36 @@ mod tests {
     #[test]
     fn files_hold_any_path_and_value() {
         let temp = tempfile::tempdir().unwrap();
-        let files = service(Manager::Systemd, temp.path()).render("/my \"50%\"/slc", &vars());
+        let files = service(AUTO, Manager::Systemd, temp.path()).render("/my \"50%\"/slc", &vars());
         let text = &files[0].1;
         assert!(
             text.contains("ExecStart=\"/my \\\"50%%\\\"/slc\" auto tick\n"),
             "{text}"
         );
         assert!(text.contains("Environment=\"PATH=/a b:/50%%/\\\"x\\\"&<y>\"\n"));
-        let files = service(Manager::Launchd, temp.path()).render("/a&b", &vars());
+        let files = service(AUTO, Manager::Launchd, temp.path()).render("/a&b", &vars());
         assert!(files[0].1.contains("<string>/a&amp;b</string>"));
         assert!(files[0].1.contains("&amp;&lt;y&gt;</string>"));
+    }
+
+    #[test]
+    fn a_command_without_a_timer_stays_and_starts_again() {
+        let folder = Path::new("/units");
+        let unit = service(TELEGRAM, Manager::Systemd, folder).render("/slc", &vars());
+        assert_eq!(unit.len(), 1);
+        assert_eq!(unit[0].0, folder.join("slc-telegram.service"));
+        for line in [
+            "ExecStart=\"/slc\" telegram serve",
+            "Restart=on-failure",
+            "WantedBy=default.target",
+        ] {
+            assert!(unit[0].1.lines().any(|l| l == line), "{line}");
+        }
+        let agent = service(TELEGRAM, Manager::Launchd, folder).render("/slc", &vars());
+        assert!(agent[0].1.contains("<key>KeepAlive</key>"));
+        assert!(!agent[0].1.contains("StartCalendarInterval"));
+        let timer = service(AUTO, Manager::Systemd, folder).render("/slc", &vars());
+        assert!(timer[0].1.contains("Type=oneshot") && timer[1].1.contains("OnCalendar="));
     }
 
     #[test]

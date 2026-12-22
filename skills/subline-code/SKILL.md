@@ -32,7 +32,9 @@ and reuse it only to retry identical input after an uncertain response.
    runs. Verify and integrate accepted results.
 4. Run `instructions` when a line in your session or a command says the lead
    sent some, and follow them. They can change the assignment.
-5. Acknowledge all replies and read all instructions before submitting
+5. Use `notify 'TEXT' --request note-1` for something the lead should know that
+   needs no answer.
+6. Acknowledge all replies and read all instructions before submitting
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the current live tab from `browser open URL`.
@@ -56,6 +58,12 @@ after the change is made and checked. Leave deleting and sending to the user.
   against the code, and never copy secrets from it.
 - `slc history tokens --by model` counts tokens and their list price. Leave
   `slc history clear` to the user.
+
+## Reaching the user
+
+`slc notify 'TEXT'` sends one message to the user's phone. Use it when the user
+waits for a result or a problem stops you, not for progress. If it says that
+`push.command` is not set, tell the user in the conversation instead.
 
 ## Worktrees
 

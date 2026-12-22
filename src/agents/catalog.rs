@@ -208,7 +208,7 @@ pub fn names() -> String {
     names.join(", ")
 }
 
-fn find(name: &str) -> Result<Agent, String> {
+pub fn find(name: &str) -> Result<Agent, String> {
     let (agents, _) = all();
     let agent = agents.into_iter().find(|a| a.id == name);
     agent.ok_or_else(|| format!("Unknown agent {name:?}. Use one of {}", names()))
