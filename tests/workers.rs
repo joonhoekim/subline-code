@@ -681,3 +681,39 @@ fn a_draft_the_daemon_does_not_know_of_is_neither_sent_nor_lost() {
     assert!(typed(root, "1").is_empty());
     fs::write(root.join("done-1"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn the_helper_belongs_to_no_worker_and_outlives_the_one_that_started_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_lead(root, "lead");
+    let go = "touch ready; until [ -e go ]; do sleep 0.05; done";
+    let delegate = format!("{go}; \"$SUBLINE_CODE_BIN\" delegate child -- sh -c '{WAIT}'; {WAIT}");
+    for (task, script) in [("T1", delegate.as_str()), ("T2", WAIT)] {
+        led(root, "lead", &["task", "new", task]);
+        led(
+            root,
+            "lead",
+            &["task", "start", task, "--", "sh", "-c", script],
+        );
+    }
+    until(|| root.join("ready").exists() && root.join("up-2").exists());
+    // Waking is on and no helper runs, as after one was killed.
+    let mut db = subline_core::Store::open(&root.join("state")).unwrap();
+    db.set_waking(1, Some("sh"), None).unwrap();
+    let watching = || led(root, "lead", &["task", "wake", "status"]).contains("helper  watching");
+    assert!(!watching());
+    // Only the supervisor of the delegated run is there to start one.
+    fs::write(root.join("go"), "").unwrap();
+    until(|| root.join("up-3").exists());
+    until(watching);
+    let report = led(root, "lead", &["task", "stop", "R1", "enough", "--end"]);
+    assert!(report.contains("R3  ended session #"), "{report}");
+    assert!(report.contains("Nothing else"), "{report}");
+    assert!(watching(), "R2 still runs");
+    led(root, "lead", &["task", "stop", "R2", "enough", "--end"]);
+    helper_ends(root);
+    fs::write(root.join("done-lead"), "").unwrap();
+}

@@ -172,18 +172,22 @@ fn start(db: &Store, dir: &Path, lead: i64) -> Result<()> {
     for name in ["RUN", "TOKEN", "TICKET", "TASK", "BIN", "PARENT"] {
         command.env_remove(format!("SUBLINE_CODE_{name}"));
     }
-    // SAFETY: setsid is async-signal-safe and only detaches the child from the
-    // session that is about to end.
+    // SAFETY: setsid, fork and _exit are async-signal-safe. The helper leaves the
+    // session that is about to end, and the process tree of a worker that starts
+    // it, which `stop --end` ends and reports on.
     unsafe {
         command.pre_exec(|| {
             if nix::libc::setsid() == -1 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(())
+            match nix::libc::fork() {
+                -1 => Err(io::Error::last_os_error()),
+                0 => Ok(()),
+                _ => nix::libc::_exit(0),
+            }
         });
     }
-    let mut child = command.spawn()?;
-    thread::spawn(move || child.wait());
+    command.spawn()?.wait()?;
     Ok(())
 }
 
