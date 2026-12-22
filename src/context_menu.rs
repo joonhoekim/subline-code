@@ -2,8 +2,8 @@
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
     AgentAction, BranchAction, ChangeAction, CommitAction, ExplorerAction, FileAction, ForgeAction,
-    HistoryAction, ProjectAction, QuickAction, ReadAction, ResourceAction, ReviewAction,
-    SearchAction, SelectionAction, SessionAction, TabAction, ToolAction, ViewAction,
+    HistoryAction, ListingAction, ProjectAction, QuickAction, ReadAction, ResourceAction,
+    ReviewAction, SearchAction, SelectionAction, SessionAction, TabAction, ToolAction, ViewAction,
     WorktreeAction, command, explorer::Verb,
 };
 use crate::{Action, App, Page, Panel, Worktree, files::Preview, theme};
@@ -437,6 +437,13 @@ impl App {
                         Run(Action::Projects(ProjectAction::Settings(i))),
                     );
                 }
+                for (label, delta) in [("Move up", -1), ("Move down", 1)] {
+                    let first = tree.folder.is_none() && self.own_order();
+                    if first && self.beside_row(i, delta, true).is_some() {
+                        let action = ListingAction::MoveProject(i, delta);
+                        add(label, Run(Action::Listing(action)));
+                    }
+                }
                 add(command::automations::OPEN.name, Run(Action::Automations));
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
@@ -469,6 +476,24 @@ impl App {
                         command::worktrees::SETUP.name,
                         Run(Action::Worktrees(WorktreeAction::Setup(i))),
                     );
+                }
+                add(
+                    command::worktrees::NAME.name,
+                    Run(Action::Worktrees(WorktreeAction::Name(i))),
+                );
+                let unread = self.need(i) == crate::listing::Need::New;
+                let label = if unread {
+                    "Mark as read"
+                } else {
+                    command::listing::UNREAD.name
+                };
+                let action = ListingAction::Unread(i, !unread);
+                add(label, Run(Action::Listing(action)));
+                for (label, delta) in [("Move up", -1), ("Move down", 1)] {
+                    if self.own_order() && self.beside_row(i, delta, false).is_some() {
+                        let action = ListingAction::Move(i, delta);
+                        add(label, Run(Action::Listing(action)));
+                    }
                 }
                 add("Copy path", Copy(tree.root.clone()));
                 if command::worktrees::linked(tree) {
@@ -585,6 +610,33 @@ impl App {
         let Some(choices) = self.choices(origin) else {
             return;
         };
+        self.show_menu(origin, choices);
+    }
+
+    /// What can be chosen for the list of worktrees, below its button.
+    pub fn open_arrange_menu(&mut self) {
+        let Some(w) = self.trees.get(self.selected) else {
+            return;
+        };
+        let rows = self.arrange_menu().into_iter();
+        let choices = Choices {
+            root: w.tree.root.clone(),
+            paths: true,
+            rows: rows
+                .map(|(name, action)| (name, Item::Run(action)))
+                .collect(),
+            ..Choices::default()
+        };
+        let button = |action: &Action| *action == Action::Listing(ListingAction::Menu);
+        let mut targets = self.layout.targets.iter();
+        let origin = targets.find(|(_, action)| button(action));
+        let origin = origin.map_or(Position::new(0, 1), |(area, _)| {
+            Position::new(area.x, area.y + 1)
+        });
+        self.show_menu(origin, choices);
+    }
+
+    fn show_menu(&mut self, origin: Position, choices: Choices) {
         let a = self.layout.screen;
         let width = (choices
             .rows

@@ -16,6 +16,7 @@ pub mod history;
 pub mod incoming;
 mod input;
 pub mod links;
+pub mod listing;
 pub mod past;
 pub mod projects;
 pub mod quick;
@@ -46,6 +47,7 @@ pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use history::HistoryAction;
 pub use incoming::IncomingAction;
+pub use listing::ListingAction;
 pub use past::PastAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
@@ -67,8 +69,8 @@ pub mod command {
     pub use super::commands::general;
     pub use super::{
         agents, automations, before, blame, branch, commit, explorer, files, forge, history,
-        projects, quick, resources, review, search, selection, sessions, tabs, tools, transcript,
-        view, worktrees,
+        listing, projects, quick, resources, review, search, selection, sessions, tabs, tools,
+        transcript, view, worktrees,
     };
 }
 
@@ -98,6 +100,7 @@ use std::{
 pub enum Action {
     Projects(ProjectAction),
     Worktrees(WorktreeAction),
+    Listing(ListingAction),
     Sessions(SessionAction),
     Agents(AgentAction),
     Before(BeforeAction),
@@ -150,6 +153,7 @@ impl Action {
     fn keeps_terminal(self) -> bool {
         match self {
             Action::Projects(a) => a.keeps_terminal(),
+            Action::Listing(a) => a.keeps_terminal(),
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
@@ -233,6 +237,10 @@ pub struct App {
     pub incoming: incoming::Incoming,
     pub links: links::Links,
     pub jump: crate::jump::History,
+    /// Names and notes of the worktrees, which all windows share.
+    pub labels: crate::labels::Labels,
+    pub listing: crate::listing::Listing,
+    pub facts: crate::facts::Known,
     pub forge: crate::forge::Forge,
     pub explorer: explorer::Explorer,
     pub pictures: crate::pictures::Pictures,
@@ -318,6 +326,9 @@ impl App {
             incoming: Default::default(),
             links: Default::default(),
             jump: Default::default(),
+            labels: Default::default(),
+            listing: Default::default(),
+            facts: Default::default(),
             forge: Default::default(),
             explorer: Default::default(),
             pictures: Default::default(),
@@ -348,9 +359,13 @@ impl App {
         if !action.keeps_terminal() {
             self.leave_terminal();
         }
+        if !matches!(action, Action::Listing(_)) {
+            self.listing.typing = false;
+        }
         match action {
             Action::Projects(a) => a.run(self)?,
             Action::Worktrees(a) => a.run(self)?,
+            Action::Listing(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
             Action::Agents(a) => a.run(self)?,
             Action::Before(a) => a.run(self)?,
@@ -419,6 +434,9 @@ impl App {
         let searched = self.poll_search() | self.poll_histories() | self.poll_blames();
         self.poll_past();
         self.note_place();
+        self.note_visit();
+        self.note_looked();
+        let arranged = self.poll_listing();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
             || self.poll_requests()
@@ -436,5 +454,6 @@ impl App {
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
             || searched
             || asked
+            || arranged
     }
 }

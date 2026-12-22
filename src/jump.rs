@@ -201,12 +201,13 @@ impl App {
 }
 
 /// The project and branch of a worktree, as Workspace shows them.
-fn worktree(w: &crate::Worktree) -> String {
+fn worktree(app: &App, w: &crate::Worktree) -> String {
     let project = ui::label(&w.tree.project);
-    match clean(&w.tree.branch) {
-        branch if branch.is_empty() => project,
-        branch => format!("{project} · {branch}"),
-    }
+    let own = app.labels.name(&w.tree.root).map(clean);
+    let parts = [Some(project), own, Some(clean(&w.tree.branch))];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    let parts = parts.iter().filter(|part| !part.is_empty());
+    parts.map(String::as_str).collect::<Vec<_>>().join(" · ")
 }
 
 fn waits(session: &Session) -> bool {
@@ -248,7 +249,7 @@ fn entries(app: &App) -> Vec<Entry> {
         if shown.len() < RECENT {
             shown.push(place);
             let goal = Goal::Place(place.clone());
-            add(Group::Recent, label, worktree(w), goal, 0);
+            add(Group::Recent, label, worktree(app, w), goal, 0);
         }
     }
     for w in &app.trees {
@@ -262,7 +263,7 @@ fn entries(app: &App) -> Vec<Entry> {
             if waits(s) {
                 bonus += 40;
             }
-            let mut detail = worktree(w);
+            let mut detail = worktree(app, w);
             if s.title != s.name && !s.title.is_empty() {
                 detail = format!("{} · {detail}", s.name);
             }
@@ -285,7 +286,7 @@ fn entries(app: &App) -> Vec<Entry> {
                 root: root.clone(),
                 page: Some(t.page.clone()),
             });
-            let detail = format!("{} · {}", t.page.heading(w), worktree(w));
+            let detail = format!("{} · {}", t.page.heading(w), worktree(app, w));
             add(
                 Group::Tabs,
                 t.page.title(w),
@@ -300,7 +301,7 @@ fn entries(app: &App) -> Vec<Entry> {
         let bonus = recency(&|p| p.root == *root);
         let detail = clean(&root.to_string_lossy());
         let goal = Goal::Worktree(root.clone());
-        add(Group::Worktrees, worktree(w), detail, goal, bonus);
+        add(Group::Worktrees, worktree(app, w), detail, goal, bonus);
     }
     let mut project = None;
     for w in &app.trees {
@@ -337,7 +338,7 @@ fn entries(app: &App) -> Vec<Entry> {
             if w.tabs.iter().any(|t| t.page == page) {
                 continue;
             }
-            let detail = format!("{} · {}", page.heading(w), worktree(w));
+            let detail = format!("{} · {}", page.heading(w), worktree(app, w));
             let goal = Goal::File(root.clone(), path.clone());
             add(Group::Files, page.title(w), detail, goal, tab(root, &page));
         }
@@ -386,7 +387,7 @@ fn forge(app: &App, w: &crate::Worktree, add: &mut dyn FnMut(String, String, Goa
             root: root.clone(),
             page: Some(Page::Pull),
         });
-        let detail = format!("Pull request · {}", worktree(w));
+        let detail = format!("Pull request · {}", worktree(app, w));
         add(label, detail, goal, Some(Page::Pull));
     }
     let repo = pulls.projects.get(project).and_then(|p| p.repo.as_ref());
@@ -401,7 +402,7 @@ fn forge(app: &App, w: &crate::Worktree, add: &mut dyn FnMut(String, String, Goa
             What::Number => "Issue or pull request",
             What::Page => "Link",
         };
-        let detail = format!("{kind} · {}", worktree(w));
+        let detail = format!("{kind} · {}", worktree(app, w));
         let Some(number) = link.number else {
             add(clean(&link.url), detail, Goal::Web(link.url.clone()), None);
             continue;

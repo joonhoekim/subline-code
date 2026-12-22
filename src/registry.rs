@@ -140,6 +140,13 @@ fn add_folder_in(dir: &Path, path: &Path) -> io::Result<Vec<PathBuf>> {
     merge(dir, vec![path], false)
 }
 
+/// Put a project where another one is in the list of all windows.
+pub fn place(path: &Path, at: &Path) -> io::Result<Vec<PathBuf>> {
+    edit(&state()?, |list| {
+        crate::listing::shift(list, &path.to_owned(), &at.to_owned());
+    })
+}
+
 pub fn remove(path: &Path) -> io::Result<Vec<PathBuf>> {
     remove_in(&state()?, path)
 }

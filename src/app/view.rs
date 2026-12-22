@@ -147,9 +147,8 @@ fn step(app: &App, delta: i32) -> Action {
     if let Some(action) = page.and_then(|page| page.step(app, delta)) {
         return action;
     }
-    let next = app.selected.saturating_add_signed(delta as isize);
-    let last = app.trees.len().saturating_sub(1);
-    Action::Worktrees(WorktreeAction::Switch(next.min(last)))
+    let next = app.neighbour(delta, false).unwrap_or(app.selected);
+    Action::Worktrees(WorktreeAction::Switch(next))
 }
 
 fn enter(app: &App) -> Option<Action> {

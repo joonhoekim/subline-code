@@ -42,6 +42,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
 | `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/listing.rs`, `src/facts.rs`, `src/labels.rs` | The order, groups and filter of Workspace, what Git says about each worktree, and the user's names and notes |
 | `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
@@ -112,6 +113,16 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 - A shell can leave a project without ending its session. An open tab keeps its session in that worktree by ID in this window. Other sessions follow directories and parent links. A confirmed exit closes the matching tabs without transferring input to another session. An unexpected disappearance still pauses input.
 - An ordinary nested shell can supply a parent’s displayed state. The session feed retains the source ID so a click opens the right session across worktrees. Recent output can expire without another daemon update.
 - Shell creation leaves name allocation to the daemon. The workbench resolves the assigned name to its session ID while still attached, following renames and stopping on exit. Tabs and input use that ID. Labels use the session's own report even when a descendant supplies its displayed activity, so a question cannot rename the lead.
+
+## The list of worktrees
+
+An order that follows what agents do would move a row under the pointer. `src/listing.rs` therefore keeps the rows as they were last placed and makes a new order only when the pointer is outside the list, no dialog or filter is open and the last input is two seconds old. A choice of the user applies at once. A new worktree joins its project without moving the others, and one that is gone leaves. The line with details is there before anything is known, so an answer of Git never moves a row.
+
+A finished session counts as a new result until its terminal was in front in this window or somebody used it. The daemon alone cannot tell, because it keeps the state until input. Plain output is no result, or every running program would leave a mark.
+
+`src/facts.rs` reads one worktree with `git status` and asks which default branches contain its head. Only rows on screen are read, or all when merged ones are left out, a few at a time and seldom where Git is slow. A branch that is still at the commit it was made from is contained in the default branch, too, so its reflog decides whether it had anything to merge.
+
+Names, notes, the order within a project and the time of the last use live in `worktrees.json` in the state directory, by path. Windows send changes rather than the file, so two of them do not undo each other. A visit counts after five seconds, or walking through the list would change the order by last use.
 
 ## Agent coordination and visibility
 

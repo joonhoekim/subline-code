@@ -28,11 +28,22 @@ Open a regular folder to keep its own files and sessions alongside the Git proje
 
 A live agent appears below its **folder** or branch. Click its name to open the session. The number beside the arrow counts the lead and its linked agents. Click the arrow to show or hide the whole tree, or press `o` with Workspace focused to toggle all teams in the selected worktree. Expanding a team leaves terminal input where it is.
 
-An agent working in a child repository stays under its lead in this tree. Opening the agent selects its own worktree. Independent sessions each get a row. The tree follows parent links reported by the terminal daemon. Work inside a single session has no separate rows.
+### Finding and arranging worktrees
 
-Discovery leaves the shared project list unchanged. A separately added repository appears once under its parent and stays available if you remove the parent. Removing only the repository's registration leaves it visible through the parent. Press `r` to check for changes immediately, including in isolated mode.
+Press `G` with Workspace focused and type part of a project, branch, name or note. Each word must match. ↑ ↓ choose a row, Enter opens it and Esc shows everything again.
 
-Run `slc` to reopen the shared project list. If the list is empty, it adds the current directory unless it is your home directory. The subline-terminal button uses `slc --window` to skip this initial addition. Press `-` to request removal of the current project from all windows. Its files, worktrees and sessions remain intact.
+**≡** above the list, or `V`, has everything about how it looks:
+
+- **Order**: your own, by name, by last use, or those that need you first. In your own order, drag a worktree within its project, or a project by its heading. The right-click menu has **Move up** and **Move down**. The main checkout comes first in the orders that sort. The order of projects is shared by all windows, like the list itself.
+- **Group by** project or by state: **Needs you**, **New results**, **Working** and **Quiet**.
+- **Show** all worktrees, all but merged ones, or only those with sessions. The last line says how many are left out, and a click shows them. The selected worktree and those that need you always stay.
+- **Details** adds a second line: the branch of a named worktree, commits to push **↑** and pull **↓**, changed files **±**, ports and your note.
+
+These choices last as long as the window. **Settings** has the defaults. Rows never move while the pointer is over the list, while you type or shortly after. They take their new places once you look elsewhere.
+
+**Name and note…** in the right-click menu gives a worktree a name to show in place of its branch, and a note. Both stay when its sessions end, and every window shows them. Overview shows them, too, and **Jump** finds the name.
+
+A **•** marks a worktree whose agent finished while you were elsewhere. Opening its terminal clears the mark. **Mark as unread** in the menu sets it by hand until you come back, and **Mark as read** clears it. The heading of a folded project shows the mark and how many worktrees wait for you.
 
 ### Adding projects
 
@@ -751,6 +762,7 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| G / V | Filter worktrees / order, groups and details of the list |
 | D | Remove the selected worktree, after a question |
 | P | Open the settings of the current project |
 | Tab | Switch sidebar |

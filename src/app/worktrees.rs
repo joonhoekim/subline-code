@@ -2,6 +2,7 @@
 use super::*;
 
 use crate::{
+    labels,
     project_settings::Script,
     projects::{self, Tree},
     remove,
@@ -15,6 +16,8 @@ pub enum WorktreeAction {
     /// Run the project's setup command again.
     Setup(usize),
     Remove(usize),
+    /// Its name in the list and a note.
+    Name(usize),
     Refresh,
 }
 
@@ -45,13 +48,22 @@ pub const REMOVE: Command = Command {
     action: |app| Some(Action::Worktrees(WorktreeAction::Remove(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| linked(&w.tree)),
 };
+pub const NAME: Command = Command {
+    id: "worktrees.name",
+    name: "Name and note…",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| Some(Action::Worktrees(WorktreeAction::Name(app.selected))),
+    available: |app| !app.trees.is_empty(),
+};
 pub const NEXT: Command = Command {
     id: "worktrees.next",
     name: "Next worktree",
     place: Place::Window,
     bindings: &[Binding::new(Key::Right), char('l')],
     help: HelpRow::Row(&["worktrees.previous", "worktrees.next"], "Switch worktree"),
-    action: |app| cycle(app, 1),
+    action: |app| step(app, 1),
     available: |app| app.trees.len() > 1,
 };
 pub const PREVIOUS: Command = Command {
@@ -60,7 +72,7 @@ pub const PREVIOUS: Command = Command {
     place: Place::Window,
     bindings: &[Binding::new(Key::Left), char('h')],
     help: HelpRow::Shared,
-    action: |app| cycle(app, app.trees.len().saturating_sub(1)),
+    action: |app| step(app, -1),
     available: |app| app.trees.len() > 1,
 };
 pub const REFRESH: Command = Command {
@@ -78,8 +90,8 @@ pub fn linked(tree: &Tree) -> bool {
     tree.git && tree.root != tree.project
 }
 
-fn cycle(app: &App, step: usize) -> Option<Action> {
-    let next = (app.selected + step).checked_rem(app.trees.len())?;
+fn step(app: &App, delta: i32) -> Option<Action> {
+    let next = app.neighbour(delta, true)?;
     Some(Action::Worktrees(WorktreeAction::Switch(next)))
 }
 
@@ -151,6 +163,12 @@ impl WorktreeAction {
                     app.request_focus();
                 }
             }
+            Self::Name(i) => {
+                if let Some(w) = app.trees.get(i) {
+                    let dialog = labels::dialog::Dialog::new(app, &w.tree);
+                    app.overlay.open(dialog);
+                }
+            }
             Self::Refresh => app.refresh()?,
         }
         Ok(())
@@ -162,6 +180,9 @@ impl App {
         self.starting = None;
         self.remember();
         self.current_mut().files.show(None, 0)?;
+        if index != self.selected && self.labels.unread(&self.roots[index]) {
+            self.set_unread(index, false);
+        }
         self.selected = index;
         self.workspace_view.follow();
         self.collapsed.remove(&self.trees[index].tree.project);

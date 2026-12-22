@@ -16,6 +16,7 @@ pub fn run(
     let mut updates = sync::Updates::start();
     app.staging.trash = crate::changes::act::Trash::find();
     app.commits.store = crate::tasks::state_dir().ok();
+    app.labels.dir = crate::tasks::state_dir().ok();
     app.board.watch = Some(crate::decisions::requests::Watch::start());
     let mut dirty = true;
     loop {
@@ -108,6 +109,7 @@ pub fn run(
                         layout.save(&mut app)?;
                     }
                     app.notes.finish();
+                    app.labels.finish().map_err(io::Error::other)?;
                     app.pictures.clear();
                     return Ok(());
                 }

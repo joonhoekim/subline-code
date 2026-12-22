@@ -1,7 +1,7 @@
 use crate::app::{
     AgentAction, ChangeAction, Command, DecisionAction, ExplorerAction, FileAction, ForgeAction,
-    IncomingAction, PastAction, ProjectAction, ResourceAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    IncomingAction, ListingAction, PastAction, ProjectAction, ResourceAction, SearchAction,
+    SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
