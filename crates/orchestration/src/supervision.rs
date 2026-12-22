@@ -20,6 +20,7 @@ pub struct Scope {
     pub lead: Option<i64>,
     /// A canonical worktree.
     pub root: Option<PathBuf>,
+    pub objective: Option<i64>,
 }
 
 /// A run of a task, with what the store knows about its progress.
@@ -54,6 +55,12 @@ pub struct Assigned {
     pub approval: Option<(i64, String)>,
     /// Delegated tasks that still run or await review.
     pub open_children: u32,
+    /// The last line of progress, and when it came.
+    pub progress: Option<(String, i64)>,
+    /// The report says that the work could not be finished.
+    pub failed: bool,
+    /// When the usage limit of an open stall resets.
+    pub resets_ms: Option<i64>,
 }
 
 impl Store {
@@ -187,7 +194,8 @@ impl Store {
                 s.kind,s.reason,
                 (SELECT count(*) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
                 (SELECT min(sent_ms) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
-                a.id,a.summary
+                a.id,a.summary,g.body,g.at_ms,
+                coalesce((SELECT failed FROM run_reports WHERE run=r.id),0),s.resets_ms
              FROM runs r JOIN tasks t ON t.id=r.task
              JOIN run_roots rr ON rr.run=r.id
              LEFT JOIN run_leads l ON l.root_run=rr.root
@@ -201,8 +209,11 @@ impl Store {
              LEFT JOIN run_stalls s ON s.run=r.id AND s.cleared_ms IS NULL
              LEFT JOIN run_approvals a ON a.id=(SELECT min(id) FROM run_approvals
                                                 WHERE run=r.id AND over_ms IS NULL)
+             LEFT JOIN run_progress g ON g.id=(SELECT max(id) FROM run_progress WHERE run=r.id)
              WHERE (?1 IS NULL OR l.lead=?1) AND (?2 IS NULL OR t.root=?2)
-               AND CASE WHEN ?3 IS NULL THEN r.id=t.current_run ELSE r.id IN (
+               AND (?4 IS NULL OR t.id IN (SELECT task FROM task_objectives WHERE objective=?4))
+               AND CASE WHEN ?3 IS NULL THEN r.id=t.current_run
+                 AND NOT EXISTS (SELECT 1 FROM cancelled_tasks WHERE task=t.id) ELSE r.id IN (
                  WITH RECURSIVE below(run) AS (
                    SELECT ?3
                    UNION
@@ -212,7 +223,7 @@ impl Store {
                  SELECT run FROM below) END
              ORDER BY r.id",
         )?;
-        let rows = stmt.query_map(params![scope.lead, root, tree], |r| {
+        let rows = stmt.query_map(params![scope.lead, root, tree, scope.objective], |r| {
             let session: Option<String> = r.get(7)?;
             let place = match (
                 r.get::<_, Option<Vec<u8>>>(8)?,
@@ -255,6 +266,12 @@ impl Store {
                     .get::<_, Option<i64>>(23)?
                     .map(|id| r.get(24).map(|text| (id, text)))
                     .transpose()?,
+                progress: r
+                    .get::<_, Option<String>>(25)?
+                    .map(|body| r.get(26).map(|at| (body, at)))
+                    .transpose()?,
+                failed: r.get(27)?,
+                resets_ms: r.get(28)?,
                 stall: stall
                     .map(|kind| r.get(20).map(|reason| (kind, reason)))
                     .transpose()?,

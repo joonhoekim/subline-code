@@ -82,7 +82,9 @@ impl Store {
         let (_, remaining) = budget(&tx, parent.run)?;
         let children = tx
             .prepare_cached(
-                "SELECT t.id,r.id,t.goal,r.state,
+                "SELECT t.id,r.id,t.goal,
+                    CASE WHEN EXISTS(SELECT 1 FROM cancelled_tasks WHERE task=t.id)
+                         THEN 'cancelled' ELSE r.state END,
                     CASE WHEN r.state='closed' THEN r.result END,
                     CASE WHEN r.state='closed' THEN r.evidence END
              FROM delegations d JOIN tasks t ON t.id=d.task JOIN runs r ON r.id=t.current_run

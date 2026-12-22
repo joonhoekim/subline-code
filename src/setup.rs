@@ -69,6 +69,22 @@ fn command(text: &str, after: &After) -> Vec<String> {
     words
 }
 
+/// Run the command here, on this terminal, for a program that starts after it.
+pub fn run_here(tree: &Tree, text: &str) -> std::io::Result<std::process::ExitStatus> {
+    println!("Setup in {}\n\n{text}\n", tree.root.display());
+    let variables = variables(tree);
+    let variables = variables.iter().filter_map(|v| {
+        let at = v.iter().position(|b| *b == b'=')?;
+        Some((OsStr::from_bytes(&v[..at]), OsStr::from_bytes(&v[at + 1..])))
+    });
+    std::process::Command::new("/bin/sh")
+        .args(["-ec", text])
+        .current_dir(&tree.root)
+        .env_remove("SUBLINE_CODE_TICKET")
+        .envs(variables)
+        .status()
+}
+
 fn program(command: &[String]) -> &str {
     let first = command.first().map_or("", String::as_str);
     first.rsplit('/').next().unwrap_or(first)

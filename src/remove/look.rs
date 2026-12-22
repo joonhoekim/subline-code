@@ -711,7 +711,9 @@ fn tasks(state: &Path, root: &Path) -> Result<Vec<String>, String> {
         return Ok(vec![]);
     };
     let tasks = store.list(root).map_err(failed)?;
-    let open = tasks.iter().filter(|t| t.state() != "closed");
+    let open = tasks
+        .iter()
+        .filter(|t| !matches!(t.state(), "closed" | "cancelled"));
     Ok(open
         .map(|t| {
             format!(
