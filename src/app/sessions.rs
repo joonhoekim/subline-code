@@ -201,8 +201,13 @@ impl App {
 
     pub fn update(&mut self, update: Result<Vec<Session>, String>) -> bool {
         let offline = update.is_err();
+        let wrong_version = update
+            .as_ref()
+            .err()
+            .and_then(|e| sessions::wrong_version(e));
         let rows = update.unwrap_or_default();
-        let mut changed = self.offline != offline;
+        let mut changed = self.offline != offline || self.wrong_version != wrong_version;
+        self.wrong_version = wrong_version;
         if !offline {
             changed |= self.refresh_layout(&rows);
         }

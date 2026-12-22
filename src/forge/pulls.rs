@@ -152,22 +152,27 @@ struct Answer {
     scarce: Option<u64>,
 }
 
+/// Compares what is written. `Path` compares part by part, which adds up in
+/// the event loop with many projects and worktrees.
+fn same(a: &Path, b: &Path) -> bool {
+    a.as_os_str() == b.as_os_str()
+}
+
 /// The worktrees of `project` that Git knows a branch for.
-fn trees(app: &App, project: &Path) -> Vec<(PathBuf, String)> {
+fn trees<'a>(app: &'a App, project: &'a Path) -> impl Iterator<Item = (&'a Path, &'a str)> {
     app.trees
         .iter()
-        .filter(|w| w.tree.git && w.tree.project == project)
-        .map(|w| (w.tree.root.clone(), w.tree.branch.clone()))
-        .collect()
+        .filter(move |w| w.tree.git && same(&w.tree.project, project))
+        .map(|w| (w.tree.root.as_path(), w.tree.branch.as_str()))
 }
 
 /// The projects that show pull requests now, the selected one first.
 fn on_screen(app: &App) -> Vec<&Path> {
-    let mut found = vec![];
+    let mut found: Vec<&Path> = vec![];
     let mut add = |i: usize| {
         if let Some(w) = app.trees.get(i)
             && w.tree.git
-            && !found.contains(&w.tree.project.as_path())
+            && !found.iter().any(|p| same(p, &w.tree.project))
         {
             found.push(w.tree.project.as_path());
         }
@@ -213,13 +218,17 @@ impl Job for PullJob {
             let watched = selected.is_some_and(|p| p == project);
             let known = pulls.projects.get(project);
             // A new worktree or another branch is a new question.
-            let trees = trees(app, project);
-            if known.is_some_and(|p| p.due(watched) > now && p.asked == trees) {
+            let asked = |p: &Project| {
+                let asked = p.asked.iter().map(|(r, b)| (r.as_os_str(), b.as_str()));
+                asked.eq(trees(app, project).map(|(r, b)| (r.as_os_str(), b)))
+            };
+            if known.is_some_and(|p| p.due(watched) > now && asked(p)) {
                 return None;
             }
+            let trees = trees(app, project).map(|(root, branch)| (root.into(), branch.into()));
             Some(Self {
                 project: project.to_owned(),
-                trees,
+                trees: trees.collect(),
                 saved_only: known.is_none(),
                 force: known.is_some_and(|p| p.force),
                 wish: known.map_or(0, |p| p.wish),

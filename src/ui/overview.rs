@@ -94,6 +94,11 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
                 palette.muted
             }),
         );
+        let reason = app.wrong_version.iter().flatten();
+        for (i, line) in reason.enumerate() {
+            let line = line.as_str().fg(palette.muted);
+            row(f, area, top + 1 + i as u16, line);
+        }
     }
     for (i, s) in w.sessions.iter().skip(first).take(capacity).enumerate() {
         let r = Rect::new(area.x, area.y + top + 2 * i as u16, area.width, 2);

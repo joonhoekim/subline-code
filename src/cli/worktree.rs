@@ -73,6 +73,6 @@ pub(super) fn one_line(error: impl AsRef<str>) -> Error {
 
 pub(super) fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
     let (i, mut trees) = super::discover(folder)?;
-    ensure!(trees[i].git, "A Git checkout is required");
+    ensure!(trees[i].git, crate::projects::no_checkout());
     Ok(trees.swap_remove(i))
 }

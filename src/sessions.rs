@@ -137,8 +137,33 @@ fn handshake(socket: &mut (impl io::Read + io::Write)) -> io::Result<()> {
     )?;
     match receive(socket)? {
         Notice::Hello { version, .. } if version == wire::VERSION => Ok(()),
+        Notice::Hello { version, .. } => Err(io::Error::other(other_protocol(version))),
         _ => Err(io::Error::other("Incompatible subline-terminal daemon")),
     }
+}
+
+/// The start of what `other_protocol` says.
+const OTHER_PROTOCOL: &str = "The session service speaks protocol";
+
+/// Two sentences: what is wrong, then what to do. Sessions survive both ways.
+fn other_protocol(theirs: u32) -> String {
+    let remedy = if theirs < wire::VERSION {
+        "Run subline-terminal daemon restart from the same version as this slc"
+    } else {
+        "Install the slc of the same version as the service"
+    };
+    format!(
+        "{OTHER_PROTOCOL} {theirs} and this slc {}. {remedy}. Sessions go on",
+        wire::VERSION
+    )
+}
+
+/// The parts of `error` to show in place of the list of sessions, when the
+/// service runs and only its version is wrong.
+pub fn wrong_version(error: &str) -> Option<Vec<String>> {
+    error
+        .starts_with(OTHER_PROTOCOL)
+        .then(|| error.split(". ").map(str::to_owned).collect())
 }
 
 pub(crate) fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
@@ -645,7 +670,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(handshake(&mut peer).is_err());
+        let error = handshake(&mut peer).unwrap_err().to_string();
+        assert!(wrong_version(&error).is_some(), "{error}");
         assert!(matches!(
             wire::read::<Request>(&mut peer).unwrap(),
             Some(Request::Hello {
@@ -653,6 +679,16 @@ mod tests {
             })
         ));
         assert!(peer.is_empty());
+    }
+
+    #[test]
+    fn another_version_of_the_service_is_told_with_the_side_to_update() {
+        let older = other_protocol(wire::VERSION - 1);
+        assert!(older.contains("daemon restart"), "{older}");
+        let newer = other_protocol(wire::VERSION + 1);
+        assert!(newer.contains("Install the slc"), "{newer}");
+        assert_eq!(wrong_version(&older).unwrap().len(), 3);
+        assert_eq!(wrong_version("Connection refused (os error 111)"), None);
     }
 
     fn entry(

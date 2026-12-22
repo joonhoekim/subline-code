@@ -121,6 +121,9 @@ fn start() -> io::Result<()> {
     if let Err(e) = theme::init(app.preferences.theme.preset()) {
         app.failed("Theme", &e);
     }
+    if app.error.is_none() && projects::git_missing() {
+        app.error = Some("git is not on PATH · repositories open as plain folders".into());
+    }
     let keys = keys::load();
     if let Some(problem) = keys.problems.first().filter(|_| app.error.is_none()) {
         let more = match keys.problems.len() {

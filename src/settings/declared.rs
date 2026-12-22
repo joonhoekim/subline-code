@@ -123,7 +123,10 @@ impl Preferences {
     pub(super) fn to_json(self) -> serde_json::Result<String> {
         let general = serde_json::to_string_pretty(&self)?;
         let mut text = general.trim_end_matches("\n}").to_owned();
-        for (setting, choice) in DECLARED.iter().zip(self.declared.0) {
+        // An slc from before a setting refuses the whole file when it names one.
+        // Such a file is written only once the user has chosen something new.
+        let chosen = DECLARED.iter().zip(self.declared.0);
+        for (setting, choice) in chosen.filter(|(s, choice)| s.default != *choice) {
             text += &format!(",\n  \"{}\": {}", setting.key, setting.value(choice));
         }
         Ok(text + "\n}\n")
@@ -188,7 +191,15 @@ mod tests {
         let mut prefs = Preferences::default();
         for setting in DECLARED {
             assert_eq!(prefs.choice(setting), usize::from(setting.default));
-            prefs.choose(setting, setting.options().len() - 1);
+        }
+        // As the file was before there were declared settings: an earlier slc
+        // reads it until something new is chosen.
+        let known = "\"waiting_effect\": \"breathe\"\n}\n";
+        assert!(prefs.to_json().unwrap().ends_with(known));
+        for setting in DECLARED {
+            let last = setting.options().len() - 1;
+            let other = if setting.default == 0 { last } else { 0 };
+            prefs.choose(setting, other);
         }
         let text = prefs.to_json().unwrap();
         assert!(
