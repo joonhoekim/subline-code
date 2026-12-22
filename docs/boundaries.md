@@ -15,6 +15,7 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Running
 
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
+- Only the user chooses that an agent acts without asking for permission, by a default or by a command of their own. An agent that asks `slc` for this is refused. This guards against mistakes and is no security boundary.
 - From a paired chat, only an agent in a project the user allowed on the computer can be started.
 - A repository can propose a setup command and quick commands in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - Ignored files of a project, such as `.env`, are copied into a worktree of a fork's pull request only after the user saw their names and agreed.
