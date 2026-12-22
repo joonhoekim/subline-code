@@ -1,4 +1,4 @@
-use crate::app::{CommitAction, FileAction, StagingAction, TabAction, ViewAction};
+use crate::app::{CommitAction, FileAction, ReviewAction, StagingAction, TabAction, ViewAction};
 use crate::{Action, App, Panel, panes::Divider};
 use crossterm::event::{
     KeyModifiers,
@@ -9,9 +9,14 @@ use crossterm::event::{
 use ratatui::layout::Position;
 
 pub enum Drag {
-    Tab { index: usize, at: Option<Position> },
+    Tab {
+        index: usize,
+        at: Option<Position>,
+    },
     Border(Divider),
     Sidebar(usize),
+    /// Select lines of the diff in a tab.
+    Lines(usize),
 }
 
 impl App {
@@ -31,6 +36,7 @@ impl App {
         match m.kind {
             Down(Right) => {
                 self.drag = None;
+                self.point_for_menu(p);
                 self.open_menu(p);
             }
             Down(Left) => {
@@ -60,6 +66,17 @@ impl App {
                         };
                         return self.act(Action::Staging(mark));
                     } else {
+                        if let Action::Review(ReviewAction::Point(tab, row, _)) = action {
+                            if m.modifiers.contains(KeyModifiers::SHIFT)
+                                && self.current().active == Some(tab)
+                            {
+                                self.look(Some(tab), |view| view.point(row, None, true));
+                                return Ok(true);
+                            }
+                            let kept = self.act(action);
+                            self.drag = Some(Drag::Lines(tab));
+                            return kept;
+                        }
                         return self.act(action);
                     }
                 } else if let Some(d) = self
@@ -95,6 +112,21 @@ impl App {
                     Drag::Border(d) => {
                         if let Some(tree) = self.current_mut().dock.as_mut() {
                             tree.resize(&d.path, d.ratio(p))
+                        }
+                    }
+                    Drag::Lines(tab) => {
+                        let tab = *tab;
+                        if let Some(Action::Review(ReviewAction::Point(to, row, _))) =
+                            self.layout.hit(p)
+                        {
+                            if to == tab {
+                                self.look(Some(tab), |view| view.drag(row));
+                            }
+                        } else if !release && !self.layout.body.contains(p) {
+                            // Past an edge the text follows.
+                            let up = p.y < self.layout.body.y;
+                            let by = if up { -1 } else { 1 };
+                            self.look(Some(tab), |view| view.step(by, true));
                         }
                     }
                     Drag::Sidebar(i) => {
@@ -162,13 +194,16 @@ impl App {
                         || m.modifiers.contains(KeyModifiers::SHIFT))
                     && let Some(pane) = self.layout.geometry.at(p)
                     && pane.body().contains(p)
-                    && self.file_preview(pane.tab).is_some() =>
+                    && (self.file_preview(pane.tab).is_some() || self.view(pane.tab).is_some()) =>
             {
                 let delta = if matches!(m.kind, ScrollLeft | ScrollUp) {
                     -4
                 } else {
                     4
                 };
+                if self.view(pane.tab).is_some() {
+                    return self.act(Action::Review(ReviewAction::Pan(pane.tab, delta)));
+                }
                 return self.act(Action::Files(FileAction::Pan(pane.tab, delta)));
             }
             ScrollUp | ScrollDown if self.drag.is_none() => {

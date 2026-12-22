@@ -847,14 +847,14 @@ mod tests {
         draw(&mut app);
         click(
             &mut app,
-            Control::Jump(Field::Declared(&crate::files::WRAP)),
+            Control::Jump(Field::Declared(&crate::diff::SPLIT)),
         );
         draw(&mut app);
         click(
             &mut app,
-            Control::Choose(Field::Declared(&crate::files::WRAP), 1),
+            Control::Choose(Field::Declared(&crate::diff::SPLIT), 1),
         );
-        assert!(app.preferences.on(&crate::files::WRAP));
+        assert!(app.preferences.on(&crate::diff::SPLIT));
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
         settings_event(
@@ -869,9 +869,9 @@ mod tests {
         draw(&mut app);
         click(
             &mut app,
-            Control::Choose(Field::Declared(&crate::files::WRAP), 0),
+            Control::Choose(Field::Declared(&crate::diff::SPLIT), 0),
         );
-        assert!(!app.preferences.on(&crate::files::WRAP));
+        assert!(!app.preferences.on(&crate::diff::SPLIT));
         settings_event(&mut app, Event::Key(KeyCode::Home.into()));
         draw(&mut app);
         click(&mut app, Control::Themes);
@@ -880,7 +880,7 @@ mod tests {
         draw(&mut app);
         click(
             &mut app,
-            Control::Choose(Field::Declared(&crate::files::WRAP), 1),
+            Control::Choose(Field::Declared(&crate::diff::SPLIT), 1),
         );
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);

@@ -6,10 +6,11 @@ mod place;
 mod reading;
 mod text;
 
+pub(crate) use highlight::Highlight;
 pub use place::{Column, Place};
 pub use reading::{READ, first_view};
 pub(crate) use reading::{Ready, Unread};
-pub use text::TextView;
+pub use text::{TextView, breaks};
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -39,7 +40,7 @@ use unicode_width::UnicodeWidthStr;
 pub const WRAP: Setting = Setting {
     key: "wrap_files",
     name: "Word wrap",
-    description: "Wrap long lines in newly opened files. Existing tabs keep their view.",
+    description: "Wrap long lines in newly opened files and diffs. Existing tabs keep their view.",
     kind: Kind::Switch,
     default: 0,
 };
