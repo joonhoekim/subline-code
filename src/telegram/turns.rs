@@ -39,8 +39,7 @@ pub struct Turn {
     /// What the message said at first.
     head: String,
     since_ms: u64,
-    /// When the agent last took a prompt before this one, and when this one.
-    before: Option<u64>,
+    /// When the agent took this line, as its hook told.
     taken: Option<u64>,
     shown: String,
     shown_ms: u64,
@@ -67,15 +66,15 @@ const UNKNOWN: &str = "";
 
 impl Turn {
     fn another(&self, s: &SessionInfo) -> bool {
-        self.taken.is_some() && s.taken_ms != self.taken
+        self.taken.is_some() && s.taken_ms > self.taken
     }
 
     fn look(&mut self, s: Option<&SessionInfo>, now: u64) -> Look {
         let Some(s) = s.filter(|s| s.ended.is_none()) else {
             return Look::Over("Its session ended");
         };
-        if self.taken.is_none() && s.taken_ms != self.before {
-            self.taken = s.taken_ms;
+        if self.taken.is_none() {
+            self.taken = s.taken_ms.filter(|ms| *ms >= self.since_ms);
         }
         if self.another(s) {
             return Look::Over(OTHER);
@@ -94,7 +93,8 @@ impl Turn {
         let rests = now.saturating_sub(changed) >= REST_MS;
         match state {
             Doing::Busy => Look::Works {
-                stops: typing::stops(program),
+                // Until it took the line, it may work on something else.
+                stops: self.taken.is_some() && typing::stops(program),
             },
             Doing::Waiting => Look::Waits,
             // From before the line was typed.
@@ -173,8 +173,6 @@ pub struct Turns {
 pub struct Given {
     pub place: Place,
     pub name: String,
-    /// When it last took a prompt before that.
-    pub before: Option<u64>,
     pub since_ms: u64,
 }
 
@@ -188,7 +186,9 @@ impl Turns {
         head: String,
         given: Given,
     ) -> Result<()> {
-        self.begin(accounts, account)?;
+        if let Err(e) = self.begin(accounts, account) {
+            eprintln!("slc telegram: {}", clean(&e.to_string()));
+        }
         let now = now_ms();
         // The older message about the same agent would tell of this work too.
         for turn in self.all.iter_mut().filter(|t| t.place == given.place) {
@@ -209,7 +209,6 @@ impl Turns {
             shown_ms: 0,
             head,
             since_ms: given.since_ms,
-            before: given.before,
             taken: None,
             button: None,
         });
@@ -235,7 +234,9 @@ impl Turns {
         if self.begun {
             return Ok(());
         }
-        for old in &account.live {
+        // Not one of this server's, which are kept in the same list.
+        let own = |l: &&Live| self.follows(l.chat, l.message);
+        for old in account.live.iter().filter(|l| !own(l)) {
             let text = format!("{}\n\nslc does not follow it any more.", old.text);
             told(account.api().edit(old.chat, old.message, &text, &[]))?;
         }
@@ -395,7 +396,6 @@ mod tests {
             name: "lead".into(),
             head: "Typed into lead.".into(),
             since_ms: 100_000,
-            before: Some(5),
             taken: None,
             shown: String::new(),
             shown_ms: 0,
@@ -449,6 +449,14 @@ mod tests {
         let other = session(Activity::Busy, 110_000, 110_000);
         assert_eq!(look(other, 111_000), Look::Over(OTHER));
         assert_eq!(turn().look(None, 0), Look::Over("Its session ended"));
+        // It works on what it was given before, and a new one took nothing yet.
+        for before in [0, 5] {
+            let mut t = turn();
+            let busy = session(Activity::Busy, 90_000, before);
+            assert_eq!(t.look(Some(&busy), 101_000), Look::Works { stops: false });
+            let own = session(Activity::Busy, 90_000, 102_000);
+            assert_eq!(t.look(Some(&own), 103_000), Look::Works { stops: true });
+        }
         let never = session(Activity::Idle, 50_000, 5);
         assert_eq!(
             turn().look(Some(&never), 100_000 + BEGINS_MS),

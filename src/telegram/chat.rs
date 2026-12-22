@@ -617,7 +617,6 @@ impl Desk {
             Some(Given {
                 place,
                 name,
-                before: session.taken_ms,
                 since_ms,
             }),
         ))
@@ -668,7 +667,6 @@ fn started(id: u64, since_ms: u64) -> Result<Option<Given>> {
         Some(Given {
             place: place_at(&daemon, s)?,
             name: display_name(s),
-            before: None,
             since_ms,
         })
     }))

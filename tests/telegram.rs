@@ -886,8 +886,18 @@ fn one_message_follows_the_agent_and_its_button_stops_only_that_work() {
         found.unwrap()
     };
     let number = about(2);
-    let stop = button(&telegram.wait_for_edit(number, "It works."));
-    telegram.press(CHAT, number, &stop);
+    // Until it took this line it may work on what came before.
+    let edit = telegram.wait_for_edit(number, "It works.");
+    assert_eq!(edit["reply_markup"]["inline_keyboard"], json!([]));
+    tell_taken(root, "lead", Busy);
+    let mut stop = None;
+    until(|| {
+        let edits = telegram.calls("editMessageText").into_iter();
+        let mut edits = edits.filter(|e| e["message_id"] == number);
+        stop = edits.find(|e| e["reply_markup"]["inline_keyboard"] != json!([]));
+        stop.is_some()
+    });
+    telegram.press(CHAT, number, &button(&stop.unwrap()));
     let over = telegram.wait_for_edit(number, "You stopped it after");
     assert_eq!(over["reply_markup"]["inline_keyboard"], json!([]));
     // The key came alone: the next line begins with it.
