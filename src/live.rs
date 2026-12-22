@@ -18,6 +18,7 @@ use subline_terminal_proto::{
 use unicode_width::UnicodeWidthStr;
 
 mod mouse;
+mod picture;
 
 #[derive(Debug)]
 pub enum Failure {
@@ -34,11 +35,13 @@ impl From<String> for Failure {
 #[derive(Default)]
 pub struct Live {
     screen: Option<Screen>,
+    fitted: Option<Screen>,
     link: Option<Link>,
     pointer: mouse::Pointer,
     scroll_target: Option<usize>,
     web_buttons: bool,
     relay: Option<wire::relay::Relay>,
+    picture_child: Option<tempfile::NamedTempFile>,
 }
 
 struct Link {
@@ -102,11 +105,20 @@ fn session_name(
 }
 
 fn size(area: Rect) -> Size {
+    let (cell_width, cell_height) = crossterm::terminal::window_size()
+        .ok()
+        .and_then(|w| {
+            Some((
+                w.width.checked_div(w.columns)?,
+                w.height.checked_div(w.rows)?,
+            ))
+        })
+        .unwrap_or_default();
     Size {
         cols: area.width.max(1),
         rows: area.height.max(1),
-        cell_width: 0,
-        cell_height: 0,
+        cell_width,
+        cell_height,
     }
 }
 
@@ -177,6 +189,15 @@ pub fn web_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link:
 }
 
 impl Live {
+    fn follow_pictures(&mut self, folder: &std::path::Path, id: u64) -> io::Result<()> {
+        let marker = tempfile::Builder::new()
+            .prefix(&format!("child-{id}-"))
+            .tempfile_in(folder)?;
+        marker.as_file().try_lock_shared()?;
+        self.picture_child = Some(marker);
+        Ok(())
+    }
+
     pub fn disconnect(&mut self) {
         *self = Self::default();
     }
@@ -245,9 +266,17 @@ impl Live {
         self.link = Some(Link::start(socket, size)?);
         // Kitty placeholders carry their image id in the foreground colour.
         self.web_buttons = supports_web();
+        if self.web_buttons
+            && let Some(host) = wire::env::own_session()
+            && host != SessionId(id)
+            && let Ok(folder) = wire::paths::picture_dir(host, true)
+        {
+            let _ = self.follow_pictures(&folder, id);
+        }
         if self.web_buttons && !crossterm::style::Colored::ansi_color_disabled_memoized() {
             self.relay = Some(wire::relay::Relay::default());
         }
+        self.fitted = screen.as_ref().and_then(|s| picture::fit(s, size));
         self.screen = screen;
         Ok(())
     }
@@ -262,14 +291,23 @@ impl Live {
             match link.events.try_recv() {
                 Ok(Ok(Notice::Exited(_))) => return Err(Failure::Exited),
                 Ok(Ok(notice @ Notice::Image { .. })) => {
-                    if let (Some(relay), Some(screen)) = (&mut self.relay, &self.screen) {
+                    if let (Some(relay), Some(screen)) = (
+                        &mut self.relay,
+                        self.fitted.as_ref().or(self.screen.as_ref()),
+                    ) {
                         changed |= relay
                             .receive(screen, &notice, io::BufWriter::new(io::stdout().lock()))
                             .map_err(error)?;
                     }
                 }
                 Ok(event) => {
-                    changed |= update(&mut self.screen, event?)?;
+                    if update(&mut self.screen, event?)? {
+                        self.fitted = self
+                            .screen
+                            .as_ref()
+                            .and_then(|s| picture::fit(s, link.size));
+                        changed = true;
+                    }
                     if !self.screen.as_ref().is_some_and(|s| s.modes.mouse) {
                         self.pointer = mouse::Pointer::default();
                     }
@@ -280,11 +318,14 @@ impl Live {
                 }
             }
         }
-        if let (Some(relay), Some(screen)) = (&mut self.relay, &self.screen) {
+        if let (Some(relay), Some(screen)) = (
+            &mut self.relay,
+            self.fitted.as_ref().or(self.screen.as_ref()),
+        ) {
             relay.request(screen, |request| link.requests.try_send(request).is_ok());
         }
-        let next = size(area);
-        if next != link.size && !area.is_empty() {
+        if !area.is_empty() && (area.width, area.height) != (link.size.cols, link.size.rows) {
+            let next = size(area);
             link.send(Request::Resize(next))?;
             link.size = next;
         }
@@ -353,7 +394,9 @@ impl Live {
     }
 
     pub fn draw(&self, frame: &mut Frame, area: Rect) {
-        let Some(s) = &self.screen else { return };
+        let Some(s) = self.fitted.as_ref().or(self.screen.as_ref()) else {
+            return;
+        };
         let area = area.intersection(frame.area());
         frame.render_widget(Clear, area);
         let top = s.above.max(s.rows.saturating_sub(area.height));
@@ -539,7 +582,7 @@ mod tests {
         assert!(receive(&mut socket).is_err());
     }
 
-    fn screen(area: Rect) -> Screen {
+    pub(super) fn screen(area: Rect) -> Screen {
         Screen {
             cols: area.width,
             rows: area.height,
@@ -559,6 +602,24 @@ mod tests {
             scrolled: 0,
             images: vec![],
         }
+    }
+
+    #[test]
+    fn the_host_follows_picture_offers_only_while_the_child_is_attached() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut live = Live::default();
+        live.follow_pictures(folder.path(), 17).unwrap();
+        assert_eq!(
+            wire::paths::picture_child(folder.path()),
+            Some(SessionId(17))
+        );
+        live.disconnect();
+        assert_eq!(wire::paths::picture_child(folder.path()), None);
+        live.follow_pictures(folder.path(), 42).unwrap();
+        assert_eq!(
+            wire::paths::picture_child(folder.path()),
+            Some(SessionId(42))
+        );
     }
 
     #[test]

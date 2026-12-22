@@ -168,9 +168,11 @@ Press F6 to return to the workbench before using its keyboard shortcuts. In term
 
 ## Pictures in a terminal
 
-In a connected SLT session, run `subline-terminal web --title "Report" report.html` or `subline-terminal web http://localhost:3000`. Click **Open web** for a self-contained HTML snapshot or a live page. For a page between the surrounding lines of output, run `subline-terminal web --inline --height 20 report.html` and click **Open inline**. SLT uses WebKit on macOS, WebView2 on Windows and Chromium or Chrome on Linux. The desktop can open the page if the viewer is unavailable. Reattaching leaves the page closed. Disconnected previews show plain text.
+In a connected SLT session, run `subline-terminal web --title "Report" report.html` or `subline-terminal web http://localhost:3000`. Click **Open web** for a self-contained HTML snapshot or a live page. Use `subline-terminal web --inline report.html` to show local HTML immediately at half the pane height. Drag either horizontal grip to resize it. Scroll over a side margin to move the terminal. **−** folds the page into one line. Click **▸ Web** to resume. Set `web.auto_open = false` in SLT to start folded. Live URLs always require a click. SLT uses WebKit on macOS, WebView2 on Windows and Chromium or Chrome on Linux. The desktop can open the page if the viewer is unavailable. Reattaching leaves the page closed. Disconnected previews show plain text.
 
-Inside SLT, connect to a session and try `subline-terminal image preview.png` with a PNG. The session can also use Kitty, iTerm2 inline files or Sixel. Disconnected previews and sessions with colour disabled in SLC show a marker instead. Ordinary image paths in output remain text.
+Inside SLT, connect to a session and try `subline-terminal image preview.png` with a PNG. The session can also use Kitty, iTerm2 inline files or Sixel. Disconnected previews and sessions with colour disabled in SLC show a marker instead. Ordinary image paths in output remain text. When a dock pane narrows, a standalone image at the left edge scales to fit. Mixed content and programs that track the mouse keep their grid coordinates. Click the image to see the original.
+
+When a chat client captures the output of `subline-terminal image preview.png`, look for a thumbnail at the top right of the SLT pane. Click it to inspect the original. Keep the local session connected and in focus until the command confirms delivery. This sends no input to the session.
 
 With terminal input focused, paste a picture using Cmd+V on macOS or Ctrl+Shift+V elsewhere. Check the thumbnail and the path before pressing Enter. Whether that path attaches an image depends on the receiving program.
 
@@ -189,7 +191,7 @@ slc artifact save examples/review.html --title "Field notes" --note "Choose a co
 slc artifact ask ID --inline
 ```
 
-Click **Open inline** or **Reply** in the current session. Choose a palette, place the title, mark a point on the illustration and write feedback. Click **Review** to check the answer, **Back** to revise it and **Send** to return one JSON value on stdout. **Cancel** ends the request without a response. Closing the viewer discards edits but leaves the request open until timeout. The default is 900 seconds. Use `--timeout SECONDS` to change it.
+The form opens inline. If the command output is captured, click **Reply** in the current session. Choose a palette, place the title, mark a point on the illustration and write feedback. Click **Review** to check the answer, **Back** to revise it and **Send** to return one JSON value on stdout. **Cancel** ends the request without a response. Folding the inline form keeps edits while it stays in view. After sending or cancelling, press Esc to return to the terminal. The default is 900 seconds. Use `--timeout SECONDS` to change it.
 
 A successful answer becomes a separate JSON snapshot with a link to the original HTML. If saving fails, the command still returns the answer and writes a warning to stderr. Reopening the source starts the page afresh. See the saved JSON for the actual choices.
 

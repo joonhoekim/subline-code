@@ -97,6 +97,8 @@ A user opts in by placing executables in their configuration directory. The laun
 
 The terminal daemon decodes the program's image output. On an SLT host, the attached pane uses the terminal protocol crate to relay visible pixels and position the cells inside the pane. An inactive snapshot has no attachment for requesting pixels. It shows a marker at the start of a picture. Input follows the usual paste path.
 
+A command with captured stdout cannot draw on its PTY. After checking the attached session ID, SLC holds a lock naming it in the local host's private picture folder. The host can then collect a thumbnail directly from that session. Disconnecting drops the lock. The workbench never parses image paths in terminal output.
+
 ## File views and editing
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
