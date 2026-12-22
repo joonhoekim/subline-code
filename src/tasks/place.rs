@@ -24,6 +24,15 @@ pub(crate) fn local_daemon() -> Result<Vec<u8>> {
     bytes(&wire::paths::local_socket_path())
 }
 
+/// A live session of a daemon, with the process it runs now.
+pub(crate) fn at(daemon: &[u8], session: &SessionInfo) -> Option<Place> {
+    Some(Place {
+        daemon: daemon.to_owned(),
+        session: session.id.0,
+        process: identity(session.pid?)?,
+    })
+}
+
 /// Tells a process from any other one that had its number.
 pub(super) fn identity(pid: u32) -> Option<String> {
     Process::read(pid)?.identity()

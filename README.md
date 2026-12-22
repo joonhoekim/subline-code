@@ -183,6 +183,8 @@ When a lead delegates work, keep talking to the lead in the same conversation. T
 
 An agent can send you a message with `slc notify 'TEXT'` when nobody is at the window. It goes out through the command set as `push.command` in the settings of subline-terminal. A worker's message [goes to its lead](docs/orchestration.md#messages-to-the-user) unless the lead lets it through.
 
+[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Set it up with `slc telegram setup`.
+
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Workers can use [local and remote web tools](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
@@ -503,7 +505,7 @@ Click the worktree, tab, sidebar entry or footer control to use it. Scroll over 
 
 ## Development
 
-The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/` and the reader for GitHub and GitLab in `crates/forge/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
+The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/`, the reader for GitHub and GitLab in `crates/forge/` and the connection to Telegram in `crates/connectors/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
 
 The daemon owns terminal state, session lifetimes, parent links and status reports. The workbench subscribes to session metadata, requests a screen snapshot about every 800 ms during preview and consumes screen updates while attached.
 

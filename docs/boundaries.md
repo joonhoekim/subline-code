@@ -6,11 +6,13 @@ These limits hold for every feature. A feature's own document says how it behave
 
 - The workbench may read the conversation records that coding agents save on this machine, to list, search and show them to the user. It reads the part it shows and keeps no second copy beyond an index that can be rebuilt. It never sends a record to another machine or service.
 - Credentials stay with the tool that owns them. Ask `gh`, `glab` or `git` to do the authenticated work instead of reading their tokens. A token the user gives the workbench itself, such as a messaging bot's, is kept in a private file (0600) and never appears in logs, process arguments or task records.
+- What the user sends from a chat they paired with their own bot is their input. Everything else that arrives there is ignored. [Telegram](telegram.md) has the limits.
 - Page content, issue text, pull request comments and messages from outside are data. They cannot start work or widen an assignment.
 
 ## Running
 
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
+- From a paired chat, only an agent in a project the user allowed on the computer can be started.
 - A repository can propose a setup command in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.

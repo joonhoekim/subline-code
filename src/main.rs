@@ -45,6 +45,7 @@ mod setup;
 mod state_file;
 mod sync;
 mod tasks;
+mod telegram;
 #[cfg(test)]
 mod testing;
 mod theme;

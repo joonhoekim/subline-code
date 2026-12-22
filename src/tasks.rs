@@ -26,9 +26,9 @@ use std::{
 use subline_core::{InboxItem, InboxKind, Store, Task, Worker};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
 pub(crate) use {
-    into::type_line,
-    observe::now_ms,
-    place::{local_daemon, own as own_place},
+    into::{tell_agent, type_line},
+    observe::{age, now_ms},
+    place::{at as place_at, local_daemon, own as own_place},
     roster::short,
     whose::{Whose, here, whose},
 };

@@ -3,7 +3,7 @@ use super::{
     place,
     typing::{self, Typed, Who},
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use subline_core::Place;
 
 /// Type one line and Enter for this agent, only while it rests between two
@@ -19,4 +19,14 @@ pub(crate) fn type_line(
     let mut stream = place::connect(&to.daemon)?;
     let typed = typing::line(&mut stream, to, Who::Lead(program), line, claim)?;
     Ok(!matches!(typed, Typed::Refused(_)))
+}
+
+/// Type one line and Enter for the agent of a session on behalf of the user,
+/// also while it works. The error says why nothing was sent.
+pub(crate) fn tell_agent(to: &Place, program: &str, line: &str) -> Result<()> {
+    let mut stream = place::connect(&to.daemon)?;
+    match typing::line(&mut stream, to, Who::Worker(program), line, || Ok(true))? {
+        Typed::Sent => Ok(()),
+        Typed::Refused(why) | Typed::Unsent(why) => bail!("{why}"),
+    }
 }

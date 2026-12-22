@@ -45,6 +45,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
@@ -162,6 +163,8 @@ The terminal daemon decodes the program's image output. On an SLT host, the atta
 A command with captured stdout cannot draw on its PTY. After checking the attached session ID, SLC holds a lock naming it in the local host's private picture folder. The host can then collect a thumbnail directly from that session. Disconnecting drops the lock. The workbench never parses image paths in terminal output.
 
 ## Issues and pull requests
+
+`crates/connectors` has one module for each service through which the user reaches slc. It sends requests and turns answers into its own types, with a named reason for each failure. It knows nothing of questions, sessions or pairing, which `src/telegram/` decides. A second service is a second module with its own types. A common trait would be a guess until then. Requests go through `curl`, as the workspace has no HTTP client and one brings a TLS library with it. The address holds the token, so `curl` reads its options from stdin. Tests run a local server that stands in for the service.
 
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
 

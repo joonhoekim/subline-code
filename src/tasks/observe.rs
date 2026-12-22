@@ -338,7 +338,7 @@ pub(super) fn idle_ms() -> u64 {
         .saturating_mul(1000)
 }
 
-pub(super) fn age(ms: u64) -> String {
+pub(crate) fn age(ms: u64) -> String {
     match ms / 1000 {
         s @ 0..60 => format!("{s}s"),
         s @ 60..3600 => format!("{}m", s / 60),

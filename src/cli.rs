@@ -12,6 +12,7 @@ mod ports;
 mod project;
 mod pull;
 mod task;
+mod telegram;
 mod terminal;
 mod usage;
 mod worker;
@@ -46,6 +47,7 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     notes::COMMAND,
     ask::COMMAND,
+    telegram::COMMAND,
     notify::COMMAND,
     usage::COMMAND,
     forge::COMMAND,
