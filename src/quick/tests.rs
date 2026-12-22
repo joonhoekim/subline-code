@@ -236,7 +236,7 @@ fn a_text_for_an_agent_never_reaches_the_shell_it_left() {
         root: root.path().into(),
         project: root.path().into(),
         values: values(),
-        session: Some((4, true)),
+        session: app.reports.first().map(Into::into),
     };
     let review = quick("Review", "Review {branch}", Run::Send);
     row.agent_program = None;

@@ -32,7 +32,7 @@ impl Life {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Doing {
+pub(crate) enum Doing {
     Busy,
     /// Its session asks for a permission or an answer.
     Waiting,
@@ -64,7 +64,7 @@ pub(super) struct Seen {
     pub output_ms: Option<u64>,
 }
 
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -85,13 +85,13 @@ fn told_by_launcher(s: &SessionInfo) -> bool {
 }
 
 /// Whether the agent itself reports what it does.
-pub(super) fn hooked(s: &SessionInfo) -> bool {
+pub(crate) fn hooked(s: &SessionInfo) -> bool {
     s.status.is_some() && s.told.is_some_and(|t| t.by != Teller::Command)
 }
 
 /// A worker's supervisor is the session's program, so the daemon cannot name the
 /// agent below it. The recorded program stands in for it.
-pub(super) fn doing(s: &SessionInfo, program: &str, now: u64) -> (Doing, u64) {
+pub(crate) fn doing(s: &SessionInfo, program: &str, now: u64) -> (Doing, u64) {
     let mut s = s.clone();
     s.parent = None;
     if told_by_launcher(&s) {
@@ -206,7 +206,7 @@ fn excerpt(lines: &[String]) -> String {
 }
 
 /// The screen of a session, up to `rows` rows from the bottom.
-pub(super) fn peek(stream: &mut Stream, id: SessionId, rows: u16) -> Option<wire::Screen> {
+pub(crate) fn peek(stream: &mut Stream, id: SessionId, rows: u16) -> Option<wire::Screen> {
     let act = Act::Peek { offset: 0, rows };
     wire::write(stream, &Request::numbered(id, act)).ok()?;
     loop {
