@@ -4,6 +4,7 @@ pub(crate) mod artifact;
 mod context;
 mod forge;
 mod issue;
+mod notes;
 mod open;
 mod ports;
 mod project;
@@ -45,6 +46,7 @@ const COMMANDS: &[Command] = &[
     ports::COMMAND,
     project::COMMAND,
     context::COMMAND,
+    notes::COMMAND,
     usage::COMMAND,
     forge::COMMAND,
     issue::COMMAND,

@@ -168,7 +168,6 @@ fn changes_and_worktrees_are_offered_in_the_worktree_that_holds_them() {
     click(&mut app, Action::Incoming(IncomingAction::Show));
     assert_eq!(app.selected, 1);
     assert!(matches!(app.current().page(), Some(Page::Diff(_))));
-    assert!(app.diff.iter().any(|line| line == "+text"));
     let one = Target::Worktree {
         path: app.roots[0].clone().into(),
     };

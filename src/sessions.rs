@@ -44,7 +44,7 @@ impl Session {
 
 // Older workbenches requested a random name. Keep existing sessions alive
 // under their original names and give them a short local label.
-fn display_name(s: &wire::SessionInfo) -> String {
+pub(crate) fn display_name(s: &wire::SessionInfo) -> String {
     if s.name
         .strip_prefix("shell-")
         .is_some_and(|key| key.len() == 12 && key.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -57,7 +57,7 @@ fn display_name(s: &wire::SessionInfo) -> String {
 
 // Conversation records survive respawns. A foreground program or a current
 // report identifies a live agent even when there is no transcript.
-fn agent_program(s: &wire::SessionInfo) -> Option<String> {
+pub(crate) fn agent_program(s: &wire::SessionInfo) -> Option<String> {
     if let Some(program) = s.program.as_deref().and_then(|p| p.rsplit('/').next())
         && activity::agent(program)
     {

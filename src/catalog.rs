@@ -94,7 +94,6 @@ impl App {
             self.focus_right = false;
             self.wide = false;
             self.passive.clear();
-            self.diff.clear();
         }
         if !self.offline {
             let reports = std::mem::take(&mut self.reports);

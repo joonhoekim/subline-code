@@ -1,6 +1,6 @@
 ---
 name: subline-code
-description: Coordinate independent work in the slc workbench with slc task, handle an assigned subline-code run, or show a file, diff, worktree or artifact in the open window with slc open. Use for worker questions, evidence, review, stalled workers, retries and handoffs.
+description: Coordinate independent work in the slc workbench with slc task, handle an assigned subline-code run, or show a file, diff, worktree or artifact in the open window with slc open. Use for worker questions, evidence, review, stalled workers, retries, handoffs and the user's review notes on code.
 ---
 
 # Coordinate tasks with slc
@@ -35,6 +35,14 @@ and reuse it only to retry identical input after an uncertain response.
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the original live tab from `browser open URL`.
+
+## Review notes
+
+The user can leave notes on lines of code in the workbench. When asked to work
+on review notes, run `slc notes list --json` in the worktree. Each note has its
+`path`, `line`, `code` and `text`. `side: "old"` means removed code and
+`outdated` means the code has changed since. Run `slc notes resolve ID` only
+after the change is made and checked. Leave deleting and sending to the user.
 
 ## Worktrees
 

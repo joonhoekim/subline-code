@@ -122,6 +122,9 @@ struct Entry {
     bonus: i64,
 }
 
+/// A score and the entry it belongs to.
+type Scored = (i64, usize);
+
 enum Row {
     Heading(Group),
     Entry(usize),
@@ -450,7 +453,7 @@ impl Dialog {
 
     fn search(&mut self) {
         let query = Query::new(&self.query);
-        let mut groups: Vec<(Group, i64, Vec<(i64, usize)>)> = vec![];
+        let mut groups: Vec<(Group, i64, Vec<Scored>)> = vec![];
         for (i, e) in self.entries.iter().enumerate() {
             // The places at the top are among the other rows, too.
             let score = match e.group {

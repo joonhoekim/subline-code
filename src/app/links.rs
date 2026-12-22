@@ -137,7 +137,7 @@ impl App {
             if !control {
                 return Ok(false);
             }
-            let Some(look) = self.look(m) else {
+            let Some(look) = self.link_under(m) else {
                 return Ok(false);
             };
             self.links.press = Some(Press {
@@ -176,7 +176,7 @@ impl App {
             // One thread at a time. The next movement asks again.
             if self.links.hover.is_none() {
                 self.links.cells.clear();
-                self.links.hover = self.look(m);
+                self.links.hover = self.link_under(m);
                 self.links.over = at;
             }
         }
@@ -188,7 +188,7 @@ impl App {
     }
 
     /// Look for a link under the pointer on a thread.
-    fn look(&self, m: MouseEvent) -> Option<Look> {
+    fn link_under(&self, m: MouseEvent) -> Option<Look> {
         let session = self.terminal()?;
         let at = self.terminal_cell(m)?;
         let screen = self.live.screen()?.clone();
