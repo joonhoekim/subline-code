@@ -109,6 +109,15 @@ impl Preview {
         }
     }
 
+    /// The line that is read: one that a search or link led to, or else the
+    /// first of the `height` on screen.
+    pub fn here(&self, height: usize) -> usize {
+        let top = self.top();
+        let mark = self.mark.get().map(|mark| mark.line);
+        mark.filter(|line| (top..top + height).contains(line))
+            .unwrap_or(top)
+    }
+
     /// Ask the background reader for the rest of the file, up to the limit.
     pub fn load_all(&self) {
         if self.truncated {

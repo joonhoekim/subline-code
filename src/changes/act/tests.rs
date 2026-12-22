@@ -372,3 +372,58 @@ fn a_file_written_while_the_old_one_goes_to_the_trash_is_kept() {
     assert_eq!(fs::read(f.root.join("file")).unwrap(), b"agent\n");
     assert_eq!(fs::read(f.bin.join("file")).unwrap(), b"edited");
 }
+
+#[test]
+fn a_rename_is_one_entry_that_is_unstaged_and_discarded_with_both_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| crate::testing::git(&root, args);
+    let long = (0..20).map(|i| format!("line {i}\n")).collect::<String>();
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(root.join("old"), &long).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    fs::remove_file(root.join("old")).unwrap();
+    // A folder can take the former name, with a file of its own.
+    fs::create_dir(root.join("old")).unwrap();
+    fs::write(root.join("old/other"), "other\n").unwrap();
+    fs::write(root.join("new"), long.replace("line 7", "LINE 7")).unwrap();
+    git(&["add", "-A"]);
+    let report = crate::changes::scan(&root, None);
+    let renamed = |report: &crate::changes::Report, kind| {
+        let mut items = report.items.iter();
+        let item = items.find(|c| c.key.kind == kind && c.status == "R");
+        item.map(|c| (c.key.clone(), c.from.clone()))
+    };
+    assert_eq!(report.items.len(), 2);
+    let (key, from) = renamed(&report, Kind::Staged).unwrap();
+    assert_eq!((&*key.path, from), (Path::new("new"), Some("old".into())));
+    assert_eq!(report.diff(&root, &key).unwrap().len(), 8);
+    let run = |verb, report: &crate::changes::Report, key| {
+        let mut request = Request::new(verb, report.split(&root, vec![key]));
+        request.permanent = Some(SystemTime::now());
+        request.run(None).unwrap();
+        crate::changes::scan(&root, None)
+    };
+    let report = run(Verb::Unstage, &report, key);
+    assert!(
+        report
+            .items
+            .iter()
+            .all(|c| c.key.kind == Kind::Changes || &*c.key.path == Path::new("old/other"))
+    );
+
+    // Git sees a rename in the working tree once the new name is announced.
+    git(&["reset", "-q", "--hard"]);
+    fs::remove_dir_all(root.join("old")).ok();
+    fs::write(root.join("old"), &long).unwrap();
+    fs::rename(root.join("old"), root.join("new")).unwrap();
+    git(&["add", "--intent-to-add", "new"]);
+    let report = crate::changes::scan(&root, None);
+    let (key, from) = renamed(&report, Kind::Changes).unwrap();
+    assert_eq!(from, Some("old".into()));
+    let report = run(Verb::Discard, &report, key);
+    assert_eq!(report.items, []);
+    assert_eq!(fs::read_to_string(root.join("old")).unwrap(), long);
+    assert!(!root.join("new").exists());
+}
