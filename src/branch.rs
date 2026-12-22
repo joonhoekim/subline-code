@@ -30,8 +30,19 @@ pub struct Target {
 
 impl Target {
     pub fn label(&self) -> String {
-        format!("{}/{}", self.remote, self.name)
+        format!("{}/{}", without_password(&self.remote), self.name)
     }
+}
+
+/// A branch can follow an address instead of a remote, and an address can
+/// contain a password. Git leaves the user out of its own messages too.
+pub fn without_password(address: &str) -> String {
+    let parts = address.split_once("://").and_then(|(scheme, rest)| {
+        let host = rest.split('/').next()?;
+        let user = host.rfind('@')?;
+        Some(format!("{scheme}://{}", &rest[user + 1..]))
+    });
+    parts.unwrap_or_else(|| address.to_owned())
 }
 
 /// Where a push goes.
@@ -62,9 +73,25 @@ pub struct Commit {
     pub id: String,
     pub short: String,
     pub author: String,
+    pub email: String,
     pub subject: String,
     pub merge: bool,
     pub fate: Fate,
+    /// The user of this repository wrote it. Known together with the fate.
+    pub own: bool,
+}
+
+impl Commit {
+    /// Whether a force push takes it from somebody else. A commit that was
+    /// here before still counts when another person wrote it: it may have been
+    /// pulled and then dropped by mistake.
+    pub fn others(&self) -> bool {
+        match self.fate {
+            Fate::Same => false,
+            Fate::Earlier => !self.own,
+            Fate::Foreign | Fate::Unknown => true,
+        }
+    }
 }
 
 /// The commits one side has and the other does not, the latest first.
@@ -78,6 +105,12 @@ pub struct Range {
 }
 
 impl Range {
+    /// The commits of other people. Those that are only counted may be theirs.
+    pub fn others(&self) -> usize {
+        let listed = self.commits.iter().filter(|c| c.others()).count();
+        listed + self.count.saturating_sub(self.commits.len())
+    }
+
     /// A number of commits that nobody listed.
     pub fn counted(count: usize) -> Self {
         Self {

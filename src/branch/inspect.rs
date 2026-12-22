@@ -101,9 +101,7 @@ impl Snapshot {
     /// here before, or is still here as another commit.
     pub fn rewritten(&self) -> bool {
         let lost = &self.lost;
-        let own = |c: &Commit| matches!(c.fate, Fate::Same | Fate::Earlier);
-        let all = lost.count == lost.commits.len() && lost.commits.iter().all(own);
-        self.outgoing.count > 0 && lost.count > 0 && all
+        self.outgoing.count > 0 && lost.count > 0 && lost.others() == 0
     }
 
     /// Whether the push destination and the upstream are one branch.
@@ -183,7 +181,7 @@ fn range(root: &Path, from: &str, to: &str, old: &[&Range]) -> Result<Range, Str
             "-z",
             "--encoding=UTF-8",
             "--no-show-signature",
-            "--format=%H%x1f%h%x1f%P%x1f%an%x1f%s",
+            "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%s",
             &most,
             to,
             "--not",
@@ -193,15 +191,17 @@ fn range(root: &Path, from: &str, to: &str, old: &[&Range]) -> Result<Range, Str
         let text = repo::read(root, &args)?;
         let text = String::from_utf8_lossy(&text);
         for entry in text.split('\0').filter(|e| !e.is_empty()) {
-            let mut fields = entry.splitn(5, '\x1f').map(str::to_owned);
+            let mut fields = entry.splitn(6, '\x1f').map(str::to_owned);
             let mut next = || fields.next().unwrap_or_default();
             found.commits.push(Commit {
                 id: next(),
                 short: next(),
                 merge: next().contains(' '),
                 author: next(),
+                email: next(),
                 subject: next(),
                 fate: Fate::Unknown,
+                own: false,
             });
         }
     }
@@ -231,7 +231,11 @@ fn judge(root: &Path, lost: &mut Range, head: &str, branch: &str) {
     let foreign = repo::read_with(root, &args, Some(list.as_bytes()));
     let foreign = foreign.map(|out| String::from_utf8_lossy(&out).into_owned());
     let foreign: Option<HashSet<_>> = foreign.as_ref().ok().map(|f| f.lines().collect());
+    // Such as "Name <name@example.org> 1700000000 +0000".
+    let me = repo::line(root, &["var", "GIT_AUTHOR_IDENT"]).unwrap_or_default();
+    let me = me.rsplit_once('<').and_then(|(_, r)| r.split_once('>'));
     for commit in &mut lost.commits {
+        commit.own = me.is_some_and(|(email, _)| email.eq_ignore_ascii_case(&commit.email));
         let id = commit.id.as_str();
         commit.fate = if same.contains(id) {
             Fate::Same

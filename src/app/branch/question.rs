@@ -22,6 +22,16 @@ fn plain(c: &Commit) -> String {
     format!("  {} {} · {}", c.short, c.subject, c.author)
 }
 
+/// Where a commit that a force push removes comes from.
+fn origin(c: &Commit) -> &'static str {
+    match c.fate {
+        Fate::Same => "same change stays",
+        Fate::Earlier if c.own => "was here before",
+        Fate::Earlier => "was here before, NOT YOURS",
+        Fate::Foreign | Fate::Unknown => "NOT FROM HERE",
+    }
+}
+
 impl App {
     /// Who else would see the files change.
     fn company(&self, root: &Path) -> Option<String> {
@@ -138,6 +148,11 @@ impl App {
     }
 
     pub(super) fn ask_force(&mut self, root: PathBuf, shown: &Arc<Snapshot>) -> Result<(), String> {
+        if matches!(shown.destination, Destination::Choose(_)) {
+            return Err(
+                "Git has no single place to push this branch to. Choose one with Push, or set push.default in a shell".into(),
+            );
+        }
         let to = shown.target().filter(|t| t.tip.is_some());
         let to = to.ok_or("There is no remote branch to replace")?.clone();
         if shown.lost.count == 0 {
@@ -152,18 +167,45 @@ impl App {
                 to.label()
             ));
         }
-        if !shown.shared {
+        let others = shown.lost.others();
+        if !shown.shared && others == 0 {
             self.ask_replace(root, shown.clone(), to);
             return Ok(());
         }
         let label = clean(&to.label());
-        let text = vec![
-            format!("{label} is a branch that others build on."),
-            String::new(),
-            "A force push rewrites it for everybody. Their branches keep the old commits and bring them back with the next merge.".into(),
-        ];
-        let (title, shown) = (format!("Rewrite the base branch {label}?"), shown.clone());
-        let choices = vec![('w', "Rewrite it…")];
+        let mut text = vec![];
+        if shown.shared {
+            text.extend([
+                format!("{label} is a branch that others build on."),
+                String::new(),
+                "A force push rewrites it for everybody. Their branches keep the old commits and bring them back with the next merge.".into(),
+            ]);
+        }
+        if others > 0 {
+            if shown.shared {
+                text.push(String::new());
+            }
+            text.push(format!(
+                "{label} loses {} of others, or from another place than this one:",
+                commits(others)
+            ));
+            let listed = shown.lost.commits.iter().filter(|c| c.others());
+            text.extend(listed.map(|c| clean(&plain(c))));
+            let more = shown.lost.count - shown.lost.commits.len();
+            if more > 0 {
+                text.push(format!("  and {more} more that were not looked at"));
+            }
+            text.push(String::new());
+            text.push("Go back and pull to keep them.".into());
+        }
+        let shown = shown.clone();
+        let (title, choices) = if shown.shared {
+            let title = format!("Rewrite the base branch {label}?");
+            (title, vec![('w', "Rewrite it…")])
+        } else {
+            let title = format!("Remove the work of others from {label}?");
+            (title, vec![('d', "Remove it…")])
+        };
         self.overlay
             .open(Ask::new(title, "", text, choices, move |app, choice| {
                 if choice.is_some() {
@@ -177,25 +219,9 @@ impl App {
     fn ask_replace(&mut self, root: PathBuf, shown: Arc<Snapshot>, to: branch::Target) {
         let label = clean(&to.label());
         let (lost, new) = (&shown.lost, &shown.outgoing);
-        let count = |fate| lost.commits.iter().filter(|c| c.fate == fate).count();
         let mut text = vec![];
-        let foreign = count(Fate::Foreign);
-        if foreign > 0 {
-            text.push(format!(
-                "{} never belonged to this branch here. Somebody else may need them.",
-                commits(foreign)
-            ));
-            text.push(String::new());
-        }
         text.push(format!("{} that {label} loses:", commits(lost.count)));
-        list(&mut text, lost, |c| {
-            let fate = match c.fate {
-                Fate::Same => "same change stays",
-                Fate::Earlier => "was here before",
-                Fate::Foreign | Fate::Unknown => "NOT FROM HERE",
-            };
-            format!("{} · {fate}", plain(c))
-        });
+        list(&mut text, lost, |c| format!("{} · {}", plain(c), origin(c)));
         text.push(String::new());
         text.push(format!("{} that it gets:", commits(new.count)));
         list(&mut text, new, plain);

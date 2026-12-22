@@ -145,7 +145,7 @@ fn a_force_push_names_what_is_lost_and_asks_twice_for_the_base_branch() {
     w.shows("Rewrite the base branch origin/main?");
     w.key('w');
     w.shows("Replace 1 commit on origin/main?");
-    w.shows("write b theirs · Test · NOT FROM HERE");
+    w.shows("write b theirs · Colleague · NOT FROM HERE");
     w.shows("write a 1");
     draw(&mut w.app, 120, 40);
     key(&mut w.app, Key::Esc);
@@ -481,6 +481,30 @@ fn the_keys_of_the_tab_never_act_on_the_window() {
         KeyModifiers::NONE,
     )));
     assert!(matches!(w.app.current().page(), Some(Page::Branch(_))));
+}
+
+#[test]
+fn the_work_of_others_has_a_question_of_its_own() {
+    let r = remote();
+    r.topic();
+    write(&r.root, "a", "1");
+    let mut w = window(r);
+    w.run('p');
+    let theirs = w.r.arrives("topic", "b", "theirs");
+    git(&w.r.root, &["fetch", "-q"]);
+    git(&w.r.root, &["commit", "-q", "--amend", "-m", "better"]);
+    w.ready();
+    w.key('!');
+    w.shows("Remove the work of others from origin/topic?");
+    w.shows("write b theirs · Colleague");
+    w.key('f');
+    w.shows("Remove the work of others");
+    w.key('d');
+    w.shows("Replace 2 commits on origin/topic?");
+    w.shows("NOT FROM HERE");
+    draw(&mut w.app, 120, 40);
+    key(&mut w.app, Key::Esc);
+    assert_eq!(w.r.there("topic"), theirs);
 }
 
 #[test]

@@ -423,7 +423,7 @@ The first line of **Changes** shows the branch with the commits to push (↑) an
 | Publish / Push (`p`) | Sends the listed commits. The first push makes the branch follow its new remote branch. With several remotes, or an upstream of another name, a list asks where to. `push.default`, `remote.pushDefault` and `branch.NAME.pushRemote` count as they do for `git push`. |
 | Pull (`u`) | Fetches and goes forward. When both sides have commits, it shows them and asks for **Rebase** or **Merge**. |
 | Sync (`y`) | Fetches, then pulls or pushes, whichever is due. It asks when both are. |
-| Force push… (`!`) | Replaces the remote branch. The question lists the commits it loses and marks those that never belonged to this branch. The base branch needs a second confirmation. |
+| Force push… (`!`) | Replaces the remote branch. The question lists the commits it loses. The base branch needs a confirmation of its own first, and so do commits that never were on this branch here or that another person wrote. |
 | Rebase on… (`o`) | Fetches, shows the commits of both sides and rebases on the base branch, or merges it. |
 | Switch… (`b`) | Switches to a branch, follows one of a remote or creates one from the typed name (Ctrl+N). A branch that is open in another worktree leads there. |
 | Compare with… (`=`) | Chooses the base branch for this branch. |

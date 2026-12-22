@@ -8,7 +8,7 @@ use super::{
     explain::explain,
     fetch, inspect,
     operation::Kind,
-    short,
+    short, without_password,
 };
 use crate::changes::{
     base, child,
@@ -229,7 +229,8 @@ impl Work {
         let config = Config::read(&self.root)?;
         let mut command = command::git(&self.root, &config, false);
         command.args(args);
-        let shown = format!("$ git {}\n", args.join(" "));
+        let shown: Vec<_> = args.iter().map(|a| without_password(a)).collect();
+        let shown = format!("$ git {}\n", shown.join(" "));
         self.output.lock().unwrap().push(shown.as_bytes());
         let status = child::run(command, None, &self.stop, &self.output);
         Ok(status.map_err(|e| format!("Could not run git: {e}"))?)

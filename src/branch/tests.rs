@@ -124,7 +124,16 @@ impl Remote {
         git(&self.other, &["fetch", "-q"]);
         git(&self.other, &["switch", "-q", branch]);
         git(&self.other, &["merge", "-q", "--ff-only", "@{upstream}"]);
-        let id = commit(&self.other, file, text);
+        fs::write(self.other.join(file), text).unwrap();
+        git(&self.other, &["add", "--", file]);
+        let (name, email) = ("user.name=Colleague", "user.email=colleague@example.org");
+        let subject = format!("write {file} {text}");
+        let who = ["-c", name, "-c", email];
+        git(
+            &self.other,
+            &[&who[..], &["commit", "-q", "-m", &subject]].concat(),
+        );
+        let id = line(&self.other, &["rev-parse", "HEAD"]);
         git(&self.other, &["push", "-q", "origin", branch]);
         id
     }
@@ -580,4 +589,60 @@ fn the_panel_line_counts_both_directions() {
     assert_eq!(words(), ("topic".into(), "Not published".into()));
     git(&r.root, &["switch", "-q", "--detach"]);
     assert!(words().0.starts_with("No branch, at "));
+}
+
+#[test]
+fn a_dropped_commit_of_somebody_else_is_theirs_even_if_it_was_here() {
+    let r = remote();
+    r.topic();
+    commit(&r.root, "a", "1");
+    done(&r.run(Task::Push(r.target())));
+    r.arrives("topic", "b", "theirs");
+    done(&r.run(Task::Pull));
+    git(&r.root, &["reset", "-q", "--hard", "HEAD~1"]);
+    commit(&r.root, "a", "2");
+    let shown = r.look();
+    assert_eq!(shown.lost.commits[0].fate, Fate::Earlier);
+    assert_eq!((shown.lost.count, shown.lost.others()), (1, 1));
+    assert!(!shown.rewritten());
+}
+
+#[test]
+fn without_a_reflog_no_commit_counts_as_the_users_own() {
+    let r = remote();
+    git(&r.root, &["config", "core.logAllRefUpdates", "false"]);
+    r.topic();
+    commit(&r.root, "a", "1");
+    done(&r.run(Task::Push(r.target())));
+    commit(&r.root, "a", "2");
+    git(&r.root, &["reset", "-q", "--hard", "HEAD~2"]);
+    commit(&r.root, "a", "3");
+    let shown = r.look();
+    assert_eq!(shown.lost.commits[0].fate, Fate::Foreign);
+    assert_eq!(shown.lost.others(), 1);
+}
+
+#[test]
+fn a_password_in_an_address_is_not_shown() {
+    let address = "https://user:s3cret@127.0.0.1:1/x";
+    assert_eq!(without_password(address), "https://127.0.0.1:1/x");
+    for plain in ["origin", "git@host:a/b", "https://host/a@b"] {
+        assert_eq!(without_password(plain), plain);
+    }
+    let r = remote();
+    r.topic();
+    git(&r.root, &["config", "branch.topic.remote", address]);
+    git(
+        &r.root,
+        &["config", "branch.topic.merge", "refs/heads/topic"],
+    );
+    let run = Run::start(r.order(Task::Push(r.target()), r.look()));
+    let End::Failed(why) = r.end(&run).end else {
+        panic!()
+    };
+    let output = run.output.lock().unwrap().lines().join("\n");
+    assert!(output.contains("127.0.0.1"), "{output}");
+    for text in [why, output, r.target().label(), run.task.doing()] {
+        assert!(!text.contains("s3cret"), "{text}");
+    }
 }
