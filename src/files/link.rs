@@ -26,7 +26,8 @@ pub fn resolve(root: &Path, document: &Path, target: &str) -> Result<Destination
             return Ok(Destination::Web(target.into()));
         }
         // `notes:2.md` is a name, and so is a drive letter nobody has here.
-        if !root.join(target).is_file() {
+        let file = document.parent().and_then(|dir| join(dir, target));
+        if !file.is_some_and(|file| file.is_file()) {
             return Err(format!("Links with {scheme}: are not opened"));
         }
     }
@@ -116,7 +117,13 @@ mod tests {
         let outer = dir.path().canonicalize().unwrap();
         let root = outer.join("root");
         fs::create_dir_all(root.join("docs/more")).unwrap();
-        for name in ["a b.md", "docs/한글.md", "docs/index.md", "../secret"] {
+        for name in [
+            "a b.md",
+            "docs/notes:2.md",
+            "docs/한글.md",
+            "docs/index.md",
+            "../secret",
+        ] {
             fs::write(root.join(name), "").unwrap();
         }
         std::os::unix::fs::symlink(outer.join("secret"), root.join("way-out")).unwrap();
@@ -128,6 +135,7 @@ mod tests {
         assert_eq!(go("../a%20b.md#L3"), file("a b.md", Some("L3")));
         assert_eq!(go("%ED%95%9C글.md"), file("docs/한글.md", None));
         assert_eq!(go("/a b.md?plain=1"), file("a b.md", None));
+        assert_eq!(go("notes:2.md"), file("docs/notes:2.md", None));
         assert_eq!(go("#part-1"), Ok(Destination::Here("part-1".into())));
         let web = "https://example.org/a?b#c";
         assert_eq!(go(web), Ok(Destination::Web(web.into())));

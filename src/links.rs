@@ -18,16 +18,21 @@ use ratatui::{
     style::{Style, Stylize},
     widgets::Block,
 };
+use std::path::{Path, PathBuf};
 
 pub struct Dialog {
-    tab: usize,
+    /// The document and its links when the list was made. An agent can write
+    /// the file while the user chooses.
+    document: PathBuf,
+    targets: Vec<String>,
     finder: Finder,
 }
 
 impl Dialog {
     pub fn open(app: &App, tab: usize) -> Option<Self> {
-        let links = app.file_preview(tab)?.links().iter();
-        let rows = links.map(|link| {
+        let file = app.file_preview(tab)?;
+        let links = file.links();
+        let rows = links.iter().map(|link| {
             if link.text.trim() == link.target {
                 link.target.clone()
             } else {
@@ -35,14 +40,18 @@ impl Dialog {
             }
         });
         Some(Self {
-            tab,
+            document: file.path().to_owned(),
+            targets: links.iter().map(|link| link.target.clone()).collect(),
             finder: Finder::new(rows.collect()),
         })
     }
 
     fn follow(&self, link: usize) -> Flow {
-        let tab = self.tab;
-        Flow::then(move |app| app.follow_link(tab, link).map(|_| true))
+        let Some(target) = self.targets.get(link).cloned() else {
+            return Flow::Stay;
+        };
+        let document = self.document.clone();
+        Flow::then(move |app| app.follow_target(&document, &target).map(|_| true))
     }
 }
 
@@ -98,26 +107,31 @@ impl App {
         let Some(link) = file.links().get(link) else {
             return Ok(());
         };
-        let root = self.current().files.root();
+        let (document, target) = (file.path().to_owned(), link.target.clone());
+        self.follow_target(&document, &target)
+    }
+
+    fn follow_target(&mut self, document: &Path, target: &str) -> Result<(), String> {
         let missing = |part: &str| format!("Not found · #{part}");
-        match link::resolve(root, file.path(), &link.target)? {
-            Destination::Web(url) => self.browse(&url),
+        let root = self.current().files.root();
+        let (path, part) = match link::resolve(root, document, target)? {
+            Destination::Web(url) => return self.browse(&url),
             Destination::Here(part) => {
+                self.open_file(document, None)?;
+                let index = self.current().active.unwrap_or(0);
                 let mut found = false;
                 self.adjust_file(index, |file| found = file.show_anchor(&part));
-                found.then_some(()).ok_or_else(|| missing(&part))
+                return found.then_some(()).ok_or_else(|| missing(&part));
             }
-            Destination::File(path, part) => {
-                let part = part.unwrap_or_default();
-                let line = link::line(&part);
-                self.open_file(&path, line.map(Place::line))?;
-                let file = self.current().files.preview();
-                if part.is_empty() || line.is_some() || file.is_some_and(|f| f.show_anchor(&part)) {
-                    return Ok(());
-                }
-                Err(missing(&part))
-            }
+            Destination::File(path, part) => (path, part.unwrap_or_default()),
+        };
+        let line = link::line(&part);
+        self.open_file(&path, line.map(Place::line))?;
+        let file = self.current().files.preview();
+        if part.is_empty() || line.is_some() || file.is_some_and(|f| f.show_anchor(&part)) {
+            return Ok(());
         }
+        Err(missing(&part))
     }
 }
 

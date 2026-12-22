@@ -96,6 +96,19 @@ fn a_web_link_goes_to_the_browser_and_its_failure_is_shown() {
 }
 
 #[test]
+fn a_link_chosen_from_the_list_is_the_one_that_was_shown() {
+    let mut w = Window::new();
+    key(&mut w.app, Key::Char('L'));
+    let guide = w.root.join("guide.md");
+    fs::write(&guide, "[other](guide.md) [next](code.rs)\n").unwrap();
+    // The file is read again under the dialog.
+    w.app.current_mut().files.refresh();
+    draw(&mut w.app, 120, 24);
+    key(&mut w.app, Key::Enter);
+    assert_eq!(w.page(), &Page::File(w.root.join("more.md")));
+}
+
+#[test]
 fn the_keyboard_chooses_a_link_from_a_list() {
     let mut w = Window::new();
     key(&mut w.app, Key::Char('L'));
