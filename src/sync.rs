@@ -12,7 +12,7 @@ use crate::{
     changes::{self, load::Target, patch::shape::Shape},
     decisions::QuestionJob,
     diff::{Document, View, scope::Scopes},
-    files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
+    files::{Known, Listing, Preview, Ready, Table, TreeWatch, Unread, Wanted},
     find,
     forge::{issues::IssueJob, pulls::PullJob},
     history::HistoryJob,
@@ -32,7 +32,9 @@ impl Updates {
         Self(vec![
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
+            Reader::<TableJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<MarksJob>::start(),
             Reader::<CountJob>::start(),
             Reader::<NotesJob>::start(),
             Reader::<HistoryJob>::start(),
@@ -81,7 +83,10 @@ fn waiting(app: &App, tab: usize) -> bool {
 
 /// A part of a file or a document on screen is about to arrive.
 pub fn reads(app: &App) -> bool {
-    let reading = |i| app.file_preview(i).and_then(Preview::unread).is_some();
+    let reading = |i| {
+        let file = app.file_preview(i);
+        file.is_some_and(|f| f.unread().is_some() || f.table_wanted().is_some())
+    };
     !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i) || reading(i))
 }
 
@@ -91,6 +96,37 @@ impl App {
         if let Some(name) = self.file_preview(index).and_then(Preview::settle_anchor) {
             self.error = Some(clean(&format!("Not found · #{name}")));
         }
+    }
+}
+
+/// Reads the rows on screen of files that are shown as a table.
+struct TableJob(Vec<(usize, Wanted)>);
+
+impl Job for TableJob {
+    type Reply = Vec<(usize, Table)>;
+    const PACE: Pace = Pace::fixed(Duration::ZERO);
+
+    fn visible(app: &App) -> Option<Self> {
+        app.trees.get(app.selected)?;
+        let wanted = |(i, _)| Some((i, app.file_preview(i)?.table_wanted()?));
+        let tables: Vec<_> = panes(app).filter_map(wanted).collect();
+        (!tables.is_empty()).then_some(Self(tables))
+    }
+
+    fn read(self) -> Self::Reply {
+        let tables = self.0.into_iter();
+        tables.map(|(i, wanted)| (i, wanted.read())).collect()
+    }
+
+    fn apply(reply: Self::Reply, app: &mut App) -> bool {
+        let mut changed = false;
+        for (index, table) in reply {
+            let file = (index < app.trees.get(app.selected).map_or(0, |w| w.tabs.len()))
+                .then(|| app.file_preview(index))
+                .flatten();
+            changed |= file.is_some_and(|file| file.install_table(table));
+        }
+        changed
     }
 }
 
@@ -155,7 +191,9 @@ impl Job for FileJob {
     const PACE: Pace = Pace::fixed(Duration::from_millis(700));
 
     fn urgent(app: &App) -> bool {
-        !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i))
+        !app.trees.is_empty()
+            && (panes(app).any(|(i, _)| waiting(app, i))
+                || visible(app, Panel::Files) && app.current().files.unsettled())
     }
 
     fn visible(app: &App) -> Option<Self> {
@@ -372,6 +410,45 @@ impl GitUpdate {
             app.drop_old_marks();
         }
         changed
+    }
+}
+
+/// The Git state for the marks in the tree of files, while no other reader
+/// brings the same report. It slows down in a worktree where nothing happens.
+struct MarksJob(GitJob);
+
+impl Job for MarksJob {
+    type Reply = GitUpdate;
+    const PACE: Pace = Pace {
+        least: Duration::from_secs(3),
+        most: Duration::from_secs(20),
+    };
+
+    fn urgent(app: &App) -> bool {
+        let tree = app.trees.get(app.selected);
+        tree.is_some_and(|w| w.changes_requested)
+    }
+
+    fn visible(app: &App) -> Option<Self> {
+        let w = app.trees.get(app.selected)?;
+        if !visible(app, Panel::Files) || GitJob::visible(app).is_some() {
+            return None;
+        }
+        Some(Self(GitJob {
+            generation: w.files.generation(),
+            root: w.tree.root.clone(),
+            children: w.git_children(&app.trees),
+            diffs: vec![],
+            asked: app.diffs.asked(),
+        }))
+    }
+
+    fn read(self) -> GitUpdate {
+        self.0.read()
+    }
+
+    fn apply(reply: GitUpdate, app: &mut App) -> bool {
+        GitJob::apply(reply, app)
     }
 }
 

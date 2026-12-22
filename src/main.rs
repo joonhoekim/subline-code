@@ -39,6 +39,7 @@ mod pages;
 mod panes;
 mod past;
 mod picker;
+mod pictures;
 mod pointer;
 mod ports;
 mod project_settings;

@@ -1,7 +1,7 @@
 use crate::app::{
-    AgentAction, ChangeAction, Command, DecisionAction, FileAction, ForgeAction, IncomingAction,
-    PastAction, ProjectAction, ResourceAction, SearchAction, SessionAction, TabAction, ViewAction,
-    WorktreeAction, command,
+    AgentAction, ChangeAction, Command, DecisionAction, ExplorerAction, FileAction, ForgeAction,
+    IncomingAction, PastAction, ProjectAction, ResourceAction, SearchAction, SessionAction,
+    TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -228,12 +228,22 @@ pub(crate) use help::Help;
 
 /// Buttons beside the title of the Files panel. Returns what is left for the
 /// title, nothing when it would be cut.
-fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
-    let mut end = line.width.saturating_sub(4);
-    for (label, action) in [
+fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect, copying: bool) -> Rect {
+    // Only one change runs at a time, so a new file has to wait anyway.
+    let (label, action) = if copying {
+        ("Stop", ExplorerAction::Stop)
+    } else {
+        ("New", ExplorerAction::New)
+    };
+    let buttons = [
         ("Search", Action::Search(SearchAction::Show)),
         ("Open", Action::Files(FileAction::Open)),
-    ] {
+        (label, Action::Explorer(action)),
+    ];
+    // The title tells how far the copy is, and needs their room.
+    let skipped = if copying { 2 } else { 0 };
+    let mut end = line.width.saturating_sub(4);
+    for (label, action) in buttons.into_iter().skip(skipped) {
         let width = label.len() as u16 + 2;
         end = end.saturating_sub(width);
         layout.button(f, cut(line, end, width), label, false, action);
@@ -288,11 +298,11 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     } else {
         let mut line = strip(a, 1);
         let title = if w.panel == Panel::Files {
-            line = files_toolbar(f, layout, line);
-            "EXPLORER"
+            line = files_toolbar(f, layout, line, app.explorer.stops());
+            app.explorer.progress().unwrap_or("EXPLORER".into())
         } else {
             line = agents_toolbar(f, layout, line);
-            "CONVERSATIONS"
+            "CONVERSATIONS".into()
         };
         row(
             f,
@@ -318,7 +328,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         Panel::Files => {
             // Separate the tree lines from the resizable pane divider.
             w.files
-                .draw_tree(f, cut(body, 1, body.width), app.focus_right);
+                .draw_tree(f, cut(body, 1, body.width), app.focus_right, w.marks());
             for (i, r) in body.rows().enumerate() {
                 if w.files.entry_at(i).is_none() {
                     break;

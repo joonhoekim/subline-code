@@ -161,7 +161,19 @@ Issues and pull requests appear once the window has read them for the marks besi
 
 ### Files
 
-Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and, at first, what Git ignores. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+
+Click **New** above the tree to make a file or a folder in the selected folder. Right-click a row, or press Shift+F10 or the Menu key, for everything that can be done with it:
+
+- **Rename…** (F2) and **Duplicate** never replace an existing file. The dialog names the problem and keeps what you typed. Open tabs and review notes follow a renamed file or folder. While a large copy runs, the panel shows how much is done and **New** becomes **Stop**, which leaves nothing behind.
+- **Delete…** (Del) asks first and moves the file or folder to the system trash. The question says when it has changes that are not committed or holds a Git repository. Without a trash program it says so and offers to delete for good.
+- **New shell here** starts a shell in that folder.
+- **Copy path** and **Copy relative path** copy where it is. The menu of a line in an open file has **Copy path and line** for `src/a.rs:12`. Tables and pictures do not have it.
+- **Show hidden files** and **Show ignored files** are in the menu of the free space below the tree and in the list of commands (F12). They change this window. Settings hold the starting choice.
+
+An action applies to the file you clicked, even when an agent changes the tree at that moment. If that file is gone, nothing happens and the status bar says so.
+
+A mark after a name shows its state in Git as in **Changes**, and **•** marks a folder with changes inside. The tree opens the folders of the file in the active tab and selects it. Turn off **Follow open file** in Settings to keep the tree as it is, and choose **Show in Files** from the menu of a tab when you need it.
 
 Click **Open** above the tree or press Ctrl+P with workbench focus to open a file by name. Type letters of its name or path in order, or several parts separated by spaces. A capital letter makes the search match case. Files you had open come first, and the list fills while the worktree is still being read. Click a row or press Enter to open it. Add `:12` or `:12:5` to go to a line and column. You can also paste an absolute path inside the worktree or compiler output such as `src/a.rs:12:5: error`. Files that Git ignores are left out until you click **Ignored files** or press Alt+I. A file named by its whole path opens either way. The list comes from `rg`, or from Git when `rg` is not installed.
 
@@ -177,7 +189,24 @@ Markdown files open for reading, with headings, lists, tables, quotes, footnotes
 
 Click a link to follow it, or press Shift+L to choose one from a list. A link to a file opens it in a tab, at the heading or line it names. Links outside the worktree stay closed. A web link opens in the default browser. Images show as **▧** and their description. In a subline-terminal window, a local image inside the worktree also gets a thumbnail where the terminal has room for one. Click the name to follow it like any other link. Nothing is fetched from the web to draw a document.
 
-Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
+CSV and TSV files open as a table. The headings stay in place while the rows scroll. Shift+wheel, Ctrl+Left/Right or **‹** and **›** move by a column. Only the rows on screen are read, so a file of hundreds of megabytes opens at once. Home and End go to the first and last row. The number of rows ends with **+** until the whole file has been counted. Press `m` or click **Table** to see the text. Finding text switches to it too. A table has at most 1,000 columns. The text shows the rest.
+
+PNG, JPEG, GIF, WebP and BMP files open as pictures with their format, dimensions and size. Press `+` and `-` or use the buttons to change the size, and `0` or the percentage to fit the pane. The wheel, Shift+wheel and Ctrl+Left/Right move a picture larger than the pane. Pictures need a subline-terminal window on this computer. Elsewhere the tab shows just the facts. A GIF shows its first frame. An SVG file opens as its text. Files over 256 MiB and pictures that need more than 512 MiB of memory are not shown.
+
+Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window and is meant for quick fixes:
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+S / Esc | Save / return to the preview |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Shift+arrows, Ctrl+A | Select |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste what was copied here. Your terminal's own paste works as well |
+| Ctrl+F | Find and replace. Tab switches the fields, Enter goes on or replaces, Alt+Enter replaces all, Alt+C matches case |
+| F3 / Shift+F3 | Next / previous match |
+| Ctrl+G | Wrap long lines |
+| Ctrl+D | Compare your text with the file on disk |
+
+If you have unsaved changes, choose Save, Discard or Back when you leave. When the file changes on disk while you edit it, a bar offers four answers. F5 compares both texts, F6 merges what does not overlap, F7 takes the file and F8 keeps your text. Nothing is written before you save, and undo brings your text back after F6 and F7.
 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
 
@@ -482,7 +511,7 @@ Lines that are not committed yet say **new**. Commits listed in `.git-blame-igno
 
 ### Review notes
 
-Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
+Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, select lines and press `C` or click **Note**. This works in the reading view of a Markdown file as well. Without a selection the form asks for the lines. A **●** beside a line marks its notes. Click it to edit them. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
 
 A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
 
@@ -656,6 +685,8 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Working text** defaults to Highlight. Colour travels across working session names and tab titles. In Overview and Agents it follows the session’s report, or the state label when there is no report. Folder searches, imports and worktree creation use the same effect.
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
+- **Hidden files** and **Ignored files** set what the tree in Files shows at first.
+- **Follow open file** selects the file of the active tab in Files.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
 - **Fetch by itself** asks the remotes for new commits every 5, 15, 30 or 60 minutes while **Changes** or a [branch tab](#branches-and-remotes) shows the repository. It is off by default.
 - **Low memory** and **Low disk** set when the status bar marks a [shortage](#resources). The defaults are 5% of the memory and 5 GB.
@@ -724,6 +755,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | Ctrl+F | Find text in the open file |
 | F3 / Shift+F3 | Next / previous match in the file |
 | e | Edit the current file |
+| F2 / Del | Rename / delete the selected file in Files |
+| Shift+F10 / Menu | Actions for the selected file in Files |
+| + / - / 0 | Picture larger / smaller / whole |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
 | M | Open Resources |
@@ -742,7 +776,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
-| Home / End | Go to the start / end of a diff |
+| Home / End | Go to the start / end of a diff or table |
 | A | Review a section, the branch or a commit |
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
@@ -751,7 +785,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | C / N | Add a review note / open all notes |
 | Y / H | Copy the selected text / send it to a session |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
-| m | Read a Markdown file or show its source |
+| m | Switch a Markdown file or table and its source |
 | Shift+L | List the links of a Markdown file |
 | Ctrl+Shift+G | Toggle word wrap in a file or diff |
 | n | Create a shell in the active worktree |
