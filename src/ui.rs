@@ -923,7 +923,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     offer(&command::quick::QUICK, "Quick");
     offer(&command::search::SHOW, "Search");
     if !app.wide {
-        offer(&command::view::WIDE, "Focus");
+        offer(&command::view::WIDE, "Wide");
     }
     for command in [
         &command::tabs::UNSPLIT,
@@ -1015,7 +1015,7 @@ mod tests {
                 "New",
                 "Quick",
                 "Search",
-                "Focus",
+                "Wide",
                 "Resources",
             ] {
                 assert!(bar.contains(name), "{name}: {bar}");

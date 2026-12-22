@@ -121,5 +121,5 @@ These are the keys unless you [choose others](settings.md#keys). `?` shows the c
 | , / t | Settings / switch theme |
 | U | Usage details when available |
 | b | Start first tool |
-| Space | Toggle full width |
+| Space | Wide view |
 | Esc / q | Overview / quit |

@@ -115,10 +115,10 @@ pub const PAGE_DOWN: Command = Command {
 };
 pub const WIDE: Command = Command {
     id: "view.wide",
-    name: "Toggle full width",
+    name: "Wide view",
     place: Place::Window,
     bindings: &[char(' ')],
-    help: HelpRow::Row(&["view.wide"], "Toggle full width"),
+    help: HelpRow::Row(&["view.wide"], "Wide view"),
     action: |_| Some(Action::View(ViewAction::Wide)),
     available: |_| true,
 };
