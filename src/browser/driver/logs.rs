@@ -168,7 +168,10 @@ const HIDDEN: &[&str] = &[
 /// Keep what helps to debug, such as the scheme and the cookie names.
 fn mask(name: &str, value: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    if !HIDDEN.iter().any(|word| lower.contains(word)) {
+    // These only name the server and what it wants.
+    let known = lower == ":authority" || lower.ends_with("-authenticate");
+    let hides = lower.ends_with("-key") || HIDDEN.iter().any(|word| lower.contains(word));
+    if known || !hides {
         return value.to_owned();
     }
     let hidden = |s: &str| format!("[hidden, {} characters]", s.chars().count());
@@ -602,7 +605,13 @@ mod tests {
             mask("set-cookie", "sid=abc; Path=/; HttpOnly"),
             "sid=[hidden, 3 characters]; Path=/; HttpOnly"
         );
-        for name in ["X-Api-Key", "x-csrf-token", "X-Amz-Security-Token"] {
+        assert_eq!(mask("WWW-Authenticate", "Bearer realm=a"), "Bearer realm=a");
+        for name in [
+            "X-Api-Key",
+            "x-csrf-token",
+            "X-Amz-Security-Token",
+            "Ocp-Apim-Subscription-Key",
+        ] {
             assert!(!mask(name, "s3cret").contains("s3cret"), "{name}");
         }
     }
