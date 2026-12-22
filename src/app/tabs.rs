@@ -1,6 +1,7 @@
 //! Tabs and panes of the selected worktree.
 use super::*;
 
+use crate::{overlay::Flow, widgets::Prompt};
 use context_menu::Close;
 use dock::Edge;
 
@@ -19,6 +20,11 @@ pub enum TabAction {
     ClearMarks,
     Split(Edge),
     Unsplit,
+    Reopen,
+    /// Pin a tab, or let it go again.
+    Pin(usize),
+    /// Ask what to call a tab.
+    Name(usize),
 }
 
 pub const NEXT_PANE: Command = Command {
@@ -127,6 +133,50 @@ pub const UNSPLIT: Command = Command {
     available: is_split,
 };
 
+pub const REOPEN: Command = Command {
+    id: "tabs.reopen",
+    name: "Reopen closed tab",
+    place: Place::Window,
+    bindings: &[char('X')],
+    help: HelpRow::Own,
+    action: |app| has_closed(app).then_some(Action::Tabs(TabAction::Reopen)),
+    available: has_closed,
+};
+pub const PIN: Command = Command {
+    id: "tabs.pin",
+    name: "Pin tab",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| active(app).map(|i| Action::Tabs(TabAction::Pin(i))),
+    available: is_open,
+};
+pub const NAME: Command = Command {
+    id: "tabs.name",
+    name: "Name tab…",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| active(app).map(|i| Action::Tabs(TabAction::Name(i))),
+    available: is_open,
+};
+
+/// Longer names say nothing more on a tab.
+const LONGEST: usize = 60;
+
+/// A name as it is shown and kept.
+pub fn tab_name(name: &str) -> String {
+    clean(name.trim()).chars().take(LONGEST).collect()
+}
+
+fn active(app: &App) -> Option<usize> {
+    app.trees.get(app.selected)?.active
+}
+
+fn has_closed(app: &App) -> bool {
+    app.trees.get(app.selected).is_some_and(|w| w.has_closed())
+}
+
 fn has_tabs(app: &App) -> bool {
     app.trees
         .get(app.selected)
@@ -216,6 +266,49 @@ impl TabAction {
             Self::Unsplit => {
                 app.current_mut().unsplit();
                 app.prepare_panes();
+            }
+            Self::Reopen => {
+                app.remember();
+                if app.current_mut().reopen() {
+                    app.focus_right = false;
+                    app.load()?;
+                }
+            }
+            Self::Pin(i) => {
+                if let Some(tab) = app.current_mut().tabs.get_mut(i) {
+                    tab.pinned = !tab.pinned;
+                    // The next file must not take its place.
+                    tab.preview = false;
+                }
+            }
+            Self::Name(i) => {
+                let w = app.current();
+                let Some(tab) = w.tabs.get(i) else {
+                    return Ok(());
+                };
+                let (root, page) = (w.tree.root.clone(), tab.page.clone());
+                let field = tab.name.as_deref().unwrap_or_default().into();
+                app.overlay.open(Prompt {
+                    title: "Name this tab".into(),
+                    note: format!("Empty for its own name, {}.", clean(&page.title(w))),
+                    field,
+                    button: "Save",
+                    run: Box::new(move |_, text| {
+                        let name = Some(tab_name(text)).filter(|name| !name.is_empty());
+                        let (root, page) = (root.clone(), page.clone());
+                        // The tab may have moved meanwhile.
+                        Ok(Flow::then(move |app| {
+                            let trees = app.trees.iter_mut();
+                            let mut tabs = trees
+                                .filter(|w| w.tree.root == root)
+                                .flat_map(|w| &mut w.tabs);
+                            if let Some(tab) = tabs.find(|t| t.page == page) {
+                                tab.name = name;
+                            }
+                            Ok(true)
+                        }))
+                    }),
+                });
             }
         }
         Ok(())

@@ -210,6 +210,8 @@ fn done(
     let tree = &context.report.tree;
     match result {
         Ok(notes) => {
+            // Another worktree can come to the same path.
+            app.labels.edit(&tree.root, crate::labels::Edit::Forget);
             // The main checkout is the natural place to go on.
             if app
                 .trees

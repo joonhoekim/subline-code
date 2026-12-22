@@ -6,7 +6,7 @@ mod look;
 mod mounts;
 mod record;
 
-pub use look::{Kind, Report, look};
+pub use look::{Kind, Report, absent, look, squashed};
 
 use crate::{
     create,
@@ -148,6 +148,29 @@ fn finish(report: &Report, choice: &Choice, state: &Path) -> Result<Vec<String>,
     }
     record::remove(state, &report.tree.root)?;
     Ok(notes)
+}
+
+/// A session the user saw: its number, name and process.
+pub type Seen = (u64, String, Option<String>);
+
+/// End sessions by number, if they still are the ones the user saw.
+pub fn end_named(sessions: &[Seen]) -> io::Result<()> {
+    let mut socket = sessions::connect()?;
+    let list = sessions::list(&mut socket)?;
+    let asked = |s: &&wire::SessionInfo| {
+        let name = sessions::display_name(s);
+        let process = || crate::ports::Process::read(s.pid?)?.identity();
+        let same = |(id, n, identity): &Seen| {
+            *id == s.id.0 && *n == name && (identity.is_none() || *identity == process())
+        };
+        s.ended.is_none() && sessions.iter().any(same)
+    };
+    let running = list.iter().filter(asked).map(|s| look::Running {
+        id: s.id.0,
+        pid: s.pid,
+        name: sessions::display_name(s),
+    });
+    end(&running.collect::<Vec<_>>())
 }
 
 /// Ends the programs and waits until the daemon no longer lists them.

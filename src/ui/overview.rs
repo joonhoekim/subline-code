@@ -34,12 +34,16 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
             branch.fg(palette.mint),
         ]),
     );
-    row(
-        f,
-        area,
-        1,
-        fit(&clean(&w.tree.root.to_string_lossy()), area.width).fg(palette.muted),
-    );
+    // What the user wrote says more than the path.
+    let root = &w.tree.root;
+    let own = [app.labels.name(root), app.labels.note(root)];
+    let own: Vec<_> = own.into_iter().flatten().map(clean).collect();
+    let line = if own.is_empty() {
+        fit(&clean(&root.to_string_lossy()), area.width).fg(palette.muted)
+    } else {
+        crate::ui::document::beginning(&own.join(" · "), area.width).fg(palette.text)
+    };
+    row(f, area, 1, line);
 
     commands(
         f,

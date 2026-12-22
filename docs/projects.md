@@ -104,7 +104,7 @@ A worktree for a pull request from a fork gets none of these files, because they
 | Open slc tasks | `--abandon-tasks` |
 | What an interrupted removal left in the folder | `--delete-leftover` |
 
-Stashes and the branch stay in the repository. The answer mentions them. Build output that Git ignores goes without a word. Ignored folders are searched for personal files and repositories three levels deep, without `node_modules`.
+Stashes and the branch stay in the repository. The answer mentions them. It also names other ignored files and folders, which go with the worktree and need no flag. Build output such as `node_modules`, or `target` beside a `Cargo.toml`, goes without a word. Ignored folders are searched for personal files and repositories three levels deep, without `node_modules`.
 
 The state is checked again just before the removal, after the sessions ended and after the archive command. Anything new stops it, so an archive command that writes a file has to be confirmed once more. A failing archive command stops it too, unless you choose to skip it.
 

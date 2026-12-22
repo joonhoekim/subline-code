@@ -208,3 +208,48 @@ fn the_key_shows_the_list_over_a_focused_terminal() {
     assert!(app.overlay.is::<Dialog>() && app.attached);
     assert!(app.redraw_after_input());
 }
+
+fn go(app: &mut App, way: char) {
+    let code = if way == '<' { Key::Left } else { Key::Right };
+    let event = KeyEvent::new(code, KeyModifiers::ALT);
+    app.handle(Event::Key(event)).unwrap();
+}
+
+#[test]
+fn back_and_forward_follow_the_way_and_a_new_place_ends_what_was_ahead() {
+    let (_dir, mut app) = window(&["one", "two"]);
+    visit(&mut app, "alpha.rs");
+    visit(&mut app, "beta.rs");
+    app.switch(1).unwrap();
+    show(&mut app);
+    let step = |app: &mut App, c| {
+        go(app, c);
+        show(app);
+        (app.selected, title(app))
+    };
+    assert_eq!(step(&mut app, '<'), (0, "beta.rs".into()));
+    assert_eq!(step(&mut app, '<'), (0, "alpha.rs".into()));
+    assert_eq!(step(&mut app, '<'), (0, "Overview".into()));
+    assert!(!app.can_step(-1));
+    assert_eq!(step(&mut app, '>'), (0, "alpha.rs".into()));
+    visit(&mut app, "gamma.rs");
+    assert!(!app.can_step(1));
+    assert_eq!(step(&mut app, '<'), (0, "alpha.rs".into()));
+    // The buttons are there once there is a way.
+    let forward = Action::Jump(JumpAction::Step(1));
+    click(&mut app, forward);
+    show(&mut app);
+    assert_eq!(title(&app), "gamma.rs");
+}
+
+#[test]
+fn places_that_are_gone_are_passed_over() {
+    let (_dir, mut app) = window(&["one"]);
+    visit(&mut app, "alpha.rs");
+    app.current_mut().open(Page::Terminal(77));
+    show(&mut app);
+    visit(&mut app, "beta.rs");
+    go(&mut app, '<');
+    show(&mut app);
+    assert_eq!(title(&app), "alpha.rs");
+}
