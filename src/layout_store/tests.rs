@@ -306,6 +306,8 @@ fn only_a_matching_daemon_row_restores_a_preview_and_never_input() {
     w.open(Page::Conversation(workspace::Record {
         session: "private name".into(),
         transcript: Some("private transcript".into()),
+        resume: None,
+        cwd: None,
         at: 123,
     }));
     w.open(Page::Terminal(99));

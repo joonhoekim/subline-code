@@ -608,16 +608,21 @@ fn contrast_ink(palette: Theme, bg: Color) -> Color {
     palette.text
 }
 
+/// The bytes a program receives for pasted text.
+pub fn pasted(text: &str, modes: Modes) -> String {
+    let mut text = text.replace("\r\n", "\r").replace('\n', "\r");
+    text.retain(|c| !c.is_control() || matches!(c, '\r' | '\t'));
+    if modes.bracketed_paste {
+        format!("\x1b[200~{text}\x1b[201~")
+    } else {
+        text
+    }
+}
+
 fn encode(event: Event, modes: Modes, program: Option<&str>) -> Option<String> {
     use KeyCode::*;
     if let Event::Paste(text) = event {
-        let mut text = text.replace("\r\n", "\r").replace('\n', "\r");
-        text.retain(|c| !c.is_control() || matches!(c, '\r' | '\t'));
-        return Some(if modes.bracketed_paste {
-            format!("\x1b[200~{text}\x1b[201~")
-        } else {
-            text
-        });
+        return Some(pasted(&text, modes));
     }
     let Event::Key(key) = event else { return None };
     if key.kind == KeyEventKind::Release {

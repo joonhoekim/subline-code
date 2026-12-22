@@ -47,12 +47,18 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
         let mut app = App::new(vec![]).unwrap();
         app.open_settings();
         draw(&mut app, width, height);
-        // A low window shows one page of the settings.
+        // A small window has them on different pages.
         let show = |app: &mut App, field| {
-            if height == 10 {
-                app.overlay.get_mut::<settings::Dialog>().unwrap().focus = field;
-                draw(app, width, height);
+            let focus = |app: &App| app.overlay.get::<settings::Dialog>().unwrap().focus;
+            let count = Field::visible(&app.preferences).count();
+            for _ in 0..count {
+                if focus(app) == field {
+                    break;
+                }
+                key(app, Key::Tab);
             }
+            assert_eq!(focus(app), field);
+            draw(app, width, height);
         };
         for field in [Field::TextEffect, Field::WaitingEffect] {
             show(&mut app, field);

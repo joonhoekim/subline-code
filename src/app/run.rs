@@ -33,6 +33,7 @@ pub fn run(
         if let Some(update) = feed.latest() {
             let rows = update.map(|update| {
                 dirty |= app.end_sessions(&update.ended);
+                app.closed.extend(update.closed);
                 dirty |= app.workers != update.workers;
                 app.workers = update.workers;
                 update.rows

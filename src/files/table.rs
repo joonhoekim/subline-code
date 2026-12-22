@@ -241,7 +241,7 @@ fn separator(path: &Path, head: &[u8]) -> u8 {
         outside.count()
     };
     // The first of those that are as frequent.
-    let ways = [b',', b';', b'\t', b'|'].into_iter().rev();
+    let ways = b",;\t|".iter().copied().rev();
     ways.max_by_key(|&b| count(b)).unwrap_or(b',')
 }
 

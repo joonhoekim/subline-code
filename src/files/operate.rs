@@ -205,11 +205,12 @@ fn delete(
         if newer(path, asked)? {
             return Err(Failure::Other("It changed meanwhile and was kept".into()));
         }
-        return Ok(if directory {
-            fs::remove_dir_all(path)?
+        let gone = if directory {
+            fs::remove_dir_all(path)
         } else {
-            fs::remove_file(path)?
-        });
+            fs::remove_file(path)
+        };
+        return gone.map_err(Failure::from);
     }
     let trash = trash.ok_or_else(|| Failure::Trash("No program for the trash found".into()))?;
     let result = trash.put(&[path.to_owned()]);

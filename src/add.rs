@@ -2,7 +2,9 @@
 //! command: prepare, answer what needs an answer, then create. Nothing exists
 //! before the last step.
 use crate::{
-    Action, App, agent_command, create, forge,
+    Action, App,
+    agents::catalog::{self, Agent},
+    create, forge,
     include::{self, Progress},
     overlay::{Flow, Overlay},
     project_settings::{Script, Settings, Stores},
@@ -92,7 +94,7 @@ impl Request {
     pub fn prepare(self) -> Result<Prepared, String> {
         let command = match &self.program {
             Program::None => vec![],
-            Program::Agent { name, prompt } => agent_command::command(name, prompt)?,
+            Program::Agent { name, prompt } => catalog::command(name, prompt)?,
             Program::Command(words) => words.clone(),
         };
         let settings = self.stores.load(&self.source.project);
@@ -336,13 +338,13 @@ pub struct Form {
     pub error: Option<String>,
     /// Defaults for the hints. They are read once the form is open.
     pub settings: Option<Settings>,
-    pub agents: Vec<&'static str>,
+    pub agents: Vec<Agent>,
     /// Position in `agents`.
     pub agent: Option<usize>,
     pub prompt: TextField,
     /// What is happening, while it is.
     pub status: String,
-    load: Option<mpsc::Receiver<(Settings, Vec<&'static str>)>>,
+    load: Option<mpsc::Receiver<(Settings, Vec<Agent>)>>,
     work: Option<Work>,
 }
 
@@ -350,7 +352,7 @@ impl Form {
     pub fn new(tree: Tree, stores: Stores) -> Self {
         let project = tree.project.clone();
         let request = Request::new(tree, stores.clone());
-        let load = spawn(move || (stores.load(&project), agent_command::installed()));
+        let load = spawn(move || (stores.load(&project), catalog::catalog()));
         Self {
             request: Request {
                 keep_shell: true,
@@ -386,7 +388,7 @@ impl Form {
         let mut request = self.request.clone();
         if let Some(i) = self.agent {
             request.program = Program::Agent {
-                name: self.agents[i].into(),
+                name: self.agents[i].id.clone(),
                 prompt: self.prompt.to_string(),
             };
         }

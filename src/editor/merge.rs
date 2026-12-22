@@ -268,7 +268,7 @@ mod tests {
         let theirs = lines("a b c 2 e f g H");
         let both = merge(&base, &mine, &theirs);
         assert_eq!(joined(&both), "a b c 1 e f g H");
-        assert_eq!(both.overlaps, [3..4]);
+        assert_eq!(both.overlaps, vec![3..4]);
         let same = merge(&base, &mine, &mine);
         assert_eq!((joined(&same), same.overlaps.len()), (mine.join(" "), 0));
     }

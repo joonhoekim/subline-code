@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, ExplorerAction, FileAction, ForgeAction, IncomingAction, ProjectAction,
-    SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, Command, ExplorerAction, FileAction, ForgeAction, IncomingAction,
+    ProjectAction, SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -372,7 +372,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             let name = rec
                 .transcript
                 .as_ref()
-                .map(|p| label(Path::new(p)))
+                .map(|p| crate::sessions::clean(&label(Path::new(p))))
                 .unwrap_or_else(|| format!("#{}", rec.at));
             row(f, r, 1, format!("    {name}").fg(palette.muted))
         }
@@ -398,8 +398,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     }
     let new = pane
         .filter(|&i| Some(i) != w.active)
-        .map_or(Action::Sessions(SessionAction::New), |i| {
-            Action::Sessions(SessionAction::NewIn(i))
+        .map_or(Action::Agents(AgentAction::Launch), |i| {
+            Action::Agents(AgentAction::LaunchIn(i))
         });
     layout.button(f, cut(a, a.width - button, button), "+", false, new);
     if w.tabs.is_empty() {
@@ -825,9 +825,13 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     if app.wide {
         offer(&command::view::WIDE, "Restore");
     }
+    let before = app.before.of(&w.tree.root).count();
+    let before = format!("{before} from before");
+    offer(&command::before::SHOW, &before);
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
-    offer(&command::sessions::NEW, "Shell");
+    offer(&command::agents::LAUNCH, "New");
+    offer(&command::quick::QUICK, "Quick");
     offer(&command::files::OPEN, "Open file");
     offer(&command::search::SHOW, "Search");
     if let Some(tool) = app.tools.list.first() {

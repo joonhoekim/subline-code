@@ -6,8 +6,8 @@ mod file;
 mod keys;
 pub mod page;
 
-pub use file::{Problem, unknown};
-pub use keys::{KEYS, Key, Kind, Value, find};
+pub use file::{Problem, read as read_file, unknown};
+pub use keys::{KEYS, Key, Kind, Value, find, hidden};
 
 use crate::{config_dir, state_file::Directory, tasks};
 use file::Contents;
@@ -29,6 +29,11 @@ const PRIVATE: &str = "settings.toml";
 pub struct Stores {
     config: Option<PathBuf>,
     state: Option<PathBuf>,
+}
+
+/// The variables every session of a project gets. Reads files.
+pub fn environment(project: &Path) -> Vec<Vec<u8>> {
+    Stores::user().load(project).environment()
 }
 
 impl Stores {

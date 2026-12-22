@@ -15,6 +15,7 @@ pub(crate) use highlight::{Highlight, Ink};
 pub use listing::Filter;
 use listing::{Entry, Ignored, Stamps};
 pub(crate) use listing::{Listing, TreeWatch};
+pub(crate) use markdown::lines as markdown_lines;
 pub use place::{Column, Place};
 pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};
@@ -337,9 +338,7 @@ impl Files {
 
     /// A path that was asked for and is not in the tree.
     pub(crate) fn missing(&mut self) -> Option<PathBuf> {
-        if self.stamps.is_none() {
-            return None;
-        }
+        self.stamps.as_ref()?;
         let (path, asked) = self.goal.take()?;
         asked.then_some(path)
     }
