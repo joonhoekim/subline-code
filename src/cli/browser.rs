@@ -274,8 +274,10 @@ fn parse(args: &[String]) -> Result<Task> {
         bail!("missing command, see slc browser --help");
     };
     let fixed = match command.as_str() {
-        "fill" | "type" => 2,
-        "click" | "hover" | "check" | "uncheck" | "press" | "select" | "screenshot" | "upload" => 1,
+        "fill" | "type" | "dialog" => 2,
+        // An option or a file may be called --none--. Neither takes options.
+        "select" | "upload" => usize::MAX,
+        "click" | "hover" | "check" | "uncheck" | "press" | "screenshot" => 1,
         _ => 0,
     };
     let mut input = Input::new(args, fixed);
@@ -789,6 +791,11 @@ mod tests {
             panic!()
         };
         assert_eq!((target.as_str(), text.as_str()), ("#a", "--force"));
+        let Ok(Task::Ask(Action::Select(_, options), _)) = read(&["select", "#a", "--none--"])
+        else {
+            panic!()
+        };
+        assert_eq!(options, ["--none--"]);
         assert!(matches!(
             read(&["type", "--idle"]),
             Ok(Task::Ask(Action::Type(None, _), _))
@@ -805,6 +812,7 @@ mod tests {
             &["network", "x"],
             &["upload", "#a", "/no/such/file"],
             &["fly"],
+            &["dialog", "accept", "yes", "--force"],
         ] {
             assert!(read(bad).is_err(), "{bad:?}");
         }
