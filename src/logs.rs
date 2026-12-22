@@ -29,7 +29,17 @@ pub fn start_in(dir: &Path) {
 /// Only for failures of the program itself. What the user is told about their
 /// own input can quote it and stays on the screen.
 pub fn note(what: &str, error: &str) {
-    log::note(&format!("{what}: {error}"));
+    log::note(&format!("{what}: {}", unquoted(error)));
+}
+
+/// `error` without what it quotes. A damaged file of drafts or notes is
+/// reported with the value that was found, which can be text of the user.
+fn unquoted(error: &str) -> String {
+    let quote = |c| matches!(c, '"' | '`');
+    match (error.find(quote), error.rfind(quote)) {
+        (Some(from), Some(to)) => format!("{}…{}", &error[..from], &error[to + 1..]),
+        _ => error.into(),
+    }
 }
 
 impl App {
@@ -49,4 +59,24 @@ pub fn show(count: usize) -> anyhow::Result<()> {
         Some(lines) => lines.iter().for_each(|line| println!("  {line}")),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unquoted;
+
+    #[test]
+    fn a_damaged_file_is_logged_without_the_text_in_it() {
+        let draft = r#"[{"root": "say \"hi\" secret", "at": 1, "message": ""}]"#;
+        let error = serde_json::from_str::<Vec<crate::app::commit::drafts::Draft>>(draft);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("secret"), "{error}");
+        let kept = unquoted(&error);
+        assert!(!kept.contains("secret") && !kept.contains("hi"), "{kept}");
+        assert!(
+            kept.contains("invalid type") && kept.contains("line 1"),
+            "{kept}"
+        );
+        assert_eq!(unquoted("No space left"), "No space left");
+    }
 }
