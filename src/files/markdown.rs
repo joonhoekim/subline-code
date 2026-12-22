@@ -13,6 +13,7 @@ use ratatui::{
     buffer::{Buffer, CellWidth},
     layout::Rect,
     style::{Color, Modifier, Style},
+    text::{Line, Span},
 };
 use std::{
     cell::{Ref, RefCell},
@@ -132,6 +133,63 @@ pub(super) fn is(path: &Path) -> bool {
     })
 }
 
+/// The rows of a text that is no file, for a page that arranges its own. Links
+/// cannot be clicked there, so web addresses follow the text.
+pub(crate) fn lines(text: &[String], width: u16) -> Vec<Line<'static>> {
+    let doc = Document::new(Path::new(""), text);
+    let area = Rect::new(0, 0, width.max(1), 1);
+    let mut buffer = Buffer::empty(area);
+    let mut lines = vec![];
+    for first in 0..doc.rows(area.width.into()).len() {
+        buffer.reset();
+        doc.paint(&mut buffer, area, first, None, Marks::default(), None);
+        lines.push(line(&buffer));
+    }
+    let mut shown: Vec<&str> = vec![];
+    for link in &doc.links {
+        let web = link.target.starts_with("https://") || link.target.starts_with("http://");
+        if web && !link.text.contains(&link.target) && !shown.contains(&link.target.as_str()) {
+            shown.push(&link.target);
+        }
+    }
+    let muted = Style::new().fg(theme::get().muted);
+    lines.extend(shown.iter().flat_map(|target| {
+        let target = vec![(format!("↗ {target}"), muted)];
+        crate::transcript::wrap(target, width, "", "  ")
+    }));
+    lines
+}
+
+/// The first row of a buffer as text, without the room at its end.
+fn line(buffer: &Buffer) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = vec![];
+    let mut skip = 0;
+    for cell in &buffer.content[..usize::from(buffer.area.width)] {
+        if skip > 0 {
+            // The other half of a wide character.
+            skip -= 1;
+            continue;
+        }
+        skip = usize::from(cell.cell_width()).saturating_sub(1);
+        let mut style = Style::new().add_modifier(cell.modifier);
+        style.fg = Some(cell.fg).filter(|c| *c != Color::Reset);
+        style.bg = Some(cell.bg).filter(|c| *c != Color::Reset);
+        match spans.last_mut() {
+            Some(last) if last.style == style => last.content.to_mut().push_str(cell.symbol()),
+            _ => spans.push(Span::styled(cell.symbol().to_owned(), style)),
+        }
+    }
+    while let Some(last) = spans.last_mut().filter(|s| s.style.bg.is_none()) {
+        let end = last.content.trim_end().len();
+        last.content.to_mut().truncate(end);
+        if end > 0 {
+            break;
+        }
+        spans.pop();
+    }
+    Line::from(spans)
+}
+
 impl Ink {
     fn color(self) -> Color {
         let p = theme::get();
@@ -201,6 +259,13 @@ impl Document {
         texts.next().map_or(self.texts.len(), |part| part.text)
     }
 
+    /// The line of the source that a position of a text comes from.
+    pub fn source_line(&self, text: usize, byte: usize) -> usize {
+        let lines = self.texts.get(text).map_or(&[][..], |t| &t.lines);
+        let after = lines.partition_point(|&(start, _)| start <= byte);
+        lines.get(after.saturating_sub(1)).map_or(0, |&(_, l)| l)
+    }
+
     pub fn row_of(rows: &[Row], text: usize, byte: usize) -> Option<usize> {
         let holds = |r: &Row| {
             let mut parts = r.parts.iter();
@@ -221,11 +286,22 @@ impl Document {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
+        self.paint(f.buffer_mut(), area, first, marked, marks, pictures)
+    }
+
+    fn paint(
+        &self,
+        buffer: &mut Buffer,
+        area: Rect,
+        first: usize,
+        marked: Option<usize>,
+        marks: Marks,
+        pictures: Option<&Path>,
+    ) -> Vec<Target> {
         let p = theme::get();
         let rows = self.rows(area.width.into());
         let mut targets = vec![];
         for (line, row) in area.rows().zip(rows.iter().skip(first)) {
-            let buffer = f.buffer_mut();
             if marked.is_some_and(|m| (row.source.0..=row.source.1).contains(&m)) {
                 buffer.set_style(line, Style::new().bg(p.selected));
             } else if row.code {

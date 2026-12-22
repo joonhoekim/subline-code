@@ -1,11 +1,23 @@
 //! An earlier conversation of an agent whose session is gone.
-use crate::{theme, ui::row};
+use super::Page;
+use crate::{
+    Action, App,
+    agents::resume,
+    app::{AgentAction, ReadAction, command},
+    sessions::clean,
+    theme,
+    ui::{Layout, cut, row},
+};
 use ratatui::{Frame, layout::Rect, style::Stylize};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub session: String,
     pub transcript: Option<String>,
+    /// The command line it reported. Read for its parts and never run.
+    pub resume: Option<String>,
+    /// The folder it worked in.
+    pub cwd: Option<String>,
     pub at: u64,
 }
 
@@ -13,7 +25,58 @@ pub fn title(record: &Record) -> String {
     format!("○ {}", record.session)
 }
 
-pub fn draw(f: &mut Frame, rec: &Record, a: Rect) {
+pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, line: Rect) -> Rect {
+    let Some(Page::Conversation(record)) = app.current().tabs.get(index).map(|t| &t.page) else {
+        return line;
+    };
+    let wanted = record.conversation();
+    let alive = wanted.is_some_and(|w| resume::alive(&app.reports, &w).is_some());
+    let title = if alive { "Go to session" } else { "Resume" };
+    let key = if app.show_keys() && line.width >= 40 {
+        command::agents::RESUME.key
+    } else {
+        ""
+    };
+    let extra = if key.is_empty() { 2 } else { key.len() + 3 };
+    let width = (title.len() + extra) as u16;
+    let button = cut(line, line.width.saturating_sub(width), width);
+    let action = Action::Agents(AgentAction::Resume(index));
+    layout.shortcut(f, button, key, title, true, action);
+    let mut end = line.width.saturating_sub(width + 1);
+    if record.readable().is_some() && line.width >= 40 {
+        for (title, act) in [
+            ("›", ReadAction::User(false)),
+            ("‹", ReadAction::User(true)),
+            ("Copy", ReadAction::Copy),
+            ("Find", ReadAction::Search),
+        ] {
+            // These act on the active tab.
+            if app.current().active != Some(index) {
+                break;
+            }
+            let width = title.chars().count() as u16 + 2;
+            end = end.saturating_sub(width);
+            layout.button(f, cut(line, end, width), title, false, Action::Read(act));
+        }
+    }
+    cut(line, 0, end)
+}
+
+pub fn scroll(app: &mut App, record: &Record, delta: i32) {
+    let view = record.readable();
+    if let Some(view) = view.and_then(|(path, _)| app.transcripts.get_mut(&path)) {
+        view.scroll(delta);
+    }
+}
+
+pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, rec: &Record, a: Rect) {
+    if let Some((path, _)) = rec.readable() {
+        match app.transcripts.get(&path) {
+            Some(view) => view.draw(f, layout, a, index),
+            None => row(f, a, 1, "  Reading…".fg(theme::get().muted)),
+        }
+        return;
+    }
     let palette = theme::get();
     row(
         f,
@@ -33,11 +96,18 @@ pub fn draw(f: &mut Frame, rec: &Record, a: Rect) {
         _ => format!("{}d ago", minutes / 1440),
     };
     row(f, a, 3, format!("  Last reported {age}").fg(palette.muted));
-    row(f, a, 5, "  Transcript path".fg(palette.mint));
+    let folder = rec.cwd.as_deref().unwrap_or("Not reported");
+    row(f, a, 5, "  Folder".fg(palette.mint));
+    row(f, a, 6, format!("  {}", clean(folder)).fg(palette.text));
+    row(f, a, 8, "  Transcript path".fg(palette.mint));
     row(
         f,
         a,
-        6,
-        format!("  {}", rec.transcript.as_deref().unwrap_or("Unavailable")).fg(palette.text),
+        9,
+        format!(
+            "  {}",
+            clean(rec.transcript.as_deref().unwrap_or("Unavailable"))
+        )
+        .fg(palette.text),
     );
 }

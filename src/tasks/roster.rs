@@ -44,6 +44,15 @@ fn needs(run: &Assigned, now: u64) -> Vec<Need> {
             format!("slc task reply Q{id} 'ANSWER'"),
         );
     }
+    if run.state == "running"
+        && let Some((id, summary)) = &run.approval
+    {
+        need(
+            "permission",
+            format!("P{id}  {}", clean(summary)),
+            format!("slc task approvals P{id}"),
+        );
+    }
     if let Some((kind, reason)) = &run.stall {
         need(kind, clean(reason), advice(run, kind));
     }
@@ -81,7 +90,7 @@ fn advice(run: &Assigned, kind: &str) -> String {
     }
 }
 
-pub(super) fn short(text: &str, limit: usize) -> String {
+pub(crate) fn short(text: &str, limit: usize) -> String {
     let text = clean(&text.replace('\n', " "));
     if text.chars().count() <= limit {
         return text;

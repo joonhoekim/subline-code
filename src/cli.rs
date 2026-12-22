@@ -1,18 +1,28 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
+mod agent;
 pub(crate) mod artifact;
+mod ask;
+mod auto;
 mod browser;
 mod context;
 mod forge;
 mod issue;
+mod logs;
 mod notes;
+mod notify;
 mod open;
 mod ports;
 mod project;
 mod pull;
+mod quick;
+mod resources;
+mod show;
 mod task;
+mod telegram;
 mod terminal;
 mod usage;
+mod windows;
 mod worker;
 mod worktree;
 
@@ -39,18 +49,28 @@ pub struct Command {
 }
 
 const COMMANDS: &[Command] = &[
+    agent::COMMAND,
+    show::COMMAND,
+    windows::COMMAND,
     artifact::COMMAND,
     browser::COMMAND,
     ports::COMMAND,
+    resources::COMMAND,
+    logs::COMMAND,
     project::COMMAND,
+    quick::COMMAND,
     context::COMMAND,
     notes::COMMAND,
+    ask::COMMAND,
+    telegram::COMMAND,
+    notify::COMMAND,
     usage::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
     pull::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
+    auto::COMMAND,
 ];
 
 fn help() -> String {
@@ -83,6 +103,14 @@ fn no_flags(options: &Options) -> Result<()> {
         true => Err(invalid()),
         false => Ok(()),
     }
+}
+
+/// For a command that reaches the user, run in a worker's session without the
+/// worker's binding.
+fn cut_off(command: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "this session belongs to a worker, and its messages go to the lead. Use the command prefix from the brief: PREFIX {command}"
+    )
 }
 
 /// None once a command has done its work, or the window to open.

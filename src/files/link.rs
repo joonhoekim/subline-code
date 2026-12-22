@@ -87,6 +87,16 @@ pub(super) fn join(base: &Path, target: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// The path of a `file:` address and the part after `#`.
+pub fn file_url(url: &str) -> Option<(PathBuf, Option<String>)> {
+    let rest = url.get(7..)?;
+    let (path, part) = match rest.split_once('#') {
+        Some((path, part)) => (path, Some(decode(part))),
+        None => (rest, None),
+    };
+    Some((decode(&path[path.find('/')?..]).into(), part))
+}
+
 /// Undo percent encoding. Text that is not encoded properly stays as it is.
 fn decode(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
@@ -110,6 +120,14 @@ fn decode(text: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_file_address_names_a_path_whatever_machine_it_carries() {
+        let url = |text| file_url(text).unwrap();
+        assert_eq!(url("file:///a%20b#L3"), ("/a b".into(), Some("L3".into())));
+        assert_eq!(url("file://desk/tmp/x"), ("/tmp/x".into(), None));
+        assert_eq!(file_url("file://desk"), None);
+    }
 
     #[test]
     fn links_reach_files_of_the_worktree_and_the_web_only() {

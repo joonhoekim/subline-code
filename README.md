@@ -22,7 +22,7 @@ Run `slc --layout review` to save a window's tabs, split positions and sidebars.
 
 Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project.
 
-In **Overview**, click **New shell**, **Browse files** or **Saved**, or select a session to resume it. For a folder, the **Repositories** list below the sessions opens each child repository's main checkout when there is room to display it.
+In **Overview**, click **New session**, **Browse files** or **Saved**, or select a session to resume it. For a folder, the **Repositories** list below the sessions opens each child repository's main checkout when there is room to display it.
 
 Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
 
@@ -64,7 +64,7 @@ Use the wheel over a sidebar, the tab bar, the overview, a pane or the project p
 
 ### Sessions
 
-Click **+** in the tab bar or press `n` to open a shell. The terminal daemon chooses an unused name such as `hopper`, falling back to a number. Older random `shell-` names appear as `Shell 12`, for example.
+Click **+** in the tab bar or press `n` to [open a shell or an agent](#starting-an-agent). The terminal daemon chooses an unused name for a shell, such as `hopper`, falling back to a number. Older random `shell-` names appear as `Shell 12`, for example.
 
 Open **Agents** to switch sessions. A session can label its tab with a status report such as `subline-terminal status busy 'Check tab focus'`. A recognised agent’s terminal title can also supply the label. The pane header keeps the session name alongside the title.
 
@@ -151,6 +151,14 @@ slc worktree add --from 12
 slc worktree add --from https://github.com/OWNER/NAME/pull/41
 ```
 
+### Jumping
+
+Press F12 or click **Jump** in the status bar for one list of projects, worktrees, sessions, open tabs, recent files, linked issues and pull requests, and commands. F12 works while a terminal has the keyboard, too, and Esc returns to it.
+
+The list opens with the places you were at in this window, the previous one selected. F12 and Enter go back to it, and once more returns. Sessions that wait for you come next. Type letters of a name in order, or several parts separated by spaces. What you used last comes first among similar matches, and a waiting session before others. The last row looks for a file in the worktree with what you typed.
+
+Issues and pull requests appear once the window has read them for the marks beside a worktree. Issues of another repository and other pages open in the browser.
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
@@ -175,11 +183,91 @@ The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an exter
 
 For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
 
+### Selecting text
+
+Drag over the text of a file or a Markdown document to select it, also past the edge of the pane. Shift and a click extend the selection. With the keyboard, Shift+↓ selects the first line on screen or the line a search opened, and Shift+↑ and Shift+↓ change the selection by a line. In a diff the same keys and the mouse select [lines](#reading-diffs). Esc drops the selection.
+
+`Y` or **Copy** copies the text as the file has it. In a document shown for reading it is the text on screen, without markup.
+
+`H`, **Send…** or **Send to session…** in the context menu sends the selection to a session that you choose, together with its path and lines. The dialog shows the exact text and lists the sessions of this worktree first, then those of the others, which get the whole path. The text is pasted without Enter, so you can add what to do with it. The session opens afterwards. A session that asks a question or takes no paste gets nothing, and the dialog says why.
+
+### Starting an agent
+
+Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `T` or choose **New shell** in a context menu to open a shell directly.
+
+The workbench knows Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor Agent, Amp, Aider, Goose, Qwen Code, Crush and Droid. The first prompt is an argument of the program, so nothing is typed into the session. Copilot CLI, Amp, Aider, Goose and Crush take their first prompt after they start. If a program ends within ten seconds, the status line shows its command so that you can run it in a shell and read the error.
+
+To add an agent, change a known one or hide it, create `~/.config/slc/agents.json` (or the same file under `$XDG_CONFIG_HOME`):
+
+```json
+{
+  "agents": [
+    { "id": "claude", "command": ["claude", "--permission-mode", "plan"] },
+    { "id": "aider", "hidden": true },
+    {
+      "id": "review",
+      "name": "Codex review",
+      "command": ["codex", "--profile", "review"],
+      "prompt": "argument",
+      "resume": ["codex", "resume", "{id}"]
+    }
+  ]
+}
+```
+
+An entry with the `id` of a known agent changes only the fields it names. `prompt` is `"argument"`, `{"option": "--name"}` or `"none"`. `resume` is the command that continues a conversation, with `{id}` in place of its ID. A mistake in the file appears in the dialog and leaves the known agents available.
+
+`slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
+
+### Quick commands
+
+A quick command is a named text, such as a build, a test or a prompt. Press `E`, click **Quick** in the status bar or choose **Quick commands** in a context menu. Type to search and press Enter to run one. **New**, **Edit**, **Delete** and the arrows change the list. Each command belongs to all projects or to one, and goes to one of three places:
+
+- **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
+- **Insert** puts it into the open session without Enter.
+- **Insert + Enter** also sends it. If you have typed text there and not sent it, nothing is typed. Text that **Insert** left in a shell is not recognised and goes along. If the text does not show there, for example at a password prompt, Enter is left to you.
+
+A session that waits for an answer gets nothing.
+
+`{worktree}`, `{branch}` and `{file}` stand for the worktree's folder, its branch and the open file. They are quoted for sh, bash, zsh and fish, so write them outside quotes. In a session with an agent in front, they are inserted as they are. If that agent ends while the list is open, nothing is typed. `${branch}` stays a shell variable.
+
+Your commands are in `~/.config/slc/quick.json`. A repository can offer its own in `.slc.toml` in the main checkout:
+
+```toml
+[[quick]]
+name = "Test"
+text = "cargo test --manifest-path {worktree}/Cargo.toml"
+run = "tab" # or "insert" or "send"
+```
+
+Before the first run of such a command, slc shows its whole text and asks. It asks again when the text changes.
+
+`slc quick list`, `slc quick run NAME`, `slc quick add NAME TEXT` and `slc quick remove NAME` do the same from a command line. `run` handles only commands that open a new tab, and asks for approval only in a terminal.
+
+### Opening from a command
+
+A command can show something in a window that is already open:
+
+```sh
+slc open src/main.rs:12:5
+slc open src/main.rs --diff
+slc open --worktree ../feature
+slc open --artifact ID
+```
+
+You keep the keyboard and the tab you are on. The file gets a tab marked **•**, and the status bar shows **↗** with its name. Click that or press `F` to go there, or click **×** to dismiss it. The next command takes the same tab until you have looked at it, so many files in a row leave one tab behind. An artifact or a worktree only appears in the status bar until you go to it. `--focus` goes there at once, unless a dialog is open. Keys you type in the moment after such a change are dropped, so that words meant for a terminal do not become shortcuts.
+
+A command in a session of a window finds that window by itself, also from a shell or a worker started there. If several windows could be meant, `slc windows` lists them and `--window` takes a layout name or number. The path must be in a project of that window. A window with an external editor open does not answer until the editor closes.
+
 ### Agents
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
 When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. A lead sees all its workers with `slc task workers` and can have its session [woken when one needs it](docs/orchestration.md#waking-the-lead). Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
+
+An agent can send you a message with `slc notify 'TEXT'` when nobody is at the window. It goes out through the command set as `push.command` in the settings of subline-terminal. A worker's message [goes to its lead](docs/orchestration.md#messages-to-the-user) unless the lead lets it through.
+
+[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
 
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
@@ -187,7 +275,35 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
-The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
+The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
+
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+
+#### After a reboot
+
+A reboot ends every session. While slc runs, it notes which sessions are open in its worktrees: their names, folders, agents with their conversations, and the places of their tabs. When their daemon is gone, the Overview shows for example **3 sessions from before**. Click it or press `B` to choose which ones to open again. Each row says what it will run:
+
+- An agent whose conversation is known continues it.
+- Another agent starts with a new conversation.
+- Everything else opens a shell in the same folder. slc does not repeat commands.
+
+Nothing starts until you press Enter or click **Open**. Space or a click selects a row. A row whose folder or agent is gone, or whose conversation is open already, says so and cannot be selected. In a worktree without open tabs the sessions return to their tabs and splits. **Forget** removes the list after a question.
+
+Sessions that you closed are not offered. slc has to be running to see that, so a session closed while no slc was open can still be listed. The page shows about when each one was last seen. Sessions on another machine and folders whose names are not UTF-8 are not noted.
+
+**Keep last screens** in Settings also saves the last 200 rows of each session, so that **Screen** can show them. It is off by default because a screen can hold secrets. The rows stay in a private file on this computer. They are deleted when you open or forget the session, or when you turn the setting off.
+
+#### Reading a conversation
+
+For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
+
+- Answers look like Markdown files do. The web addresses of their links follow below the text.
+- Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
+- `{` and `}` go to your previous and next message. `y` copies the turn on screen, and **Copy** beside a message copies that turn.
+- **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.
+- At the end the view follows new messages. After scrolling up it stays where it is, and **↓ Latest** goes to the end.
+
+slc reads the file from its end and loads earlier parts as you scroll, so large records open quickly. It keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 
@@ -199,6 +315,14 @@ All windows attached to a session send input to the same PTY and see the same ou
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
 
+### Files named in a terminal
+
+Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5`, to open the file beside the terminal at that line. The terminal keeps the keyboard. While Ctrl is held over a name that can be opened, it is underlined. Relative names are looked for in the folder of the session and then at the top of its worktree. A name can continue on the next line and can contain spaces.
+
+The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
+
+A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
+
 ### Preparing a worktree
 
 A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
@@ -206,6 +330,26 @@ A new worktree has only the files in Git. [Project settings](docs/projects.md) c
 ### Removing a worktree
 
 Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
+
+### Resources
+
+Press `M`, click **Resources** in the status bar or right-click empty space in Agents to see what each session uses together with every program it started, the session daemon and this window. Memory on Linux is the proportional set size (PSS), which divides shared pages among the processes that use them. On macOS it is the footprint that Activity Monitor shows. 100% processor time is one processor. Click **CPU** or **Memory** to sort. Click a selected row, or press Enter, to list its programs. Sessions of workers share one row. The page measures every two seconds while it is visible.
+
+**End…**, `K` or Delete ends the selected program or session after a question that names it. A program is asked to end first. If it is still there after four seconds, ending it again offers to use force. The daemon, this window, what it runs in and the sessions of workers cannot be ended there.
+
+**Measure disk** or `d` adds up the worktrees of all projects in the background, and the folders in them that a build or a package manager fills again, such as `target` and `node_modules`. Nothing is measured before you ask. Select a worktree and choose **Remove…** to [remove it](#removing-a-worktree).
+
+```bash
+slc resources               # sessions and the daemon
+slc resources --json        # every process, in bytes and percent
+slc resources --disk        # worktrees of this project and their build folders
+```
+
+When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
+
+### Logs
+
+`slc logs` prints the path of the workbench's log and its last lines. `-n 100` shows more. The log keeps failures such as a layout that cannot be saved, and the place of a crash. It is a private file `slc.log` in the state directory. Past 1 MB it moves to `slc.log.old`, which replaces the one before. Contents of terminals and files, typed text and prompts are not written there. The session daemon and the terminal window have their own, shown by `subline-terminal logs`.
 
 ### CLI usage
 
@@ -221,6 +365,10 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
   ```bash
   exec < <(tee >(slc usage claude))
   ```
+
+### Automations
+
+`slc auto` keeps agents and programs that start at set times, such as a nightly update in a worktree of its own. `slc auto service install` turns the schedule on once, with a timer of yours in systemd or launchd. Press `J` in the workbench to see what runs next, how the last run went and what it printed. See [automations](docs/automations.md).
 
 ### Changes
 
@@ -299,6 +447,14 @@ If an agent has staged something since the list was drawn, the tab names the dif
 - Hooks and signing programs get no terminal, so they cannot ask for a passphrase in the workbench. A graphical prompt still works. Otherwise unlock the key in a shell first, for example with `ssh-add`.
 - During a merge, cherry-pick or squash the message starts with the one Git prepared.
 - Lines that begin with `#` are part of the message.
+
+### Questions for you
+
+An agent can put a decision to you with [`slc ask`](docs/orchestration.md#questions-to-the-user). The status bar then shows **1 for you**, the worktree gets a count such as **?1**, and its overview lists the question. Nothing opens by itself. Click one of them or press `W` to see the card.
+
+Choose an option by click or number and then **Send**. **Write** takes an answer in your own words, and **Decline** a reason why not. **Next** goes to another question. A question longer than the card has to be scrolled to its end before anything is sent. The answer goes back to the session that asked.
+
+Permission requests of agents in sessions you opened show on the same kind of card, with the tool and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
 
 ## Tabs and context menus
 
@@ -402,6 +558,8 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
+- **Low memory** and **Low disk** set when the status bar marks a [shortage](#resources). The defaults are 5% of the memory and 5 GB.
+- **Keep last screens** saves the end of each session to read [after a reboot](#after-a-reboot).
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
@@ -461,8 +619,13 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
+| M | Open Resources |
+| K or Delete / d | End the selection / measure the disk in Resources |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
+| F12 | Jump to a place, session, tab, file or command |
+| Ctrl+click | Open the file or address under the pointer in a focused terminal |
+| F | Go to what a command opened |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |
@@ -477,8 +640,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
 | d | Show a diff side by side or unified |
-| Shift+↑ / Shift+↓ | Select lines in a diff |
+| Shift+↑ / Shift+↓ | Select lines in a file or diff |
 | C / N | Add a review note / open all notes |
+| Y / H | Copy the selected text / send it to a session |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |
 | Shift+L | List the links of a Markdown file |
@@ -486,13 +650,14 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
 | Space | Toggle full width |
+| W | Open the questions and permission requests that wait for you |
 | ? / q | Show shortcuts / quit |
 
 Click the worktree, tab, sidebar entry or footer control to use it. Scroll over the main view to read a file or diff. Below 100 columns only the focused sidebar appears. Below 74 columns input mode hides both sidebars. The workbench pauses input below 44 columns or 10 rows.
 
 ## Development
 
-The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/` and the reader for GitHub and GitLab in `crates/forge/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
+The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/`, the reader for GitHub and GitLab in `crates/forge/` and the connection to Telegram in `crates/connectors/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
 
 The daemon owns terminal state, session lifetimes, parent links and status reports. The workbench subscribes to session metadata, requests a screen snapshot about every 800 ms during preview and consumes screen updates while attached.
 

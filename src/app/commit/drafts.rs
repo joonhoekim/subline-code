@@ -3,7 +3,6 @@
 use crate::{
     App,
     background::{Job, Pace},
-    sessions::clean,
     state_file::{Directory, StateFile},
 };
 use serde::{Deserialize, Serialize};
@@ -116,7 +115,7 @@ impl Job for SaveJob {
             app.commits.saved(&root, edit);
         }
         if let Some(error) = &error {
-            app.error = Some(format!("Commit message not saved · {}", clean(error)));
+            app.failed("Commit message not saved", error);
         }
         error.is_some()
     }

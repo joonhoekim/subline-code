@@ -1,5 +1,5 @@
 //! A view of the local daemon. All session lifetimes and activity reports belong to slt.
-use crate::ports;
+use crate::{ports, service};
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -24,6 +24,8 @@ pub struct Session {
     pub agents: Vec<wire::Agent>,
     pub title: String,
     pub dir: Option<PathBuf>,
+    /// Its text comes from another machine.
+    pub away: bool,
     pub activity: Display,
     pub note: String,
     pub depth: usize,
@@ -139,7 +141,7 @@ fn handshake(socket: &mut (impl io::Read + io::Write)) -> io::Result<()> {
     }
 }
 
-fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
+pub(crate) fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
     match wire::read(socket)? {
         Some(Notice::Error(reason)) => Err(io::Error::other(reason)),
         None => Err(io::Error::other("Disconnected")),
@@ -177,6 +179,11 @@ fn create_session(
     }
     let mut socket = connect()?;
     let mut vars = wire::env::SessionEnv::default().vars();
+    // A service of slc starts sessions too, and its programs are no service.
+    vars.retain(|var| {
+        let name = var.split(|b| *b == b'=').next().unwrap_or_default();
+        !service::VARS.iter().any(|v| v.as_bytes() == name)
+    });
     replace_vars(&mut vars, start.vars);
     wire::write(&mut socket, &Request::Environment(vars))?;
     wire::write(
@@ -244,6 +251,7 @@ struct Inbox {
     workers: Vec<Worker>,
     latest: Option<Result<Snapshot, String>>,
     ended: HashSet<u64>,
+    closed: HashSet<u64>,
     roots: ports::Roots,
     listeners: HashMap<ports::Process, Vec<u16>>,
     changed: bool,
@@ -286,6 +294,11 @@ impl Inbox {
         list.retain(|s| {
             if s.ended.is_some() {
                 self.ended.insert(s.id.0);
+                // A signal can be the start of a shutdown.
+                let code = s.ended.as_ref().and_then(|e| e.code);
+                if code.is_some_and(|code| code < 128) {
+                    self.closed.insert(s.id.0);
+                }
                 return false;
             }
             let visible = Some(s.id) != own && !is_workbench(&s.name, s.program.as_deref());
@@ -307,6 +320,8 @@ pub struct Update {
     pub workers: Vec<Worker>,
     pub rows: Vec<Session>,
     pub ended: HashSet<u64>,
+    /// Those of the ended ones whose program ended by itself.
+    pub closed: HashSet<u64>,
 }
 
 #[derive(Default)]
@@ -379,6 +394,7 @@ impl Feed {
             None => return None,
         };
         let ended = std::mem::take(&mut inbox.ended);
+        let closed = std::mem::take(&mut inbox.closed);
         let workers = inbox.workers.clone();
         inbox.changed = false;
         let roots = inbox.roots.clone();
@@ -419,6 +435,7 @@ impl Feed {
                     agents: s.agents.clone(),
                     title: work_title(s),
                     dir: s.dir.as_ref().or(s.cwd.as_ref()).map(PathBuf::from),
+                    away: matches!(s.program.as_deref(), Some("ssh" | "mosh" | "mosh-client")),
                     activity,
                     note,
                     windows: s.attached,
@@ -430,6 +447,7 @@ impl Feed {
         Some(Ok(Update {
             rows,
             ended,
+            closed,
             workers,
         }))
     }
@@ -455,7 +473,7 @@ impl Feed {
 
 pub(crate) const WORKER_PREFIX: &str = "slc-worker-R";
 
-fn worker_name(name: &str) -> bool {
+pub(crate) fn worker_name(name: &str) -> bool {
     // The daemon appends a numeric suffix on a name collision.
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     name.strip_prefix(WORKER_PREFIX)
@@ -805,6 +823,7 @@ mod tests {
         drop(inbox);
         let update = feed.at(1000).unwrap().unwrap();
         assert_eq!(update.ended, [1].into());
+        assert_eq!(update.closed, [1].into());
         assert_eq!(update.rows.len(), 1);
         assert_eq!(update.rows[0].id, 2);
     }
@@ -928,6 +947,7 @@ mod tests {
             dir: Some(dir.into()),
             name: id.to_string(),
             agent_program: None,
+            away: false,
             agents: vec![],
             title: String::new(),
             note: String::new(),

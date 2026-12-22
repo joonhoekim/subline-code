@@ -14,7 +14,10 @@ use std::fmt;
 /// Every declared setting, in the order of the page and the file.
 pub const DECLARED: &[&Setting] = &[
     &crate::forge::PULLS,
+    &crate::resources::alert::MEMORY,
+    &crate::resources::alert::DISK,
     &crate::files::READ,
+    &crate::before::SCREENS,
     &crate::files::WRAP,
     &crate::diff::SPLIT,
 ];
@@ -35,7 +38,6 @@ pub enum Kind {
     /// Off or on, saved as false or true.
     Switch,
     /// One of several, as (saved value, label) and in page order.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no area has a choice yet"))]
     Choice {
         values: &'static [&'static str],
         labels: &'static [&'static str],

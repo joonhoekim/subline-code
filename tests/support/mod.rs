@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subline_terminal_proto::{
-    self as wire, Act, Activity, Notice, Request, SessionInfo, Teller, Told,
+    self as wire, Act, Activity, Decision, Notice, Permission, Request, SessionInfo, Teller, Told,
 };
 
 pub struct Daemon(pub Child);
@@ -52,6 +52,7 @@ pub fn ok(root: &Path, args: &[&str]) -> String {
         .trim_end()
         .to_owned()
 }
+#[track_caller]
 pub fn until(mut test: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(12);
     while !test() {
@@ -187,4 +188,83 @@ pub fn person(root: &Path, name: &str) -> wire::Stream {
     let name = name.to_owned();
     wire::write(&mut socket, &Request::Attach { name, size }).unwrap();
     socket
+}
+
+/// Replace the daemon's program while its sessions go on.
+pub fn hot_restart(root: &Path) {
+    let mut socket = connect(root);
+    let path = std::env::var_os("PATH").unwrap();
+    let mut dirs = std::env::split_paths(&path);
+    let program = dirs.find_map(|dir| {
+        let file = dir.join("subline-terminald");
+        file.is_file().then_some(file)
+    });
+    // The daemon refuses to become the file it already runs.
+    let newer = root.join("newer-terminald");
+    // By another process. A program that a test starts meanwhile would inherit
+    // the open file, and a file open for writing cannot run.
+    let mut cp = Command::new("cp");
+    assert!(
+        cp.arg(program.unwrap())
+            .arg(&newer)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let program = newer;
+    wire::write(&mut socket, &Request::HotRestart { program }).unwrap();
+    // The connection ends with the old program.
+    while let Ok(Some(notice)) = wire::read::<Notice>(&mut socket) {
+        assert!(!matches!(notice, Notice::Error(_)), "{notice:?}");
+    }
+    until(|| {
+        wire::Stream::connect(root.join("daemon.sock")).is_ok_and(|mut s| {
+            let version = wire::VERSION;
+            let hello = wire::write(&mut s, &Request::Hello { version });
+            hello.is_ok() && matches!(wire::read(&mut s), Ok(Some(Notice::Hello { .. })))
+        })
+    });
+}
+
+/// What an agent's hook does: it holds a request until somebody answers.
+pub fn hold(root: &Path, name: &str, change: impl FnOnce(&mut Permission)) -> wire::Stream {
+    hold_again(root, name, None, change)
+}
+
+/// The same after a hot restart, with the number the request had.
+pub fn hold_again(
+    root: &Path,
+    name: &str,
+    again: Option<u64>,
+    change: impl FnOnce(&mut Permission),
+) -> wire::Stream {
+    let mut asked = Permission {
+        session: session(root, name).id,
+        agent: "claude".into(),
+        tool: "Bash".into(),
+        input: r#"{"command":"make clean\nmake \u202ehsup"}"#.into(),
+        always: vec!["Always allow make".into()],
+        questions: vec![],
+    };
+    change(&mut asked);
+    let mut socket = connect(root);
+    let request = Request::Permission {
+        asked,
+        // The daemon holds one for less than this. The time since is lost.
+        for_ms: 570_000 - if again.is_some() { 40 } else { 0 },
+        again,
+    };
+    wire::write(&mut socket, &request).unwrap();
+    socket
+}
+
+#[track_caller]
+pub fn decided(socket: &mut wire::Stream) -> Decision {
+    loop {
+        match wire::read(socket).unwrap().unwrap() {
+            Notice::Decided(decision) => return decision.unwrap(),
+            Notice::Error(e) => panic!("{e}"),
+            _ => {}
+        }
+    }
 }

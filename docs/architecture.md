@@ -39,12 +39,21 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/changes.rs`, `src/changes/` | Git status, patches and changes to the index and files |
 | `src/files.rs`, `src/files/`, `src/quick_open.rs`, `src/search.rs`, `src/find.rs` | File tree, previews, opening files by name, searching their contents and finding text in a page |
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
-| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
+| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
+| `src/agents/` | The known agents, the dialog for a new session and resuming a conversation |
+| `src/quick.rs`, `src/quick/`, `src/shell.rs` | Quick commands, their approval and quoting |
+| `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
+| `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
+| `src/resources.rs`, `src/resources/` | Processor, memory and disk use, ending processes and the alert for a shortage |
+| `src/logs.rs` | Failures and the place of a panic, in the log format of the protocol crate. A message about the user's own input may quote it and is not logged. |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/service.rs`, `src/notify.rs` | Commands that the user's service manager runs, and messages to the user through the terminal's `push` |
+| `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
@@ -84,8 +93,10 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 - The daemon already exposes the PID of each session program. A local workbench checks the daemon peer, process parent, boot identifier and start time to distinguish respawns from a daemon hot restart. A background scan maps [listening TCP ports](ports.md) to those same process trees. No service discovery request goes to a listening socket.
 - Different repositories can contain the same relative paths, and one file can have staged, unstaged and committed edits. Selections and diff tabs use both the section and the path relative to the selected root. The Git worker runs inside each direct child checkout of a non-Git folder and discards results when membership changes. A failed status query affects only that checkout. Committed patches use the merge base and head object IDs from the same comparison that produced the listing.
 - Diffs used to be lines of text with a row number as the position. An agent that edited files while the user read made the text jump. `changes::patch` now parses the output of Git into files, hunks and lines, and `diff` keeps the reading position, the cursor and folds by content. The Git worker parses and highlights, then the window draws only the visible rows. Row heights are measured only near the viewport, so 50,000 lines scroll like 50. When the output is the same as before, the worker stops there.
+- Questions to the user live in one private file of the state directory (`src/decisions/questions.rs`). Windows and `slc ask` change it under the lock of the folder, so the first answer is the only one. They are kept apart from the task database, because a lead can ask without any task.
+- Permission requests stay in the session daemon, which owns them. `src/decisions/requests.rs` follows them on a connection of its own and keeps no copy on disk. It compares the whole request again before it answers, because the number alone does not tell that the contents are those the user read. The task database records only that a worker's request exists, a mark of its contents and whether the lead has read it. A lead that approves an earlier number after a restart of the daemon therefore cannot hit another request.
 - Review notes live in the state directory, in a private folder for each worktree. Windows and `slc notes` change the file under a lock, starting from what is saved. A note on the new side is looked up in the working file by its code and the lines around it. A note on removed lines quotes history, so it stays as written. The same code in another place is not taken for it: a note moves only with a nearby line that tells the place apart, or when its code never had a copy. Otherwise a note on `return None;` would jump to the next function when its own line is deleted.
-- Sending notes holds the session's input, checks that the same program still runs there and does not wait for an answer, pastes the text, waits until the program shows it, checks again and only then sends Enter. Session numbers start over with the daemon, so the process decides, or the name for a daemon on another machine. The daemon refuses the hold when the user has a draft there. A program that does not mark pastes would take each line as a command, so it gets nothing.
+- Everything the workbench types into a session goes through `src/typing.rs`: notes, selections, quick commands, a lead's line to a worker, the line that wakes a lead and a line from a paired phone. Other parts reach it for a line of their own through `src/tasks/into.rs`. It holds the session's input, checks that the same process still runs there and asks nothing, and pastes the text. Before Enter it waits until the text shows on the screen with nothing in front of it, and checks the session again. Session numbers start over with the daemon, so the process decides, or the name for a daemon on another machine. The daemon refuses the hold when the user has a draft there. It forgets a draft when it restarts, so the screen has to show that there is none. An agent folds a long paste into a line such as `[Pasted text #1 +20 lines]`, which counts as showing it. When an input box shows only the end of a long text, a draft in front of it cannot be seen there. A program that does not mark pastes would take each line as a command, so it gets nothing. Only a quick command chosen for a shell runs there. The shell's prompt stands in front of it, so any output after the text counts as showing it, and a password prompt, which shows nothing, gets no Enter. The daemon counts only what the user typed as a draft, so text that a program put into a shell before is not noticed. A shell that does not mark pastes gets a single line, or several when Enter follows. A fixed line that cannot be sent is taken back. What the user chose to send stays in the input, and the message says so.
 - Agents change a repository while its list is on screen. Staging sends paths and sections to one thread, which reads the status again and skips entries that no longer apply. It uses `update-index` and `checkout-index` with NUL-separated paths, because a pathspec for a deleted file also matches a new folder of that name. These commands run without a terminal, so a filter or credential helper cannot draw a prompt over the workbench. A question that comes up while a terminal has the keyboard waits in the panel.
 - Git reads the index again after a pre-commit hook, so files staged by an agent in those minutes join the commit. The commit tab compares the index with the list on screen before it starts Git, and compares the new commit with that list afterwards. A copy of the index through `GIT_INDEX_FILE` would keep such files out, but it was given up. Its absolute path reaches every program a hook starts, and a test that ran `git reset` in a repository of its own emptied the copy, so the commit deleted all files. A killed window would also leave the changes of hooks out of the real index. A commit runs in its own session without a terminal, and cancelling ends that process group. Drafts are kept by checkout path in `commit-drafts.json` in the state directory, where the newest edit wins.
 - The daemon owns the lifetime and screen of each terminal. All attachments share input, output and PTY size. The first click focuses a terminal. Attach after layout so the PTY gets the current pane dimensions. Pause input if the selected project or session disappears.
@@ -120,6 +131,14 @@ A worker may discover independent work after the lead has divided the original t
 A delegation associates a new task with the specific parent run and the original root run. The store checks capacity, creates the assignment, issues its first ticket and records the caller’s request in one immediate transaction. A retry of a child task retains its parent and slot. A replacement parent has a new run ID and cannot take over its predecessor’s children.
 
 A parent could otherwise submit a stale result while a child was still editing files. SQLite triggers require accepted children before submission and retire outstanding descendants when a parent stops. The existing watch stream records these transitions. An observed exit without a report counts as a stop. A lost supervisor alone still requires the lead to check the process.
+
+## Sessions from before a reboot
+
+The daemon keeps no record of its sessions on disk, and slc does not ask it to. A window already receives the session list, so a background reader notes the sessions of its worktrees in a private file about every two seconds. All windows share the file under a lock. The device, inode and change time of the daemon's socket tell one daemon from the next. When they change, the sessions of the old daemon move to the list that is offered. A program that still runs under a socket with another name goes on, and what is known of it moves along.
+
+A session that ends while its daemon goes on is not offered. A shutdown can end the sessions a moment before the daemon, so one that was killed by a signal counts as open for another 30 seconds. An exit with a code below 128 counts as closed at once. Opening takes the entries off the list under the lock first, so two windows cannot start the same conversation twice. Entries that fail to start are put back.
+
+Resuming a conversation goes through the same file. An agent reports its conversation only some seconds after its start, so a window that looked at the reports alone could start it twice. The start happens under the lock and is noted with its session. Whoever comes next finds that session, until its agent ends or reports another conversation.
 
 ## Coordination across restarts
 
@@ -161,6 +180,8 @@ A command with captured stdout cannot draw on its PTY. After checking the attach
 
 ## Issues and pull requests
 
+`crates/connectors` has one module for each service through which the user reaches slc. It sends requests and turns answers into its own types, with a named reason for each failure. It knows nothing of questions, sessions or pairing, which `src/telegram/` decides. A second service is a second module with its own types. A common trait would be a guess until then. Requests go through `curl`, as the workspace has no HTTP client and one brings a TLS library with it. The address holds the token, so `curl` reads its options from stdin. Tests run a local server that stands in for the service.
+
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
 
 One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so a new window has marks at once. Other windows look for a new answer ten seconds after the window that asked, and ask themselves only when there is none. A request limit stops all projects on that host until it ends.
@@ -172,6 +193,24 @@ A branch from a fork gets another local name when a remote has a branch of that 
 Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
 
 `slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
+
+## Selecting text
+
+A selection in a file is a pair of positions in the shown text, as a search result is, so it survives scrolling, wrapping and a new width. Drawing records where each part of a line went, and the pointer is looked up there. A new version of the file or the other view of a document has other positions and drops the selection.
+
+Notes and selections share the list of sessions, the preview and the sending. A selection never has Enter typed after it. It is only the subject of an instruction that the user still has to write.
+
+## Resources
+
+Each process counts for one owner. The tree of a session ends where a program with a row of its own begins, so a workbench or a daemon started in a session is not counted twice. Processor time needs two looks. The meter keeps the times of the last one and waits a moment only when it has none.
+
+Linux shows PSS because resident memory counts a shared library once for each process, and the sum over a tree would be too high. The kernel gives PSS only for processes the user may trace. Others show their resident memory and the page says so.
+
+A process is named by its number, start time and boot, and on Linux signalled through a handle taken before that name is checked. A number used again by another program is never signalled.
+
+The first program of a worker is its session and ends only through its lead. A shell that this window runs in is refused too, because the window would end with it.
+
+The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day.
 
 ## File views and editing
 
@@ -194,6 +233,32 @@ A place in a file is a request until the pane is drawn. Only then are the height
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
+
+## Jumping
+
+`src/jump.rs` builds its list from what the window already holds when it opens and asks no disk, service or daemon. Commands come from the table that keys and menus use, so a new command appears there without another line. A command is offered only where its key would work.
+
+Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
+
+Names of all files are left to **Open file**, which reads them on a thread. The last row hands the query over.
+
+## Links in a live session
+
+What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. It does so only while a cell of the status bar carries the link `links::PATHS_TAKEN`, which is drawn while a terminal has the focus. A workbench from before this feature has no such mark, so the window still opens its paths. Addresses are opened by whichever sees the click first.
+
+Whether a name is a file has to be asked of the disk, so a thread looks and the event loop goes on. The press and the release are kept until the answer comes. They go to the program in their order when there is no link, when the disk takes longer than 700 ms, or when a key is pressed first. Underlining works the same way with one thread at a time, and a change of the screen removes it. At most four threads wait for a disk that hangs.
+
+`Worktree::beside` chooses the pane. It never covers another terminal and never changes the active pane, so the attachment and the keyboard stay where they were. A place in a file that is not the active tab waits in `Tab::goal` and is applied each time the pane is read again, until the user scrolls it.
+
+## Commands to a running window
+
+An agent that has changed a file needs a way to put it in front of the user. Each window listens on a socket of its own, named after its process, in `$XDG_RUNTIME_DIR/subline-code`, or in `run` under the state directory where there is no runtime directory. The folder is private (0700) and the window compares the user of each peer with its own. A connection carries one question and one answer. Both are JSON behind a length of at most 64 KiB and name the version of the messages, so a window that runs an older build is told apart from a broken one. A window removes the sockets of windows that were killed when it starts. It serves eight commands at a time and the others wait in the socket's queue.
+
+Threads read the messages, scan a repository for `--diff` and look for new worktrees. The event loop only answers from what it holds. An external editor stops that loop, so a question expires after three seconds and the command says that the window does not answer. An expired question is never carried out later.
+
+The command asks every window at once, and gives up on one that is silent for five seconds, such as a stopped process. It asks how near its session is: focused, in a tab, or started from the window, for the session itself and then for its parents. Session numbers count only when both use the same daemon. Without a session the only window is taken, then the only one that knows the path. A tie is an error that lists the windows, because a file in the wrong window looks like a file that was never opened.
+
+A window shows only paths of its projects. Opening takes no focus because the user may be typing. The tab it adds is replaced by the next one until the user has seen it, and a page the user is reading keeps its place. `src/channel.rs` holds the messages, `src/app/incoming.rs` what the window does with them.
 
 ## Continuing development
 

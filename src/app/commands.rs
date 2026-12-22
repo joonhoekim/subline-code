@@ -205,10 +205,13 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &automations::OPEN,
     &forge::PULL,
     &forge::ISSUES,
     &forge::SEARCH,
+    &crate::jump::OPEN,
     &files::OPEN,
+    &incoming::SHOW,
     &search::SHOW,
     &search::NEXT,
     &search::PREVIOUS,
@@ -221,6 +224,14 @@ pub const ALL: &[&Command] = &[
     &files::READ,
     &files::LINKS,
     &files::WRAP,
+    &resources::SHOW,
+    &resources::END,
+    &resources::MEASURE,
+    &selection::UP,
+    &selection::DOWN,
+    &selection::CLEAR,
+    &selection::COPY,
+    &selection::SEND,
     &review::CHOOSE,
     &review::NEXT_FILE,
     &review::PREVIOUS_FILE,
@@ -243,9 +254,20 @@ pub const ALL: &[&Command] = &[
     &USAGE,
     &view::PAGE_UP,
     &view::PAGE_DOWN,
+    &agents::LAUNCH,
+    &agents::RESUME,
+    &before::SHOW,
+    &transcript::READ,
+    &transcript::FIND,
+    &transcript::PREVIOUS,
+    &transcript::NEXT,
+    &transcript::COPY,
+    &transcript::UNFOLD,
+    &quick::QUICK,
     &sessions::NEW,
     &worktrees::REFRESH,
     &tools::FIRST,
+    &decisions::SHOW,
     &view::WIDE,
     &tabs::CLEAR_MARKS,
     &view::HOME,
@@ -313,7 +335,19 @@ mod tests {
             press(&app, Key::Left, control),
             Some(Action::Worktrees(WorktreeAction::Switch(0)))
         );
-        for (right, page) in [(false, None), (true, None), (true, Some(Page::Issues))] {
+        let past = Page::Conversation(crate::workspace::Record {
+            session: "earlier".into(),
+            transcript: Some("/records/one.jsonl".into()),
+            resume: Some("claude --resume one".into()),
+            cwd: None,
+            at: 0,
+        });
+        for (right, page) in [
+            (false, None),
+            (true, None),
+            (true, Some(Page::Issues)),
+            (true, Some(past)),
+        ] {
             app.focus_right = right;
             if let Some(page) = page {
                 app.current_mut().open(page);

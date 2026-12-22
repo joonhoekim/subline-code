@@ -4,14 +4,15 @@ use crate::{
     browser as managed,
     sessions::clean,
     tasks::{
-        Binding, Options, bootstrap, bridge, card, dependencies, dispatch, end, id, is_worker,
-        observe, place, preview, print_card, print_inbox, roster, seen, state_dir, tell, wake,
-        watch, worktree,
+        Binding, Options,
+        approvals::{self, Choice},
+        bootstrap, bridge, card, dependencies, dispatch, end, id, is_worker, observe, place,
+        preview, print_card, print_inbox, roster, seen, state_dir, tell, wake, watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::ffi::OsString;
-use subline_core::{Assignment, Store, random_key};
+use subline_core::{Assignment, InboxKind, Store, random_key};
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc task --help",
@@ -29,9 +30,13 @@ slc task workers [--all] [--finished] [--repo DIR] [--json]
 slc task watch [--after N|now] [--timeout SECONDS] [--attention] [--repo DIR] [--json]
 slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
-slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
+slc task start TASK [--max-workers N] [--notify] [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
 slc task tell RUN TEXT
+slc task notify RUN on|off
+slc task approvals [ID] [--json]
+slc task approve ID [--always N | --answer TEXT ...]
+slc task deny ID REASON
 slc task accept RUN NOTE
 slc task stop RUN REASON [--end]
 slc task wake on [--take R1,R2] | off | status
@@ -44,6 +49,7 @@ slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
 slc instructions
+slc notify TEXT [--title TITLE]
 slc browser open URL | snapshot | click @e3 | fill @e3 TEXT | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
@@ -69,8 +75,14 @@ wait. Workers and show say whether it was read. Unread for 5 minutes is an event
 Wake on types one fixed line into this session when a question, report, stall or
 unread instruction arrives while its agent rests. --take makes this session the
 lead of runs started elsewhere.
---attention returns only questions, reports, stalls, unread instructions and
-tasks that became ready.
+--attention returns only questions, permissions, messages, reports, stalls, unread instructions
+and tasks that became ready.
+A permission a worker's agent asks for comes to its lead when subline-terminal
+holds it (agents.hold_permissions). Read all of it with approvals, then approve
+or deny it. Only the session that leads the run can.
+A worker's notify leaves a message in the inbox, which shows it once to its lead.
+With start --notify, or notify RUN on, the messages of that worker and of all it
+delegates to go to the user as those of slc notify do.
 Workers, inbox and watch look at the worker sessions and record a stall when a run
 ended, waits for a permission, failed or rests without a report. Nothing looks
 between those commands. SUBLINE_CODE_IDLE_SECONDS sets how long rest may last (120).
@@ -100,6 +112,10 @@ const LEAD: &[(&str, usize)] = &[
     ("stop", 2),
     ("reply", 2),
     ("tell", 2),
+    ("notify", 2),
+    ("approvals", 0),
+    ("approve", 1),
+    ("deny", 2),
     ("wake", 1),
 ];
 
@@ -107,6 +123,8 @@ pub(super) fn handles(args: &[OsString]) -> bool {
     match args[0].to_str() {
         Some("task" | "__worker" | "__member" | "__tab_owner" | "__wake" | "--via") => true,
         Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
+        // Outside an assignment these reach the user, and are commands of their own.
+        Some("ask" | "notify") => is_worker(),
         // Any session can use a browser. Its command finds the worker's own.
         Some("browser") => false,
         Some(name) => worker::handles(name),
@@ -160,18 +178,15 @@ fn run(args: &[OsString]) -> Result<()> {
         return super::browser::run_via(via.map(String::as_str), &a[1..]);
     }
     ensure!(
-        lead == LEAD.iter().any(|(name, _)| *name == op),
-        "unknown command, see slc task --help"
-    );
-    ensure!(
         !lead || !is_worker(),
         "use worker commands inside an assigned session"
     );
-    let n = LEAD
+    // Some names are commands of both.
+    let table = if lead { LEAD } else { worker::COMMANDS };
+    let n = table
         .iter()
-        .chain(worker::COMMANDS)
         .find_map(|(name, n)| (*name == op).then_some(*n))
-        .context("unknown worker command")?;
+        .context("unknown command, see slc task --help")?;
     ensure!(a.len() > n, "missing arguments, see slc task --help");
     let (pos, rest) = a.split_at(n + 1);
     let (opts, command) = if matches!(op, "start" | "delegate") {
@@ -287,10 +302,15 @@ fn run(args: &[OsString]) -> Result<()> {
             options.done()?;
             observe(&mut db, root.as_deref())?;
             let tail = db.event_tail()?;
+            let mut notices = vec![];
             for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
+                if let InboxKind::Notice(notice) = &item.kind {
+                    notices.push(notice.id);
+                }
                 print_inbox(item);
             }
             if let Some(lead) = place::own_lead(&db)? {
+                db.read_notices(lead, &notices)?;
                 db.seen_until(lead, tail, root.as_deref())?;
             }
         }
@@ -310,12 +330,16 @@ fn run(args: &[OsString]) -> Result<()> {
                 .take("--max-workers")?
                 .map(|n| n.parse())
                 .transpose()?;
+            let notify = options.flag("--notify");
             options.done()?;
             let task = id(&pos[1], 'T')?;
             let root = db.task(task)?.root;
             let claim = db.claim_with_limit(task, command, limit, &key)?;
             if claim.ticket.is_some() {
                 place::lead(&mut db, claim.id)?;
+                if notify {
+                    db.allow_notify(claim.id, true)?;
+                }
             }
             dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
             wake::kick(&db, &dir, claim.id);
@@ -331,6 +355,51 @@ fn run(args: &[OsString]) -> Result<()> {
             let run = id(&pos[1], 'R')?;
             tell::run(&mut db, run, &pos[2], &key)?;
             wake::kick(&db, &dir, run);
+        }
+        "approvals" => {
+            let json = options.flag("--json");
+            let only = (!options.0.is_empty()).then(|| options.0.remove(0));
+            options.done()?;
+            let only = only.map(|s| id(&s, 'P')).transpose()?;
+            observe(&mut db, None)?;
+            approvals::list(&mut db, only, json)?;
+        }
+        "approve" => {
+            let always = options.take("--always")?;
+            let mut answers = vec![];
+            while let Some(answer) = options.take("--answer")? {
+                answers.push(answer);
+            }
+            options.done()?;
+            let choice = match (always, answers.is_empty()) {
+                (Some(_), false) => bail!("use --always or --answer"),
+                (Some(n), true) => Choice::Always(n.parse().context("expected a number")?),
+                (None, false) => Choice::Answers(answers),
+                (None, true) => Choice::Once,
+            };
+            let approval = id(&pos[1], 'P')?;
+            approvals::approve(&mut db, approval, choice)?;
+            println!("P{approval}  allowed");
+        }
+        "deny" => {
+            options.done()?;
+            let approval = id(&pos[1], 'P')?;
+            approvals::deny(&mut db, approval, &pos[2])?;
+            println!("P{approval}  denied");
+        }
+        "notify" => {
+            options.done()?;
+            let allow = match pos[2].as_str() {
+                "on" => true,
+                "off" => false,
+                _ => bail!("expected on or off"),
+            };
+            let run = id(&pos[1], 'R')?;
+            db.allow_notify(run, allow)?;
+            println!(
+                "R{run}  messages go to {}",
+                if allow { "the user" } else { "the lead" }
+            );
         }
         "accept" => {
             options.done()?;

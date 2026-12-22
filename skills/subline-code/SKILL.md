@@ -1,6 +1,6 @@
 ---
 name: subline-code
-description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, stalled workers, retries, handoffs and the user's review notes on code. Also use to open, read, test or photograph a web page with slc browser from any session.
+description: Coordinate independent work in the slc workbench with slc task, handle an assigned subline-code run, or show a file, diff, worktree or artifact in the open window with slc open. Use for worker questions, evidence, review, stalled workers, retries, handoffs and the user's review notes on code. Also use to open, read, test or photograph a web page with slc browser from any session.
 ---
 
 # Coordinate tasks with slc
@@ -32,7 +32,9 @@ and reuse it only to retry identical input after an uncertain response.
    runs. Verify and integrate accepted results.
 4. Run `instructions` when a line in your session or a command says the lead
    sent some, and follow them. They can change the assignment.
-5. Acknowledge all replies and read all instructions before submitting
+5. Use `notify 'TEXT' --request note-1` for something the lead should know that
+   needs no answer.
+6. Acknowledge all replies and read all instructions before submitting
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the current live tab from `browser open URL`.
@@ -45,6 +47,12 @@ on review notes, run `slc notes list --json` in the worktree. Each note has its
 `outdated` means the code has changed since. Run `slc notes resolve ID` only
 after the change is made and checked. Leave deleting and sending to the user.
 
+## Reaching the user
+
+`slc notify 'TEXT'` sends one message to the user's phone. Use it when the user
+waits for a result or a problem stops you, not for progress. If it says that
+`push.command` is not set, tell the user in the conversation instead.
+
 ## Worktrees
 
 - `slc worktree add BRANCH --repo FOLDER` prepares a checkout by the project's
@@ -54,3 +62,22 @@ after the change is made and checked. Leave deleting and sending to the user.
   `--approve-env`, `--approve-archive` or `--text` on your own.
 - Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
   `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
+
+## Showing something to the user
+
+- `slc open PATH[:LINE[:COLUMN]]` opens a file in the window this session belongs
+  to. Add `--diff` for its changes. `slc open --worktree [FOLDER]` and
+  `slc open --artifact ID` work the same way.
+- The user keeps the focus and sees that something was opened. Each call replaces
+  the last one they have not looked at, so open the file that matters, not all.
+- Pass `--focus` only when the user asked to be taken there.
+- If several windows are open, take one from `slc windows` for `--window`.
+
+## Automations
+
+- An automation starts an agent or a program at set times. Add, change or
+  remove one only when the user asks for it. `slc auto --help` has every
+  option, and `slc auto list --json` shows what there is.
+- Read a result with `slc auto runs NAME --json` and `slc auto logs NAME`.
+- `slc auto service install` is the user's to run. If `slc auto list` says that
+  nothing starts automations on time, tell the user the command.

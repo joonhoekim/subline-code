@@ -1,6 +1,7 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, ForgeAction, ProjectAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, Command, DecisionAction, FileAction, ForgeAction, IncomingAction,
+    ProjectAction, ResourceAction, SearchAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -206,6 +207,8 @@ use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
+pub(crate) mod automations;
+pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod document;
 mod help;
@@ -370,7 +373,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             let name = rec
                 .transcript
                 .as_ref()
-                .map(|p| label(Path::new(p)))
+                .map(|p| crate::sessions::clean(&label(Path::new(p))))
                 .unwrap_or_else(|| format!("#{}", rec.at));
             row(f, r, 1, format!("    {name}").fg(palette.muted))
         }
@@ -396,8 +399,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     }
     let new = pane
         .filter(|&i| Some(i) != w.active)
-        .map_or(Action::Sessions(SessionAction::New), |i| {
-            Action::Sessions(SessionAction::NewIn(i))
+        .map_or(Action::Agents(AgentAction::Launch), |i| {
+            Action::Agents(AgentAction::LaunchIn(i))
         });
     layout.button(f, cut(a, a.width - button, button), "+", false, new);
     if w.tabs.is_empty() {
@@ -442,6 +445,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             row(f, cut(r, 0, 1), 0, "▎".fg(palette.mint));
         } else if shown {
             paint(f, r, palette.selected)
+        } else if w.tabs[index].preview {
+            row(f, cut(r, 0, 1), 0, "•".fg(palette.gold));
         }
         let text = cut(r, 1, width.saturating_sub(if shown { 4 } else { 2 }));
         let name = crate::tree::fit(&name, text.width);
@@ -530,11 +535,46 @@ fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserve
         true,
         Action::Settings,
     );
+    let start = resources_mark(f, layout, app, bar, start, reserved);
     if !app.preferences.usage {
         return start;
     }
     let x = reserved.min(start.saturating_sub(5));
     start - usage::badges(f, layout, cut(bar, x, start - x), app.usage)
+}
+
+/// A shortage of memory or disk comes before the usage limits. Returns where
+/// it begins.
+fn resources_mark(
+    f: &mut Frame,
+    layout: &mut Layout,
+    app: &App,
+    bar: Rect,
+    end: u16,
+    reserved: u16,
+) -> u16 {
+    let Some(mark) = app.resources.alerts.mark() else {
+        return end;
+    };
+    if app.trees.is_empty() {
+        return end;
+    }
+    let room = end.saturating_sub(reserved.min(18));
+    let mark = if mark.width() + 2 <= room.into() {
+        mark
+    } else {
+        "!".into()
+    };
+    let start = end.saturating_sub(mark.width() as u16 + 2);
+    let area = cut(bar, start, end - start);
+    row(
+        f,
+        area,
+        0,
+        Line::from(mark.fg(theme::get().gold).bold()).centered(),
+    );
+    layout.add(area, Action::Resources(ResourceAction::Show));
+    start
 }
 
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
@@ -782,6 +822,31 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     let mut x = mode.chars().count() as u16;
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
+    if app.board.count() > 0 {
+        // Before all others and in its own colour, so that it stays in a
+        // narrow window.
+        let title = format!(" {} for you ", app.board.count());
+        let area = cut(bottom, x, title.width() as u16);
+        row(f, area, 0, title.fg(palette.base).bg(palette.gold).bold());
+        layout.add(area, Action::Decisions(DecisionAction::First));
+        x += area.width;
+    }
+    // Links are looked for in a focused terminal only.
+    if app.attached && !app.overlay.is_open() {
+        crate::live::take_paths(f, bottom);
+    }
+    if let Some(notice) = &app.incoming.notice {
+        let room = button_end.saturating_sub(x + 6).min(bottom.width / 2);
+        let label = crate::tree::fit(&format!("↗ {}", notice.label), room.saturating_sub(5));
+        let width = label.width() as u16 + 2;
+        if room >= 8 {
+            let show = Action::Incoming(IncomingAction::Show);
+            layout.button(f, cut(bottom, x, width), &label, true, show);
+            let dismiss = Action::Incoming(IncomingAction::Dismiss);
+            layout.button(f, cut(bottom, x + width, 3), "×", false, dismiss);
+            x += width + 3;
+        }
+    }
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
         let connect = Action::Sessions(SessionAction::Connect);
@@ -801,12 +866,17 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             buttons.push((command.key, title, action));
         }
     };
+    offer(&crate::jump::OPEN, "Jump");
     if app.wide {
         offer(&command::view::WIDE, "Restore");
     }
+    let before = app.before.of(&w.tree.root).count();
+    let before = format!("{before} from before");
+    offer(&command::before::SHOW, &before);
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
-    offer(&command::sessions::NEW, "Shell");
+    offer(&command::agents::LAUNCH, "New");
+    offer(&command::quick::QUICK, "Quick");
     offer(&command::files::OPEN, "Open file");
     offer(&command::search::SHOW, "Search");
     if let Some(tool) = app.tools.list.first() {
@@ -822,6 +892,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     ] {
         offer(command, command.name);
     }
+    offer(&command::resources::SHOW, "Resources");
     offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;

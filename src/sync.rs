@@ -1,15 +1,20 @@
 //! Keep the files, folders and Git results on screen current.
 use crate::{
     App, Page, Panel,
-    app::commit::{CommitJob, drafts::SaveJob},
+    app::{
+        commit::{CommitJob, drafts::SaveJob},
+        resources::SampleJob,
+    },
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
+    decisions::QuestionJob,
     diff::{Document, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
     forge::{issues::IssueJob, pulls::PullJob},
     notes::state::NotesJob,
     panes::Passive,
+    resources::alert::AlertJob,
     sessions::clean,
 };
 use std::{path::PathBuf, time::Duration};
@@ -28,8 +33,13 @@ impl Updates {
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
+            Reader::<crate::transcript::job::RecordJob>::start(),
+            Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<QuestionJob>::start(),
+            Reader::<SampleJob>::start(),
+            Reader::<AlertJob>::start(),
         ])
     }
 

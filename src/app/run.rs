@@ -16,6 +16,7 @@ pub fn run(
     let mut updates = sync::Updates::start();
     app.staging.trash = crate::changes::act::Trash::find();
     app.commits.store = crate::tasks::state_dir().ok();
+    app.board.watch = Some(crate::decisions::requests::Watch::start());
     let mut dirty = true;
     loop {
         if let Some(request) = app.edit.take() {
@@ -31,6 +32,7 @@ pub fn run(
         if let Some(update) = feed.latest() {
             let rows = update.map(|update| {
                 dirty |= app.end_sessions(&update.ended);
+                app.closed.extend(update.closed);
                 dirty |= app.workers != update.workers;
                 app.workers = update.workers;
                 update.rows
@@ -55,10 +57,7 @@ pub fn run(
             && layout.due()
             && let Err(e) = layout.save(&mut app)
         {
-            app.error = Some(format!(
-                "Layout saving disabled · {}",
-                clean(&e.to_string())
-            ));
+            app.failed("Layout saving disabled", &e.to_string());
             store = None;
             dirty = true;
         }
@@ -110,7 +109,7 @@ pub fn run(
                     app.error = Some(clean(&err));
                     dirty = true
                 }
-                _ => dirty |= !app.attached && !motion,
+                _ => dirty |= app.redraw_after_input() && !motion,
             }
         }
     }

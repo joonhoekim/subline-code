@@ -6,8 +6,8 @@ mod file;
 mod keys;
 pub mod page;
 
-pub use file::{Problem, unknown};
-pub use keys::{KEYS, Key, Kind, Value, find};
+pub use file::{Problem, read as read_file, unknown};
+pub use keys::{KEYS, Key, Kind, Value, find, hidden};
 
 use crate::{config_dir, state_file::Directory, tasks};
 use file::Contents;
@@ -31,7 +31,17 @@ pub struct Stores {
     state: Option<PathBuf>,
 }
 
+/// The variables every session of a project gets. Reads files.
+pub fn environment(project: &Path) -> Vec<Vec<u8>> {
+    Stores::user().load(project).environment()
+}
+
 impl Stores {
+    /// The folders for the user's settings and for state, as `user` found them.
+    pub fn folders(&self) -> Option<(&Path, &Path)> {
+        self.config.as_deref().zip(self.state.as_deref())
+    }
+
     pub fn user() -> Self {
         Self {
             config: config_dir(),
