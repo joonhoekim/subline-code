@@ -1,0 +1,171 @@
+//! The records of Codex, `sessions/YEAR/MONTH/DAY/rollout-TIME-ID.jsonl`.
+use super::{Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, parts, summary, text};
+use serde_json::Value;
+
+pub struct Codex;
+
+/// Context the program adds in the user's name.
+const ADDED: [&str; 8] = [
+    "# AGENTS.md instructions",
+    "<INSTRUCTIONS>",
+    "<environment_context>",
+    "<permissions",
+    "<skill>",
+    "<turn_aborted>",
+    "<user_instructions>",
+    "<user_shell_command>",
+];
+
+impl Format for Codex {
+    fn decode(&self, record: &Value) -> Decoded {
+        let payload = &record["payload"];
+        let event = match text(&record["type"]) {
+            "response_item" => return item(payload),
+            "event_msg" => return event(payload),
+            "turn_context" => payload["model"].as_str().map(|model| Event::Usage {
+                answer: None,
+                model: Some(model.into()),
+                read: 0,
+                wrote: 0,
+            }),
+            "compacted" => Some(Event::Note("Earlier messages were summarised".into())),
+            "session_meta" | "world_state" | "inter_agent_communication_metadata" => None,
+            _ => return Decoded::Unknown,
+        };
+        event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
+    }
+}
+
+fn message(role: &str, words: &str) -> Option<Event> {
+    let words = words.trim();
+    if words.is_empty() {
+        return None;
+    }
+    match role {
+        "assistant" => Some(Event::Answer(cut(words, TEXT_LIMIT))),
+        "user" if !ADDED.iter().any(|a| words.starts_with(a)) => {
+            Some(Event::User(cut(words, TEXT_LIMIT)))
+        }
+        _ => None,
+    }
+}
+
+fn item(payload: &Value) -> Decoded {
+    let id = || text(&payload["call_id"]).to_owned();
+    let event = match text(&payload["type"]) {
+        "message" => message(text(&payload["role"]), &parts(&payload["content"])),
+        "reasoning" => {
+            let words = parts(&payload["summary"]);
+            (!words.trim().is_empty()).then(|| Event::Thinking(cut(words.trim(), TEXT_LIMIT)))
+        }
+        "function_call" => {
+            let input = text(&payload["arguments"]);
+            let input = serde_json::from_str(input).unwrap_or_else(|_| input.into());
+            Some(Event::Call {
+                id: id(),
+                name: text(&payload["name"]).into(),
+                summary: summary(&input),
+                input: arguments(&input),
+                diff: "".into(),
+            })
+        }
+        "custom_tool_call" => {
+            let input = text(&payload["input"]);
+            let patch = input.contains("*** Begin Patch");
+            Some(Event::Call {
+                id: id(),
+                name: text(&payload["name"]).into(),
+                summary: if patch {
+                    changed(input)
+                } else {
+                    input
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(300)
+                        .collect()
+                },
+                input: if patch {
+                    "".into()
+                } else {
+                    cut(input, TOOL_LIMIT)
+                },
+                diff: if patch {
+                    cut(input, TOOL_LIMIT)
+                } else {
+                    "".into()
+                },
+            })
+        }
+        "local_shell_call" => Some(Event::Call {
+            id: id(),
+            name: "shell".into(),
+            summary: summary(&payload["action"]),
+            input: arguments(&payload["action"]),
+            diff: "".into(),
+        }),
+        "web_search_call" => Some(Event::Call {
+            id: id(),
+            name: "web_search".into(),
+            summary: summary(&payload["action"]),
+            input: arguments(&payload["action"]),
+            diff: "".into(),
+        }),
+        "function_call_output" | "custom_tool_call_output" => {
+            let output = &payload["output"];
+            let (words, failed) = match output.as_object() {
+                Some(_) => (parts(&output["content"]), output["success"] == false),
+                None => (parts(output), false),
+            };
+            Some(Event::Result {
+                id: id(),
+                text: cut(&words, TOOL_LIMIT),
+                failed,
+                diff: "".into(),
+            })
+        }
+        _ => None,
+    };
+    event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
+}
+
+/// The files a patch touches.
+fn changed(patch: &str) -> String {
+    let files = patch.lines().filter_map(|line| {
+        let (what, path) = line.strip_prefix("*** ")?.split_once(" File: ")?;
+        matches!(what, "Add" | "Update" | "Delete").then_some(path)
+    });
+    files.take(10).collect::<Vec<_>>().join(", ")
+}
+
+fn event(payload: &Value) -> Decoded {
+    let event = match text(&payload["type"]) {
+        "token_count" => {
+            let last = &payload["info"]["last_token_usage"];
+            last.is_object().then(|| Event::Usage {
+                answer: None,
+                model: None,
+                read: last["input_tokens"].as_u64().unwrap_or(0),
+                wrote: last["output_tokens"].as_u64().unwrap_or(0),
+            })
+        }
+        "turn_aborted" => Some(Event::Note("Interrupted".into())),
+        "error" => Some(Event::Error(
+            text(&payload["message"]).chars().take(2000).collect(),
+        )),
+        // Some records hold finished items in place of messages. A message
+        // found in both is shown once.
+        "item_completed" => {
+            let item = &payload["item"];
+            let words = parts(&item["content"]);
+            match text(&item["type"]) {
+                "UserMessage" => message("user", &words),
+                "AgentMessage" => message("assistant", &words),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
+}

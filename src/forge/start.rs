@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(question.items, ["/elsewhere"]);
         // An agent and its task survive the lookup.
         let mut busy = form();
-        busy.agents = vec!["claude"];
+        busy.agents = vec![crate::testing::agent_named("claude")];
         busy.agent = Some(0);
         busy.prompt = "fix it".into();
         let root = app.current().tree.root.clone();
