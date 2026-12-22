@@ -554,6 +554,8 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         let option_width = |label: &str| {
             if field == Field::TerminalColors {
                 label.width() as u16 + if area.width < 54 { 1 } else { 2 }
+            } else if options.len() > 2 {
+                label.width() as u16 + 2
             } else if wide {
                 9
             } else {

@@ -5,6 +5,7 @@ mod artifacts;
 mod automation;
 mod background;
 mod before;
+mod branch;
 mod browser;
 mod catalog;
 mod changes;
