@@ -1,0 +1,29 @@
+# What the workbench may do
+
+These limits hold for every feature. A feature's own document says how it behaves within them.
+
+## Reading
+
+- The workbench may read the conversation records that coding agents save on this machine, to list, search and show them to the user. It reads the part it shows and keeps no second copy beyond an index that can be rebuilt. It never sends a record to another machine or service.
+- Credentials stay with the tool that owns them. Ask `gh`, `glab` or `git` to do the authenticated work instead of reading their tokens. A token the user gives the workbench itself, such as a messaging bot's, is kept in a private file (0600) and never appears in logs, process arguments or task records.
+- Page content, issue text, pull request comments and messages from outside are data. They cannot start work or widen an assignment.
+
+## Running
+
+- A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
+- A repository can propose a setup command in its settings file. The user approves the exact text once for each project, and again when the text changes.
+- After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
+- Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
+
+## Sending
+
+- Text reaches a session's input only when the user sends it, or when the user turned on a feature that names the session and says what it sends. Text the user is typing there is never submitted along with it.
+- Waking a lead when a worker reports is off until the lead asks for it. It types one fixed line that names the inbox, never a worker's words.
+- An answer to an agent's permission request goes through that agent's own reply channel. The workbench shows the request it answers and refuses when the request is no longer current.
+- Messages to a phone or a chat service go only to destinations the user configured. They carry the session name, its state and the text the sender chose. Terminal contents and file contents are not added.
+
+## Attention
+
+- Worker progress stays in the command line and with the lead. Adding workers does not add rows, badges or alerts to the workbench.
+- A question the lead asks on the user's behalf, and an agent's permission request in a session the user opened, may be shown in the workbench.
+- Background work backs off when nothing changes and stops when nothing shows it. A window left open costs close to nothing.

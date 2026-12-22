@@ -40,6 +40,8 @@ The old status bar repeated both periods for each service, leaving less room for
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
 
+Reading conversation records, starting programs and sending input follow [one set of limits](boundaries.md).
+
 ## Shared data and local views
 
 - Usage windows belong to the CLI account and can span projects. A background reader checks up to eight recent session files, reading at most the last 256 KiB of each for rate limit events. The optional status line command atomically replaces a separate file containing only validated usage figures and reset times. The workbench never needs credentials or a provider connection.
