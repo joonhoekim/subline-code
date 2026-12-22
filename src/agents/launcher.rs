@@ -291,7 +291,8 @@ impl Launcher {
                 Ok(true)
             });
         };
-        let launch = match self.options(&agent).launch(&agent, &text) {
+        let readable = self.settings.as_ref().map_or(Ok(()), Settings::readable);
+        let launch = match readable.and_then(|()| self.options(&agent).launch(&agent, &text)) {
             Ok(launch) => launch,
             Err(e) => {
                 self.message = Some(e);

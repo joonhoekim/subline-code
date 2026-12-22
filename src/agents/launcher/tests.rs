@@ -167,3 +167,21 @@ fn options_chosen_once_start_the_agent_and_stay_when_asked() {
     let kept = stores.load(&project).agent("claude");
     assert_eq!(kept.model.as_deref(), Some("opus"));
 }
+
+#[test]
+fn no_agent_starts_past_defaults_that_cannot_be_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = window(root.path());
+    let stores = Stores::at(root.path());
+    let file = stores.defaults().unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "[agents.claude]\npermissions = \"plan").unwrap();
+    let project = app.current().tree.project.clone();
+    let launcher = app.overlay.get_mut::<Launcher>().unwrap();
+    launcher.agents = vec![agent_named("claude")];
+    launcher.settings = Some(stores.load(&project));
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Enter);
+    assert!(message(&app).unwrap().contains("defaults.toml:2"));
+    assert!(app.pending.is_none());
+}

@@ -260,7 +260,11 @@ In the dialog, press Tab or click **Options** to choose how the agent starts: it
 | `auto` | Decides itself what to ask |
 | `skip` | **Never asks permission.** Shown in red wherever it applies |
 
-An agent offers only the modes its own command line has. The same from a shell:
+An agent offers only the modes its own command line has. The warning also appears when an argument you wrote does the same, such as `--dangerously-skip-permissions`, as far as slc knows the arguments of that agent.
+
+An agent does not start while the file with your defaults has a mistake that makes it unreadable, because a mode such as `plan` would be lost. The message names the line.
+
+The same from a shell:
 
 ```sh
 slc agent set claude model opus                    # a default for every project
