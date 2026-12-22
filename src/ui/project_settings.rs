@@ -56,7 +56,10 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, page: &Page) {
             paint(f, line, p.selected);
         }
         let ink = if chosen { p.mint } else { p.text };
-        row(f, cut(line, 1, names - 1), 0, clean(&item.label).fg(ink));
+        // A space before the value, also after the longest variable.
+        let name = clean(&item.label);
+        let name = document::beginning(&name, names - 2);
+        row(f, cut(line, 1, names - 2), 0, name.fg(ink));
         let editing = page.edit.as_ref().filter(|_| chosen);
         let tag = match item.source {
             _ if editing.is_some() => "",
@@ -79,7 +82,8 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, page: &Page) {
             _ => p.text,
         };
         let text = item.value.lines().collect::<Vec<_>>().join(" ↵ ");
-        row(f, value, 0, clean(&text).fg(ink));
+        let text = document::beginning(&clean(&text), value.width);
+        row(f, value, 0, text.fg(ink));
         let ink = if item.waits { p.gold } else { p.muted };
         let tag = Line::from(tag.fg(ink)).right_aligned();
         row(f, cut(line, 0, line.width.saturating_sub(1)), 0, tag);
