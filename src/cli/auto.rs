@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     automation::{
-        Changes, Definition, Program, Store,
+        Changes, Definition, Overlap, Program, Store,
         runner::{self, Claim},
         runs::Run,
         schedule, scheduler,
@@ -82,6 +82,7 @@ When it does not run
                          '' removes it
   --overlap WAY          when the last run is still going: skip this one (the
                          default), parallel, or replace the last one
+  --max-parallel COUNT   the most runs at once with parallel, by default 4
   --limit TIME           end a run after this time, by default 2h
   --late TIME            make up for a missed run, once, if it is less late
                          than this. By default 1h
@@ -168,14 +169,26 @@ fn details(store: &Store, d: &Definition, now: Timestamp) -> Json {
     let mut json = d.json(&store.path(&d.name));
     json["next_run"] = json!(store.next(d, now).map(schedule::stamp));
     json["last_run"] = match last(store, &d.name) {
-        Some(run) => run_json(store, &d.name, &run),
-        None => Json::Null,
+        Ok(Some(run)) => run_json(store, &d.name, &run),
+        Ok(None) => Json::Null,
+        Err(e) => {
+            json["problem"] = e.into();
+            Json::Null
+        }
     };
     json
 }
 
-fn last(store: &Store, name: &str) -> Option<Run> {
-    store.runs(name).ok()?.pop()
+fn last(store: &Store, name: &str) -> Result<Option<Run>, String> {
+    Ok(store.runs(name)?.pop())
+}
+
+fn last_text(store: &Store, name: &str) -> String {
+    match last(store, name) {
+        Ok(Some(run)) => run.text(),
+        Ok(None) => "none".into(),
+        Err(e) => clean(&e),
+    }
 }
 
 fn run_json(store: &Store, name: &str, run: &Run) -> Json {
@@ -246,7 +259,7 @@ fn list(store: &Store, args: &[OsString]) -> Result<()> {
                 pad(&name, width),
                 if d.enabled { "on" } else { "off" },
                 store.next_text(&d, now),
-                last(store, &name).map_or("none".into(), |r| r.text()),
+                last_text(store, &name),
                 d.schedule.key(),
                 clean(&d.summary())
             ),
@@ -285,14 +298,14 @@ fn show(store: &Store, args: &[OsString]) -> Result<()> {
     }
     row("Schedule", &d.schedule.key());
     row("Next", &store.next_text(&d, now));
-    row(
-        "Last",
-        &last(store, name).map_or("none".into(), |r| r.text()),
-    );
+    row("Last", &last_text(store, name));
     if let Some(check) = &d.check {
         row("Check", check);
     }
     row("Overlap", d.overlap.word());
+    if d.overlap == Overlap::Parallel {
+        row("At most", &format!("{} at once", d.most));
+    }
     row("Limit", &schedule::length(d.limit));
     row("Late", &schedule::length(d.late));
     row("File", &store.path(name).to_string_lossy());
@@ -387,6 +400,11 @@ fn options(args: &[OsString]) -> Result<Options> {
                 set("check", (!text.trim().is_empty()).then(|| text.into()));
             }
             "--overlap" => set("overlap", Some(value(name, &mut args)?.into())),
+            "--max-parallel" => {
+                let count = value(name, &mut args)?.parse::<i64>();
+                let count = count.context("--max-parallel needs a whole number")?;
+                set("max_parallel", Some(count.into()));
+            }
             "--limit" => set("limit", Some(value(name, &mut args)?.into())),
             "--late" => set("late", Some(value(name, &mut args)?.into())),
             "--disabled" => set("enabled", Some(false.into())),
@@ -568,19 +586,29 @@ fn runs(store: &Store, args: &[OsString]) -> Result<()> {
         _ => bail!("Name one automation"),
     };
     let mut rows = vec![];
+    // One damaged list does not hide the others.
+    let mut problems = vec![];
+    let single = names.len() == 1;
     for name in names {
-        for run in store.runs(&name).map_err(one_line)? {
-            rows.push((name.clone(), run));
+        match store.runs(&name) {
+            Ok(runs) => rows.extend(runs.into_iter().map(|run| (name.clone(), run))),
+            Err(e) if single => return Err(one_line(e)),
+            Err(e) => problems.push((name, e)),
         }
     }
     // The newest first.
     rows.sort_by_key(|(_, run)| std::cmp::Reverse((run.start, run.id)));
     if json {
         let rows = rows.iter().map(|(name, run)| run_json(store, name, run));
-        print(&Json::Array(rows.collect()));
+        let damaged = problems.iter();
+        let damaged = damaged.map(|(name, e)| json!({"automation": name, "problem": e}));
+        print(&Json::Array(damaged.chain(rows).collect()));
         return Ok(());
     }
-    if rows.is_empty() {
+    for (name, e) in &problems {
+        eprintln!("{name}  !  {}", clean(e));
+    }
+    if rows.is_empty() && problems.is_empty() {
         eprintln!("No runs yet");
     }
     let width = rows.iter().map(|(n, _)| n.width()).max();

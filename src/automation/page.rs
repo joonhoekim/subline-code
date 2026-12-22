@@ -50,6 +50,8 @@ pub struct Row {
     pub next: String,
     /// The newest first, each with its session while that is there.
     pub runs: Vec<(Run, Option<u64>)>,
+    /// Why the runs cannot be read.
+    pub damaged: Option<String>,
 }
 
 struct Seen {
@@ -95,13 +97,18 @@ fn look(store: &Store) -> Result<Seen, String> {
                 .map_or("never".into(), |at| schedule::brief(at, now)),
             _ => String::new(),
         };
-        let runs = store.runs(&name).unwrap_or_default().into_iter().rev();
+        let (runs, damaged) = match store.runs(&name) {
+            Ok(runs) => (runs, None),
+            Err(e) => (vec![], Some(e)),
+        };
+        let runs = runs.into_iter().rev();
         let runs = runs.map(|run| {
             let session = store.session(&name, &run);
             (run, session)
         });
         Row {
             runs: runs.collect(),
+            damaged,
             name,
             definition,
             next,
@@ -153,7 +160,16 @@ impl Page {
         self.row()?.runs.get(i)
     }
 
-    /// The run whose session can be opened or ended. On the list it is the
+    /// The run that can be ended: one that is still starting, or has a session.
+    pub fn stoppable(&self) -> Option<&(Run, Option<u64>)> {
+        let there = |(run, session): &&(Run, Option<u64>)| run.outcome.going() || session.is_some();
+        match self.past {
+            Some(_) => self.run().filter(there),
+            None => self.row()?.runs.iter().find(there),
+        }
+    }
+
+    /// The run whose session can be opened. On the list it is the
     /// newest one with a session: a skipped run may have come after it.
     pub fn open(&self) -> Option<&(Run, Option<u64>)> {
         match self.past {
@@ -300,13 +316,16 @@ impl Page {
     }
 
     fn stop(&mut self, name: String) -> Flow {
-        let Some((run, Some(session))) = self.open() else {
+        let Some((run, session)) = self.stoppable() else {
             self.error = Some("Its session is gone".into());
             return Flow::Stay;
         };
         let run = run.clone();
         let title = format!("Stop run {} of {name}?", run.id);
-        let text = format!("Session #{session} closes, and what runs in it ends.");
+        let text = match session {
+            Some(session) => format!("Session #{session} closes, and what runs in it ends."),
+            None => "It is still starting. No session opens.".into(),
+        };
         let mut page = self.again();
         Flow::then(move |app| {
             let choices = vec![('s', "Stop")];

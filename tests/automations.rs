@@ -279,7 +279,12 @@ fn definitions_are_added_changed_and_removed_by_command() {
         "--new-worktree",
         "--late",
         "3h",
+        "--overlap",
+        "parallel",
+        "--max-parallel",
+        "2",
     ]);
+    assert_eq!(edited["max_parallel"], 2);
     assert_eq!(edited["schedule"], "every 30m");
     assert_eq!(
         (&edited["worktree"], &edited["late_minutes"]),
@@ -410,6 +415,28 @@ fn a_run_is_ended_at_its_limit_and_a_failure_is_pushed_without_output() {
     );
     assert_eq!(read(&pushed), before);
     assert_eq!(desk.json(&["show", "x"])["last_run"]["result"], "succeeded");
+}
+
+#[test]
+fn a_damaged_list_of_runs_is_reported_with_its_file() {
+    let desk = Desk::new();
+    for name in ["x", "y"] {
+        desk.ok(&[
+            "add", name, "--every", "9h", "--folder", "repo", "--", "true",
+        ]);
+    }
+    let file = desk.base.join("state/automations/x/runs.json");
+    fs::write(&file, "{").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = file.to_str().unwrap();
+    assert!(desk.ok(&["list"]).contains(path));
+    assert!(desk.ok(&["show", "x"]).contains(path));
+    assert!(desk.refused(&["runs", "x"]).contains(path));
+    for rows in [desk.json(&["list"]), desk.json(&["runs"])] {
+        assert!(rows[0]["problem"].as_str().unwrap().contains(path));
+    }
+    assert!(errors(&desk.auto(&["runs"])).contains(path));
+    assert!(desk.refused(&["run", "x"]).contains(path));
 }
 
 #[test]
@@ -630,8 +657,17 @@ fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
     runs["runs"][2]["outcome"] = "running".into();
     fs::write(&path, runs.to_string()).unwrap();
     desk.ok(&["tick"]);
-    desk.ok(&["tick"]);
     assert_eq!(desk.last("x")["result"], "interrupted");
+    // The user knows since run 2 that it fails.
+    assert_eq!(read(&pushed).matches("push|").count(), 1);
+    // After a success that is news again, and told once.
+    let mut runs: Value = serde_json::from_str(&read(&path)).unwrap();
+    runs["runs"][1]["outcome"] = "succeeded".into();
+    runs["runs"][2]["outcome"] = "running".into();
+    runs["runs"][2]["told"] = false.into();
+    fs::write(&path, runs.to_string()).unwrap();
+    desk.ok(&["tick"]);
+    desk.ok(&["tick"]);
     assert_eq!(read(&pushed).matches("Run 3 interrupted").count(), 1);
     desk.ok(&["disable", "x"]);
     desk.due("x", 5);

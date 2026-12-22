@@ -11,6 +11,7 @@ use super::{
 use crate::{
     add,
     agents::catalog,
+    create,
     include::Progress,
     project_settings::{Script, Settings, Stores},
     projects::{self, Tree},
@@ -21,14 +22,22 @@ use std::{
     env,
     io::{Read, Seek, SeekFrom},
     os::unix::process::{CommandExt, ExitStatusExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::Ordering::Relaxed,
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant},
 };
 
 const CHECK: Duration = Duration::from_secs(60);
+/// For all that comes before the session: the check and the worktree.
+const PREPARATION: Duration = Duration::from_secs(10 * 60);
+/// How often a preparation looks whether it was stopped.
+const LOOK: Duration = Duration::from_millis(500);
 /// A program has 10 seconds to end before it is killed.
 const STOP: Duration = Duration::from_secs(15);
 
@@ -39,6 +48,14 @@ pub struct Claim {
     pub id: u64,
     manual: bool,
     hold: Hold,
+    limit: Duration,
+}
+
+/// What a session needs to begin.
+struct Ready {
+    work: Work,
+    root: PathBuf,
+    vars: Vec<Vec<u8>>,
 }
 
 impl Claim {
@@ -49,6 +66,7 @@ impl Claim {
             id,
             manual: false,
             hold,
+            limit: PREPARATION,
         }
     }
 
@@ -62,13 +80,8 @@ impl Claim {
         // It may have been removed or changed until here.
         let d = &store.load(&d.name)?;
         let mut runs = dir.runs(store)?;
-        if d.overlap == Overlap::Skip
-            && let Some(run) = runs.runs.iter().rfind(|r| r.outcome.going())
-        {
-            return Err(format!(
-                "Run {} of {} is still going. End it with slc auto stop {}",
-                run.id, d.name, d.name
-            ));
+        if let Some(reason) = d.full(&runs.runs) {
+            return Err(format!("{reason}. End one with slc auto stop {}", d.name));
         }
         let id = runs.add(Outcome::Starting, None, now).id;
         let hold = store.hold(&d.name, id)?;
@@ -104,7 +117,7 @@ impl Claim {
                     }
                 })?;
                 if failed && !self.manual {
-                    push::failure(name, id, Outcome::Failed);
+                    push::tell(store, name, id);
                 }
             }
         }
@@ -112,7 +125,66 @@ impl Claim {
         result
     }
 
+    /// Runs `work` until it is done, the limit is over or someone stops the
+    /// run. The record then says how it ended, also where `work` is stuck.
+    fn watched<T>(
+        &self,
+        work: impl FnOnce(&Arc<Progress>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let progress = Arc::new(Progress::default());
+        let end = Instant::now() + self.limit;
+        let (done, over) = mpsc::channel::<()>();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                let over = over;
+                let (store, name, id) = (&self.store, &self.definition.name, self.id);
+                while over.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
+                    let late = Instant::now() >= end;
+                    if late {
+                        let note = format!(
+                            "The check and the worktree took over {} minutes",
+                            self.limit.as_secs() / 60
+                        );
+                        let mut failed = false;
+                        let _ = store.update(name, id, |r| {
+                            failed = r.outcome == Outcome::Starting;
+                            if failed {
+                                r.finish(Outcome::Failed, note);
+                            }
+                        });
+                        progress.cancel.store(true, Relaxed);
+                        if failed && !self.manual {
+                            push::tell(store, name, id);
+                        }
+                        return;
+                    }
+                    let runs = store.runs(name).unwrap_or_default();
+                    let run = runs.iter().find(|r| r.id == id);
+                    if run.is_some_and(|r| r.outcome != Outcome::Starting) {
+                        progress.cancel.store(true, Relaxed);
+                        return;
+                    }
+                }
+            });
+            let result = create::stoppable(&progress, || work(&progress));
+            drop(done);
+            result
+        });
+        // What the work says about being cut off is no reason of its own.
+        match progress.cancel.load(Relaxed) {
+            true => Err("It was ended before it began".into()),
+            false => result,
+        }
+    }
+
     fn launch(&self, stores: &Stores) -> Result<Option<u64>, String> {
+        let Some(ready) = self.watched(|progress| self.prepare(stores, progress))? else {
+            return Ok(None);
+        };
+        self.open(ready).map(Some)
+    }
+
+    fn prepare(&self, stores: &Stores, progress: &Arc<Progress>) -> Result<Option<Ready>, String> {
         let (store, d) = (&self.store, &self.definition);
         if !d.folder.is_dir() {
             return Err(format!("Folder unavailable: {}", d.folder.display()));
@@ -124,7 +196,7 @@ impl Claim {
         let tree = tree(&d.folder);
         let mut settings = stores.load(&tree.project);
         if let Some(check) = d.check.as_ref().filter(|_| !self.manual)
-            && !needed(check, &d.folder, &settings, CHECK)?
+            && !needed(check, &d.folder, &settings, CHECK, progress)?
         {
             return Ok(None);
         }
@@ -137,7 +209,7 @@ impl Claim {
         }
         // Tidying up is a help. It never keeps a run from starting.
         let _ = retire(store, d);
-        tidy(store, d, stores);
+        tidy(store, d, stores, progress);
 
         let mut work = Work {
             command,
@@ -149,19 +221,29 @@ impl Claim {
         place.root.clone_from(&d.folder);
         let mut vars = vec![];
         if d.fresh {
-            place = self.worktree(&tree, &settings, stores)?;
+            place = self.worktree(&tree, &settings, stores, progress)?;
             settings = stores.load(&tree.project);
             if let Script::Ready(text) = settings.script("setup") {
                 work.setup = Some(text);
                 vars = setup::variables(&place);
             }
         }
-        let folder = place.root.to_string_lossy().into_owned();
+        vars.extend(settings.environment());
+        Ok(Some(Ready {
+            work,
+            root: place.root,
+            vars,
+        }))
+    }
+
+    fn open(&self, ready: Ready) -> Result<u64, String> {
+        let (store, d) = (&self.store, &self.definition);
+        let Ready { work, root, vars } = ready;
+        let folder = root.to_string_lossy().into_owned();
         work.save(store, &d.name, self.id)?;
         let exe = env::current_exe().map_err(|e| e.to_string())?;
         let exe = exe.into_os_string().into_string();
         let exe = exe.map_err(|_| "Executable path is not UTF-8")?;
-        vars.extend(settings.environment());
         let start = sessions::Start {
             name: Some(format!("{}-{}", d.name, self.id)),
             command: vec![exe, "__auto".into(), d.name.clone(), self.id.to_string()],
@@ -177,17 +259,23 @@ impl Claim {
         if !wanted {
             return Err("It was stopped before it began".into());
         }
-        let session = sessions::start(&place.root, start);
+        let session = sessions::start(&root, start);
         let session = session.map_err(|e| format!("Could not start a session · {e}"))?;
         store.update(&d.name, self.id, |r| {
             r.session = Some(session);
             // Starting the daemon can take a while.
             r.launched = Some(Timestamp::now().as_second());
         })?;
-        Ok(Some(session))
+        Ok(session)
     }
 
-    fn worktree(&self, tree: &Tree, settings: &Settings, stores: &Stores) -> Result<Tree, String> {
+    fn worktree(
+        &self,
+        tree: &Tree,
+        settings: &Settings,
+        stores: &Stores,
+        progress: &Arc<Progress>,
+    ) -> Result<Tree, String> {
         let d = &self.definition;
         if !tree.git {
             return Err("A new worktree for each run needs a Git repository".into());
@@ -205,6 +293,7 @@ impl Claim {
         let branch = format!("auto/{}-{day}-{}", d.name, self.id);
         request.branch = branch.as_str().into();
         request.base = d.base.as_deref().unwrap_or_default().into();
+        let target = request.target(settings);
         let mut prepared = request.prepare()?;
         // The setup command runs in the session of the run, within its limit.
         prepared.answer("setup", None);
@@ -214,7 +303,15 @@ impl Claim {
                 "{question} Raise copy_limit_mb in the project's settings"
             ));
         }
-        let created = prepared.run(&Arc::new(Progress::default()))?;
+        // Written first: one that is cut off, by a hook that hangs or by a
+        // crash, is tidied up later like any other.
+        if target.symlink_metadata().is_err() {
+            self.store.update(&d.name, self.id, |r| {
+                r.worktree = true;
+                r.folder = Some(target.to_string_lossy().into_owned());
+            })?;
+        }
+        let created = prepared.run(progress)?;
         self.store.update(&d.name, self.id, |r| {
             r.worktree = true;
             r.folder = Some(created.path.to_string_lossy().into_owned());
@@ -245,7 +342,13 @@ fn tree(folder: &Path) -> Tree {
 
 /// Whether the check asks for a run. A check that cannot answer is an error,
 /// because a silent no would stop the automation for good.
-fn needed(text: &str, folder: &Path, settings: &Settings, limit: Duration) -> Result<bool, String> {
+fn needed(
+    text: &str,
+    folder: &Path,
+    settings: &Settings,
+    limit: Duration,
+    progress: &Progress,
+) -> Result<bool, String> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let error = |e: std::io::Error| format!("Could not run the check · {e}");
     let mut output = tempfile::tempfile().map_err(error)?;
@@ -272,10 +375,14 @@ fn needed(text: &str, folder: &Path, settings: &Settings, limit: Duration) -> Re
         if let Some(status) = child.try_wait().map_err(error)? {
             break status;
         }
-        if Instant::now() >= end {
+        let stopped = progress.cancel.load(Relaxed);
+        if stopped || Instant::now() >= end {
             // SAFETY: the child is not reaped, so its group is still its own.
             unsafe { nix::libc::killpg(child.id() as i32, nix::libc::SIGKILL) };
             let _ = child.wait();
+            if stopped {
+                return Err("The check was stopped".into());
+            }
             return Err(format!("The check took over {} seconds", limit.as_secs()));
         }
         thread::sleep(pause);
@@ -367,7 +474,7 @@ fn retire(store: &Store, d: &Definition) -> Result<(), String> {
 
 /// Remove the worktrees of earlier runs that left nothing behind. One with a
 /// change, a commit or a session stays, and is not looked at again.
-fn tidy(store: &Store, d: &Definition, stores: &Stores) {
+fn tidy(store: &Store, d: &Definition, stores: &Stores, progress: &Progress) {
     let runs = store.runs(&d.name).unwrap_or_default();
     for run in runs {
         let Some(folder) = run.folder.as_deref().filter(|_| run.worktree && !run.tidy) else {
@@ -385,12 +492,16 @@ fn tidy(store: &Store, d: &Definition, stores: &Stores) {
                 delete_branch: true,
                 ..Default::default()
             };
-            let progress = remove::Progress::default();
+            let steps = remove::Progress::default();
             if let Ok(report) = remove::look(Path::new(folder), Some(&project), &settings, state)
                 && report.losses(true).is_empty()
             {
-                let _ = remove::run(&report, &choice, &settings, state, &progress);
+                let _ = remove::run(&report, &choice, &settings, state, &steps);
             }
+        }
+        // One that was cut off here is looked at again.
+        if progress.cancel.load(Relaxed) {
+            return;
         }
         let _ = store.update(&d.name, run.id, |r| r.tidy = true);
     }
@@ -404,7 +515,8 @@ mod tests {
     fn a_check_decides_and_one_that_cannot_run_is_an_error() {
         let temp = tempfile::tempdir().unwrap();
         let settings = Stores::at(temp.path()).load(temp.path());
-        let check = |text: &str, limit| needed(text, temp.path(), &settings, limit);
+        let check =
+            |text: &str, limit| needed(text, temp.path(), &settings, limit, &Progress::default());
         let long = Duration::from_secs(20);
         assert_eq!(check("test -d .", long), Ok(true));
         assert_eq!(check("exit 1", long), Ok(false));
@@ -417,5 +529,87 @@ mod tests {
         let start = Instant::now();
         assert!(check("sleep 30 & wait", Duration::from_millis(50)).is_err());
         assert!(start.elapsed() < Duration::from_secs(15));
+    }
+
+    /// An automation whose worktree never gets ready, and its claimed run.
+    fn stuck(temp: &Path, limit: Duration) -> (Store, Stores, Claim) {
+        use crate::testing::git;
+        let repo = temp.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "--no-gpg-sign",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        // It does not listen, and neither does what it started.
+        let text = "#!/bin/sh\ntrap '' TERM\necho $$ > \"$SLC_TEST_PID\"\nsleep 600\n";
+        let pid = temp.join("pid");
+        std::fs::write(&hook, text.replace("$SLC_TEST_PID", pid.to_str().unwrap())).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let store = Store::at(temp);
+        let changes = vec![
+            ("folder", Some(repo.to_str().unwrap().into())),
+            (
+                "command",
+                Some(toml_edit::Array::from_iter(["true"]).into()),
+            ),
+            ("worktree", Some("new".into())),
+            ("every", Some("1h".into())),
+        ];
+        let d = store.create("n", changes, &|_| Ok(())).unwrap();
+        let mut claim = Claim::by_hand(&store, &d, Timestamp::now()).unwrap();
+        claim.limit = limit;
+        (store, Stores::at(temp), claim)
+    }
+
+    fn hook_is_gone(temp: &Path) -> bool {
+        let pid = std::fs::read_to_string(temp.join("pid")).unwrap();
+        // SAFETY: signal 0 only asks whether the group is there.
+        unsafe { nix::libc::kill(pid.trim().parse().unwrap(), 0) != 0 }
+    }
+
+    #[test]
+    fn a_preparation_that_hangs_ends_at_its_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let temp = temp.path().canonicalize().unwrap();
+        let (store, stores, claim) = stuck(&temp, Duration::from_secs(3));
+        assert!(claim.start(&stores).is_err());
+        let run = store.runs("n").unwrap().pop().unwrap();
+        assert_eq!(run.outcome, Outcome::Failed);
+        assert!(run.note.contains("took over"), "{}", run.note);
+        assert!(run.worktree && run.session.is_none());
+        assert!(hook_is_gone(&temp));
+    }
+
+    #[test]
+    fn stopping_a_preparation_ends_what_it_waits_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let temp = temp.path().canonicalize().unwrap();
+        let (store, stores, claim) = stuck(&temp, PREPARATION);
+        let work = thread::spawn(move || claim.start(&stores));
+        let end = Instant::now() + Duration::from_secs(30);
+        while !std::fs::read_to_string(temp.join("pid")).is_ok_and(|t| t.ends_with('\n')) {
+            assert!(Instant::now() < end && !work.is_finished());
+            thread::sleep(Duration::from_millis(5));
+        }
+        let run = store.runs("n").unwrap().pop().unwrap();
+        stop(&store, "n", &run).unwrap();
+        assert!(work.join().unwrap().is_err());
+        let run = store.runs("n").unwrap().pop().unwrap();
+        assert_eq!(run.outcome, Outcome::Stopped);
+        assert!(hook_is_gone(&temp));
     }
 }

@@ -1,8 +1,6 @@
 //! Start what is due. Any number of schedulers may do this at once: a time is
 //! marked as handled under the lock of its automation, before the run starts.
-use super::{
-    definition::Overlap, push, runner::Claim, runs::Outcome, schedule, service, store::Store,
-};
+use super::{push, runner::Claim, runs::Outcome, schedule, service, store::Store};
 use crate::{project_settings::Stores, state_file::Directory};
 use jiff::Timestamp;
 use signal_hook::{
@@ -73,10 +71,9 @@ impl Claim {
             dir.mark(&marks)?;
             return Ok(None);
         }
-        let going = runs.runs.iter().rfind(|r| r.outcome.going()).map(|r| r.id);
-        if let Some(id) = going.filter(|_| d.overlap == Overlap::Skip) {
+        if let Some(reason) = d.full(&runs.runs) {
             let run = runs.add(Outcome::Skipped, Some(due), now);
-            run.note = format!("Run {id} was still going");
+            run.note = reason;
             dir.save(store, &mut runs)?;
             dir.mark(&marks)?;
             return Ok(None);
@@ -156,10 +153,11 @@ fn work(store: &Store, forever: bool, events: (mpsc::Sender<Event>, mpsc::Receiv
             if !lost.is_empty() {
                 pending += 1;
                 let report = Report(tx.clone());
+                let store = store.clone();
                 thread::spawn(move || {
                     let _report = report;
                     for (name, id) in lost {
-                        push::failure(&name, id, Outcome::Interrupted);
+                        push::tell(&store, &name, id);
                     }
                 });
             }
@@ -332,9 +330,21 @@ mod tests {
         assert_eq!(clock.pass(90).len(), 1);
 
         let clock = Clock::new(vec![("overlap", Some("parallel".into()))]);
-        let first = clock.pass(30);
-        let second = clock.pass(60);
-        assert_eq!((first.len(), second.len()), (1, 1));
+        let mut claims = vec![];
+        for round in 1..=4 {
+            claims.extend(clock.pass(30 * round));
+        }
+        assert_eq!(claims.len(), 4);
+        assert!(clock.pass(150).is_empty());
+        let run = clock.store.runs("n").unwrap().pop().unwrap();
+        assert_eq!(run.outcome, Outcome::Skipped);
+        assert!(run.note.contains("max_parallel is 4"), "{}", run.note);
+        let d = clock.store.load("n").unwrap();
+        let refused = Claim::by_hand(&clock.store, &d, clock.at(151));
+        assert!(refused.err().unwrap().contains("max_parallel"));
+        // One that ends makes room.
+        clock.end(vec![claims.pop().unwrap()]);
+        assert_eq!(clock.pass(180).len(), 1);
     }
 
     #[test]
