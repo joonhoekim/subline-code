@@ -19,6 +19,25 @@ fn bytes(socket: &Path) -> Result<Vec<u8>> {
     Ok(path::absolute(socket)?.into_os_string().into_vec())
 }
 
+/// The daemon this command talks to, as a place names it.
+pub(crate) fn local_daemon() -> Result<Vec<u8>> {
+    bytes(&wire::paths::local_socket_path())
+}
+
+/// A live session of a daemon, with the process it runs now.
+pub(crate) fn at(daemon: &[u8], session: &SessionInfo) -> Option<Place> {
+    Some(Place {
+        daemon: daemon.to_owned(),
+        session: session.id.0,
+        process: identity(session.pid?)?,
+    })
+}
+
+/// Tells a process from any other one that had its number.
+pub(super) fn identity(pid: u32) -> Option<String> {
+    Process::read(pid)?.identity()
+}
+
 /// The live session a place names, or None when the process behind it changed.
 pub(crate) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a SessionInfo> {
     list.iter().find(|s| {
@@ -40,7 +59,7 @@ pub(super) fn of_supervisor(session: &str) -> Option<Place> {
 }
 
 /// The session this command runs in, as the daemon lists it.
-pub(super) fn own() -> Option<(Place, SessionInfo)> {
+pub(crate) fn own() -> Option<(Place, SessionInfo)> {
     if wire::remote::host().is_some() {
         return None;
     }
@@ -62,6 +81,16 @@ pub(super) fn own() -> Option<(Place, SessionInfo)> {
 /// The lead of the session this command runs in, if it started any work.
 pub(crate) fn own_lead(db: &Store) -> Result<Option<i64>> {
     own().map_or(Ok(None), |(place, _)| db.find_lead(&place))
+}
+
+/// Whether this command may decide for a run as its lead. A run started outside
+/// a session is led from outside one, and not by any session.
+pub(super) fn leads(db: &Store, run: i64) -> Result<bool> {
+    let lead = db.lead_of(run)?;
+    if !in_session() {
+        return Ok(lead.is_none());
+    }
+    Ok(lead.is_some() && lead == own_lead(db)?)
 }
 
 /// Record the session that starts a run as its lead. Without a session the run

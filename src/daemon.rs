@@ -1,6 +1,6 @@
 //! Local startup for explicit session creation. The protocol client's connect_or_start
 //! can hot restart a running daemon, which the workbench must leave alone.
-use crate::automation::service;
+use crate::service;
 use std::{
     env,
     ffi::{OsStr, OsString},

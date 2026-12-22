@@ -6,6 +6,7 @@ pub mod before;
 mod changes;
 pub mod commands;
 pub mod commit;
+pub mod decisions;
 pub mod files;
 pub mod forge;
 pub mod incoming;
@@ -33,6 +34,7 @@ pub use before::BeforeAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
+pub use decisions::DecisionAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use incoming::IncomingAction;
@@ -105,6 +107,7 @@ pub enum Action {
     Incoming(IncomingAction),
     Jump(JumpAction),
     Forge(ForgeAction),
+    Decisions(DecisionAction),
     Resources(ResourceAction),
     Usage,
     Settings,
@@ -148,6 +151,7 @@ impl Action {
             Action::Jump(_) => true,
             Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
+            | Action::Decisions(_)
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
@@ -215,6 +219,7 @@ pub struct App {
     pub links: links::Links,
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
+    pub board: crate::decisions::Board,
     pub resources: resources::Resources,
     pub room: room::Room,
     /// The session that got the last selection.
@@ -296,6 +301,7 @@ impl App {
             links: Default::default(),
             jump: Default::default(),
             forge: Default::default(),
+            board: Default::default(),
             resources: Default::default(),
             room: Default::default(),
             sent_to: None,
@@ -348,6 +354,7 @@ impl App {
             Action::Incoming(a) => a.run(self)?,
             Action::Jump(a) => a.run(self),
             Action::Forge(a) => a.run(self)?,
+            Action::Decisions(a) => a.run(self),
             Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
@@ -391,6 +398,7 @@ impl App {
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
+            || self.poll_requests()
             || self.poll_sending()
             || self.poll_reopening()
             || self.poll_notes()

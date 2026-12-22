@@ -7,9 +7,9 @@ use crate::{
     ports::Process,
     sessions::{self, clean},
     state_file::{Directory, StateFile},
-    tasks::{place, wake::detach},
+    tasks::{into, place, wake::detach},
     transcript::{Kind, last},
-    typing::{self, Typed, Who},
+    typing::Typed,
     ui::usage::local_time,
 };
 use serde::{Deserialize, Serialize};
@@ -370,7 +370,7 @@ fn step(store: &Store, entry: &Entry, seen: &mut Seen) -> Result<(), String> {
         return Ok(());
     }
     let mut claimed = false;
-    let typed = typing::line(&mut stream, &place, Who::Lead(&entry.program), LINE, || {
+    let typed = into::offer(&place, &entry.program, LINE, || {
         // The user may have gone on or turned it off until here.
         let end = last::read(&path, kind, None)?;
         if end.and_then(|(_, end)| end.resets) != Some(at) {

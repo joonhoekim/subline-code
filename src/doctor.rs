@@ -5,6 +5,7 @@ pub mod page;
 
 use crate::{
     agents::catalog, automation, config::config_dir, daemon, sessions, skill::Home, tasks,
+    telegram::account::Accounts,
 };
 use serde_json::{Value, json};
 use std::{
@@ -388,7 +389,27 @@ fn messages() -> Vec<Check> {
             _ => Check::new(area, "push", State::Good, "A command is set. Try it with subline-terminal push --test"),
         });
     }
+    checks.extend(phone());
     checks
+}
+
+/// Questions reach a paired phone only while something listens to it.
+fn phone() -> Option<Check> {
+    let accounts = Accounts::at(&tasks::state_dir().ok()?);
+    let account = accounts.read().ok()??;
+    let check = |state, text| Check::new("Messages", "Telegram bot", state, text);
+    if account.chats.is_empty() {
+        let command = "slc telegram pair";
+        return Some(check(State::Note, "Set up, and no chat is paired with it").with(command));
+    }
+    Some(match accounts.serving() {
+        Ok(None) => check(State::Good, "Listens"),
+        _ => check(
+            State::Bad,
+            "Nothing listens, so no question reaches the phone",
+        )
+        .with("slc telegram service install"),
+    })
 }
 
 fn automations() -> Vec<Check> {
