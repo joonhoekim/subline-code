@@ -1,12 +1,15 @@
 //! Shared project membership, with selection and tabs owned by the window.
 use crate::{
     Action, App, discovery,
+    overlay::{Flow, Overlay},
     picker::{Outcome, Picker},
     projects::{self, Tree},
     registry,
     sessions::clean,
+    ui::{self, Layout},
 };
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use ratatui::Frame;
 use std::{
     collections::BTreeSet,
     env, fs, io,
@@ -33,119 +36,10 @@ impl App {
                     .ok_or_else(|| io::Error::other("No starting folder"))
             })
             .map_err(|e| e.to_string())?;
-        self.project = Some(Prompt::Open(
+        self.overlay.open(Prompt::Open(
             Picker::new(&folder).map_err(|e| e.to_string())?,
         ));
         Ok(())
-    }
-
-    pub fn poll_picker(&mut self) -> bool {
-        match &mut self.project {
-            Some(Prompt::Open(p)) => match p.poll(&self.paths) {
-                Ok(changed) => changed,
-                Err(e) => {
-                    self.error = Some(e);
-                    true
-                }
-            },
-            Some(Prompt::Importing(rx, first)) => {
-                let result = match rx.try_recv() {
-                    Ok(r) => r,
-                    Err(mpsc::TryRecvError::Empty) => return false,
-                    Err(_) => Err(io::Error::other("Import stopped unexpectedly")),
-                };
-                let first = first.clone();
-                self.project = None;
-                if let Err(e) = result
-                    .map_err(|e| clean(&e.to_string()))
-                    .and_then(|(paths, trees)| self.replace_catalog(paths, trees))
-                    .and_then(
-                        |_| match self.trees.iter().position(|w| w.tree.project == first) {
-                            Some(i) => self.switch(i),
-                            None => Err("Imported project unavailable".into()),
-                        },
-                    )
-                {
-                    self.error = Some(e)
-                }
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub fn project_event(&mut self, event: Event) -> Result<bool, String> {
-        let hit = match &event {
-            Event::Mouse(m)
-                if matches!(
-                    m.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) && !self.layout.picker_list.contains((m.column, m.row).into()) =>
-            {
-                return Ok(true);
-            }
-            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                self.layout.hit((m.column, m.row).into())
-            }
-            _ => None,
-        };
-        if hit.is_some() || matches!(event, Event::Key(_) | Event::Paste(_)) {
-            self.error = None;
-        }
-        let visible = self.layout.picker_list.height as usize;
-        let (paths, preferred) = match self.project.as_mut().unwrap() {
-            Prompt::Importing(..) => return Ok(true),
-            Prompt::Open(picker) => match picker.event(event, hit, visible)? {
-                Outcome::Cancel => {
-                    self.project = None;
-                    return Ok(true);
-                }
-                Outcome::Stay => return Ok(true),
-                Outcome::Add(path) => (registry::add_folder(&path), Some(path)),
-                Outcome::Import(selected) => {
-                    let first = selected[0].clone();
-                    let (send, rx) = mpsc::channel();
-                    std::thread::spawn(move || {
-                        let _ = send.send(registry::import(&selected).map(|paths| {
-                            let trees = projects::registered(&paths);
-                            (paths, trees)
-                        }));
-                    });
-                    self.project = Some(Prompt::Importing(rx, first));
-                    return Ok(true);
-                }
-            },
-            Prompt::Remove(path) => {
-                let action = match event {
-                    Event::Key(k)
-                        if k.code == KeyCode::Esc
-                            || (k.code == KeyCode::Char('c')
-                                && k.modifiers.contains(KeyModifiers::CONTROL)) =>
-                    {
-                        Some(Action::Cancel)
-                    }
-                    Event::Key(k) if k.code == KeyCode::Enter => Some(Action::Submit),
-                    _ => hit,
-                };
-                match action {
-                    Some(Action::Cancel) => {
-                        self.project = None;
-                        return Ok(true);
-                    }
-                    Some(Action::Submit) => (registry::remove(path), None),
-                    _ => return Ok(true),
-                }
-            }
-        };
-        let paths = paths.map_err(|e| clean(&e.to_string()))?;
-        self.project = None;
-        self.replace_catalog(paths.clone(), projects::registered(&paths))?;
-        if let Some(path) = preferred
-            && let Some(i) = self.index_at(&path)
-        {
-            self.switch(i)?
-        }
-        Ok(true)
     }
 
     pub fn index_at(&self, path: &Path) -> Option<usize> {
@@ -189,7 +83,9 @@ impl App {
             .or_else(|| folder.and_then(|p| self.roots.iter().position(|root| root == &p)))
             .unwrap_or_default();
         if previous.is_none() {
-            self.saved = None;
+            if self.overlay.has(|o| o.needs_worktree()) {
+                self.close_overlay();
+            }
             self.workspace_view.follow();
             self.interrupted |= self.attached;
             self.detach();
@@ -208,6 +104,117 @@ impl App {
             self.load()?
         }
         Ok(())
+    }
+}
+
+impl Overlay for Prompt {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
+        ui::projects::draw(f, layout, app, self);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        let hit = match &event {
+            Event::Mouse(m)
+                if matches!(
+                    m.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                ) && !app.layout.picker_list.contains((m.column, m.row).into()) =>
+            {
+                return Ok(Flow::Stay);
+            }
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                app.layout.hit((m.column, m.row).into())
+            }
+            _ => None,
+        };
+        if hit.is_some() || matches!(event, Event::Key(_) | Event::Paste(_)) {
+            app.error = None;
+        }
+        let visible = app.layout.picker_list.height as usize;
+        let (paths, preferred) = match self {
+            Prompt::Importing(..) => return Ok(Flow::Stay),
+            Prompt::Open(picker) => match picker.event(event, hit, visible)? {
+                Outcome::Cancel => return Ok(Flow::Close),
+                Outcome::Stay => return Ok(Flow::Stay),
+                Outcome::Add(path) => (registry::add_folder(&path), Some(path)),
+                Outcome::Import(selected) => {
+                    let first = selected[0].clone();
+                    let (send, rx) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = send.send(registry::import(&selected).map(|paths| {
+                            let trees = projects::registered(&paths);
+                            (paths, trees)
+                        }));
+                    });
+                    *self = Prompt::Importing(rx, first);
+                    return Ok(Flow::Stay);
+                }
+            },
+            Prompt::Remove(path) => {
+                let action = match event {
+                    Event::Key(k)
+                        if k.code == KeyCode::Esc
+                            || (k.code == KeyCode::Char('c')
+                                && k.modifiers.contains(KeyModifiers::CONTROL)) =>
+                    {
+                        Some(Action::Cancel)
+                    }
+                    Event::Key(k) if k.code == KeyCode::Enter => Some(Action::Submit),
+                    _ => hit,
+                };
+                match action {
+                    Some(Action::Cancel) => return Ok(Flow::Close),
+                    Some(Action::Submit) => (registry::remove(path), None),
+                    _ => return Ok(Flow::Stay),
+                }
+            }
+        };
+        let paths = paths.map_err(|e| clean(&e.to_string()))?;
+        Ok(Flow::then(move |app| {
+            app.replace_catalog(paths.clone(), projects::registered(&paths))?;
+            if let Some(path) = preferred
+                && let Some(i) = app.index_at(&path)
+            {
+                app.switch(i)?
+            }
+            Ok(true)
+        }))
+    }
+
+    fn poll(&mut self, app: &mut App) -> Option<Flow> {
+        match self {
+            Prompt::Open(picker) => match picker.poll(&app.paths) {
+                Ok(changed) => changed.then_some(Flow::Stay),
+                Err(e) => {
+                    app.error = Some(e);
+                    Some(Flow::Stay)
+                }
+            },
+            Prompt::Importing(rx, first) => {
+                let result = match rx.try_recv() {
+                    Ok(r) => r,
+                    Err(mpsc::TryRecvError::Empty) => return None,
+                    Err(_) => Err(io::Error::other("Import stopped unexpectedly")),
+                };
+                let first = first.clone();
+                Some(Flow::then(move |app| {
+                    let (paths, trees) = result.map_err(|e| clean(&e.to_string()))?;
+                    app.replace_catalog(paths, trees)?;
+                    let i = app.trees.iter().position(|w| w.tree.project == first);
+                    app.switch(i.ok_or("Imported project unavailable")?)?;
+                    Ok(true)
+                }))
+            }
+            Prompt::Remove(_) => None,
+        }
+    }
+
+    fn outlives_session(&self) -> bool {
+        true
+    }
+
+    fn holds_projects(&self) -> bool {
+        true
     }
 }
 
@@ -305,7 +312,7 @@ impl Watch {
         }
     }
     pub fn tick(&mut self, app: &mut App) -> bool {
-        if app.form.is_some() || app.project.is_some() || app.drag.is_some() {
+        if app.overlay.has(|o| o.holds_projects()) || app.drag.is_some() {
             return false;
         }
         let mut changed = false;

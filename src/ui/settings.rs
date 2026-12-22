@@ -390,7 +390,7 @@ fn page(focus: u16, scrolled: bool, count: u16, capacity: u16) -> (u16, Option<u
     (first, (first < last).then_some(more))
 }
 
-pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialog) {
+pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialog) {
     let p = theme::get();
     let a = f.area();
     layout.targets.clear();
@@ -629,6 +629,10 @@ mod tests {
     use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::{Terminal, backend::TestBackend};
 
+    fn settings_event(app: &mut App, event: Event) {
+        app.overlay_event(event).unwrap();
+    }
+
     fn click(app: &mut App, control: Control) {
         let (area, _) = app
             .layout
@@ -636,12 +640,15 @@ mod tests {
             .iter()
             .find(|(_, action)| *action == Action::Preference(control))
             .unwrap();
-        app.settings_event(Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            row: area.y,
-            column: area.x,
-            modifiers: KeyModifiers::NONE,
-        }));
+        settings_event(
+            app,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                row: area.y,
+                column: area.x,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
     }
 
     #[test]
@@ -694,7 +701,7 @@ mod tests {
             click(&mut app, Control::Choose(Field::ActivityStyle, 1));
         }
         assert_eq!(app.preferences.activity_style, MotionStyle::default());
-        app.settings_event(Event::Key(KeyCode::Left.into()));
+        settings_event(&mut app, Event::Key(KeyCode::Left.into()));
         assert_eq!(app.preferences.activity_style, MotionStyle::Scan);
         click(&mut app, Control::Choose(Field::Motion, 0));
         preview(&mut app, step);
@@ -736,11 +743,11 @@ mod tests {
                 .position(|f| f == Field::Motion)
                 .unwrap();
             for _ in 0..motion {
-                app.settings_event(Event::Key(KeyCode::Tab.into()));
+                settings_event(&mut app, Event::Key(KeyCode::Tab.into()));
             }
-            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            settings_event(&mut app, Event::Key(KeyCode::Char(' ').into()));
             assert!(!app.preferences.motion);
-            app.settings_event(Event::Key(KeyCode::Esc.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Esc.into()));
             assert!(app.preferences.motion);
         }
     }
@@ -758,7 +765,7 @@ mod tests {
                     f,
                     &mut Layout::default(),
                     &app,
-                    app.settings.as_ref().unwrap(),
+                    app.overlay.get::<crate::settings::Dialog>().unwrap(),
                 );
             })
             .unwrap();
@@ -787,12 +794,12 @@ mod tests {
             assert_eq!(app.preferences.terminal_colors, TerminalColors::Custom);
             draw(&mut app);
             click(&mut app, Control::TerminalThemes);
-            app.settings_event(Event::Key(KeyCode::Right.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Right.into()));
             assert_eq!(app.preferences.terminal_theme, Theme::Terminal);
             assert_eq!(theme::get(), workspace);
-            app.settings_event(Event::Key(KeyCode::Esc.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Esc.into()));
             assert_eq!(app.preferences.terminal_theme, original.terminal_theme);
-            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            settings_event(&mut app, Event::Key(KeyCode::Char(' ').into()));
             draw(&mut app);
             click(
                 &mut app,
@@ -811,13 +818,13 @@ mod tests {
                     .iter()
                     .any(|(_, a)| *a == Action::Preference(Control::TerminalThemes))
             );
-            app.settings_event(Event::Key(KeyCode::Right.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Right.into()));
             assert_eq!(app.preferences.terminal_colors, TerminalColors::Custom);
             assert_eq!(app.preferences.terminal_theme, Theme::Paper);
-            app.settings_event(Event::Key(KeyCode::Down.into()));
-            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
-            app.settings_event(Event::Key(KeyCode::Right.into()));
-            app.settings_event(Event::Key(KeyCode::Enter.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Down.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Char(' ').into()));
+            settings_event(&mut app, Event::Key(KeyCode::Right.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Enter.into()));
             assert_eq!(app.preferences.terminal_theme, Theme::Orchid);
             draw(&mut app);
             click(&mut app, Control::Cancel);
@@ -850,23 +857,26 @@ mod tests {
         assert!(app.preferences.on(&crate::files::WRAP));
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
-        app.settings_event(Event::Mouse(MouseEvent {
-            kind: MouseEventKind::ScrollDown,
-            row: 4,
-            column: 10,
-            modifiers: KeyModifiers::NONE,
-        }));
+        settings_event(
+            &mut app,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                row: 4,
+                column: 10,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
         draw(&mut app);
         click(
             &mut app,
             Control::Choose(Field::Declared(&crate::files::WRAP), 0),
         );
         assert!(!app.preferences.on(&crate::files::WRAP));
-        app.settings_event(Event::Key(KeyCode::Home.into()));
+        settings_event(&mut app, Event::Key(KeyCode::Home.into()));
         draw(&mut app);
         click(&mut app, Control::Themes);
-        app.settings_event(Event::Key(KeyCode::Esc.into()));
-        app.settings_event(Event::Key(KeyCode::End.into()));
+        settings_event(&mut app, Event::Key(KeyCode::Esc.into()));
+        settings_event(&mut app, Event::Key(KeyCode::End.into()));
         draw(&mut app);
         click(
             &mut app,
@@ -875,11 +885,14 @@ mod tests {
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
         click(&mut app, Control::TerminalThemes);
-        app.settings_event(Event::Key(KeyCode::Esc.into()));
+        settings_event(&mut app, Event::Key(KeyCode::Esc.into()));
         draw(&mut app);
         click(&mut app, Control::Defaults);
         assert_eq!(app.preferences, crate::settings::Preferences::default());
-        assert_eq!(app.settings.as_ref().unwrap().focus, Field::TerminalColors);
+        assert_eq!(
+            app.overlay.get::<crate::settings::Dialog>().unwrap().focus,
+            Field::TerminalColors
+        );
     }
 
     #[test]
@@ -912,10 +925,10 @@ mod tests {
                 );
                 assert!(area.right() < w && area.bottom() < h);
             }
-            app.settings_event(Event::Key(KeyCode::Down.into()));
+            settings_event(&mut app, Event::Key(KeyCode::Down.into()));
             assert_eq!(
-                app.settings
-                    .as_ref()
+                app.overlay
+                    .get::<crate::settings::Dialog>()
                     .unwrap()
                     .picker
                     .as_ref()
@@ -924,16 +937,28 @@ mod tests {
                 2
             );
             click(&mut app, Control::Back);
-            assert!(app.settings.as_ref().unwrap().picker.is_none());
+            assert!(
+                app.overlay
+                    .get::<crate::settings::Dialog>()
+                    .unwrap()
+                    .picker
+                    .is_none()
+            );
             assert_eq!(theme::get(), initial);
-            app.settings_event(Event::Key(KeyCode::Char(' ').into()));
+            settings_event(&mut app, Event::Key(KeyCode::Char(' ').into()));
             draw_settings(&mut app, w, h);
             click(
                 &mut app,
                 Control::Choose(Field::Theme, Theme::Sage as usize),
             );
-            assert!(app.settings.as_ref().unwrap().picker.is_none());
-            app.cancel_settings();
+            assert!(
+                app.overlay
+                    .get::<crate::settings::Dialog>()
+                    .unwrap()
+                    .picker
+                    .is_none()
+            );
+            app.close_overlay();
             assert_eq!(theme::get(), initial);
         }
     }

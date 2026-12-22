@@ -1,10 +1,15 @@
 //! Browse only the snapshots explicitly saved for this project.
 use crate::{
-    Action, artifacts, context_menu, live, sessions::clean, ui::Layout, viewport::Viewport,
+    Action, App, artifacts, context_menu, live,
+    overlay::{Flow, Overlay},
+    sessions::clean,
+    ui::{self, Layout},
+    viewport::Viewport,
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crossterm::event::{Event, KeyCode as Key, KeyModifiers as Mod, MouseButton, MouseEventKind};
+use ratatui::Frame;
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -290,7 +295,7 @@ impl Browser {
         Ok(false)
     }
 
-    pub fn event(&mut self, e: Event, layout: &Layout) -> bool {
+    fn handle(&mut self, e: Event, layout: &Layout) -> bool {
         let action = match e {
             Event::Key(k) => match k.code {
                 Key::Esc => Some(Choice::Back),
@@ -367,5 +372,24 @@ impl Browser {
             }
         }
         false
+    }
+}
+
+impl Overlay for Browser {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+        layout.targets.clear();
+        ui::saved::draw(f, layout, f.area(), self);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        Ok(if self.handle(event, &app.layout) {
+            Flow::Close
+        } else {
+            Flow::Stay
+        })
+    }
+
+    fn needs_worktree(&self) -> bool {
+        true
     }
 }

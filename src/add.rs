@@ -1,5 +1,15 @@
 //! Worktree creation is shared by the interactive form and the headless command.
-use crate::{create, projects::Tree, sessions::clean};
+use crate::{
+    Action, App, create,
+    overlay::{Flow, Overlay},
+    projects::Tree,
+    sessions::clean,
+    ui::{self, Layout},
+};
+use crossterm::event::{
+    Event, KeyCode as Key, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use ratatui::Frame;
 use std::{path::PathBuf, sync::mpsc, thread};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,7 +103,7 @@ impl Form {
             let _ = tx.send(req.run());
         });
     }
-    pub fn poll(&mut self) -> Option<Result<PathBuf, String>> {
+    fn finished(&mut self) -> Option<Result<PathBuf, String>> {
         let result = match self.job.as_ref()?.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -161,5 +171,99 @@ impl Form {
         text.replace_range(from..to, s);
         self.cursor = from + s.len();
         self.error = None;
+    }
+}
+
+impl Form {
+    fn choose(&mut self, app: &App, action: Action) -> Flow {
+        match action {
+            Action::Cancel => return Flow::Close,
+            Action::Existing(existing) => {
+                self.request.existing = existing;
+                self.error = None;
+                self.focus(Field::Branch)
+            }
+            Action::Input(field) => self.focus(field),
+            Action::Submit => {
+                let req = &self.request;
+                if req.existing
+                    && req.path.is_empty()
+                    && let Some(w) = app.trees.iter().find(|w| {
+                        w.tree.project == req.source.project && w.tree.branch == req.branch
+                    })
+                {
+                    return reveal(w.tree.root.clone());
+                }
+                self.submit()
+            }
+            _ => (),
+        }
+        Flow::Stay
+    }
+}
+
+fn reveal(path: PathBuf) -> Flow {
+    Flow::then(|app| app.reveal(path).map(|()| true))
+}
+
+impl Overlay for Form {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+        ui::add::draw(f, layout, self);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        if self.busy() {
+            return Ok(Flow::Stay);
+        }
+        if matches!(&event, Event::Key(k) if k.code == Key::Esc) {
+            return Ok(Flow::Close);
+        }
+        if app.layout.body.is_empty() {
+            return Ok(Flow::Stay);
+        }
+        match event {
+            Event::Paste(text) => self.insert(&text),
+            Event::Key(k) => {
+                let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+                match k.code {
+                    Key::Char('c') if ctrl => return Ok(Flow::Close),
+                    Key::Tab | Key::Down => self.step(true),
+                    Key::BackTab | Key::Up => self.step(false),
+                    Key::Enter if k.kind == KeyEventKind::Press => {
+                        return Ok(self.choose(app, Action::Submit));
+                    }
+                    Key::F(2) => {
+                        let next = !self.request.existing;
+                        return Ok(self.choose(app, Action::Existing(next)));
+                    }
+                    code => self.edit(code, ctrl),
+                }
+            }
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(action) = app.layout.hit((m.column, m.row).into()) {
+                    return Ok(self.choose(app, action));
+                }
+            }
+            _ => (),
+        }
+        Ok(Flow::Stay)
+    }
+
+    fn poll(&mut self, _: &mut App) -> Option<Flow> {
+        match self.finished()? {
+            Ok(path) => Some(reveal(path)),
+            Err(error) => {
+                self.error = Some(error);
+                Some(Flow::Stay)
+            }
+        }
+    }
+
+    fn outlives_session(&self) -> bool {
+        true
+    }
+
+    fn holds_projects(&self) -> bool {
+        true
     }
 }

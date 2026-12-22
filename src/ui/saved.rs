@@ -12,7 +12,7 @@ pub(super) fn link(f: &mut Frame, area: Rect, label: &str, key: &str) {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browser) {
+pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browser) {
     let palette = theme::get();
     let width = a.width.min(90);
     let height = a.height.min(32);

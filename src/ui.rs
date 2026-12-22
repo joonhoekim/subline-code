@@ -1,6 +1,5 @@
 use crate::{
     Action, App,
-    add::{Field, Form},
     panes::{Geometry, Passive},
     pointer::Drag,
     sessions::{Session, clean},
@@ -16,7 +15,7 @@ use ratatui::{
 };
 use std::{path::Path, time::Instant};
 use subline_terminal_proto::activity::{Motion, State};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use controls::keycap;
 
@@ -198,11 +197,15 @@ mod overlay;
 pub(crate) use controls::Feedback;
 use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
-mod saved;
-mod settings;
+pub(crate) mod add;
+mod help;
+pub(crate) mod projects;
+pub(crate) mod saved;
+pub(crate) mod settings;
 mod sidebar;
 mod source_control;
-mod usage;
+pub(crate) mod usage;
+pub(crate) use help::Help;
 
 fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
@@ -515,14 +518,12 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
                     Some(Passive::Terminal(live)) => live,
                     _ => &app.live,
                 };
-                let obscured = app.settings.is_some()
-                    || app.usage_open
-                    || app.saved.is_some()
-                    || app.menu.is_some()
-                    || app.help
-                    || app.form.is_some()
-                    || app.project.is_some();
-                live.draw(f, a, obscured, theme::terminal(&app.preferences))
+                live.draw(
+                    f,
+                    a,
+                    app.overlay.is_open(),
+                    theme::terminal(&app.preferences),
+                )
             }
         }
         Page::Diff(_) => {
@@ -583,68 +584,6 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
     }
 }
 
-fn help(f: &mut Frame, a: Rect, has_tools: bool) {
-    let palette = theme::get();
-    let w = a.width.min(61);
-    let h = a.height.min(30);
-    let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-    f.render_widget(ClearOverlay, r);
-    f.render_widget(
-        Block::bordered()
-            .border_style(Style::new().fg(palette.mint))
-            .bg(palette.side),
-        r,
-    );
-    let inner = inset(r, 2, 1);
-    row(f, inner, 0, "Keyboard shortcuts".fg(palette.mint).bold());
-    for (i, (key, action)) in [
-        ("p  /  -", "Add / remove a shared project"),
-        ("w  /  +", "Add a worktree to this project"),
-        ("↑ ↓  /  k j", "Navigate the active sidebar"),
-        ("← →  /  h l", "Switch worktree"),
-        ("Tab", "Switch sidebar"),
-        ("1  2  3", "Files, Agents, Changes"),
-        ("o", "Expand or fold teams in Workspace"),
-        ("o / Backspace", "List or tree / fold parent in Changes"),
-        ("Enter", "Open or focus the terminal"),
-        ("F6 / F7", "Focus workbench / next pane"),
-        ("[ ] / Ctrl+W", "Previous, next / close selected tabs"),
-        ("Shift click/←→", "Select range · Ctrl or Alt click toggles"),
-        ("Right click", "Context menu · Esc dismisses"),
-        ("v  /  s  /  u", "Split right, below / unsplit"),
-        ("Drag tab", "Reorder or dock at a pane edge"),
-        ("Drag border", "Resize a pane or sidebar"),
-        ("i", "Browse saved project artifacts"),
-        ("e", "Edit the current file"),
-        ("Ctrl+←→", "Pan file horizontally · Shift+wheel"),
-        ("Ctrl+Shift+G", "Toggle word wrap in a file"),
-        (",  /  t", "Settings / switch colours"),
-        ("U", "Usage details when available"),
-        ("PgUp PgDn", "Scroll file or diff"),
-        if has_tools {
-            ("n  /  r  /  b", "New shell / refresh / first tool")
-        } else {
-            ("n  /  r", "New shell / refresh")
-        },
-        ("Space", "Toggle full width"),
-        ("Esc  /  q", "Overview / quit"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        row(
-            f,
-            inner,
-            i as u16 + 2,
-            Line::from(vec![
-                keycap(key),
-                " ".repeat(15usize.saturating_sub(key.width())).into(),
-                action.fg(palette.text),
-            ]),
-        )
-    }
-}
-
 fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserved: u16) -> u16 {
     let show = app.show_keys() && bar.width >= 65;
     let start = bar.width - if show { 15 } else { 10 };
@@ -676,10 +615,10 @@ pub(crate) fn draw_at(f: &mut Frame, app: &App, now: Instant) -> Layout {
     });
     let mut layout = workbench(f, app, motion);
     if !app.interrupted && layout.screen.width >= 44 && layout.screen.height >= 10 {
-        if app.usage_open {
-            layout.usage_area = usage::details(f, &mut layout, app.usage);
+        if let Some(overlay) = app.overlay.current() {
+            overlay.draw(f, &mut layout, app);
         }
-        if !app.help && app.menu.is_none() {
+        if !app.overlay.has(|o| o.hides_feedback()) {
             app.feedback.draw(f, &layout);
         }
     }
@@ -741,10 +680,6 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         status_area(f, &mut layout, app, bottom, 10);
         if let Some(e) = &app.error {
             row(f, a, a.height - 2, e.clone().fg(palette.red))
-        }
-        project_dialog(f, &mut layout, a, app);
-        if let Some(dialog) = &app.settings {
-            settings::draw(f, &mut layout, app, dialog);
         }
         return layout;
     }
@@ -1056,550 +991,5 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         paint(f, line, palette.rule);
         row(f, line, 0, format!(" {error}").fg(palette.red))
     }
-    if let Some(browser) = &app.saved {
-        layout.targets.clear();
-        saved::draw(f, &mut layout, a, browser);
-    }
-    if app.help {
-        help(f, a, !app.tools.is_empty())
-    }
-    if let Some(form) = &app.form {
-        layout.targets.clear();
-        add_dialog(f, &mut layout, a, form);
-    }
-    project_dialog(f, &mut layout, a, app);
-    if let Some(menu) = &app.menu {
-        menu.draw(f);
-    }
-    if let Some(dialog) = &app.settings {
-        settings::draw(f, &mut layout, app, dialog);
-    }
     layout
-}
-
-fn tail(text: &str, width: u16) -> String {
-    let mut remaining = usize::from(width);
-    let mut from = text.len();
-    for (i, c) in text.char_indices().rev() {
-        let size = c.width().unwrap_or(0);
-        if size > remaining {
-            break;
-        }
-        remaining -= size;
-        from = i;
-    }
-    text[from..].to_owned()
-}
-
-fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
-    use crate::{
-        catalog::Prompt,
-        picker::{Command as C, View},
-    };
-    let Some(prompt) = &app.project else { return };
-    layout.targets.clear();
-    let palette = theme::get();
-    let width = a.width.min(76);
-    let height = if matches!(prompt, Prompt::Open(p) if matches!(p.view, View::Folders | View::Review(_)))
-    {
-        a.height.saturating_sub(2).clamp(10, 24)
-    } else {
-        10
-    };
-    let dialog = Rect::new(
-        a.x + (a.width - width) / 2,
-        a.y + (a.height - height) / 2,
-        width,
-        height,
-    );
-    f.render_widget(ClearOverlay, dialog);
-    f.render_widget(
-        Block::bordered()
-            .border_style(Style::new().fg(palette.mint))
-            .bg(palette.side),
-        dialog,
-    );
-    let r = inset(dialog, 2, 1);
-    let bar = strip(r, r.height - 1);
-    let note = strip(r, r.height - 2);
-    let field = strip(r, 1);
-    let button = |c| Action::Picker(c);
-    match prompt {
-        Prompt::Importing(..) => {
-            let line =
-                layout
-                    .indicators
-                    .progress(strip(r, 2), "Adding repositories…", palette.mint);
-            row(f, r, 2, line);
-        }
-        Prompt::Remove(path) => {
-            let grouped = app
-                .trees
-                .iter()
-                .any(|w| w.tree.project == *path && w.tree.folder.is_some());
-            row(
-                f,
-                r,
-                0,
-                if grouped {
-                    "Remove separate registration?"
-                } else {
-                    "Remove project from all windows?"
-                }
-                .fg(palette.mint)
-                .bold(),
-            );
-            row(
-                f,
-                r,
-                2,
-                if grouped {
-                    "Still visible under its parent folder."
-                } else {
-                    "Files and sessions stay available."
-                }
-                .fg(palette.muted),
-            );
-            row(
-                f,
-                r,
-                3,
-                tail(&clean(&path.to_string_lossy()), r.width).fg(palette.text),
-            );
-            layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
-            layout.shortcut(
-                f,
-                cut(bar, bar.width - 14, 14),
-                "Enter",
-                "Remove",
-                true,
-                Action::Submit,
-            );
-        }
-        Prompt::Open(p) => {
-            let title = match p.view {
-                View::Review(_) => "Select repositories",
-                View::Searching(_) => "Finding Git repositories",
-                View::NewFolder(_) => "New folder",
-                View::Edit(_) => "Go to folder",
-                View::Folders => "Add to Workspace",
-            };
-            row(f, r, 0, title.fg(palette.mint).bold());
-            layout.shortcut(
-                f,
-                cut(strip(r, 0), r.width - 10, 10),
-                if matches!(p.view, View::Folders) {
-                    "Esc"
-                } else {
-                    ""
-                },
-                if matches!(p.view, View::Folders) {
-                    "Close"
-                } else {
-                    "× Close"
-                },
-                false,
-                Action::Cancel,
-            );
-            paint(f, field, palette.base);
-            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            let location = home
-                .as_ref()
-                .and_then(|h| p.folder.strip_prefix(h).ok())
-                .map(|rel| Path::new("~").join(rel));
-            row(
-                f,
-                field,
-                0,
-                tail(
-                    &clean(&location.as_ref().unwrap_or(&p.folder).to_string_lossy()),
-                    r.width,
-                )
-                .fg(palette.text),
-            );
-            let visible = usize::from(r.height - 5);
-            layout.picker_list = Rect::new(r.x, r.y + 3, r.width, visible as u16);
-            let start = p.first(visible);
-            let draw_entry = |f: &mut Frame,
-                              layout: &mut Layout,
-                              i: usize,
-                              prefix: &str,
-                              name: String,
-                              color: Color| {
-                let area = strip(r, 3 + (i - start) as u16);
-                let selected = i == p.index;
-                if selected {
-                    paint(f, area, palette.selected);
-                }
-                let name = tail(&name, area.width.saturating_sub(prefix.width() as u16 + 2));
-                row(
-                    f,
-                    area,
-                    0,
-                    Line::from(vec![
-                        (if selected { "› " } else { "  " }).fg(palette.mint),
-                        prefix.to_owned().fg(color),
-                        name.fg(if selected { palette.mint } else { color }),
-                    ]),
-                );
-                layout.add(area, button(C::Row(i)));
-            };
-            match &p.view {
-                View::Folders => {
-                    layout.add(field, button(C::Edit));
-                    let nav = strip(r, 2);
-                    layout.button(f, cut(nav, 0, 7), "← Up", false, button(C::Up));
-                    layout.shortcut(f, cut(nav, 8, 7), "h", "Home", false, button(C::Home));
-                    layout.shortcut(
-                        f,
-                        cut(nav, 16, 10),
-                        ".",
-                        "Hidden",
-                        p.hidden,
-                        button(C::Hidden),
-                    );
-                    layout.shortcut(f, cut(nav, 27, 12), "F2", "Path", false, button(C::Edit));
-                    for (i, path) in p.folders.iter().enumerate().skip(start).take(visible) {
-                        draw_entry(
-                            f,
-                            layout,
-                            i,
-                            "▸ ",
-                            format!("{}/", label(path)),
-                            palette.text,
-                        );
-                    }
-                    if p.folders.is_empty() {
-                        row(f, r, 3, "  No visible subfolders".fg(palette.muted));
-                    }
-                    row(
-                        f,
-                        note,
-                        0,
-                        Line::from(vec![
-                            keycap("Enter"),
-                            " Open   ".fg(palette.muted),
-                            keycap("Backspace"),
-                            " Up".fg(palette.muted),
-                        ]),
-                    );
-                    if !p.folders.is_empty() {
-                        let pos = format!("{}/{}", p.index + 1, p.folders.len());
-                        row(
-                            f,
-                            note,
-                            0,
-                            Line::from(pos).right_aligned().fg(palette.muted),
-                        );
-                    }
-                    // Three equal actions fit in one row down to the minimum window.
-                    let width = (bar.width - 2) / 3;
-                    let actions = [
-                        ("a", "Add folder", Action::Submit),
-                        ("n", "New folder", button(C::NewFolder)),
-                        ("s", "Find repos", button(C::Scan)),
-                    ];
-                    for (slot, (key, label, action)) in actions.into_iter().enumerate() {
-                        let x = [0, (bar.width - width) / 2, bar.width - width][slot];
-                        let area = cut(bar, x, width);
-                        paint(f, area, palette.base);
-                        layout.shortcut(f, area, key, label, slot == 0, action);
-                    }
-                }
-                View::Edit(text) | View::NewFolder(text) => {
-                    let create = matches!(p.view, View::NewFolder(_));
-                    let input = strip(r, 4);
-                    let hint = if create {
-                        "Name of the new folder"
-                    } else {
-                        "Path · absolute, relative or ~/"
-                    };
-                    row(f, r, 3, hint.fg(palette.muted));
-                    paint(f, input, palette.base);
-                    let value = tail(text, input.width - 1);
-                    f.set_cursor_position((input.x + value.width() as u16, input.y));
-                    row(f, input, 0, value.fg(palette.text));
-                    if create {
-                        row(
-                            f,
-                            note,
-                            0,
-                            "Adds an empty folder to Workspace.".fg(palette.muted),
-                        );
-                    }
-                    layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
-                    layout.shortcut(
-                        f,
-                        cut(bar, r.width - 22, 22),
-                        "Enter",
-                        if create { "Create & add" } else { "Go" },
-                        true,
-                        Action::Submit,
-                    );
-                }
-                View::Searching(_) => {
-                    let line = layout.indicators.progress(
-                        strip(r, 3),
-                        "Searching subfolders…",
-                        palette.text,
-                    );
-                    row(f, r, 3, line);
-                    layout.shortcut(f, cut(bar, 0, 14), "Esc", "Stop", true, button(C::Back));
-                }
-                View::Review(rows) => {
-                    let n = rows.iter().filter(|row| row.checked).count();
-                    let available = rows.iter().filter(|row| !row.registered).count();
-                    row(
-                        f,
-                        r,
-                        2,
-                        format!("{n} selected · {} found", rows.len()).fg(palette.muted),
-                    );
-                    if available > 0 {
-                        layout.shortcut(
-                            f,
-                            cut(strip(r, 2), r.width - 15, 15),
-                            "a",
-                            if n == available {
-                                "Clear all"
-                            } else {
-                                "Select all"
-                            },
-                            false,
-                            button(C::All),
-                        );
-                    }
-                    if rows.is_empty() {
-                        row(f, r, 3, "No Git repositories found".fg(palette.gold));
-                    }
-                    for (i, choice) in rows.iter().enumerate().skip(start).take(visible) {
-                        let path = choice
-                            .path
-                            .strip_prefix(&p.folder)
-                            .ok()
-                            .filter(|path| !path.as_os_str().is_empty())
-                            .unwrap_or(&choice.path);
-                        let (mark, color) = if choice.registered {
-                            ("Added  ", palette.muted)
-                        } else if choice.checked {
-                            ("[x] ", palette.mint)
-                        } else {
-                            ("[ ] ", palette.text)
-                        };
-                        draw_entry(f, layout, i, mark, clean(&path.to_string_lossy()), color);
-                    }
-                    layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
-                    if available == 0 && !rows.is_empty() {
-                        row(
-                            f,
-                            note,
-                            0,
-                            "All repositories already added.".fg(palette.muted),
-                        );
-                    } else if available > 0 {
-                        row(
-                            f,
-                            note,
-                            0,
-                            Line::from(vec![
-                                keycap("Space"),
-                                " Toggle selection".fg(palette.muted),
-                            ]),
-                        );
-                    }
-                    if n > 0 {
-                        layout.shortcut(
-                            f,
-                            cut(bar, r.width - 20, 20),
-                            "Enter",
-                            &format!("Add {n}"),
-                            true,
-                            Action::Submit,
-                        );
-                    }
-                }
-            }
-        }
-    }
-    if let Some(error) = &app.error {
-        paint(f, note, palette.side);
-        row(f, note, 0, error.clone().fg(palette.red));
-    }
-}
-
-fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
-    let palette = theme::get();
-    let request = &form.request;
-    let w = a.width.min(70);
-    let h = if a.height >= 17 { 17 } else { 10 };
-    let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-    f.render_widget(ClearOverlay, r);
-    f.render_widget(
-        Block::bordered()
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .border_style(Style::new().fg(palette.rule))
-            .bg(palette.side),
-        r,
-    );
-    let inner = inset(r, if w < 52 { 2 } else { 3 }, 1);
-    let gap = if h == 17 { 2 } else { 1 };
-    row(
-        f,
-        inner,
-        0,
-        Line::from(vec![
-            "Add worktree".bold().fg(palette.mint),
-            "   /   ".fg(palette.rule),
-            label(&request.source.project).fg(palette.text).bold(),
-        ]),
-    );
-    let toggle = strip(inner, gap);
-    layout.button(
-        f,
-        cut(toggle, 0, 14),
-        "New branch",
-        !request.existing,
-        Action::Existing(false),
-    );
-    layout.button(
-        f,
-        cut(toggle, 14, 18),
-        "Existing branch",
-        request.existing,
-        Action::Existing(true),
-    );
-    row(f, toggle, 0, Line::from(keycap("F2")).right_aligned());
-    let path = if request.branch.is_empty() {
-        "Auto · next to project".into()
-    } else {
-        clean(&request.target().to_string_lossy())
-    };
-    let base = format!("HEAD · {}", clean(&request.source.branch));
-    let mut cursor = None;
-    for (i, (field, title, value, hint)) in [
-        (
-            Field::Branch,
-            "Branch",
-            request.branch.as_str(),
-            if request.existing {
-                "Local branch name"
-            } else {
-                "feature/search"
-            },
-        ),
-        (Field::Base, "From", request.base.as_str(), base.as_str()),
-        (Field::Path, "Folder", request.path.as_str(), path.as_str()),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let r = strip(inner, (i as u16 + 2) * gap);
-        if request.existing && field == Field::Base {
-            row(f, r, 0, "Uses the local branch tip".fg(palette.muted));
-            continue;
-        }
-        let focus = form.field == field && !form.busy();
-        row(
-            f,
-            r,
-            0,
-            title.fg(if focus { palette.mint } else { palette.muted }),
-        );
-        let box_area = cut(r, 9, r.width - 9);
-        paint(f, box_area, if focus { palette.rule } else { palette.base });
-        let slot = inset(box_area, 1, 0);
-        let limit = slot.width as usize;
-        let before = if focus { &value[..form.cursor] } else { value };
-        let mut prefix = before;
-        let mut shift = 0;
-        let mut n = prefix.width();
-        while n >= limit {
-            let Some(c) = prefix.chars().next() else {
-                break;
-            };
-            shift += c.len_utf8();
-            prefix = &before[shift..];
-            n = n.saturating_sub(c.width().unwrap_or(0));
-        }
-        if focus {
-            cursor = Some((slot.x + n as u16, slot.y))
-        }
-        if value.is_empty() {
-            if field == Field::Path && hint.width() > limit {
-                let mut remaining = limit - 1;
-                let mut text = &hint[hint.len()..];
-                for (j, ch) in hint.char_indices().rev() {
-                    let width = ch.width().unwrap_or(0);
-                    if width > remaining {
-                        break;
-                    }
-                    remaining -= width;
-                    text = &hint[j..];
-                }
-                row(f, slot, 0, format!("…{text}").fg(palette.muted))
-            } else {
-                row(f, slot, 0, hint.to_owned().fg(palette.muted))
-            }
-        } else {
-            row(f, slot, 0, value[shift..].to_owned().fg(palette.text))
-        }
-        layout.add(r, Action::Input(field));
-    }
-    if let Some(p) = cursor {
-        f.set_cursor_position(p)
-    }
-    let message = Rect::new(
-        inner.x,
-        inner.y + 5 * gap,
-        inner.width,
-        if h == 17 { 3 } else { 2 },
-    );
-    let hint: Line = if let Some(err) = &form.error {
-        err.clone().fg(palette.red).into()
-    } else if form.busy() {
-        layout
-            .indicators
-            .progress(message, "Creating worktree…", palette.blue)
-    } else if request.existing && request.path.is_empty() {
-        "Already checked out? Open its worktree."
-            .to_owned()
-            .fg(palette.muted)
-            .into()
-    } else {
-        "Leave Folder blank for the suggested path."
-            .to_owned()
-            .fg(palette.muted)
-            .into()
-    };
-    f.render_widget(
-        ratatui::widgets::Paragraph::new(hint).wrap(ratatui::widgets::Wrap { trim: false }),
-        message,
-    );
-    let footer = strip(inner, inner.height - 1);
-    if !form.busy() {
-        if footer.width > 50 {
-            row(
-                f,
-                footer,
-                0,
-                Line::from(vec![keycap("Tab"), "  Next field".fg(palette.muted)]),
-            )
-        }
-        layout.shortcut(
-            f,
-            cut(footer, footer.width - 30, 13),
-            "Esc",
-            "Cancel",
-            false,
-            Action::Cancel,
-        );
-        layout.shortcut(
-            f,
-            cut(footer, footer.width - 16, 16),
-            "Enter",
-            if request.existing { "Open" } else { "Create" },
-            true,
-            Action::Submit,
-        );
-    }
 }

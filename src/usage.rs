@@ -1,7 +1,14 @@
 //! Local usage snapshots. Only the displayed percentages and reset times persist.
 mod rollout;
 
-use crate::state_file::{Directory, StateFile};
+use crate::{
+    Action, App,
+    overlay::{Flow, Overlay},
+    state_file::{Directory, StateFile},
+    ui::{self, Layout},
+};
+use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
+use ratatui::Frame;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -122,6 +129,27 @@ fn record(input: impl Read, dir: &Path, time: u64) -> io::Result<()> {
     let data =
         json!({"five_hour": current.short.map(encode), "seven_day": current.week.map(encode)});
     CACHE.write(&dir, &serde_json::to_vec(&data)?)
+}
+
+/// The reset schedule above the status bar.
+pub struct Details;
+
+impl Overlay for Details {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
+        layout.usage_area = ui::usage::details(f, layout, app.usage);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        let close = match event {
+            Event::Key(k) => matches!(k.code, Key::Esc | Key::Enter | Key::Char('U')),
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                let at = (m.column, m.row).into();
+                !app.layout.usage_area.contains(at) || app.layout.hit(at) == Some(Action::Usage)
+            }
+            _ => false,
+        };
+        Ok(if close { Flow::Close } else { Flow::Stay })
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,10 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
-use crate::ui::ClearOverlay;
 use crate::{Action, App, Event, Key, MouseButton, MouseEventKind, Page, Panel, Worktree, theme};
+use crate::{
+    overlay::{Flow, Overlay},
+    ui::{ClearOverlay, Layout},
+};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -66,7 +69,7 @@ impl TabScope {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 struct Choices {
     root: PathBuf,
     pages: Vec<Page>,
@@ -87,7 +90,7 @@ impl Menu {
         inner.contains(p).then(|| (p.y - inner.y) as usize)
     }
 
-    pub fn draw(&self, f: &mut Frame) {
+    fn render(&self, f: &mut Frame) {
         let t = theme::get();
         f.render_widget(ClearOverlay, self.area);
         f.render_widget(
@@ -306,7 +309,6 @@ impl App {
     }
 
     pub fn open_menu(&mut self, origin: Position) {
-        self.menu = None;
         let Some(choices) = self.choices(origin) else {
             return;
         };
@@ -329,7 +331,7 @@ impl App {
             width,
             height,
         );
-        self.menu = Some(Menu {
+        self.overlay.open(Menu {
             origin,
             choices,
             area,
@@ -337,54 +339,11 @@ impl App {
         });
     }
 
-    pub fn menu_event(&mut self, event: Event) -> Result<bool, String> {
-        let mut menu = self.menu.take().unwrap();
-        let n = menu.choices.rows.len();
-        let selected = match event {
-            Event::Mouse(m) => {
-                let p = Position::new(m.column, m.row);
-                match m.kind {
-                    MouseEventKind::Down(MouseButton::Right) => {
-                        self.open_menu(p);
-                        return Ok(true);
-                    }
-                    MouseEventKind::Down(MouseButton::Left) => {
-                        let Some(i) = menu.row(p) else {
-                            return Ok(true);
-                        };
-                        Some(i)
-                    }
-                    MouseEventKind::Moved => {
-                        menu.hover = menu.row(p);
-                        None
-                    }
-                    _ => None,
-                }
-            }
-            Event::Key(k) => match k.code {
-                Key::Esc => return Ok(true),
-                Key::Down => {
-                    menu.hover = Some(menu.hover.map_or(0, |i| (i + 1) % n));
-                    None
-                }
-                Key::Up => {
-                    menu.hover = Some((menu.hover.unwrap_or(0) + n - 1) % n);
-                    None
-                }
-                Key::Enter => menu.hover,
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(i) = selected else {
-            self.menu = Some(menu);
-            return Ok(true);
-        };
-        if self.choices(menu.origin).as_ref() != Some(&menu.choices) {
+    fn choose(&mut self, origin: Position, mut choices: Choices, i: usize) -> Result<bool, String> {
+        if self.choices(origin).as_ref() != Some(&choices) {
             return Ok(true);
         }
-        let item = menu.choices.rows.remove(i).1;
-        match item {
+        match choices.rows.remove(i).1 {
             Item::Run(action) => return self.act(action),
             Item::CloseTabs(i, how) => self.close_tabs(i, how)?,
             Item::Range(i) => self.mark_tab(i, true)?,
@@ -398,15 +357,79 @@ impl App {
                 self.switch(i)?;
                 return self.act(Action::New);
             }
-            Item::Save(path) => {
-                self.saved = Some(
-                    crate::saved::Browser::capture(&self.current().tree, &path)
-                        .map_err(|e| crate::sessions::clean(&e.to_string()))?,
-                );
-            }
+            Item::Save(path) => self.overlay.open(
+                crate::saved::Browser::capture(&self.current().tree, &path)
+                    .map_err(|e| crate::sessions::clean(&e.to_string()))?,
+            ),
             Item::Copy(path) => copy_path(&path)?,
         }
         Ok(true)
+    }
+}
+
+impl Overlay for Menu {
+    fn draw(&self, f: &mut Frame, _: &mut Layout, _: &App) {
+        self.render(f);
+    }
+
+    fn event(&mut self, _: &mut App, event: Event) -> Result<Flow, String> {
+        let n = self.choices.rows.len();
+        let selected = match event {
+            Event::Mouse(m) => {
+                let p = Position::new(m.column, m.row);
+                match m.kind {
+                    MouseEventKind::Down(MouseButton::Right) => {
+                        return Ok(Flow::then(move |app| {
+                            app.open_menu(p);
+                            Ok(true)
+                        }));
+                    }
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        let Some(i) = self.row(p) else {
+                            return Ok(Flow::Close);
+                        };
+                        Some(i)
+                    }
+                    MouseEventKind::Moved => {
+                        self.hover = self.row(p);
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            Event::Key(k) => match k.code {
+                Key::Esc => return Ok(Flow::Close),
+                Key::Down => {
+                    self.hover = Some(self.hover.map_or(0, |i| (i + 1) % n));
+                    None
+                }
+                Key::Up => {
+                    self.hover = Some((self.hover.unwrap_or(0) + n - 1) % n);
+                    None
+                }
+                Key::Enter => self.hover,
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(i) = selected else {
+            return Ok(Flow::Stay);
+        };
+        let origin = self.origin;
+        let choices = std::mem::take(&mut self.choices);
+        Ok(Flow::then(move |app| app.choose(origin, choices, i)))
+    }
+
+    fn resized(&mut self, _: &mut App) -> Flow {
+        Flow::Close
+    }
+
+    fn follows_pointer(&self) -> bool {
+        true
+    }
+
+    fn hides_feedback(&self) -> bool {
+        true
     }
 }
 

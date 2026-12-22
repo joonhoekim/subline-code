@@ -15,6 +15,7 @@ mod files;
 mod launch;
 mod layout_store;
 mod live;
+mod overlay;
 mod panes;
 mod picker;
 mod pointer;
@@ -100,17 +101,13 @@ enum Action {
 
 struct App {
     motion_start: Instant,
-    usage_open: bool,
     preferences: settings::Preferences,
-    settings: Option<settings::Dialog>,
     usage: usage::Usage,
     edit: Option<editor::Request>,
     shared: bool,
-    project: Option<catalog::Prompt>,
     interrupted: bool,
     interrupted_session: Option<u64>,
     focus_session: Option<u64>,
-    form: Option<add::Form>,
     collapsed: std::collections::HashSet<PathBuf>,
     paths: Vec<PathBuf>,
     reports: Vec<Session>,
@@ -122,8 +119,7 @@ struct App {
     workspace_view: viewport::Viewport,
     focus_right: bool,
     wide: bool,
-    help: bool,
-    saved: Option<saved::Browser>,
+    overlay: overlay::Slot,
     reply: Option<(u64, String)>,
     reply_at: Instant,
     error: Option<String>,
@@ -137,7 +133,6 @@ struct App {
     layout: ui::Layout,
     feedback: ui::Feedback,
     drag: Option<pointer::Drag>,
-    menu: Option<context_menu::Menu>,
     tools: Vec<tools::Tool>,
     running_tools: tools::Running,
     passive: std::collections::HashMap<usize, panes::Passive>,
@@ -168,17 +163,13 @@ impl App {
             .map_or(0, |(i, _)| i);
         Ok(Self {
             motion_start: Instant::now(),
-            usage_open: false,
             usage: usage::Usage::default(),
             preferences: Default::default(),
-            settings: None,
             edit: None,
             shared,
-            project: None,
             interrupted: false,
             interrupted_session: None,
             focus_session: None,
-            form: None,
             collapsed: Default::default(),
             paths,
             reports: vec![],
@@ -190,8 +181,7 @@ impl App {
             workspace_view: Default::default(),
             focus_right: false,
             wide: false,
-            help: false,
-            saved: None,
+            overlay: Default::default(),
             reply: None,
             reply_at: Instant::now(),
             error: None,
@@ -205,7 +195,6 @@ impl App {
             layout: ui::Layout::default(),
             feedback: Default::default(),
             drag: None,
-            menu: None,
             running_tools: tools::Running::default(),
             tools: config_dir()
                 .map(|dir| tools::discover(&dir.join("tools")))
@@ -438,24 +427,11 @@ impl App {
             self.error = Some(error);
             return true;
         }
-        if self.poll_picker() {
+        if self.poll_overlay() {
             return true;
         }
         if self.trees.is_empty() {
             return false;
-        }
-        if let Some(form) = self.form.as_mut() {
-            match form.poll() {
-                None => return false,
-                Some(Err(error)) => form.error = Some(error),
-                Some(Ok(path)) => {
-                    self.form = None;
-                    if let Err(e) = self.reveal(path) {
-                        self.error = Some(clean(&e))
-                    }
-                }
-            }
-            return true;
         }
         if let Some(receiver) = &self.starting {
             let result = receiver.try_recv();
@@ -587,79 +563,6 @@ impl App {
         self.switch(index)
     }
 
-    fn form_action(&mut self, action: Action) -> Result<(), String> {
-        let Some(form) = self.form.as_mut() else {
-            return Ok(());
-        };
-        if form.busy() {
-            return Ok(());
-        }
-        match action {
-            Action::Cancel => self.form = None,
-            Action::Existing(existing) => {
-                form.request.existing = existing;
-                form.error = None;
-                form.focus(add::Field::Branch)
-            }
-            Action::Input(field) => form.focus(field),
-            Action::Submit => {
-                let req = &form.request;
-                if req.existing
-                    && req.path.is_empty()
-                    && let Some(w) = self.trees.iter().find(|w| {
-                        w.tree.project == req.source.project && w.tree.branch == req.branch
-                    })
-                {
-                    let path = w.tree.root.clone();
-                    self.form = None;
-                    return self.reveal(path);
-                }
-                form.submit()
-            }
-            _ => (),
-        }
-        Ok(())
-    }
-
-    fn form_input(&mut self, e: Event) -> Result<(), String> {
-        let form = self.form.as_mut().unwrap();
-        if form.busy() {
-            return Ok(());
-        }
-        if self.layout.body.is_empty() {
-            if matches!(e,Event::Key(k) if k.code==Key::Esc) {
-                self.form = None
-            }
-            return Ok(());
-        }
-        match e {
-            Event::Paste(text) => form.insert(&text),
-            Event::Key(k) => {
-                let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-                match k.code {
-                    Key::Esc => self.form = None,
-                    Key::Char('c') if ctrl => self.form = None,
-                    Key::Tab | Key::Down => form.step(true),
-                    Key::BackTab | Key::Up => form.step(false),
-                    Key::Enter if k.kind == KeyEventKind::Press => {
-                        self.form_action(Action::Submit)?
-                    }
-                    Key::F(2) => {
-                        let next = !form.request.existing;
-                        self.form_action(Action::Existing(next))?
-                    }
-                    code => form.edit(code, ctrl),
-                }
-            }
-            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(action) = self.layout.hit((m.column, m.row).into()) {
-                    self.form_action(action)?
-                }
-            }
-            _ => (),
-        }
-        Ok(())
-    }
     fn act(&mut self, action: Action) -> Result<bool, String> {
         if matches!(action, Action::New | Action::NewIn(_))
             && (self.starting.is_some() || self.pending.is_some())
@@ -693,12 +596,11 @@ impl App {
         }
         match action {
             Action::Saved => {
-                self.saved = Some(
+                self.overlay.open(
                     saved::Browser::open(&self.current().tree.project)
                         .map_err(|e| clean(&e.to_string()))?,
                 );
             }
-            Action::Browse(_) => {}
             Action::Project => {
                 if !self.shared {
                     return Err("Shared projects are disabled in isolated mode".into());
@@ -713,7 +615,8 @@ impl App {
                 if !self.paths.contains(project) {
                     return Err("This repository is listed through its parent folder".into());
                 }
-                self.project = Some(catalog::Prompt::Remove(project.clone()));
+                let prompt = catalog::Prompt::Remove(project.clone());
+                self.overlay.open(prompt);
             }
             Action::Add(i) => {
                 let project = &self.trees[i].tree;
@@ -725,7 +628,8 @@ impl App {
                 if !source.git {
                     return Err("Choose a Git project to add a worktree".into());
                 }
-                self.form = Some(add::Form::new(source.clone()));
+                let form = add::Form::new(source.clone());
+                self.overlay.open(form);
             }
             Action::ToggleTeam(id) => {
                 self.workspace_view.hold();
@@ -739,11 +643,14 @@ impl App {
                     self.collapsed.insert(p.clone());
                 }
             }
-            Action::Picker(_)
+            // The dialogs that offer these handle them.
+            Action::Preference(_)
+            | Action::Browse(_)
+            | Action::Picker(_)
             | Action::Cancel
             | Action::Submit
             | Action::Input(_)
-            | Action::Existing(_) => self.form_action(action)?,
+            | Action::Existing(_) => {}
             Action::Switch(i) => {
                 self.switch(i)?;
                 if self.current().tabs.is_empty()
@@ -840,8 +747,7 @@ impl App {
                 }
             }
             Action::Settings => self.open_settings(),
-            Action::Usage => self.usage_open = !self.usage_open,
-            Action::Preference(_) => (), // Handled exclusively by the modal.
+            Action::Usage => self.overlay.open(usage::Details),
             Action::Theme => theme::toggle(),
             Action::Split(edge) => {
                 if let Some(index) = self.current().active {
@@ -901,7 +807,7 @@ impl App {
                 self.load()?;
             }
             Action::Refresh => self.refresh()?,
-            Action::Help => self.help = true,
+            Action::Help => self.overlay.open(ui::Help),
             Action::Quit => return Ok(false),
         }
         Ok(true)
@@ -969,12 +875,10 @@ impl App {
     // Check before dispatch so closing an overlay also repaints an idle terminal.
     fn redraw_for_input(&self, e: &Event) -> bool {
         self.feedback.changes(&self.layout, e)
-            || self.menu.is_some()
+            || self.overlay.has(|o| o.follows_pointer())
             || !matches!(e, Event::Mouse(m) if m.kind == MouseEventKind::Moved)
                 && (!self.attached
-                    || self.saved.is_some()
-                    || self.settings.is_some()
-                    || self.usage_open
+                    || self.overlay.is_open()
                     || matches!(e, Event::Resize(..) | Event::Mouse(_)))
     }
 
@@ -984,56 +888,16 @@ impl App {
             self.drag = None;
         }
         if matches!(e, Event::Resize(..)) {
-            self.menu = None;
-            if self.settings.is_some() {
-                self.layout = ui::Layout::default();
-            }
             self.preview_at = Instant::now();
-            return Ok(true);
+            return self.resize_overlay();
         }
         if let Event::Key(k) = &e
             && k.kind == KeyEventKind::Release
         {
             return Ok(true);
         }
-        if self.interrupted {
-            self.saved = None;
-            self.usage_open = false;
-            self.cancel_settings();
-        }
-        if self.usage_open {
-            match e {
-                Event::Key(k) if matches!(k.code, Key::Esc | Key::Enter | Key::Char('U')) => {
-                    self.usage_open = false;
-                }
-                Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                    let at = (m.column, m.row).into();
-                    if !self.layout.usage_area.contains(at)
-                        || self.layout.hit(at) == Some(Action::Usage)
-                    {
-                        self.usage_open = false;
-                    }
-                }
-                _ => {}
-            }
-            return Ok(true);
-        }
-        if self.settings.is_some() {
-            if self.layout.screen.width >= 44 && self.layout.screen.height >= 10
-                || matches!(&e, Event::Key(k) if k.code == Key::Esc)
-            {
-                self.settings_event(e);
-            }
-            return Ok(true);
-        }
-        if let Some(saved) = self.saved.as_mut() {
-            if saved.event(e, &self.layout) {
-                self.saved = None;
-            }
-            return Ok(true);
-        }
-        if self.menu.is_some() {
-            return self.menu_event(e);
+        if self.interrupted && !self.overlay.has(|o| o.outlives_session()) {
+            self.close_overlay();
         }
         if self.interrupted {
             if matches!(e,Event::Key(k) if k.code==Key::Esc)
@@ -1044,8 +908,8 @@ impl App {
             }
             return Ok(true);
         }
-        if self.project.is_some() {
-            return self.project_event(e);
+        if self.overlay.is_open() {
+            return self.overlay_event(e);
         }
         if self.trees.is_empty() {
             return match e {
@@ -1074,18 +938,6 @@ impl App {
                 }
                 _ => Ok(true),
             };
-        }
-        if self.form.is_some() {
-            self.form_input(e)?;
-            return Ok(true);
-        }
-        if self.help {
-            if matches!(e, Event::Key(_))
-                || matches!(&e,Event::Mouse(m) if matches!(m.kind,MouseEventKind::Down(_)))
-            {
-                self.help = false
-            }
-            return Ok(true);
         }
         if let Event::Mouse(m) = e {
             return self.pointer(m);
@@ -1313,10 +1165,10 @@ fn run(
             dirty |= app.update(rows);
         }
         if let Ok(snapshot) = usage.try_recv() {
-            dirty |= snapshot != app.usage || app.usage_open;
+            dirty |= snapshot != app.usage || app.overlay.is::<usage::Details>();
             app.usage = snapshot;
-            if app.usage == usage::Usage::default() {
-                app.usage_open = false;
+            if app.usage == usage::Usage::default() && app.overlay.is::<usage::Details>() {
+                app.close_overlay();
             }
         }
         let now = Instant::now();

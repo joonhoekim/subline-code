@@ -314,11 +314,11 @@ fn empty_window_can_start_adding_a_project() {
     app.shared = true;
     draw(&mut app, 120, 24);
     key(&mut app, Key::Char('p'));
-    assert!(app.project.is_some());
+    assert!(app.overlay.is::<crate::catalog::Prompt>());
     key(&mut app, Key::Esc);
-    assert!(app.project.is_none());
+    assert!(!app.overlay.is::<crate::catalog::Prompt>());
     click(&mut app, Action::Project);
-    assert!(app.project.is_some());
+    assert!(app.overlay.is::<crate::catalog::Prompt>());
 }
 
 #[test]
@@ -483,7 +483,11 @@ fn duplicate_tabs_keep_their_own_scroll_and_survive_overview() {
 
 fn wait_for_creation(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.form.as_ref().is_some_and(add::Form::busy) {
+    while app
+        .overlay
+        .get::<crate::add::Form>()
+        .is_some_and(add::Form::busy)
+    {
         assert!(
             Instant::now() < deadline,
             "timed out creating a test worktree"
@@ -513,13 +517,28 @@ fn project_plus_adds_and_reveals_a_tree_without_losing_other_tabs() {
     click(&mut app, Action::Toggle(1));
     click(&mut app, Action::Add(1));
     app.handle(Event::Paste("feature/panes".into())).unwrap();
-    assert_eq!(app.form.as_ref().unwrap().request.source.root, repo);
+    assert_eq!(
+        app.overlay
+            .get::<crate::add::Form>()
+            .unwrap()
+            .request
+            .source
+            .root,
+        repo
+    );
     let dest = root.join("demo-feature-panes");
-    assert_eq!(app.form.as_ref().unwrap().request.target(), dest);
+    assert_eq!(
+        app.overlay
+            .get::<crate::add::Form>()
+            .unwrap()
+            .request
+            .target(),
+        dest
+    );
     click(&mut app, Action::Submit);
     key(&mut app, Key::Enter);
     wait_for_creation(&mut app);
-    assert!(app.form.is_none());
+    assert!(!app.overlay.is::<crate::add::Form>());
     assert_eq!(app.trees.len(), 3);
     assert_eq!(app.current().tree.root, dest);
     assert!(app.collapsed.is_empty());
@@ -533,7 +552,7 @@ fn project_plus_adds_and_reveals_a_tree_without_losing_other_tabs() {
     app.handle(Event::Paste("feature/panes".into())).unwrap();
     key(&mut app, Key::Enter);
     assert_eq!(app.current().tree.root, dest);
-    assert!(app.form.is_none());
+    assert!(!app.overlay.is::<crate::add::Form>());
 }
 
 #[test]
@@ -557,12 +576,12 @@ fn invalid_base_preserves_the_form_and_escape_never_creates_a_tree() {
     draw(&mut app, 44, 10);
     key(&mut app, Key::Enter);
     wait_for_creation(&mut app);
-    let form = app.form.as_ref().unwrap();
+    let form = app.overlay.get::<crate::add::Form>().unwrap();
     assert!(form.error.as_ref().unwrap().contains("missing"));
     assert_eq!(form.request.branch, "feature/東");
     assert_eq!(form.request.path, "local");
     key(&mut app, Key::Esc);
-    assert!(app.form.is_none());
+    assert!(!app.overlay.is::<crate::add::Form>());
     assert!(!repo.join("local").exists());
 }
 
@@ -776,7 +795,8 @@ fn workspace_folder_actions_fit_and_create_only_on_confirmation() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let mut app = App::new(Vec::new()).unwrap();
-        app.project = Some(catalog::Prompt::Open(Picker::new(&root).unwrap()));
+        app.overlay
+            .open(catalog::Prompt::Open(Picker::new(&root).unwrap()));
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| app.layout = ui::draw(f, &app)).unwrap();
         for (label, action) in [
@@ -809,7 +829,7 @@ fn workspace_folder_actions_fit_and_create_only_on_confirmation() {
             row,
             modifiers: KeyModifiers::NONE,
         });
-        let Some(catalog::Prompt::Open(p)) = &mut app.project else {
+        let Some(catalog::Prompt::Open(p)) = app.overlay.get_mut::<crate::catalog::Prompt>() else {
             panic!()
         };
         let Outcome::Add(path) = p.event(event, Some(Action::Submit), 1).unwrap() else {
@@ -875,12 +895,13 @@ fn pick_a_folder_and_review_repositories_without_changing_the_workspace() {
     }
     let mut app = App::new(vec![parent.join("beta")]).unwrap();
     app.shared = true;
-    app.project = Some(catalog::Prompt::Open(Picker::new(&base).unwrap()));
+    app.overlay
+        .open(catalog::Prompt::Open(Picker::new(&base).unwrap()));
     draw(&mut app, 120, 24);
     click(&mut app, Action::Picker(C::Row(0)));
     click(&mut app, Action::Picker(C::Scan));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !app.poll_picker() {
+    while !app.poll_overlay() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -889,7 +910,7 @@ fn pick_a_folder_and_review_repositories_without_changing_the_workspace() {
     click(&mut app, Action::Picker(C::All));
     click(&mut app, Action::Picker(C::Row(1)));
     click(&mut app, Action::Picker(C::Row(2)));
-    let Some(catalog::Prompt::Open(p)) = &mut app.project else {
+    let Some(catalog::Prompt::Open(p)) = app.overlay.get_mut::<crate::catalog::Prompt>() else {
         panic!()
     };
     let View::Review(rows) = &p.view else {
@@ -903,12 +924,12 @@ fn pick_a_folder_and_review_repositories_without_changing_the_workspace() {
     assert_eq!(paths, vec![parent.join("gamma")]);
     key(&mut app, Key::Esc);
     key(&mut app, Key::Backspace);
-    let Some(catalog::Prompt::Open(p)) = &app.project else {
+    let Some(catalog::Prompt::Open(p)) = app.overlay.get::<crate::catalog::Prompt>() else {
         panic!()
     };
     assert_eq!(p.folder, base);
     key(&mut app, Key::Esc);
-    assert!(app.project.is_none());
+    assert!(!app.overlay.is::<crate::catalog::Prompt>());
     assert_eq!(app.paths, vec![parent.join("beta")]);
 }
 
@@ -919,13 +940,14 @@ fn cancel_a_scan_and_jump_to_a_directory_with_a_pasted_path() {
     let root = temp.path().canonicalize().unwrap();
     fs::create_dir(root.join("next folder")).unwrap();
     let mut app = App::new(vec![]).unwrap();
-    app.project = Some(catalog::Prompt::Open(Picker::new(&root).unwrap()));
+    app.overlay
+        .open(catalog::Prompt::Open(Picker::new(&root).unwrap()));
     key(&mut app, Key::Char('s'));
     key(&mut app, Key::Esc);
-    assert!(!app.poll_picker());
+    assert!(!app.poll_overlay());
     app.handle(Event::Paste("next folder".into())).unwrap();
     key(&mut app, Key::Enter);
-    let Some(catalog::Prompt::Open(p)) = &app.project else {
+    let Some(catalog::Prompt::Open(p)) = app.overlay.get::<crate::catalog::Prompt>() else {
         panic!()
     };
     assert!(matches!(p.view, View::Folders));
@@ -1076,9 +1098,9 @@ fn only_visible_pending_operations_schedule_frames() {
         app.layout.next_frame.is_none(),
         "theme picker covers the preview and status bar"
     );
-    app.cancel_settings();
+    app.close_overlay();
     app.pending = None;
-    app.project = Some(catalog::Prompt::Importing(
+    app.overlay.open(catalog::Prompt::Importing(
         mpsc::channel().1,
         tmp.path().into(),
     ));
@@ -1209,7 +1231,8 @@ fn picker_wheel_does_not_move_the_keyboard_selection() {
         fs::create_dir(temp.path().join(format!("folder-{i:02}"))).unwrap();
     }
     let mut app = App::new(vec![temp.path().into()]).unwrap();
-    app.project = Some(catalog::Prompt::Open(Picker::new(temp.path()).unwrap()));
+    app.overlay
+        .open(catalog::Prompt::Open(Picker::new(temp.path()).unwrap()));
     draw(&mut app, 120, 24);
     let list = app.layout.picker_list;
     pointer_event(&mut app, (0, 0), MouseEventKind::ScrollDown);
@@ -1220,7 +1243,7 @@ fn picker_wheel_does_not_move_the_keyboard_selection() {
     assert!(!visible(&app, list, Action::Picker(Row(0))));
     key(&mut app, Key::Down);
     draw(&mut app, 120, 24);
-    let Some(catalog::Prompt::Open(p)) = &app.project else {
+    let Some(catalog::Prompt::Open(p)) = app.overlay.get::<crate::catalog::Prompt>() else {
         panic!()
     };
     assert_eq!(p.index, 1);
@@ -1781,7 +1804,7 @@ fn tab_range_shrinks_around_its_anchor_and_ctrl_w_closes_exactly_the_selection()
             .collect::<Vec<_>>(),
         [second, last]
     );
-    assert!(app.form.is_none() && app.current().marked.is_empty());
+    assert!(!app.overlay.is::<crate::add::Form>() && app.current().marked.is_empty());
     assert!(
         app.current()
             .dock
@@ -1806,7 +1829,7 @@ fn tab_context_menu_handles_range_close_and_dismissal_without_click_through() {
     pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
     rendered_point(&mut app, "Close 3 selected tabs", 150, 24);
     pointer_event(&mut app, (0, 0), MouseEventKind::Down(MouseButton::Left));
-    assert!(app.menu.is_none());
+    assert!(!app.overlay.is::<crate::context_menu::Menu>());
     assert_eq!(app.current().marked.len(), 3);
     pointer_event(&mut app, point, MouseEventKind::Down(MouseButton::Right));
     key(&mut app, Key::Down);
@@ -1833,7 +1856,7 @@ fn compact_menu_fits_and_stale_targets_cannot_close_another_tab() {
     draw(&mut app, 44, 10);
     pointer_event(&mut app, close, MouseEventKind::Down(MouseButton::Left));
     assert_eq!(app.current().tabs.len(), 3);
-    assert!(app.menu.is_none());
+    assert!(!app.overlay.is::<crate::context_menu::Menu>());
     app.handle(Event::Key(KeyEvent::new(Key::Left, KeyModifiers::SHIFT)))
         .unwrap();
     assert_eq!(app.current().marked, [1, 2].into());
@@ -1921,7 +1944,7 @@ fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
     pointer_event(&mut app, at, MouseEventKind::Down(MouseButton::Right));
     rendered_point(&mut app, "New shell here", 120, 24);
     app.handle(Event::Resize(50, 15)).unwrap();
-    assert!(app.menu.is_none());
+    assert!(!app.overlay.is::<crate::context_menu::Menu>());
 }
 
 #[test]
@@ -1958,7 +1981,8 @@ fn saved_items_search_review_follow_parent_and_return_to_the_worktree() {
             .unwrap();
         let point = rendered_point(&mut app, "Saved", width, height);
         assert_eq!(app.layout.hit(point.into()), Some(Action::Saved));
-        app.saved = Some(saved::Browser::new(library, &path).unwrap());
+        app.overlay
+            .open(saved::Browser::new(library, &path).unwrap());
         key(&mut app, Key::Char('D'));
         let at = rendered_point(&mut app, "Decision", width, height);
         assert_eq!(
@@ -1967,8 +1991,8 @@ fn saved_items_search_review_follow_parent_and_return_to_the_worktree() {
         );
         click(&mut app, Action::Browse(Choice::Row(0)));
         assert_eq!(
-            app.saved
-                .as_ref()
+            app.overlay
+                .get::<crate::saved::Browser>()
                 .unwrap()
                 .detail
                 .as_ref()
@@ -1985,11 +2009,14 @@ fn saved_items_search_review_follow_parent_and_return_to_the_worktree() {
         click(&mut app, Action::Browse(Choice::Parent));
         rendered_point(&mut app, "First idea", width, height);
         key(&mut app, Key::Esc);
-        assert_eq!(app.saved.as_ref().unwrap().query, "D");
+        assert_eq!(
+            app.overlay.get::<crate::saved::Browser>().unwrap().query,
+            "D"
+        );
         key(&mut app, Key::Enter);
         rendered_point(&mut app, "Decision", width, height);
         click(&mut app, Action::Browse(Choice::Close));
-        assert!(app.saved.is_none());
+        assert!(!app.overlay.is::<crate::saved::Browser>());
         assert!(app.current().tabs.is_empty());
     }
 }
@@ -2001,25 +2028,29 @@ fn opening_saved_does_not_forward_input_to_an_attached_program() {
     let mut app = App::new(vec![root.path().into()]).unwrap();
     let store = Library::open(&root.path().join("saved")).unwrap();
     app.attached = true;
-    app.saved = Some(saved::Browser::new(store, root.path()).unwrap());
+    app.overlay
+        .open(saved::Browser::new(store, root.path()).unwrap());
     let paste = Event::Paste("design\n".to_owned());
     assert!(app.redraw_for_input(&paste));
     app.handle(paste).unwrap();
-    assert_eq!(app.saved.as_ref().unwrap().query, "design");
+    assert_eq!(
+        app.overlay.get::<crate::saved::Browser>().unwrap().query,
+        "design"
+    );
     key(&mut app, Key::Esc);
-    assert!(app.saved.is_none() && app.attached);
+    assert!(!app.overlay.is::<crate::saved::Browser>() && app.attached);
     assert!(!app.redraw_for_input(&Event::Paste("text".into())));
     let browser = || {
         let store = Library::open(&root.path().join("saved")).unwrap();
         saved::Browser::new(store, root.path()).unwrap()
     };
-    app.saved = Some(browser());
+    app.overlay.open(browser());
     app.interrupted = true;
     key(&mut app, Key::Esc);
-    assert!(app.saved.is_none() && !app.interrupted);
-    app.saved = Some(browser());
+    assert!(!app.overlay.is::<crate::saved::Browser>() && !app.interrupted);
+    app.overlay.open(browser());
     app.replace_catalog(vec![], vec![]).unwrap();
-    assert!(app.saved.is_none());
+    assert!(!app.overlay.is::<crate::saved::Browser>());
 }
 
 #[test]
@@ -2225,7 +2256,10 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
                 }
                 key(&mut app, Key::Tab);
                 draw(&mut app, width, height);
-                assert_eq!(app.settings.as_ref().unwrap().focus, field);
+                assert_eq!(
+                    app.overlay.get::<crate::settings::Dialog>().unwrap().focus,
+                    field
+                );
                 for index in 0..field.options().len() {
                     let action = Action::Preference(Control::Choose(field, index));
                     assert!(
@@ -2244,7 +2278,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
                 );
             }
             key(&mut app, Key::Char('q'));
-            assert!(app.settings.is_some());
+            assert!(app.overlay.is::<crate::settings::Dialog>());
             key(&mut app, Key::Home);
             draw(&mut app, width, height);
             click(
@@ -2254,7 +2288,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             assert!(app.show_keys());
             click(&mut app, Action::Preference(Control::Cancel));
             assert!(!app.show_keys());
-            assert!(app.settings.is_none());
+            assert!(!app.overlay.is::<crate::settings::Dialog>());
             key(&mut app, Key::Char(','));
             key(&mut app, Key::Up);
             key(&mut app, Key::Right);
@@ -2279,7 +2313,7 @@ fn settings_keep_terminal_input_and_focus_until_cancelled() {
     app.handle(Event::Resize(44, 10)).unwrap();
     draw(&mut app, 44, 10);
     key(&mut app, Key::Esc);
-    assert!(app.attached && app.settings.is_none() && !app.interrupted);
+    assert!(app.attached && !app.overlay.is::<crate::settings::Dialog>() && !app.interrupted);
 }
 
 #[test]
@@ -2317,30 +2351,33 @@ fn usage_popup_captures_input_and_keeps_the_previous_focus() {
         });
         draw(&mut app, 120, 24);
         click(&mut app, Action::Usage);
-        assert!(app.usage_open && !app.layout.usage_area.is_empty());
+        assert!(app.overlay.is::<crate::usage::Details>() && !app.layout.usage_area.is_empty());
         app.handle(Event::Paste("not for the terminal".into()))
             .unwrap();
         key(&mut app, Key::Char('q'));
-        assert!(app.usage_open && !app.interrupted);
+        assert!(app.overlay.is::<crate::usage::Details>() && !app.interrupted);
         let area = app.layout.usage_area;
         let down = MouseEventKind::Down(MouseButton::Left);
         app.handle(pointer_at((area.x + 2, area.y + 1), down))
             .unwrap();
-        assert!(app.usage_open);
+        assert!(app.overlay.is::<crate::usage::Details>());
         app.handle(pointer_at((118, 23), down)).unwrap();
-        assert!(!app.usage_open && app.settings.is_none());
+        assert!(
+            !app.overlay.is::<crate::usage::Details>()
+                && !app.overlay.is::<crate::settings::Dialog>()
+        );
         assert_eq!(app.attached, attached);
         app.attached = false;
         draw(&mut app, 44, 10);
         key(&mut app, Key::Char('U'));
         draw(&mut app, 44, 10);
-        assert!(app.usage_open);
+        assert!(app.overlay.is::<crate::usage::Details>());
         key(&mut app, Key::Esc);
-        assert!(!app.usage_open);
+        assert!(!app.overlay.is::<crate::usage::Details>());
         app.preferences.usage = false;
         draw(&mut app, 120, 24);
         key(&mut app, Key::Char('U'));
-        assert!(!app.usage_open);
+        assert!(!app.overlay.is::<crate::usage::Details>());
         assert!((0..120).all(|x| app.layout.hit((x, 23).into()) != Some(Action::Usage)));
     }
 }

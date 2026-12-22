@@ -116,7 +116,7 @@ fn remaining(seconds: u64) -> String {
     }
 }
 
-pub(super) fn details(f: &mut Frame, layout: &mut Layout, usage: Usage) -> Rect {
+pub(crate) fn details(f: &mut Frame, layout: &mut Layout, usage: Usage) -> Rect {
     let p = theme::get();
     let a = f.area();
     layout.targets.clear();

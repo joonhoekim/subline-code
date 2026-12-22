@@ -1,11 +1,14 @@
 //! Window-local previews. Only Apply writes the defaults for future windows.
 use crate::{
-    Action, App, clean, config_dir, setting,
+    Action, App, clean, config_dir,
+    overlay::{Flow, Overlay},
+    setting,
     state_file::{Directory, StateFile},
     theme,
-    ui::Layout,
+    ui::{self, Layout},
 };
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
+use ratatui::Frame;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 use subline_terminal_proto::activity::{MotionStyle, State, TextEffect};
@@ -344,7 +347,7 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.drag = None;
-        self.settings = Some(Dialog {
+        self.overlay.open(Dialog {
             original: self.preferences,
             palette: theme::snapshot(),
             focus: Field::Theme,
@@ -354,47 +357,39 @@ impl App {
             styles: None,
         });
     }
+}
 
-    pub fn cancel_settings(&mut self) {
-        if let Some(dialog) = self.settings.take() {
-            self.preferences = dialog.original;
-            theme::restore(dialog.palette);
-        }
-    }
-
-    pub fn settings_event(&mut self, event: Event) {
+impl Dialog {
+    fn handle(&mut self, app: &mut App, event: Event) -> Flow {
         use Control::*;
-        let Some(dialog) = self.settings.as_mut() else {
-            return;
-        };
-        let field = dialog.focus;
+        let field = self.focus;
         let control = match event {
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                let Some(Action::Preference(c)) = self.layout.hit((m.column, m.row).into()) else {
-                    return;
+                let Some(Action::Preference(c)) = app.layout.hit((m.column, m.row).into()) else {
+                    return Flow::Stay;
                 };
                 c
             }
             Event::Mouse(m)
-                if dialog.picker.is_none()
-                    && dialog.styles.is_none()
-                    && self.layout.screen.height
-                        < Field::visible(&self.preferences).count() as u16 + 2 =>
+                if self.picker.is_none()
+                    && self.styles.is_none()
+                    && app.layout.screen.height
+                        < Field::visible(&app.preferences).count() as u16 + 2 =>
             {
                 match m.kind {
                     MouseEventKind::ScrollUp => Jump(Field::Theme),
-                    MouseEventKind::ScrollDown => Jump(self.layout.next_settings()),
-                    _ => return,
+                    MouseEventKind::ScrollDown => Jump(app.layout.next_settings()),
+                    _ => return Flow::Stay,
                 }
             }
-            Event::Key(k) if let Some(picker) = &mut dialog.picker => {
-                let Some(action) = picker.navigate(k.code, &mut self.preferences) else {
-                    return;
+            Event::Key(k) if let Some(picker) = &mut self.picker => {
+                let Some(action) = picker.navigate(k.code, &mut app.preferences) else {
+                    return Flow::Stay;
                 };
                 action
             }
             Event::Key(k)
-                if let Some(index) = dialog.styles
+                if let Some(index) = self.styles
                     && field.effect_state().is_some() =>
             {
                 match k.code {
@@ -405,21 +400,21 @@ impl App {
                         let step = match key {
                             Key::Up | Key::Left | Key::BackTab => len - 1,
                             Key::Down | Key::Right | Key::Tab => 1,
-                            _ => return,
+                            _ => return Flow::Stay,
                         };
-                        dialog.styles = Some((index + step) % len);
-                        return;
+                        self.styles = Some((index + step) % len);
+                        return Flow::Stay;
                     }
                 }
             }
-            Event::Key(k) if let Some(index) = dialog.styles => match k.code {
+            Event::Key(k) if let Some(index) = self.styles => match k.code {
                 Key::Esc => Back,
                 Key::Enter | Key::Char(' ') => Style(MotionStyle::ALL[index]),
                 _ => {
                     if let Some(i) = navigate_grid(k.code, index, MotionStyle::ALL.len()) {
-                        dialog.styles = Some(i);
+                        self.styles = Some(i);
                     }
-                    return;
+                    return Flow::Stay;
                 }
             },
             Event::Key(k) => match k.code {
@@ -428,13 +423,13 @@ impl App {
                 Key::Char(' ') if field == Field::Theme => Themes,
                 Key::Char(' ') if field == Field::TerminalTheme => TerminalThemes,
                 Key::Home | Key::PageUp => Jump(Field::Theme),
-                Key::PageDown => Jump(self.layout.next_settings()),
+                Key::PageDown => Jump(app.layout.next_settings()),
                 Key::End => Jump(Field::last()),
                 Key::Esc => Cancel,
                 Key::Enter => Apply,
                 Key::Char('r') => Defaults,
                 Key::Up | Key::Down | Key::Tab | Key::BackTab => {
-                    let fields: Vec<_> = Field::visible(&self.preferences).collect();
+                    let fields: Vec<_> = Field::visible(&app.preferences).collect();
                     let len = fields.len();
                     let step = if matches!(k.code, Key::Up | Key::BackTab) {
                         len - 1
@@ -442,8 +437,8 @@ impl App {
                         1
                     };
                     let index = fields.iter().position(|&f| f == field).unwrap_or_default();
-                    dialog.focus(fields[(index + step) % len]);
-                    return;
+                    self.focus(fields[(index + step) % len]);
+                    return Flow::Stay;
                 }
                 Key::Left | Key::Right | Key::Char(' ') => {
                     if field == Field::ActivityStyle || field.effect_state().is_some() {
@@ -451,100 +446,132 @@ impl App {
                     } else {
                         let len = field.options().len();
                         let step = if k.code == Key::Left { len - 1 } else { 1 };
-                        Choose(field, (field.selected(&self.preferences) + step) % len)
+                        Choose(field, (field.selected(&app.preferences) + step) % len)
                     }
                 }
-                _ => return,
+                _ => return Flow::Stay,
             },
-            _ => return,
+            _ => return Flow::Stay,
         };
-        let mut next = self.preferences;
+        let mut next = app.preferences;
         match control {
             Jump(field) => {
-                dialog.focus(field);
-                return;
+                self.focus(field);
+                return Flow::Stay;
             }
             Effects(field) => {
-                dialog.focus(field);
-                dialog.styles = Some(field.selected(&next));
-                return;
+                self.focus(field);
+                self.styles = Some(field.selected(&next));
+                return Flow::Stay;
             }
             Effect(effect) => {
                 match field {
                     Field::TextEffect => next.text_effect = effect,
                     Field::WaitingEffect => next.waiting_effect = effect,
-                    _ => return,
+                    _ => return Flow::Stay,
                 }
-                dialog.styles = None;
+                self.styles = None;
             }
             Styles => {
-                dialog.focus(Field::ActivityStyle);
-                dialog.styles = Some(dialog.focus.selected(&next));
-                return;
+                self.focus(Field::ActivityStyle);
+                self.styles = Some(self.focus.selected(&next));
+                return Flow::Stay;
             }
             Style(style) => {
                 next.activity_style = style;
-                dialog.styles = None;
+                self.styles = None;
             }
             Themes | TerminalThemes => {
-                dialog.focus(if control == TerminalThemes {
+                self.focus(if control == TerminalThemes {
                     Field::TerminalTheme
                 } else {
                     Field::Theme
                 });
-                dialog.error = None;
-                dialog.picker = Some(ThemePicker {
-                    index: dialog.focus.selected(&next),
-                    field: dialog.focus,
+                self.error = None;
+                self.picker = Some(ThemePicker {
+                    index: self.focus.selected(&next),
+                    field: self.focus,
                     previous_terminal: next.terminal_theme,
                     before: theme::snapshot(),
                     previews: theme::previews(Theme::ALL.into_iter().map(Theme::preset)),
                 });
-                return;
+                return Flow::Stay;
             }
             Back => {
-                dialog.styles = None;
-                if let Some(picker) = dialog.picker.take() {
+                self.styles = None;
+                if let Some(picker) = self.picker.take() {
                     theme::restore(picker.before);
-                    self.preferences.terminal_theme = picker.previous_terminal;
+                    app.preferences.terminal_theme = picker.previous_terminal;
                 }
-                return;
+                return Flow::Stay;
             }
-            Cancel => return self.cancel_settings(),
+            Cancel => {
+                self.dismissed(app);
+                return Flow::Close;
+            }
             Apply => {
                 let saved = config_dir()
                     .ok_or_else(|| "No settings directory".to_owned())
-                    .and_then(|dir| next.save(&dir, dialog.original));
+                    .and_then(|dir| next.save(&dir, self.original));
                 match saved {
-                    Ok(()) => self.settings = None,
-                    Err(e) => dialog.error = Some(clean(&e)),
+                    Ok(()) => return Flow::Close,
+                    Err(e) => self.error = Some(clean(&e)),
                 }
-                return;
+                return Flow::Stay;
             }
             Defaults => {
                 next = Preferences::default();
-                if dialog.focus == Field::TerminalTheme {
-                    dialog.focus(Field::TerminalColors);
+                if self.focus == Field::TerminalTheme {
+                    self.focus(Field::TerminalColors);
                 }
             }
             Choose(field, index) => {
-                if let Some(picker) = dialog.picker.take() {
+                if let Some(picker) = self.picker.take() {
                     theme::restore(picker.before);
                 }
-                dialog.focus(field);
+                self.focus(field);
                 field.set(&mut next, index);
             }
         }
-        dialog.error = None;
-        if next.theme != self.preferences.theme {
-            if next.theme == dialog.original.theme {
-                theme::restore(dialog.palette);
+        self.error = None;
+        if next.theme != app.preferences.theme {
+            if next.theme == self.original.theme {
+                theme::restore(self.palette);
             } else if let Err(e) = theme::init(next.theme.preset()) {
-                dialog.error = Some(clean(&e));
-                return;
+                self.error = Some(clean(&e));
+                return Flow::Stay;
             }
         }
-        self.preferences = next;
+        app.preferences = next;
+        Flow::Stay
+    }
+}
+
+impl Overlay for Dialog {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
+        ui::settings::draw(f, layout, app, self);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        let screen = app.layout.screen;
+        // Too small to draw the page. Only leaving it makes sense.
+        if (screen.width < 44 || screen.height < 10)
+            && !matches!(&event, Event::Key(k) if k.code == Key::Esc)
+        {
+            return Ok(Flow::Stay);
+        }
+        Ok(self.handle(app, event))
+    }
+
+    fn resized(&mut self, app: &mut App) -> Flow {
+        // The old positions no longer match the page.
+        app.layout = Layout::default();
+        Flow::Stay
+    }
+
+    fn dismissed(&mut self, app: &mut App) {
+        app.preferences = self.original;
+        theme::restore(self.palette);
     }
 }
 
