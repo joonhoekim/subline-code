@@ -90,7 +90,7 @@ fn an_agent_whose_command_never_asks_is_not_for_a_phone() {
     let text =
         r#"{"agents":[{"id":"claude","command":["true","--dangerously-skip-permissions"]}]}"#;
     fs::write(config.join("agents.json"), text).unwrap();
-    refused(cli(root, &add), "never asks for permission");
+    refused(cli(root, &add), "never asks permission");
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     fs::write(config.join("defaults.toml"), text).unwrap();
     let begun = done(start(root, &[&id], "fix it\n--now $(id)"));
     assert!(begun["session"].as_u64().is_some(), "{begun}");
-    until(|| read("started") == "--model=m1|--|fix it\n--now $(id)|");
+    until(|| read("started") == "--model=m1|--permission-mode=manual|--|fix it\n--now $(id)|");
     assert_eq!(
         read("at").trim(),
         shop.canonicalize().unwrap().to_str().unwrap()
@@ -174,7 +174,7 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     fs::remove_file(root.join("started")).unwrap();
 
     let begun = done(start(root, &[&id, "--branch", "fix/cart"], "on a branch"));
-    until(|| read("started") == "--model=m1|--|on a branch|");
+    until(|| read("started") == "--model=m1|--permission-mode=manual|--|on a branch|");
     let at = read("at");
     assert_ne!(at.trim(), folder);
     let branch = Command::new("git")
@@ -192,8 +192,8 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     let text =
         r#"{"agents":[{"id":"claude","command":["claude","--dangerously-skip-permissions"]}]}"#;
     fs::write(config.join("agents.json"), text).unwrap();
-    refused(start(root, &[&id], "x"), "never asks for permission");
+    refused(start(root, &[&id], "x"), "never asks permission");
     let on_branch = start(root, &[&id, "--branch", "other"], "x");
-    refused(on_branch, "never asks for permission");
+    refused(on_branch, "never asks permission");
     fs::write(root.join("end"), "").unwrap();
 }

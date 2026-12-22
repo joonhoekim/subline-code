@@ -34,7 +34,7 @@ Allow each project on the computer first, with the agent that is started there:
 slc phone projects add ~/work/shop --agent claude
 ```
 
-The agent is one of `slc agent list` that takes a first instruction. Add a folder once more to allow another agent there. The page of `subline-terminal serve --start` starts work from the same list, there also on a new branch in a worktree of its own. The agent starts with the model, effort and permissions you set for it (`slc agent defaults`), except for the mode that never asks for permission and the arguments that do the same. Those count only for agents you start at the computer. Other arguments still apply. An agent whose command in `agents.json` never asks is refused. What the agent's own settings files allow without asking still holds.
+The agent is one of `slc agent list` that takes a first instruction. Add a folder once more to allow another agent there. The page of `subline-terminal serve --start` starts work from the same list, there also on a new branch in a worktree of its own. The agent starts with the model, effort and permissions you set for it (`slc agent defaults`), except for the mode that never asks for permission and the arguments that do the same. Those count only for agents you start at the computer. Other arguments still apply. An agent whose command in `agents.json` never asks is refused. Where you set no permissions, an agent that can be told to ask on its command line is told so, also when its own settings turn the questions off. Single tools that those settings allow without asking still run.
 
 ## While an agent works
 

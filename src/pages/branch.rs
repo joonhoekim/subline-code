@@ -5,9 +5,9 @@ use super::Saved;
 use crate::{
     Action, App, Worktree,
     app::{
-        BranchAction, Command,
+        BranchAction, Command, HandAction,
         branch::{Desk, Report, desk_at},
-        command::branch as key,
+        command::{branch as key, instructions as hand},
         commit::root,
         staging::files,
     },
@@ -346,6 +346,15 @@ fn waiting(page: &mut Page, shown: &Snapshot, desk: &Desk) {
     page.gap();
     let title = format!("{} in conflict", files(shown.conflicts.len()));
     page.items.push(Item::Head(title));
+    if page.app.hands.takes_work() {
+        let action = Action::Hand(HandAction::Conflicts(page.tab));
+        page.buttons(vec![(
+            &hand::CONFLICTS,
+            "Hand to an agent…".into(),
+            false,
+            action,
+        )]);
+    }
     let selected = desk.file();
     for (i, file) in shown.conflicts.iter().enumerate() {
         let name = clean(&file.path.to_string_lossy());
@@ -449,6 +458,10 @@ fn build(page: &mut Page, desk: &Desk) {
             if !desk.output.is_empty() {
                 let copy = page.act(BranchAction::Copy);
                 all.push((&key::COPY, "Copy output".into(), false, copy));
+            }
+            if desk.refused().is_some() && page.app.hands.takes_work() {
+                let action = Action::Hand(HandAction::Git(page.tab));
+                all.push((&hand::GIT, "Hand to an agent…".into(), false, action));
             }
             page.buttons(all);
         }

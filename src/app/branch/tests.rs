@@ -548,3 +548,57 @@ fn a_task_of_the_user_ends_a_fetch_by_itself() {
     assert!(!FetchJob::apply(timed.join().unwrap(), &mut w.app));
     assert!(w.desk().unfetched.is_none());
 }
+
+fn takes_work(w: &mut Window) {
+    w.app.stores = crate::project_settings::Stores::at(w.r.root.parent().unwrap());
+    w.app.hands.agents = vec![crate::agents::catalog::Agent {
+        prompt: crate::agents::catalog::Prompt::Argument,
+        ..agent_named("no-such-agent")
+    }];
+}
+
+fn brief(w: &mut Window, action: HandAction) -> String {
+    draw(&mut w.app, 120, 40);
+    click(&mut w.app, Action::Hand(action));
+    w.wait(|app| !app.overlay.has(|o| o.waits()));
+    screen(&mut w.app, 120, 70).join("\n")
+}
+
+#[test]
+fn a_refused_push_is_handed_over_with_what_the_hook_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = remote();
+    r.topic();
+    write(&r.root, "a", "1");
+    let hook = r.root.join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho 'tests: 2 failed' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut w = window(r);
+    takes_work(&mut w);
+    assert!(!w.text().contains("Hand to an agent"));
+    w.run('p');
+    let text = brief(&mut w, HandAction::Git(0));
+    assert!(
+        text.contains("> tests: 2 failed") && text.contains("What failed"),
+        "{text}"
+    );
+}
+
+#[test]
+fn conflicts_are_handed_over_with_the_operation_and_the_files() {
+    let mut w = conflict();
+    assert!(!w.text().contains("Hand to an agent"), "no agent is here");
+    takes_work(&mut w);
+    let text = brief(&mut w, HandAction::Conflicts(0));
+    for part in ["A rebase has stopped", "> origin/main"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    // The files stand further down.
+    for _ in 0..60 {
+        let down = crossterm::event::KeyCode::Down;
+        w.app.handle(Event::Key(down.into())).unwrap();
+    }
+    let text = screen(&mut w.app, 120, 70).join("\n");
+    assert!(text.contains("> file · changed on both"), "{text}");
+}

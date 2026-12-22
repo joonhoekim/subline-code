@@ -4,13 +4,16 @@
 mod agents;
 mod approval;
 mod file;
+mod instructions;
 mod keys;
 pub mod page;
 
 pub use file::{Problem, read as read_file, unknown};
 pub use keys::{KEYS, Key, Kind, Value, find, hidden, variable};
 
-use crate::{agents::options::Options, config_dir, state_file::Directory, tasks};
+use crate::{
+    agents::options::Options, config_dir, instructions::Instruction, state_file::Directory, tasks,
+};
 use file::Contents;
 use sha2::{Digest, Sha256};
 use std::{
@@ -136,6 +139,23 @@ impl Stores {
             let mut options = contents.agents.remove(agent).unwrap_or_default();
             change(&mut options)?;
             file::edit_agent(path, text, shared, agent, &options)
+        })
+    }
+
+    /// Change what agents are told for one kind of work in one of the user's
+    /// own files. `change` gets what the file has now.
+    pub fn change_instruction(
+        &self,
+        project: &Path,
+        place: Place,
+        id: &str,
+        change: impl FnOnce(&mut Instruction),
+    ) -> Result<(), String> {
+        self.write(project, place, false, |path, text| {
+            let mut contents = Contents::parse(path, text, place == Place::Shared);
+            let mut new = contents.instructions.remove(id).unwrap_or_default();
+            change(&mut new);
+            file::edit_instruction(path, text, id, &new)
         })
     }
 
@@ -389,6 +409,10 @@ impl Settings {
     pub fn unapproved(&self, key: &str) -> Option<String> {
         match key {
             "env" => self.unapproved_environment(),
+            _ if key.starts_with("instructions.") => {
+                let text = self.suggested(key.strip_prefix("instructions.")?)?;
+                (self.approved.get(key) != Some(text)).then(|| text.clone())
+            }
             _ if find(key).is_none_or(|k| k.kind != Kind::Command) => None,
             _ => match self.script(key) {
                 Script::Unapproved(text) => Some(text),
@@ -415,6 +439,59 @@ impl Settings {
         of(&self.private)
             .over(&of(&self.shared))
             .over(&of(&self.defaults))
+    }
+
+    /// The repository's text for a kind of work, where the user has none for
+    /// this project.
+    fn suggested(&self, id: &str) -> Option<&String> {
+        let own = self.private.instructions.get(id);
+        let suggested = self.shared.instructions.get(id)?.text.as_ref();
+        suggested.filter(|_| own.is_none_or(|own| own.text.is_none()))
+    }
+
+    /// What an agent is told: the user's choice for this project, then what
+    /// `instruction_below` finds.
+    pub fn instruction(&self, id: &str) -> Instruction {
+        let own = self.own_instruction(id, Place::Private);
+        let below = self.instruction_below(id);
+        // An empty name takes back the choice for every project.
+        let agent = own.agent.or(below.agent).filter(|a| !a.is_empty());
+        Instruction {
+            agent,
+            text: own.text.or(below.text),
+        }
+    }
+
+    /// The text of the repository once it is approved, then the user's choice
+    /// for every project.
+    pub fn instruction_below(&self, id: &str) -> Instruction {
+        let all = self.own_instruction(id, Place::Everywhere);
+        let shared = self.own_instruction(id, Place::Shared).text;
+        let shared = shared.filter(|t| self.agreed(&crate::instructions::key(id), t));
+        Instruction {
+            agent: all.agent,
+            text: shared.or(all.text),
+        }
+    }
+
+    /// What one of the files says about it.
+    pub fn own_instruction(&self, id: &str, place: Place) -> Instruction {
+        let contents = match place {
+            Place::Private => &self.private,
+            Place::Shared => &self.shared,
+            Place::Everywhere => &self.defaults,
+        };
+        contents.instructions.get(id).cloned().unwrap_or_default()
+    }
+
+    /// Whether the user agreed to this text under this key before.
+    pub fn agreed(&self, key: &str, text: &str) -> bool {
+        self.approved.get(key).is_some_and(|t| t == text)
+    }
+
+    /// Whether the user agreed to any text under this key.
+    pub fn answered(&self, key: &str) -> bool {
+        self.approved.contains_key(key)
     }
 
     /// An error when a file of the user's cannot be read at all. An agent that

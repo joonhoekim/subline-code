@@ -361,7 +361,7 @@ A quick command is a named text, such as a build, a test or a prompt. Press `E`,
 
 - **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
 - **Insert** puts it into the open session without Enter.
-- **Insert + Enter** also sends it. If you have typed text there and not sent it, nothing is typed. Text that **Insert** left in a shell is not recognised and goes along. If the text does not show there, for example at a password prompt, Enter is left to you.
+- **Insert + Enter** also sends it. If text that you typed or that **Insert** left there is not sent yet, nothing is typed. If the text does not show there, for example at a password prompt, Enter is left to you.
 
 A session that waits for an answer gets nothing.
 
@@ -475,6 +475,39 @@ slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
 
 The new agent gets the brief as its first prompt, in the arguments of its command, and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
 
+#### Handing over what is on screen
+
+Some pages have a button that turns what they show into a brief for an agent. It is there only while there is something to hand over and an agent to take it. Every button is also a command in the [jump list](#jumping).
+
+| Page | Button | What the brief has |
+| --- | --- | --- |
+| Commit tab, after a hook or Git refused the commit | **Hand to an agent…** | The reason and the end of the output |
+| Branch tab, after a push, pull or another command failed | **Hand to an agent…** | The command, the reason and the end of the output |
+| Branch tab, while files are in conflict | **Hand to an agent…** | The stopped operation, the names of both sides and the files |
+| Pull request with failed checks, or the log of one | **Hand to an agent…** | The failed jobs and steps, and the lines around the failure of up to three logs |
+| Pull request with open review comments | **Hand comments to an agent…** | The comments you choose from a list, with file and line |
+| Issue | **Hand to an agent…** | Its address and the command that prints it. The form for a new worktree follows and starts the agent there |
+
+The dialog is the one described above. It also lists the agents that run in this worktree already, marked with `▸`: choose one to send it the brief instead of starting another. It is typed there as one paste with Enter. Checks and comments need a worktree that has the pull request.
+
+Output, logs and comments come from programs and other people. They are quoted line by line and the brief says that they are data. Read them before you send them. A space after `@` keeps an agent from reading a name in them as a file to attach.
+
+An agent started this way is told to ask permission, even if you or its own settings let it start without questions elsewhere. Some agents have no option for that. The dialog then says that their own settings decide. A running agent that was started with the questions turned off is refused, also behind a wrapper script. slc sees only how that agent was started, not a mode you changed inside it or in its settings.
+
+#### Drafts of short texts
+
+**Draft** on the commit tab writes a commit message from the staged changes. **Draft** (Alt+D) in the dialog for a new pull request writes its title and description from the commits and the changes against the base branch as it was last fetched. **Draft it…** on the page of a branch without a pull request opens that dialog with a draft on its way.
+
+The first press says which agent gets your code, and the second agrees to that for this project and its worktrees. If another program answers to that name later, slc asks again. The agent runs without a window, has three minutes and can only read. It starts in an empty folder, so instructions, hooks and servers of the repository do not reach it.
+
+Files that Git ignores, files with names such as `.env` or `id_ed25519` and changes with something like a key in them are left out. **A secret under an ordinary name goes along**, because this is no scanner. The note below the draft names the first five files that were left out, and counts binary files and those too long to be given in full. Press the button again to cancel. The draft goes into the field for you to edit, and **Undo draft** brings your text back. If you typed meanwhile, your text stays until you press **Use draft**. A draft is dropped if the branch, the staged changes or the base branch changed before it arrived. Nothing is committed or published by itself.
+
+Drafts work with Claude Code and Codex, which can be told on the command line to only read.
+
+#### Instructions for agents
+
+**Instructions for agents…** in the jump list has the text and the agent for each of these buttons and drafts, for this project or for every project. slc puts the facts below your text. A repository can suggest texts, see [project settings](docs/projects.md#instructions-for-agents).
+
 #### Tokens and cost
 
 **Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once. The command counts the project it runs in, unless you add `--all-projects` or `--project FOLDER`.
@@ -512,7 +545,7 @@ Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5
 
 The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
 
-A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
+A web address opens in the default browser, whole when it is wrapped over several rows. One whose end is below the visible rows does not open until you scroll to it. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
 
 ### Preparing a worktree
 
@@ -630,7 +663,7 @@ Click **+ Note** on a line, or select lines and press `C`, to write a note about
 
 A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
 
-Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text you typed there is not submitted.
+Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text typed or pasted there is not submitted.
 
 An agent can read the notes itself:
 
@@ -697,7 +730,7 @@ An agent can put a decision to you with [`slc ask`](docs/orchestration.md#questi
 
 Choose an option by click or number and then **Send**. **Write** takes an answer in your own words, and **Decline** a reason why not. **Next** goes to another question. A question longer than the card has to be scrolled to its end before anything is sent. The answer goes back to the session that asked.
 
-Permission requests of agents in sessions you opened show on the same kind of card, with the tool and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
+Permission requests of agents in sessions you opened show on the same kind of card, with the tool, the folder it runs in and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
 
 ## Tabs and context menus
 

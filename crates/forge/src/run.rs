@@ -7,7 +7,10 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -90,6 +93,8 @@ pub struct Shape<'a> {
     pub input: Option<&'a [u8]>,
     /// Keep the end of a longer output instead of giving up on it.
     pub end: bool,
+    /// Ends the program with everything it started once this is true.
+    pub stop: Option<&'a AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -151,6 +156,29 @@ fn collect(mut stream: impl Read, limit: u64, end: bool) -> io::Result<(Vec<u8>,
     Ok((bytes, cut))
 }
 
+/// The next of `parts`, unless the time is up or somebody says stop.
+fn wait<T>(
+    parts: &mpsc::Receiver<T>,
+    deadline: Instant,
+    stop: Option<&AtomicBool>,
+) -> Result<T, Failure> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let step = match stop {
+            Some(stop) if stop.load(Ordering::Relaxed) => {
+                return Err(Failure::Other("Stopped".into()));
+            }
+            Some(_) => left.min(Duration::from_millis(20)),
+            None => left,
+        };
+        match parts.recv_timeout(step) {
+            Ok(part) => return Ok(part),
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            Err(_) => return Err(Failure::Timeout),
+        }
+    }
+}
+
 pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
     run_with(command, limits, Shape::default())
 }
@@ -204,8 +232,7 @@ pub fn run_with(command: &mut Command, limits: Limits, shape: Shape) -> Result<O
     let mut read = [vec![], vec![]];
     let mut cut = false;
     for _ in 0..2 {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let failure = match parts.recv_timeout(left) {
+        let failure = match wait(&parts, deadline, shape.stop) {
             Ok((_, Ok((bytes, _)))) if bytes.len() as u64 > limits.bytes => Failure::TooLarge,
             Ok((i, Ok((bytes, missing)))) => {
                 read[i] = bytes;
@@ -213,7 +240,7 @@ pub fn run_with(command: &mut Command, limits: Limits, shape: Shape) -> Result<O
                 continue;
             }
             Ok((_, Err(e))) => Failure::Other(e.to_string()),
-            Err(_) => Failure::Timeout,
+            Err(failure) => failure,
         };
         stop(&mut child);
         return Err(failure);
@@ -222,6 +249,10 @@ pub fn run_with(command: &mut Command, limits: Limits, shape: Shape) -> Result<O
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if shape.stop.is_some_and(|s| s.load(Ordering::Relaxed)) => {
+                stop(&mut child);
+                return Err(Failure::Other("Stopped".into()));
+            }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(2)),
             Ok(None) => {
                 stop(&mut child);
@@ -283,6 +314,7 @@ mod tests {
             let shape = Shape {
                 input: Some(input),
                 end,
+                stop: None,
             };
             let limits = Limits { bytes, ..REQUEST };
             run_with(&mut Command::new("cat"), limits, shape).unwrap()
@@ -293,6 +325,18 @@ mod tests {
         let output = echo(&long, true, 1000);
         assert_eq!(output.stdout, long[long.len() - 1000..]);
         assert!(output.cut && !echo(b"body", true, 4).cut);
+        let stop = AtomicBool::new(false);
+        let shape = Shape {
+            stop: Some(&stop),
+            ..Shape::default()
+        };
+        let begun = Instant::now();
+        let stopped = thread::scope(|scope| {
+            scope.spawn(|| stop.store(true, Ordering::Relaxed));
+            run_with(Command::new("sleep").arg("30"), REQUEST, shape)
+        });
+        assert_eq!(stopped.err(), Some(Failure::Other("Stopped".into())));
+        assert!(begun.elapsed() < Duration::from_secs(20));
         let missing = run(&mut Command::new("/nonexistent/gh"), REQUEST);
         assert_eq!(missing.err(), Some(Failure::Missing));
     }

@@ -117,7 +117,7 @@ impl To {
             ),
             Why::Waiting => format!("{name} is waiting for an answer. Give it first."),
             Why::Draft => format!(
-                "{name} has text you typed and did not submit. Submit or clear it, or send without Enter."
+                "{name} has text you did not submit. Submit or clear it, or send without Enter."
             ),
             Why::Held => format!("Something else is typing into {name}. Try again."),
             Why::Unreadable => format!("The screen of {name} cannot be read. Try again."),
@@ -302,8 +302,14 @@ mod tests {
                         taken: !(unless_draft && shell.draft),
                         draft: shell.draft,
                     },
-                    Request::Session(_, Act::Send { bytes, .. }) => {
-                        typed.push_str(std::str::from_utf8(&bytes).unwrap());
+                    Request::Session(_, act @ (Act::Send { .. } | Act::Paste { .. })) => {
+                        let (Act::Send { bytes, .. } | Act::Paste { bytes, .. }) = &act else {
+                            unreachable!()
+                        };
+                        // The daemon takes no text for a draft that comes as keys.
+                        let text = bytes.iter().any(|b| *b >= b' ');
+                        assert_eq!(matches!(act, Act::Paste { .. }), text, "{act:?}");
+                        typed.push_str(std::str::from_utf8(bytes).unwrap());
                         shell.info.active_ms += u64::from(shell.echo);
                         continue;
                     }
