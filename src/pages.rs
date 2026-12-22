@@ -17,6 +17,8 @@ mod terminal;
 mod tokens;
 
 pub use conversation::Record;
+#[cfg(test)]
+pub use past::RESTS;
 pub use saved::Saved;
 pub use tokens::{dollars, short};
 

@@ -1,5 +1,5 @@
 //! The tokens that conversations took, and what they would cost by the list.
-use super::past::narrow;
+use super::past::{RESTS, narrow};
 use crate::{
     Action, App,
     app::PastAction,
@@ -71,6 +71,10 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) {
     }
     narrow(f, layout, &past.narrow, strip(area, 1));
     let counted = match past.counted() {
+        None if past.rests() => {
+            layout.add(strip(area, 3), Action::Past(PastAction::Tokens));
+            return row(f, area, 3, format!("  {RESTS}").fg(p.muted));
+        }
         None => return row(f, area, 3, "  Reading…".fg(p.muted)),
         Some(Err(error)) => return row(f, area, 3, format!("  {}", clean(error)).fg(p.red)),
         Some(Ok(counted)) => counted,
@@ -96,6 +100,9 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) {
         row(f, list, 0, format!("  {text}").fg(p.muted));
     }
     let bottom = area.height - 2;
+    if past.rests() {
+        layout.add(strip(area, bottom + 1), Action::Past(PastAction::Tokens));
+    }
     let sum = cells(&total(&counted.groups));
     line(
         f,
@@ -157,10 +164,13 @@ fn note(app: &App, counted: &Counted, scrolls: bool) -> String {
     if let Some(trouble) = &past.trouble {
         return format!("Cannot read the records · {}", clean(trouble));
     }
+    if past.rests() {
+        return RESTS.into();
+    }
     if let Some(percent) = past.progress.percent().filter(|_| past.progress.runs()) {
         return format!("Reading records {percent}%");
     }
-    let mut text = format!("List prices of {}", clean(&counted.dated));
+    let mut text = clean(&counted.prices);
     let without = unpriced(&counted.groups);
     if !without.is_empty() {
         text += &format!(" · no price for {}", clean(&without.join(", ")));

@@ -3,11 +3,11 @@
 //! as soon as it is written.
 use super::{
     files::{Roots, Source},
-    query::spaced,
+    query::{project, spaced},
     scan::{self, Batch, From, Who},
-    store::{Store, about, set},
+    store::{self, Store, about, set},
 };
-use crate::state_file::Directory;
+use crate::{state_file::Directory, transcript::Kind};
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::{
@@ -21,12 +21,15 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// The text whose words are kept. The oldest conversations give way.
 pub const TEXT: u64 = 512 * 1024 * 1024;
 const COMMIT: Duration = Duration::from_millis(400);
+/// Some agents write a whole conversation again for each message. Erasing
+/// takes seconds in a large index, so what they replaced waits this long.
+const REPLACED: i64 = 10 * 60 * 1000;
 
 /// How far an update is, for those who wait for it.
 #[derive(Debug, Default)]
@@ -75,6 +78,8 @@ pub enum Outcome {
     Stopped,
     /// Another window or command does it at the moment.
     Busy,
+    /// There is no index any more, and none is made.
+    Deleted,
 }
 
 /// What the index knows of a record.
@@ -89,6 +94,18 @@ struct Known {
 struct Work {
     source: Source,
     from: Option<From>,
+}
+
+fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_millis() as i64
+}
+
+/// Note that words were deleted, and how long they may stay on the disk.
+fn erase_within(db: &Connection, wait: i64) -> rusqlite::Result<()> {
+    let old = about(db, "erase")?;
+    let by = now() + wait;
+    set(db, "erase", if old == 0 { by } else { old.min(by) })
 }
 
 fn known(db: &Connection) -> Result<HashMap<PathBuf, Known>> {
@@ -150,7 +167,7 @@ struct Update<'a> {
 
 impl Update<'_> {
     fn run(&mut self, roots: &Roots) -> Result<Outcome> {
-        let sources = roots.list();
+        let (sources, unknown) = roots.list();
         let mut known = known(&self.store.db)?;
         let cutoff = about(&self.store.db, "cutoff")? as u64;
         let mut work = vec![];
@@ -165,7 +182,10 @@ impl Update<'_> {
             };
             work.push(Work { source, from });
         }
-        let gone: Vec<i64> = known.into_values().map(|k| k.id).collect();
+        let gone = known
+            .into_iter()
+            .filter(|(path, _)| !unknown.iter().any(|dir| path.starts_with(dir)));
+        let gone: Vec<i64> = gone.map(|(_, k)| k.id).collect();
         self.remove(&gone)?;
         let changed = !gone.is_empty() || !work.is_empty();
         let left = |w: &Work| {
@@ -176,13 +196,13 @@ impl Update<'_> {
         self.progress.done.store(0, Ordering::Relaxed);
         self.progress.total.store(total, Ordering::Relaxed);
         self.scan(work)?;
-        if !gone.is_empty() {
-            // Deleted rows only hide their words until parts are merged.
-            self.store
-                .db
-                .execute("INSERT INTO words(words) VALUES('optimize')", [])?;
-        }
         let stopped = self.progress.stop.load(Ordering::Relaxed);
+        let db = &self.store.db;
+        // Kept in the index, so an update that ends early leaves it to the next.
+        let by = about(db, "erase")?;
+        if !stopped && by != 0 && by <= now() && store::erase(db)? {
+            set(db, "erase", 0)?;
+        }
         Ok(if stopped {
             Outcome::Stopped
         } else {
@@ -195,6 +215,9 @@ impl Update<'_> {
         for &id in records {
             forget(&change, id, true)?;
             change.execute("DELETE FROM record WHERE id = ?", [id])?;
+        }
+        if !records.is_empty() {
+            erase_within(&change, 0)?;
         }
         change.commit()?;
         if !records.is_empty() {
@@ -297,6 +320,7 @@ impl Update<'_> {
                 [id],
             )?;
             set(&change, "cutoff", updated)?;
+            erase_within(&change, REPLACED)?;
             bytes -= size;
         }
         change.commit()?;
@@ -304,9 +328,10 @@ impl Update<'_> {
     }
 }
 
-/// Drop what is known of a record, with its tokens or without them.
-fn forget(db: &Connection, record: i64, tokens: bool) -> Result<()> {
-    db.execute(
+/// Drop what is known of a record, with its tokens or without them. True when
+/// it had words.
+fn forget(db: &Connection, record: i64, tokens: bool) -> Result<bool> {
+    let words = db.execute(
         "DELETE FROM words WHERE rowid IN (SELECT id FROM message WHERE record = ?)",
         [record],
     )?;
@@ -314,7 +339,7 @@ fn forget(db: &Connection, record: i64, tokens: bool) -> Result<()> {
     if tokens {
         db.execute("DELETE FROM spent WHERE record = ?", [record])?;
     }
-    Ok(())
+    Ok(words > 0)
 }
 
 fn put(
@@ -339,7 +364,10 @@ fn put(
             .query_row(params![path, source.kind.agent(), indexed], |r| r.get(0))?,
     };
     if batch.first {
-        forget(db, id, true)?;
+        if forget(db, id, true)? {
+            let again = matches!(source.kind, Kind::Gemini | Kind::OpenCode);
+            erase_within(db, if again { REPLACED } else { 0 })?;
+        }
         db.execute(
             "UPDATE record SET bytes = 0, indexed = ? WHERE id = ?",
             params![indexed, id],
@@ -384,11 +412,16 @@ fn put(
             one.cost
         ])?;
     }
+    // A worktree belongs to its project after it was removed, too.
+    let folder = state.folder.as_deref().map(Path::new);
+    let main = folder.filter(|f| f.is_dir()).map(project);
+    let main = main.as_deref().and_then(Path::to_str);
     // Until its last part is here, the next update goes on with the record.
     let size = if batch.last { source.size as i64 } else { -1 };
     db.prepare_cached(
         "UPDATE record SET stamp = ?, size = ?, at = ?, head = ?, state = ?, conversation = ?,
-            folder = ?, title = ?, helper = ?, updated = ?, bytes = bytes + ? WHERE id = ?",
+            folder = ?, title = ?, helper = ?, updated = ?, bytes = bytes + ?,
+            main = coalesce(?, main) WHERE id = ?",
     )?
     .execute(params![
         source.stamp as i64,
@@ -402,6 +435,7 @@ fn put(
         state.helper,
         source.updated as i64,
         bytes,
+        main,
         id
     ])?;
     Ok(id)

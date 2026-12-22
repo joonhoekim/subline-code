@@ -35,7 +35,8 @@ pub struct Message {
     pub time: u64,
     pub who: Who,
     pub text: String,
-    /// Equal for the same words in the copy of a conversation.
+    /// Equal in the copy of a conversation, and not for the same words
+    /// elsewhere: short requests are typed again and again.
     pub same: u64,
 }
 
@@ -149,8 +150,11 @@ fn word(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
+/// No request and no conversation has a trillion tokens. Such a number is an
+/// error of the record.
 fn count(value: &Value) -> u64 {
-    value.as_f64().map_or(0, |n| n.max(0.0) as u64)
+    let count = value.as_f64().filter(|n| (0.0..1e12).contains(n));
+    count.map_or(0, |n| n as u64)
 }
 
 /// Read a record and hand over its batches. False from `emit` or `stop` ends
@@ -336,12 +340,18 @@ impl<'a> Scan<'a> {
                 Event::Answer(text) => (Who::Agent, text),
                 _ => continue,
             };
-            let same = hash(&(self.source.kind.agent(), who == Who::User, &*text));
+            let said = hash(&(self.source.kind.agent(), who == Who::User, &*text));
             // Some records hold a message twice in a row.
-            if same == self.state.said {
+            if said == self.state.said {
                 continue;
             }
-            self.state.said = same;
+            // A copy has the same message before it. The first one has none.
+            let before = std::mem::replace(&mut self.state.said, said);
+            let same = if before == 0 {
+                hash(&(said, self.state.time))
+            } else {
+                hash(&(said, before))
+            };
             if who == Who::User && self.state.title.is_none() {
                 self.state.title = title(&text);
             }

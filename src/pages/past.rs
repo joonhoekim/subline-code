@@ -22,6 +22,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
     cut(line, 0, end)
 }
 
+/// For a page that reads no records until the user does something there.
+pub const RESTS: &str = "Click here or press a key to read what is new";
+
 /// The buttons that narrow both pages. Each click goes to the next choice.
 pub fn narrow(f: &mut Frame, layout: &mut Layout, narrow: &Narrow, line: Rect) {
     let project = if narrow.here {
@@ -85,6 +88,9 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: R
     layout.add(first, Action::Past(PastAction::Field));
     narrow(f, layout, &past.narrow, strip(area, 1));
     row(f, cut(area, 1, area.width), 2, status(app));
+    if past.rests() {
+        layout.add(strip(area, 2), Action::Past(PastAction::Field));
+    }
     let Some(Ok(found)) = past.found() else {
         return;
     };
@@ -132,6 +138,7 @@ fn status(app: &App) -> Line<'static> {
             return Line::from(format!("Cannot index · {}", clean(trouble)).fg(p.red));
         }
         Some(Err(error)) => return Line::from(clean(error).fg(p.red)),
+        _ if past.rests() => RESTS.into(),
         None => "Reading…".into(),
         Some(Ok(_)) if !past.answers() => "Searching…".into(),
         Some(Ok(found)) => counted(found, past.query.trim().is_empty(), past.complete),

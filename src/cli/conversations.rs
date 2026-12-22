@@ -267,7 +267,7 @@ fn current(words: bool) -> Result<Store> {
             loop {
                 match update::update(&dir, words, &Roots::here(), TEXT, &progress)? {
                     Outcome::Done(_) => return Ok(()),
-                    Outcome::Stopped => bail!("The index was deleted meanwhile"),
+                    Outcome::Stopped | Outcome::Deleted => bail!("The index was deleted meanwhile"),
                     // A window does the same work. Take what it leaves.
                     Outcome::Busy => thread::sleep(Duration::from_millis(100)),
                 }
@@ -417,7 +417,7 @@ fn tokens(by: By, filter: &Filter, json: bool) -> Result<()> {
     };
     rows.iter().for_each(|(name, sum)| line(name, sum));
     line("Total", &sum);
-    text += &format!("List prices of {}", prices.dated);
+    text += &prices.about();
     if !without.is_empty() {
         text += &format!(". No price for {}", without.join(", "));
     }

@@ -228,8 +228,8 @@ pub fn unpriced(groups: &BTreeMap<Group, Sum>) -> Vec<String> {
 #[derive(Debug)]
 pub struct Counted {
     pub groups: BTreeMap<Group, Sum>,
-    /// The date of the prices.
-    pub dated: String,
+    /// Whose prices they are, with the date.
+    pub prices: String,
 }
 
 /// An answer, what it answers and how much of the index there was then.
@@ -265,6 +265,11 @@ pub struct Past {
     pub complete: bool,
     /// Whether the index that was not wanted any more is deleted.
     cleaned: bool,
+    /// The user did something on a page here. One that is only open again
+    /// after a start, or after the index was deleted, reads no records.
+    asked: bool,
+    /// There was an index after the last update.
+    built: bool,
 }
 
 impl Past {
@@ -283,7 +288,17 @@ impl Past {
             .is_some_and(|a| a.question.words == *self.query)
     }
 
+    pub fn ask(&mut self) {
+        self.asked = true;
+    }
+
+    /// Whether the pages wait for the user before they read records.
+    pub fn rests(&self) -> bool {
+        !self.asked
+    }
+
     pub fn change(&mut self) {
+        self.ask();
         self.changed = Some(Instant::now());
         self.index = 0;
         self.view.follow();
@@ -310,7 +325,7 @@ fn searches(app: &App) -> bool {
 impl App {
     /// Whether a page needs the index now.
     fn needs_index(&self) -> bool {
-        searches(self) || shows(self, &Page::Tokens)
+        self.past.asked && (searches(self) || shows(self, &Page::Tokens))
     }
 
     /// An update ends as soon as nobody looks at it.
@@ -327,6 +342,7 @@ pub struct UpdateJob {
     words: bool,
     needed: bool,
     shared: bool,
+    built: bool,
     progress: Arc<Progress>,
 }
 
@@ -347,13 +363,16 @@ impl Job for UpdateJob {
             words,
             needed,
             shared: app.shared,
+            built: app.past.built,
             progress: app.past.progress.clone(),
         })
     }
 
     fn urgent(app: &App) -> bool {
         // The first look at a page should not wait for the pace of the last.
-        app.past.complete && app.past.found.is_none() && searches(app)
+        let past = &app.past;
+        let first = past.complete || !past.built && past.trouble.is_none();
+        past.asked && first && past.found.is_none() && searches(app)
     }
 
     fn read(self) -> Self::Reply {
@@ -361,11 +380,15 @@ impl Job for UpdateJob {
             self.words && (!self.shared || Preferences::load().is_ok_and(|saved| saved.on(&WORDS)));
         let work = || {
             let dir = dir()?;
+            if self.built && !store::exists(&dir) {
+                // The user deleted it elsewhere and does not want it back yet.
+                return Ok(Outcome::Deleted);
+            }
             if !words && store::has_words(&dir) {
                 store::clear(&dir)?;
             }
             if !self.needed {
-                return Ok(Outcome::Done(false));
+                return Ok(Outcome::Deleted);
             }
             update::update(&dir, words, &Roots::here(), TEXT, &self.progress)
         };
@@ -377,12 +400,19 @@ impl Job for UpdateJob {
     fn apply((words, result): Self::Reply, app: &mut App) -> bool {
         let past = &mut app.past;
         past.cleaned = !words && result.is_ok();
-        if !words {
+        let deleted = matches!(result, Ok(Outcome::Deleted));
+        if deleted {
+            (past.asked, past.counted) = (false, None);
+        }
+        if !words || deleted {
             past.found = None;
         }
+        past.built =
+            !deleted && (past.built || matches!(result, Ok(Outcome::Done(_) | Outcome::Stopped)));
         let trouble = result.as_ref().err().cloned();
         let complete = matches!(result, Ok(Outcome::Done(_)));
-        let changed = trouble != past.trouble
+        let changed = deleted
+            || trouble != past.trouble
             || complete != past.complete
             || matches!(result, Ok(Outcome::Done(true)));
         (past.trouble, past.complete) = (trouble, complete);
@@ -505,7 +535,7 @@ impl Job for TokensJob {
             };
             Ok(Counted {
                 groups,
-                dated: prices.dated,
+                prices: prices.about(),
             })
         };
         let result = count().map_err(|e: anyhow::Error| format!("{e:#}"));

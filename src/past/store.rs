@@ -22,7 +22,7 @@ CREATE TABLE record(
     id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, agent TEXT NOT NULL,
     stamp INT NOT NULL, size INT NOT NULL, at INT NOT NULL, head INT NOT NULL,
     state TEXT NOT NULL, conversation TEXT, folder TEXT, title TEXT, helper INT NOT NULL,
-    updated INT NOT NULL, bytes INT NOT NULL, indexed INT NOT NULL);
+    updated INT NOT NULL, bytes INT NOT NULL, indexed INT NOT NULL, main TEXT);
 CREATE TABLE message(
     id INTEGER PRIMARY KEY, record INT NOT NULL, at INT NOT NULL, time INT NOT NULL,
     who INT NOT NULL, same INT NOT NULL);
@@ -87,16 +87,24 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "max_page_count", PAGES)?;
-        let change = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let version: i64 = change.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version == 0 {
-            change.execute_batch(TABLES)?;
-            change.pragma_update(None, "user_version", VERSION)?;
-            set(&change, "words", words.into())?;
-        } else if version != VERSION || about(&change, "words")? != i64::from(words) {
+        // Deleted words are overwritten, not only marked as free room.
+        db.pragma_update(None, "secure_delete", true)?;
+        let version = |db: &Connection| -> rusqlite::Result<i64> {
+            db.pragma_query_value(None, "user_version", |r| r.get(0))
+        };
+        // Only a new index is written to: an update can hold the lock for long.
+        if version(&db)? == 0 {
+            let change = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if version(&change)? == 0 {
+                change.execute_batch(TABLES)?;
+                change.pragma_update(None, "user_version", VERSION)?;
+                set(&change, "words", words.into())?;
+            }
+            change.commit()?;
+        }
+        if version(&db)? != VERSION || about(&db, "words")? != i64::from(words) {
             return Ok(None);
         }
-        change.commit()?;
         let identity = identity(&file)?;
         Ok(Some(Self { db, file, identity }))
     }
@@ -117,6 +125,15 @@ impl Store {
             result => result,
         }
     }
+}
+
+/// The words of deleted messages stay in the index until its parts are merged,
+/// and in the journal until that is written back. False when a reader is in
+/// the way.
+pub fn erase(db: &Connection) -> rusqlite::Result<bool> {
+    db.execute("INSERT INTO words(words) VALUES('optimize')", [])?;
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    Ok(busy == 0)
 }
 
 pub fn about(db: &Connection, name: &str) -> rusqlite::Result<i64> {

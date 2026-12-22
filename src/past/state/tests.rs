@@ -212,7 +212,7 @@ fn tokens_are_listed_by_day_project_agent_and_model() {
     let question = app.past.narrow.question(&app);
     let counted = Counted {
         groups,
-        dated: "2026-12-22".into(),
+        prices: "List prices of 2026-12-22".into(),
     };
     TokensJob::apply((question, 1, Ok(counted)), &mut app);
     app.past.complete = true;
@@ -255,5 +255,32 @@ fn days_start_at_midnight() {
         (999_700, "1.0M"),
     ] {
         assert_eq!(crate::pages::short(n), text);
+    }
+}
+
+#[test]
+fn a_page_reads_no_records_until_the_user_does_something_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![dir.path().into()]).unwrap();
+    for (page, action) in [
+        (Page::Past, PastAction::Field),
+        (Page::Tokens, PastAction::Tokens),
+    ] {
+        // As after a start that opened the tabs of the last time.
+        app.past = Past::default();
+        app.current_mut().open(page);
+        let text = screen(&mut app, 100, 24).join("\n");
+        assert!(text.contains(crate::pages::RESTS), "{text}");
+        assert!(UpdateJob::visible(&app).is_none());
+        click(&mut app, Action::Past(action));
+        draw(&mut app, 100, 24);
+        assert!(UpdateJob::visible(&app).is_some());
+        // Deleted by a command: it is not made again behind the user's back.
+        UpdateJob::apply((true, Ok(Outcome::Done(true))), &mut app);
+        assert!(UpdateJob::visible(&app).unwrap().built);
+        UpdateJob::apply((true, Ok(Outcome::Deleted)), &mut app);
+        assert!(UpdateJob::visible(&app).is_none() && app.past.found.is_none());
+        key(&mut app, Key::Down);
+        assert!(UpdateJob::visible(&app).is_some_and(|job| !job.built));
     }
 }

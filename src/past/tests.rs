@@ -537,3 +537,139 @@ fn an_update_that_is_stopped_goes_on_later() {
     assert_eq!(m.update(), Outcome::Done(true));
     assert_eq!(m.search("alpha").total, 500);
 }
+
+/// Every byte the index left on the disk.
+fn left(dir: &Path) -> Vec<u8> {
+    let files = fs::read_dir(dir).unwrap().flatten();
+    files.flat_map(|f| fs::read(f.path()).unwrap()).collect()
+}
+
+fn holds(bytes: &[u8], word: &str) -> bool {
+    memchr::memmem::find(bytes, word.as_bytes()).is_some()
+}
+
+#[test]
+fn words_of_a_deleted_or_rewritten_record_leave_the_disk() {
+    let m = Machine::new();
+    let gone = m.record(
+        &claude("gone"),
+        &[asks(1, "xylophone"), asks(1, "zanzibar")],
+    );
+    let other = m.record(&claude("other"), &[asks(1, "quagmire"), asks(1, "kumquat")]);
+    for i in 0..20 {
+        m.record(&claude(&format!("r{i}")), &[asks(1, "something else")]);
+    }
+    m.update();
+    let before = left(&m.index());
+    assert!(holds(&before, "xylophone") && holds(&before, "kumquat"));
+    fs::remove_file(gone).unwrap();
+    m.record(&claude("other"), &[asks(2, "replaced")]);
+    assert!(other.exists());
+    m.update();
+    let after = left(&m.index());
+    for word in ["xylophone", "zanzibar", "quagmire", "kumquat"] {
+        assert!(!holds(&after, word), "{word} is still there");
+    }
+}
+
+#[test]
+fn the_same_words_in_two_conversations_are_two_matches() {
+    let m = Machine::new();
+    m.record(
+        &claude("one"),
+        &[asks(1, "First"), asks(1, "Run the tests")],
+    );
+    m.record(
+        &claude("two"),
+        &[asks(2, "Second"), asks(2, "Run the tests")],
+    );
+    m.record(&claude("three"), &[asks(3, "Run the tests")]);
+    m.record(&claude("four"), &[asks(4, "Run the tests")]);
+    m.update();
+    assert_eq!(m.search("tests").total, 4);
+}
+
+#[test]
+fn impossible_counts_are_left_out() {
+    let m = Machine::new();
+    let mut wrong = says(1, "a", "one");
+    wrong["message"]["usage"] = json!({"input_tokens": 1e300, "cache_read_input_tokens": 1e300,
+        "cache_creation_input_tokens": -5, "output_tokens": "many"});
+    m.record(&claude("one"), &[wrong, says(1, "b", "two")]);
+    m.update();
+    let sum = m.total();
+    assert_eq!((sum.requests, sum.tokens.output), (1, 50));
+}
+
+#[test]
+fn a_worktree_that_was_removed_still_belongs_to_its_project() {
+    let m = Machine::new();
+    let main = m.home.path().join("code/main");
+    let linked = m.home.path().join("code/linked");
+    fs::create_dir_all(main.join(".git/worktrees/linked")).unwrap();
+    fs::create_dir_all(&linked).unwrap();
+    let git = format!("gitdir: {}/.git/worktrees/linked\n", main.display());
+    fs::write(linked.join(".git"), git).unwrap();
+    let mut said = asks(1, "alpha");
+    said["cwd"] = linked.to_str().into();
+    m.record(&claude("one"), &[said]);
+    m.update();
+    fs::remove_dir_all(&linked).unwrap();
+    let project = Filter {
+        project: Some(main.clone()),
+        ..Filter::default()
+    };
+    let found = m.search_by("alpha", &project);
+    assert_eq!(found.total, 1);
+    assert_eq!(found.conversations[0].project, main.to_str().unwrap());
+}
+
+#[test]
+fn a_database_that_cannot_be_read_now_is_not_a_deleted_one() {
+    let m = Machine::new();
+    let path = m.home.path().join("opencode.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE session_v2(id TEXT, parent_id TEXT, directory TEXT,
+            time_created INT, time_updated INT);
+        CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, seq INT,
+            time_created INT, time_updated INT, data TEXT);
+        INSERT INTO session_v2 VALUES('ses_1', NULL, '/made/up', 1000, 2000);
+        INSERT INTO session_message VALUES('m1', 'ses_1', 'user', 1, 1001, 1001,
+            '{"text": "Mow the lawn"}');"#,
+    )
+    .unwrap();
+    drop(db);
+    m.update();
+    let whole = fs::read(&path).unwrap();
+    fs::write(&path, vec![7; 5000]).unwrap();
+    m.update();
+    let count = |m: &Machine| m.search("").conversations.len();
+    assert_eq!(count(&m), 1);
+    fs::write(&path, whole).unwrap();
+    m.update();
+    assert_eq!(m.search("lawn").total, 1);
+    fs::remove_file(&path).unwrap();
+    m.update();
+    assert_eq!(count(&m), 0);
+}
+
+#[test]
+fn a_pipe_in_place_of_a_file_of_git_does_not_hold_a_search() {
+    let m = Machine::new();
+    let folder = m.home.path().join("code");
+    fs::create_dir_all(&folder).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(folder.join(".git"))
+        .status();
+    assert!(made.unwrap().success());
+    let mut said = asks(1, "alpha");
+    said["cwd"] = folder.to_str().into();
+    m.record(&claude("one"), &[said]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        m.update();
+        let _ = tx.send(m.search("alpha").total);
+    });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(1));
+}

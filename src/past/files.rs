@@ -58,11 +58,12 @@ impl Roots {
         }
     }
 
-    /// Every conversation, the newest first.
-    pub fn list(&self) -> Vec<Source> {
-        let mut all = vec![];
+    /// Every conversation, the newest first, and the places that could not be
+    /// read now. Nobody knows what those have.
+    pub fn list(&self) -> (Vec<Source>, Vec<PathBuf>) {
+        let (mut all, mut unknown) = (vec![], vec![]);
         for root in &self.claude {
-            walk(&root.join("projects"), 5, &mut all, &|path| {
+            walk(&root.join("projects"), 5, &mut all, &mut unknown, &|path| {
                 let stem = path.file_stem()?.to_str()?;
                 let helper = stem.starts_with("agent-")
                     || path.components().any(|c| c.as_os_str() == "subagents");
@@ -71,7 +72,7 @@ impl Roots {
         }
         if let Some(root) = &self.codex {
             for folder in ["sessions", "archived_sessions"] {
-                walk(&root.join(folder), 5, &mut all, &|path| {
+                walk(&root.join(folder), 5, &mut all, &mut unknown, &|path| {
                     let name = path.file_name()?.to_str()?;
                     let ours = name.starts_with("rollout-") && name.ends_with(".jsonl");
                     ours.then_some((Kind::Codex, false))
@@ -79,7 +80,7 @@ impl Roots {
             }
         }
         if let Some(root) = &self.gemini {
-            walk(&root.join("tmp"), 5, &mut all, &|path| {
+            walk(&root.join("tmp"), 5, &mut all, &mut unknown, &|path| {
                 let folder = path.parent()?;
                 let helper = folder.file_name()? != "chats";
                 let chats = !helper || folder.parent()?.file_name()? == "chats";
@@ -90,11 +91,15 @@ impl Roots {
             });
         }
         if let Some(path) = &self.opencode {
-            // Nobody who has no OpenCode needs to hear about its database.
-            all.extend(database(path).unwrap_or_default());
+            match database(path) {
+                Ok(found) => all.extend(found),
+                // Nobody who has no OpenCode needs to hear about its database.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => unknown.push(path.clone()),
+            }
         }
         all.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.path.cmp(&b.path)));
-        all
+        (all, unknown)
     }
 }
 
@@ -102,9 +107,17 @@ fn walk(
     dir: &Path,
     depth: usize,
     all: &mut Vec<Source>,
+    unknown: &mut Vec<PathBuf>,
     take: &dyn Fn(&Path) -> Option<(Kind, bool)>,
 ) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    let entries = fs::read_dir(dir);
+    if entries
+        .as_ref()
+        .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+    {
+        unknown.push(dir.to_owned());
+    }
+    for entry in entries.into_iter().flatten().flatten() {
         if all.len() >= MOST {
             return;
         }
@@ -113,7 +126,7 @@ fn walk(
             continue;
         };
         if kind.is_dir() && depth > 1 {
-            walk(&path, depth - 1, all, take);
+            walk(&path, depth - 1, all, unknown, take);
         } else if kind.is_file()
             && let Some((kind, helper)) = take(&path)
             && let Ok(meta) = entry.metadata()
@@ -143,6 +156,9 @@ fn walk(
 
 fn database(path: &Path) -> io::Result<Vec<Source>> {
     let db = opencode::open(path)?;
+    // One that is damaged or locked has no tables either, as far as `has` tells.
+    let read = db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()));
+    read.map_err(io::Error::other)?;
     let mut all = HashMap::new();
     for (sessions, messages) in [("session", "message"), ("session_v2", "session_message")] {
         if opencode::has(&db, sessions) && opencode::has(&db, messages) {

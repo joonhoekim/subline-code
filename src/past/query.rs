@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
-    fs::{self, File},
+    fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
@@ -120,6 +120,20 @@ fn expression(terms: &[String]) -> String {
     terms.iter().map(term).collect::<Vec<_>>().join(" AND ")
 }
 
+/// The text of a file that says where a checkout is. A folder that a record
+/// names can hold anything, also a pipe that never ends.
+fn small(path: &Path) -> Option<String> {
+    let mut file = File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let mut text = String::new();
+    let file = file.metadata().ok()?.is_file().then_some(&mut file)?;
+    file.take(16 * 1024).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
 /// The main checkout a folder belongs to, by the files Git leaves there.
 pub fn project(folder: &Path) -> PathBuf {
     if !folder.is_dir() {
@@ -133,7 +147,7 @@ pub fn project(folder: &Path) -> PathBuf {
         if meta.is_dir() {
             return dir.to_owned();
         }
-        let linked = fs::read_to_string(&git).ok().and_then(|text| {
+        let linked = small(&git).and_then(|text| {
             let path = text.trim().strip_prefix("gitdir: ")?;
             let (main, _) = path.split_once("/.git/worktrees/")?;
             Some(PathBuf::from(main)).filter(|p| p.is_absolute())
@@ -146,7 +160,8 @@ pub fn project(folder: &Path) -> PathBuf {
 /// Every conversation the filter lets through, by its number in the index.
 fn conversations(db: &Connection, filter: &Filter) -> Result<HashMap<i64, Conversation>> {
     let mut rows = db.prepare(
-        "SELECT id, path, agent, conversation, folder, title, updated, helper FROM record",
+        "SELECT id, path, agent, conversation, folder, title, updated, helper, main
+        FROM record",
     )?;
     let mut rows = rows.query([])?;
     let mut projects: HashMap<String, PathBuf> = HashMap::new();
@@ -158,9 +173,13 @@ fn conversations(db: &Connection, filter: &Filter) -> Result<HashMap<i64, Conver
             continue;
         };
         let folder: Option<String> = row.get(4)?;
+        let noted: Option<String> = row.get(8)?;
         let known = folder.as_ref().map(|folder| {
             let main = projects.entry(folder.clone());
-            &*main.or_insert_with(|| project(Path::new(folder)))
+            &*main.or_insert_with(|| match noted {
+                Some(main) if !Path::new(folder).is_dir() => main.into(),
+                _ => project(Path::new(folder)),
+            })
         });
         let within = |wanted: &PathBuf| {
             known.is_some_and(|k| k.starts_with(wanted))

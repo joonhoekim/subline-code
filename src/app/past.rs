@@ -51,6 +51,7 @@ impl PastAction {
         if !has_tree(app) {
             return Ok(());
         }
+        app.past.ask();
         match self {
             Self::Search => {
                 app.past.in_list = false;
@@ -148,6 +149,7 @@ impl App {
             },
             _ => return None,
         };
+        self.past.ask();
         self.error = None;
         Some(used.map(|()| true))
     }

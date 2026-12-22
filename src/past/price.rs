@@ -47,6 +47,9 @@ pub struct Prices {
     /// The day somebody last compared the table with the price lists.
     pub dated: String,
     pub models: BTreeMap<String, Vec<Price>>,
+    /// The date of the entries that are the user's.
+    #[serde(skip)]
+    pub own: Option<String>,
 }
 
 impl Rate {
@@ -101,10 +104,17 @@ impl Prices {
         if let Some(text) = config::setting(FILE)? {
             let own: Self =
                 serde_json::from_str(&text).map_err(|e| format!("Cannot read slc/{FILE} · {e}"))?;
-            prices.dated = own.dated;
+            prices.own = Some(own.dated);
             prices.models.extend(own.models);
         }
         Ok(prices)
+    }
+
+    /// Whose prices these are and from when.
+    pub fn about(&self) -> String {
+        let own = self.own.as_ref();
+        let own = own.map_or(String::new(), |day| format!(", your own of {day}"));
+        format!("List prices of {}{own}", self.dated)
     }
 
     /// None for a model the table does not have.
