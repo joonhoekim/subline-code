@@ -248,7 +248,6 @@ impl Schedule {
         }
     }
 
-    #[allow(dead_code)] // For a scheduler that comes late.
     /// The last time after `after` and not later than `until`.
     pub fn last(&self, after: Timestamp, until: Timestamp, since: Timestamp) -> Option<Timestamp> {
         match &self.rule {
@@ -323,6 +322,22 @@ pub fn local(at: Timestamp) -> ZonedDateTime {
 /// For a person, in local time.
 pub fn show(at: Timestamp) -> String {
     local(at).strftime("%a %Y-%m-%d %H:%M").to_string()
+}
+
+/// Short, for a column: up to twelve characters.
+pub fn brief(at: Timestamp, now: Timestamp) -> String {
+    let (at, now) = (local(at), local(now));
+    let days = (at.timestamp().as_second() - now.timestamp().as_second()).abs() / 86_400;
+    let form = if at.date() == now.date() {
+        "%H:%M"
+    } else if days < 6 {
+        "%a %H:%M"
+    } else if at.year() == now.year() {
+        "%b %d %H:%M"
+    } else {
+        "%Y-%m-%d"
+    };
+    at.strftime(form).to_string()
 }
 
 /// For a program: local time with its offset.
@@ -420,6 +435,24 @@ mod tests {
         ] {
             assert!(Cron::parse(wrong).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_short_time_says_the_day_only_where_it_is_another() {
+        let noon = local(second(1_800_000_000))
+            .date()
+            .to_datetime(jiff::civil::time(12, 0, 0, 0));
+        let noon = TimeZone::system().to_timestamp(noon).unwrap();
+        let show = |hours: i64| brief(noon + jiff::SignedDuration::from_hours(hours), noon);
+        assert_eq!(show(0), "12:00");
+        assert_eq!(show(24).split(' ').count(), 2);
+        assert_eq!(show(24 * 9).split(' ').count(), 3);
+        assert_eq!(show(24 * 400).split('-').count(), 3);
+        assert!(
+            [0, 24, 24 * 9, 24 * 400]
+                .iter()
+                .all(|h| show(*h).len() <= 12)
+        );
     }
 
     #[test]

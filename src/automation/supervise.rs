@@ -3,6 +3,7 @@
 use super::{
     push,
     runs::{Outcome, Run},
+    service,
     store::{Store, failed},
 };
 use crate::{live::Live, sessions, state_file::StateFile};
@@ -326,7 +327,7 @@ impl Supervisor {
                     // The session is closing: there may be only a second.
                     let note = match which {
                         SIGHUP => CLOSED,
-                        _ => "Stopped by slc",
+                        _ => "Ended on request",
                     };
                     if which == SIGTERM && !self.done {
                         self.log(false);
@@ -363,10 +364,7 @@ impl Supervisor {
 /// A variable that belongs to this process or to what started it.
 fn private(name: &str) -> bool {
     name.starts_with("SUBLINE_CODE_") && name != "SUBLINE_CODE_STATE_DIR"
-        || matches!(
-            name,
-            "SLC_AUTO_SERVICE" | "INVOCATION_ID" | "JOURNAL_STREAM" | "SYSTEMD_EXEC_PID"
-        )
+        || service::VARS.contains(&name)
 }
 
 pub fn run(name: &str, id: u64) -> Result<(), String> {

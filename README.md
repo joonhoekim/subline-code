@@ -175,7 +175,7 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
 
 ### Automations
 
-`slc auto` keeps agents and programs that start at set times, such as a nightly update in a worktree of its own. See [automations](docs/automations.md).
+`slc auto` keeps agents and programs that start at set times, such as a nightly update in a worktree of its own. `slc auto service install` turns the schedule on once, with a timer of yours in systemd or launchd. Press `A` in the workbench to see what runs next, how the last run went and what it printed. See [automations](docs/automations.md).
 
 ### Changes
 

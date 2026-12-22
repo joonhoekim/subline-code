@@ -45,3 +45,12 @@ and reuse it only to retry identical input after an uncertain response.
   `--approve-env`, `--approve-archive` or `--text` on your own.
 - Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
   `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
+
+## Automations
+
+- An automation starts an agent or a program at set times. Add, change or
+  remove one only when the user asks for it. `slc auto --help` has every
+  option, and `slc auto list --json` shows what there is.
+- Read a result with `slc auto runs NAME --json` and `slc auto logs NAME`.
+- `slc auto service install` is the user's to run. If `slc auto list` says that
+  nothing starts automations on time, tell the user the command.

@@ -8,7 +8,9 @@ use crate::{
         Changes, Definition, Program, Store,
         runner::{self, Claim},
         runs::Run,
-        schedule, supervise,
+        schedule, scheduler,
+        service::{self, Service},
+        supervise,
     },
     project_settings::Stores,
     sessions::clean,
@@ -18,6 +20,7 @@ use jiff::Timestamp;
 use serde_json::{Value as Json, json};
 use std::{ffi::OsString, path::Path};
 use toml_edit::{Array, Value};
+use unicode_width::UnicodeWidthStr;
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc auto list [--json]
@@ -26,7 +29,9 @@ slc auto edit NAME [SCHEDULE] [OPTIONS]
 slc auto show NAME [--json]
 slc auto enable|disable|remove NAME
 slc auto run|runs NAME [--json]
-slc auto logs|stop NAME [RUN]",
+slc auto logs|stop NAME [RUN]
+slc auto service install|uninstall|status
+slc auto tick|serve",
     notes: "auto starts an agent or a program at set times. See auto --help.",
     own_help: true,
     claims: |args| args[0] == "auto" || args[0] == "__auto",
@@ -42,6 +47,15 @@ const HELP: &str =
        slc auto runs [NAME]           past runs and their results
        slc auto logs NAME [RUN]       what a run printed, by default the last
        slc auto stop NAME [RUN]       end a run and its session
+
+       slc auto service install       start automations on time, with a timer of
+                                      yours in systemd or launchd. It shows what
+                                      it writes and asks. --dry-run only shows,
+                                      --yes does not ask
+       slc auto service uninstall     remove the timer again
+       slc auto service status        whether anything starts them
+       slc auto serve                 start them from this terminal instead
+       slc auto tick                  start what is due now. The timer calls it
 
 Schedule, one of
   --cron 'M H D M W'     minute, hour, day, month and weekday, such as
@@ -113,6 +127,15 @@ fn run(args: &[OsString]) -> Result<()> {
         "runs" => runs(&store, rest),
         "logs" => logs(&store, rest),
         "stop" => stop(&store, rest),
+        "service" => service(&store, rest),
+        "tick" | "serve" => {
+            ensure!(rest.is_empty(), "{op} takes no options");
+            if op == "serve" {
+                return scheduler::serve(&store).map_err(one_line);
+            }
+            scheduler::tick(&store);
+            Ok(())
+        }
         _ => bail!("Unexpected {op:?}. See slc auto --help"),
     }
 }
@@ -189,6 +212,11 @@ fn run_text(store: &Store, name: &str, run: &Run) -> String {
     parts.join("  ")
 }
 
+/// By display width, because a name can have wide characters.
+fn pad(name: &str, width: usize) -> String {
+    format!("{name}{}", " ".repeat(width.saturating_sub(name.width())))
+}
+
 fn print(json: &Json) {
     println!("{json:#}");
 }
@@ -209,23 +237,24 @@ fn list(store: &Store, args: &[OsString]) -> Result<()> {
     if all.is_empty() {
         eprintln!("No automations. Add one with slc auto add. See slc auto --help");
     }
-    let width = all
-        .iter()
-        .map(|(n, _)| n.chars().count())
-        .max()
-        .unwrap_or(0);
+    let width = all.iter().map(|(n, _)| n.width()).max().unwrap_or(0);
+    let any = all.iter().any(|(_, d)| d.as_ref().is_ok_and(|d| d.enabled));
     for (name, loaded) in all {
         match loaded {
             Ok(d) => println!(
-                "{name:width$}  {:3}  next {}  ·  last {}  ·  {}  ·  {}",
+                "{}  {:3}  next {}  ·  last {}  ·  {}  ·  {}",
+                pad(&name, width),
                 if d.enabled { "on" } else { "off" },
                 store.next_text(&d, now),
                 last(store, &name).map_or("none".into(), |r| r.text()),
                 d.schedule.key(),
                 clean(&d.summary())
             ),
-            Err(e) => println!("{name:width$}  !    {}", clean(&e)),
+            Err(e) => println!("{}  !    {}", pad(&name, width), clean(&e)),
         }
+    }
+    if any {
+        hint(store);
     }
     Ok(())
 }
@@ -394,6 +423,9 @@ fn report(store: &Store, d: &Definition, json: bool) {
         print(&details(store, d, now));
     } else {
         println!("{}  ·  next {}", d.name, store.next_text(d, now));
+        if d.enabled {
+            hint(store);
+        }
     }
 }
 
@@ -551,10 +583,10 @@ fn runs(store: &Store, args: &[OsString]) -> Result<()> {
     if rows.is_empty() {
         eprintln!("No runs yet");
     }
-    let width = rows.iter().map(|(n, _)| n.chars().count()).max();
+    let width = rows.iter().map(|(n, _)| n.width()).max();
     let width = width.unwrap_or(0);
     for (name, run) in &rows {
-        println!("{name:width$}  {}", run_text(store, name, run));
+        println!("{}  {}", pad(name, width), run_text(store, name, run));
     }
     Ok(())
 }
@@ -615,4 +647,95 @@ fn stop(store: &Store, args: &[OsString]) -> Result<()> {
     runner::stop(store, &name, &run).map_err(one_line)?;
     println!("Ended run {} of {name}", run.id);
     Ok(())
+}
+
+/// Automations are easily added and then never start.
+fn hint(store: &Store) {
+    if !scheduler::on(store) {
+        eprintln!(
+            "Nothing starts automations on time yet. Turn it on with slc auto service install"
+        );
+    }
+}
+
+fn service(store: &Store, args: &[OsString]) -> Result<()> {
+    let words: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("?")).collect();
+    let service = Service::user().map_err(one_line)?;
+    match words[..] {
+        ["install", ref options @ ..] => {
+            let known = |o: &&str| ["--dry-run", "--yes"].contains(o);
+            ensure!(
+                options.iter().all(known),
+                "Unexpected option. See slc auto --help"
+            );
+            let files = service.files().map_err(one_line)?;
+            for (path, text) in &files {
+                println!("{}\n", path.display());
+                for line in text.lines() {
+                    println!("    {line}");
+                }
+                println!();
+            }
+            if options.contains(&"--dry-run") {
+                return Ok(());
+            }
+            if !options.contains(&"--yes") {
+                ensure!(
+                    terminal::present(),
+                    "Nothing was written. To write these files and turn the timer on, add --yes"
+                );
+                let question = "Write these files and turn the timer on?";
+                ensure!(terminal::agrees(question)?, "Nothing was written");
+            }
+            // Turning it on must not start what was due before.
+            let new = !scheduler::on(store);
+            let now = Timestamp::now();
+            if new {
+                for (_, d) in store.list().map_err(one_line)? {
+                    if let Ok(d) = d {
+                        store.restart(&d, now).map_err(one_line)?;
+                    }
+                }
+            }
+            service.install(&files, &service::call).map_err(one_line)?;
+            println!("Automations now start on time while you are logged in.");
+            if cfg!(target_os = "linux") {
+                println!("To start them without a login too, run loginctl enable-linger");
+            }
+            Ok(())
+        }
+        ["uninstall"] => {
+            let gone = service.uninstall(&service::call).map_err(one_line)?;
+            if gone.is_empty() {
+                println!("The timer was not installed");
+            }
+            for path in gone {
+                println!("Removed {}", path.display());
+            }
+            Ok(())
+        }
+        ["status"] | ["status", "--json"] => {
+            let timer = service.active(&service::call);
+            if words.len() == 2 {
+                print(
+                    &json!({"timer": timer, "installed": service::installed(), "serve": scheduler::serving(store)}),
+                );
+                return Ok(());
+            }
+            println!(
+                "{}",
+                match (timer, service::installed(), scheduler::serving(store)) {
+                    (true, ..) => "The timer starts automations on time",
+                    (_, _, true) => "slc auto serve starts automations on time",
+                    (_, true, _) => {
+                        "The timer is installed but not running. Run slc auto service install again"
+                    }
+                    _ =>
+                        "Nothing starts automations on time. Turn it on with slc auto service install",
+                }
+            );
+            Ok(())
+        }
+        _ => bail!("Use slc auto service install, uninstall or status"),
+    }
 }

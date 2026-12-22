@@ -195,6 +195,7 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &automations::OPEN,
     &files::OPEN,
     &search::SHOW,
     &search::NEXT,

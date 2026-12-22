@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subline_terminal_proto::{
     self as wire, Act, Activity, Notice, Request, SessionId, SessionInfo, Size, Teller, Told,
@@ -16,6 +16,8 @@ use subline_terminal_proto::{
 struct Desk {
     base: PathBuf,
     daemon: Option<Child>,
+    /// A daemon that a tick started.
+    pid: Option<String>,
     _temp: tempfile::TempDir,
 }
 
@@ -28,6 +30,9 @@ impl Drop for Desk {
         if let Some(daemon) = &mut self.daemon {
             let _ = daemon.kill();
             let _ = daemon.wait();
+        }
+        if let Some(pid) = &self.pid {
+            let _ = Command::new("kill").arg(pid).status();
         }
     }
 }
@@ -68,6 +73,23 @@ impl Desk {
         rows.into_iter().filter(|s| s.ended.is_none()).collect()
     }
 
+    /// Make a run of `name` due since `minutes`.
+    fn due(&self, name: &str, minutes: i64) {
+        let path = self
+            .base
+            .join("state/automations")
+            .join(name)
+            .join("schedule.json");
+        let mut marks: Value = serde_json::from_str(&read(&path)).unwrap();
+        let every = self.json(&["show", name])["schedule"].clone();
+        assert_eq!(every, "every 1h");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let set = now.as_secs() as i64 - (60 + minutes) * 60;
+        marks["since"] = set.into();
+        marks["done"] = set.into();
+        fs::write(&path, marks.to_string()).unwrap();
+    }
+
     /// What an agent's hook tells the terminal.
     fn tell(&self, session: u64, state: Activity) {
         let mut socket = self.socket();
@@ -102,6 +124,7 @@ impl Desk {
         let desk = Self {
             base: temp.path().canonicalize().unwrap(),
             daemon: None,
+            pid: None,
             _temp: temp,
         };
         fs::create_dir(desk.base.join("bin")).unwrap();
@@ -554,4 +577,239 @@ fn an_agents_turn_ends_the_run_and_its_unused_session_goes_with_the_next() {
     desk.ok(&["run", "night"]);
     desk.ends("night", "succeeded");
     assert!(two.join("work").exists(), "a changed worktree stays");
+}
+
+#[test]
+fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
+    let desk = Desk::new();
+    let pushed = desk.base.join("pushed");
+    desk.program(
+        "subline-terminal",
+        &format!(
+            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
+             printf '%s|' \"$@\" >> '{}'",
+            pushed.display()
+        ),
+    );
+    desk.ok(&[
+        "add",
+        "x",
+        "--every",
+        "1h",
+        "--folder",
+        "repo",
+        "--late",
+        "10m",
+        "--check",
+        "test -e go",
+        "--",
+        "true",
+    ]);
+    desk.ok(&["tick"]);
+    assert_eq!(desk.json(&["runs", "x"]), serde_json::json!([]));
+    desk.due("x", 5);
+    desk.ok(&["tick"]);
+    assert_eq!(desk.last("x")["result"], "not-needed");
+    fs::write(desk.base.join("repo/go"), "").unwrap();
+    desk.due("x", 5);
+    // There is no daemon, and a private socket never starts one.
+    assert!(errors(&desk.auto(&["tick"])).contains("run 2 of x failed"));
+    assert_eq!(desk.last("x")["result"], "failed");
+    assert_eq!(
+        read(&pushed),
+        "push|--title|x|Run 2 failed. See slc auto runs x|"
+    );
+    desk.due("x", 20);
+    desk.ok(&["tick"]);
+    let run = desk.last("x");
+    assert_eq!((&run["run"], &run["result"]), (&3.into(), &"missed".into()));
+    // A run that was going when the computer stopped.
+    let path = desk.base.join("state/automations/x/runs.json");
+    let mut runs: Value = serde_json::from_str(&read(&path)).unwrap();
+    runs["runs"][2]["outcome"] = "running".into();
+    fs::write(&path, runs.to_string()).unwrap();
+    desk.ok(&["tick"]);
+    desk.ok(&["tick"]);
+    assert_eq!(desk.last("x")["result"], "interrupted");
+    assert_eq!(read(&pushed).matches("Run 3 interrupted").count(), 1);
+    desk.ok(&["disable", "x"]);
+    desk.due("x", 5);
+    desk.ok(&["tick"]);
+    assert_eq!(desk.last("x")["run"], 3);
+}
+
+#[test]
+fn serve_runs_alone_and_ends_on_a_signal() {
+    let desk = Desk::new();
+    desk.ok(&[
+        "add", "x", "--every", "1h", "--folder", "repo", "--", "true",
+    ]);
+    desk.due("x", 5);
+    let on = |desk: &Desk| desk.json(&["service", "status"])["serve"].clone();
+    assert_eq!(on(&desk), false);
+    assert!(errors(&desk.auto(&["list"])).contains("slc auto service install"));
+    let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+    let mut serve = cmd
+        .args(["auto", "serve"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("a run", || {
+        desk.json(&["runs", "x"])[0]["result"] == "failed"
+    });
+    assert_eq!(on(&desk), true);
+    assert_eq!(errors(&desk.auto(&["list"])), "");
+    assert!(desk.refused(&["serve"]).contains("already running"));
+    let pid = serve.id().to_string();
+    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(serve.wait().unwrap().success());
+    assert_eq!(on(&desk), false);
+}
+
+/// The real check of the files, which loads no unit. It wants to know the
+/// units that systemd itself has, which NixOS keeps elsewhere.
+#[cfg(target_os = "linux")]
+fn verify(desk: &Desk, units: &Path) {
+    let path = std::env::var_os("PATH").unwrap();
+    let tool = std::env::split_paths(&path).map(|dir| dir.join("systemd-analyze"));
+    let Some(tool) = tool.filter_map(|t| t.canonicalize().ok()).next() else {
+        eprintln!("systemd-analyze is not here");
+        return;
+    };
+    let root = tool.ancestors().nth(2).unwrap();
+    let own = ["lib/systemd/user", "example/systemd/user"].map(|dir| root.join(dir));
+    let Some(own) = own.iter().find(|dir| dir.join("basic.target").exists()) else {
+        eprintln!("the units of systemd are not beside {}", tool.display());
+        return;
+    };
+    let output = desk
+        .command(tool)
+        .env(
+            "SYSTEMD_UNIT_PATH",
+            format!("{}:{}", units.display(), own.display()),
+        )
+        .args(["--user", "--man=no", "verify"])
+        .args([units.join("slc-auto.service"), units.join("slc-auto.timer")])
+        .output()
+        .unwrap();
+    // It reports an unknown key without failing.
+    let text = errors(&output);
+    assert!(
+        output.status.success() && !text.contains("slc-auto"),
+        "{text}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_timer_is_shown_first_installed_on_request_and_removed_completely() {
+    let desk = Desk::new();
+    let units = desk.base.join("config/systemd/user");
+    let wants = units.join("timers.target.wants");
+    // Never the real one.
+    desk.program(
+        "systemctl",
+        &format!(
+            "echo \"$*\" >> '{base}/calls'\n\
+             [ -e '{base}/broken' ] && echo no bus >&2 && exit 1\n\
+             case \"$2\" in\n\
+             enable) mkdir -p '{wants}'; ln -sf ../slc-auto.timer '{wants}/';;\n\
+             disable) rm '{wants}/slc-auto.timer';;\n\
+             esac",
+            base = desk.base.display(),
+            wants = wants.display()
+        ),
+    );
+    desk.ok(&[
+        "add", "x", "--every", "1h", "--folder", "repo", "--", "true",
+    ]);
+    desk.due("x", 5);
+    let shown = desk.ok(&["service", "install", "--dry-run"]);
+    assert!(shown.contains("slc-auto.timer") && shown.contains("auto tick"));
+    assert!(desk.refused(&["service", "install"]).contains("--yes"));
+    assert!(!units.exists() && !desk.base.join("calls").exists());
+
+    fs::write(desk.base.join("broken"), "").unwrap();
+    assert!(
+        desk.refused(&["service", "install", "--yes"])
+            .contains("no bus")
+    );
+    assert_eq!(fs::read_dir(&units).unwrap().count(), 0);
+    fs::remove_file(desk.base.join("broken")).unwrap();
+
+    desk.ok(&["service", "install", "--yes"]);
+    let unit = read(&units.join("slc-auto.service"));
+    assert!(unit.contains(&format!("XDG_CONFIG_HOME={}/config", desk.base.display())));
+    let path = unit.lines().find(|l| l.contains("PATH=")).unwrap();
+    assert!(path.contains(desk.base.join("bin").to_str().unwrap()));
+    assert!(!path.contains("/nix/store"), "{path}");
+    let status = desk.json(&["service", "status"]);
+    assert_eq!(
+        (&status["timer"], &status["installed"]),
+        (&true.into(), &true.into())
+    );
+    // What was due before the timer was turned on stays undone.
+    desk.ok(&["tick"]);
+    assert_eq!(desk.json(&["runs", "x"]), serde_json::json!([]));
+
+    verify(&desk, &units);
+    desk.ok(&["service", "uninstall"]);
+    let left: Vec<_> = fs::read_dir(&units)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left, ["timers.target.wants"]);
+    assert_eq!(fs::read_dir(&wants).unwrap().count(), 0);
+    assert!(desk.ok(&["service", "uninstall"]).contains("not installed"));
+}
+
+#[test]
+#[ignore = "needs a matching subline-terminald on PATH"]
+#[cfg(target_os = "linux")]
+fn a_tick_of_the_service_starts_the_daemon_beside_it_and_two_ticks_start_one_run() {
+    let mut desk = Desk::new();
+    // In place of the real one: the same program, and its number.
+    desk.program(
+        "systemd-run",
+        &format!(
+            "echo $$ > '{base}/daemon-pid'\n\
+             env > '{base}/daemon-env'\n\
+             while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+            base = desk.base.display()
+        ),
+    );
+    desk.ok(&[
+        "add", "x", "--every", "1h", "--folder", "repo", "--", "sleep", "600",
+    ]);
+    desk.due("x", 5);
+    fs::create_dir(desk.base.join("run")).unwrap();
+    let socket = desk.base.join("xdg/subline-terminal");
+    let ticks: Vec<_> = (0..3)
+        .map(|_| {
+            let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
+            // Every folder that decides on the default socket is private.
+            cmd.env_remove("SUBLINE_TERMINAL_SOCKET")
+                .env("XDG_RUNTIME_DIR", desk.base.join("run"))
+                .env("SLC_AUTO_SERVICE", "systemd")
+                .env("INVOCATION_ID", "1")
+                .args(["auto", "tick"]);
+            cmd.stderr(Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    for tick in ticks {
+        let output = tick.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(errors(&output), "");
+    }
+    let pid = read(&desk.base.join("daemon-pid"));
+    desk.pid = Some(pid.trim().to_owned());
+    let env = read(&desk.base.join("daemon-env"));
+    assert!(!env.contains("SLC_AUTO_SERVICE") && !env.contains("INVOCATION_ID"));
+    assert!(socket.exists());
+    until("running", || desk.last("x")["result"] == "running");
+    assert_eq!(desk.json(&["runs", "x"]).as_array().unwrap().len(), 1);
+    desk.ok(&["stop", "x"]);
+    assert_eq!(desk.last("x")["result"], "stopped");
 }

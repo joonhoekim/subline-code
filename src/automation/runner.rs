@@ -41,6 +41,20 @@ pub struct Claim {
 }
 
 impl Claim {
+    pub fn new(store: &Store, definition: Definition, id: u64, hold: Hold) -> Self {
+        Self {
+            store: store.clone(),
+            definition,
+            id,
+            manual: false,
+            hold,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.definition.name
+    }
+
     /// Claim a run a person asks for.
     pub fn by_hand(store: &Store, d: &Definition, now: Timestamp) -> Result<Self, String> {
         let dir = store.lock(&d.name)?;
@@ -57,11 +71,8 @@ impl Claim {
         let hold = store.hold(&d.name, id)?;
         dir.save(store, &mut runs)?;
         Ok(Self {
-            store: store.clone(),
-            definition: d.clone(),
-            id,
             manual: true,
-            hold,
+            ..Self::new(store, d.clone(), id, hold)
         })
     }
 

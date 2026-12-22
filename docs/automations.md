@@ -67,3 +67,45 @@ The check runs with `sh` in the automation's folder for up to a minute. It asks 
 The last 50 runs that started are kept with their output, and the last 20 that did not. They are private files in `~/.local/state/subline-code/automations`. A run names the agent's conversation and the command that opens it again, where the agent told the terminal. The conversation itself is not copied.
 
 A run that fails is sent with `subline-terminal push` where the terminal has that command. The message has the automation's name, the number of the run and its result, and never any output.
+
+## Starting on time
+
+slc has no program that is always running. Turn the schedule on once:
+
+```sh
+slc auto service install
+```
+
+It shows the files it is about to write, asks, and turns on a timer that calls `slc auto tick` every minute: a user unit of systemd in `~/.config/systemd/user` on Linux, a launchd agent in `~/Library/LaunchAgents` on macOS. `--dry-run` only shows the files. `slc auto service status` says whether anything starts automations, and `slc auto service uninstall` removes the files and the timer. Times from before the timer was turned on are not made up.
+
+Where neither exists, `slc auto serve` does the same from a terminal until you end it. Both can run at once: a time is marked as handled under a lock before its run starts, so no run starts twice.
+
+The files hold the path of slc and a few variables of the shell that installed them, among them `PATH`, `SHELL`, the language and the `XDG` folders. Install again after you change these. Other variables of your shell, such as a key for a service, are not there. Give them to a project in its settings, or read them in the program itself.
+
+On Linux the timer runs while you are logged in. `loginctl enable-linger` keeps it, and what it starts, without a login.
+
+### Updates and Nix
+
+The timer calls slc by a path that stays the same, such as `~/.local/bin/slc` or a link in a profile. The next minute after an update already uses the new version, and a run that is going keeps the one it began with. A path in `/nix/store` is never written, because a garbage collection could remove it after an update. If slc is only known by such a path, the installation refuses and says so. Folders of the store are left out of `PATH` too.
+
+### A computer that was asleep
+
+The timer comes back as soon as the computer wakes. A run that is less late than `late` allows, an hour unless you say otherwise, then starts. If several times passed, only the last one counts. A run that is later than that is recorded as `missed`.
+
+If the terminal's daemon is not running, a run starts it as slt does. Under systemd it gets a scope of its own, so that it and your sessions do not depend on the timer.
+
+## In the workbench
+
+Press `A`, or right-click a project and choose **Automations…**. The page shows each automation with its schedule, its next run and its last result, and says what went wrong where a run failed.
+
+| Key | On the list | On the runs of one automation |
+| --- | --- | --- |
+| `Enter` | Shows its runs | Shows what the run printed |
+| `Space` | Turns it on or off | |
+| `n` | Starts a run now | Starts a run now |
+| `o` | Opens the last session of its runs | Opens the session of the run |
+| `s` | Ends that session, after a question | Ends the run, after a question |
+| `e` | Opens its file in your editor | |
+| `Esc` | Closes the page | Goes back to the list |
+
+A session opens in the worktree of its run, so the project has to be in the project list.

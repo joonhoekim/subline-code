@@ -181,7 +181,7 @@ impl Drop for Hold {
     }
 }
 
-fn open(path: &Path, create: bool) -> io::Result<File> {
+pub fn open(path: &Path, create: bool) -> io::Result<File> {
     File::options()
         .read(true)
         .write(create)
@@ -249,6 +249,23 @@ impl Store {
             }
         }
         Ok(runs)
+    }
+
+    /// Write down the runs that were lost since, and return their numbers.
+    pub fn settle(&self, name: &str) -> Result<Vec<u64>, String> {
+        let lost = |runs: Runs| -> Vec<u64> {
+            let lost = runs.runs.iter().filter(|r| self.lost(name, r));
+            lost.map(|r| r.id).collect()
+        };
+        if lost(self.read_runs(name)?).is_empty() {
+            return Ok(vec![]);
+        }
+        let dir = self.lock(name)?;
+        let lost = lost(self.read_runs(name)?);
+        if !lost.is_empty() {
+            dir.save(self, &mut dir.runs(self)?)?;
+        }
+        Ok(lost)
     }
 
     /// Change one run. A run whose automation was removed is left alone.
@@ -355,6 +372,8 @@ mod tests {
         assert!(!store.run_file("n", 2, "log").exists());
         drop((hold, dir));
         assert_eq!(outcomes()[0], Outcome::Interrupted);
+        assert_eq!(store.settle("n").unwrap(), [1]);
+        assert_eq!(store.settle("n").unwrap(), [0; 0]);
         store
             .update("n", 1, |r| r.finish(Outcome::Stopped, ""))
             .unwrap();

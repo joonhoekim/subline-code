@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     config_dir,
+    project_settings::Stores,
     state_file::{Directory, StateFile},
     tasks,
 };
@@ -105,6 +106,15 @@ impl Store {
     pub fn user() -> Result<Self, String> {
         let config = config_dir().ok_or("No settings directory")?;
         let state = tasks::state_dir().map_err(|e| e.to_string())?;
+        Ok(Self {
+            config: config.join("automations"),
+            state: state.join("automations"),
+        })
+    }
+
+    /// Beside the project settings of the window.
+    pub fn beside(stores: &Stores) -> Result<Self, String> {
+        let (config, state) = stores.folders().ok_or("No settings or state directory")?;
         Ok(Self {
             config: config.join("automations"),
             state: state.join("automations"),
@@ -241,12 +251,16 @@ impl Store {
         })
     }
 
+    /// The marks as they were written.
+    pub fn marked(&self, name: &str) -> Option<Marks> {
+        let bytes = MARKS.read(&self.folder(name)).ok().flatten()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
     /// A changed schedule, or one turned on again, starts from the moment of
     /// the change: a person may edit the file without a command.
     pub fn marks(&self, definition: &Definition, now: Timestamp) -> Marks {
-        let kept = MARKS.read(&self.folder(&definition.name)).ok().flatten();
-        let kept = kept.and_then(|bytes| serde_json::from_slice::<Marks>(&bytes).ok());
-        let mut marks = match kept {
+        let mut marks = match self.marked(&definition.name) {
             Some(marks) if marks.schedule == definition.schedule.key() && marks.on => marks,
             _ => {
                 let changed = self.path(&definition.name).metadata();
@@ -281,14 +295,14 @@ impl Store {
     pub fn remove(&self, name: &str) -> Result<(), String> {
         let config = Directory::config(&self.config).and_then(Directory::lock);
         let _config = config.map_err(|e| failed(&self.config, e))?;
-        let state = self.lock(name)?;
+        // Held to the end, so that no scheduler starts it meanwhile.
+        let _state = self.lock(name)?;
         if let Some(run) = self.runs(name)?.iter().find(|r| self.open(name, r.id)) {
             return Err(format!(
                 "Run {} still has a session. End it with slc auto stop {name}",
                 run.id
             ));
         }
-        drop(state);
         let path = self.path(name);
         fs::remove_file(&path).map_err(|e| failed(&path, e))?;
         let folder = self.folder(name);
