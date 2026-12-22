@@ -18,7 +18,9 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
 }
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
+    let body = super::staging::footer(f, layout, app, body);
     let w = app.current();
+    let marks = app.marks();
     let report = &w.changes;
     let rows = w.change_rows();
     if rows.lines.is_empty() {
@@ -78,10 +80,16 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
     for (area, line) in body.rows().skip(pinned).zip(first..rows.lines.len()) {
         let entry = &rows.lines[line];
         let marked = app.focus_right && selected == Some(line);
-        if marked {
+        let chosen =
+            matches!(entry.node, Node::File) && marks.contains(&report.items[entry.index].key);
+        if marked || chosen {
             paint(f, area, theme::get().selected);
         }
+        if chosen {
+            row(f, cut(area, 0, 1), 0, "✓".fg(theme::get().mint));
+        }
         let area = cut(area, 1, area.width);
+        let area = super::staging::row_button(f, layout, w, area, line);
         match &entry.node {
             Node::Repo(_) | Node::Section(_) => heading(f, layout, w, area, line, false),
             Node::Directory(_) | Node::File => {

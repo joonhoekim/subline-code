@@ -4,8 +4,8 @@
 pub(crate) use crate::{
     Action, App, Page, Panel, add,
     app::{
-        ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ViewAction,
-        WorktreeAction,
+        ChangeAction, FileAction, ProjectAction, SessionAction, StagingAction, TabAction,
+        ViewAction, WorktreeAction,
     },
     catalog, context_menu, dock, picker, saved,
     sessions::Session,
@@ -203,4 +203,36 @@ pub fn pointer_at((column, row): (u16, u16), kind: MouseEventKind) -> Event {
         kind,
         modifiers: KeyModifiers::NONE,
     })
+}
+
+/// The window's text, one line per row.
+pub fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let frame = terminal
+        .draw(|frame| app.layout = ui::draw(frame, app))
+        .unwrap();
+    let row = |y| (0..width).map(move |x| (x, y));
+    (0..height)
+        .map(|y| row(y).map(|p| frame.buffer[p].symbol()).collect())
+        .collect()
+}
+
+/// Run the window's background work until something holds.
+pub fn wait_until(app: &mut App, updates: &mut crate::sync::Updates, done: impl Fn(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(app) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out: {:?}",
+            screen(app, 120, 24)
+        );
+        app.tick();
+        updates.tick(app);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    draw(
+        app,
+        app.layout.screen.width.max(44),
+        app.layout.screen.height.max(10),
+    );
 }

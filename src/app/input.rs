@@ -47,6 +47,7 @@ impl App {
         if self.trees.is_empty() {
             return self.empty_window(e);
         }
+        self.check_writing();
         if let Event::Mouse(m) = e {
             return self.pointer(m);
         }
@@ -67,6 +68,9 @@ impl App {
             }
             return Ok(true);
         }
+        if self.is_writing() && !self.layout.body.is_empty() {
+            return self.commit_input(e);
+        }
         if let Some(result) = self.find_input(&e) {
             return result;
         }
@@ -79,10 +83,10 @@ impl App {
         }
     }
 
-    fn key(&mut self, k: KeyEvent) -> Result<bool, String> {
+    pub fn key(&mut self, k: KeyEvent) -> Result<bool, String> {
         let action = commands::find(self, &k);
         if action == Some(Action::Quit) {
-            return Ok(false);
+            return self.act(Action::Quit);
         }
         if self.layout.body.is_empty() {
             return Ok(true);

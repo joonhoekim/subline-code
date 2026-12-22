@@ -1,4 +1,4 @@
-use super::{Options, worktree};
+use super::{Options, observe, stall_lines, worktree};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
@@ -6,9 +6,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_core::{Store, events::Event};
+use subline_core::{
+    Scope, Store,
+    events::{Event, Want},
+};
 
-pub(crate) fn run(db: &Store, mut options: Options) -> Result<()> {
+/// Between two looks at the sessions while waiting.
+const LOOK: Duration = Duration::from_secs(2);
+
+pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     let after = options.take("--after")?;
     let timeout = Duration::from_secs(
         options
@@ -24,6 +30,11 @@ pub(crate) fn run(db: &Store, mut options: Options) -> Result<()> {
         .map(worktree)
         .transpose()?;
     let as_json = options.flag("--json");
+    let want = if options.flag("--attention") {
+        Want::Attention
+    } else {
+        Want::All
+    };
     options.done()?;
 
     let mut tail = db.event_tail()?;
@@ -40,11 +51,19 @@ pub(crate) fn run(db: &Store, mut options: Options) -> Result<()> {
     );
     let start = Instant::now();
     let mut scanned = after;
+    // A cursor of now comes before this look, so a stall it finds is in the batch.
+    let scope = Scope {
+        lead: None,
+        root: root.clone(),
+    };
+    observe::pass(db, &scope)?;
+    let mut looked = Instant::now();
+    tail = db.event_tail()?;
     let events = loop {
         // Sample before filtering. If nothing matches, only skip sequences
         // already visible at that point, never a concurrent commit.
         if tail > scanned {
-            let events = db.events(scanned, root.as_deref())?;
+            let events = db.events_of(scanned, root.as_deref(), want)?;
             if !events.is_empty() {
                 break events;
             }
@@ -55,11 +74,16 @@ pub(crate) fn run(db: &Store, mut options: Options) -> Result<()> {
             break Vec::new();
         }
         thread::sleep(remaining.min(Duration::from_millis(100)));
+        if looked.elapsed() >= LOOK {
+            observe::pass(db, &scope)?;
+            looked = Instant::now();
+        }
         tail = db.event_tail()?;
     };
 
     let cursor = events.last().map_or(after, |e| e.seq);
-    print_batch(&events, cursor, as_json)
+    print_batch(&events, cursor, as_json)?;
+    super::seen(db, &events.iter().map(|e| e.seq).collect::<Vec<_>>())
 }
 
 fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
@@ -68,10 +92,20 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
         let events: Vec<_> = events
             .iter()
             .map(|e| {
-                json!({
+                let mut event = json!({
                     "seq": e.seq, "kind": e.kind, "task": e.task,
                     "run": e.run, "question": e.question,
-                })
+                });
+                if let Some(message) = e.message {
+                    event["message"] = json!(message);
+                }
+                if let Some(stall) = &e.stall {
+                    event["stall"] = json!({
+                        "kind": stall.kind, "reason": stall.reason,
+                        "untrusted_screen": stall.screen,
+                    });
+                }
+                event
             })
             .collect();
         let result = json!({"cursor": cursor, "timed_out": events.is_empty(), "events": events});
@@ -85,7 +119,13 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
             if let Some(question) = event.question {
                 write!(out, "  Q{question}")?;
             }
+            if let Some(message) = event.message {
+                write!(out, "  M{message}")?;
+            }
             writeln!(out)?;
+            if let Some(stall) = &event.stall {
+                write!(out, "{}", stall_lines(stall))?;
+            }
         }
         if events.is_empty() {
             writeln!(out, "timeout")?;
