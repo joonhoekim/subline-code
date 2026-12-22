@@ -3,10 +3,19 @@
 use crate::{Failure, curl};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 /// The longest message, in UTF-16 units.
 pub const MESSAGE: usize = 4096;
+/// The longest text below a file, in UTF-16 units.
+pub const CAPTION: usize = 1024;
+/// The largest file a bot can get and send, and the largest one shown as a
+/// picture, in bytes.
+pub const GET: u64 = 20 * 1000 * 1000;
+pub const SEND: u64 = 50 * 1000 * 1000;
+pub const PICTURE: u64 = 10 * 1000 * 1000;
+/// How long a file may take.
+const FILE_TIME: Duration = Duration::from_secs(180);
 /// The longest data of a button, in bytes.
 pub const DATA: usize = 64;
 
@@ -33,7 +42,7 @@ pub struct Update {
 pub enum What {
     Message(Message),
     Press(Press),
-    /// Anything slc has no use for, such as a picture or a group.
+    /// Anything slc has no use for, such as a sticker or a group.
     Other,
 }
 
@@ -41,13 +50,25 @@ pub enum What {
 pub struct Message {
     pub chat: i64,
     pub name: String,
+    /// What was written, also below a file.
     pub text: String,
+    pub file: Option<File>,
+    /// Files that were sent together arrive as messages with the same mark.
+    pub album: Option<String>,
     /// When it was sent, in seconds since the Unix epoch.
     pub date: i64,
     /// The message it answers.
     pub reply_to: Option<i64>,
     /// Somebody else may have written it.
     pub forwarded: bool,
+}
+
+/// A file that waits to be got. The sender's program names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct File {
+    pub id: String,
+    pub name: String,
+    pub size: Option<u64>,
 }
 
 /// A button below a message of the bot.
@@ -98,6 +119,33 @@ fn private(chat: &Value) -> Option<i64> {
     (chat["type"] == "private").then_some(id)
 }
 
+fn file(value: &Value) -> Option<File> {
+    let of = |file: &Value, name: &str| {
+        Some(File {
+            id: file["file_id"].as_str()?.into(),
+            name: file["file_name"].as_str().unwrap_or(name).into(),
+            size: file["file_size"].as_u64(),
+        })
+    };
+    // The same picture in several sizes, the largest last.
+    let sizes = value["photo"].as_array().into_iter().flatten().rev();
+    let photo = sizes
+        .filter_map(|size| of(size, "photo.jpg"))
+        .find(|file| file.size.is_none_or(|size| size <= GET));
+    let kinds = [
+        // An animation comes as a document too, for older programs.
+        ("document", "file"),
+        ("video", "video.mp4"),
+        ("audio", "audio.mp3"),
+        ("voice", "voice.ogg"),
+        ("video_note", "video.mp4"),
+    ];
+    photo.or_else(|| {
+        let mut kinds = kinds.iter();
+        kinds.find_map(|(kind, name)| of(&value[*kind], name))
+    })
+}
+
 fn message(value: &Value) -> Option<Message> {
     let chat = private(&value["chat"])?;
     let from = &value["from"];
@@ -105,10 +153,17 @@ fn message(value: &Value) -> Option<Message> {
     if from["id"].as_i64() != Some(chat) || from["is_bot"] == true {
         return None;
     }
+    let file = file(value);
+    let text = value["text"].as_str().or(value["caption"].as_str());
+    if text.is_none() && file.is_none() {
+        return None;
+    }
     Some(Message {
         chat,
         name: from["first_name"].as_str().unwrap_or_default().into(),
-        text: value["text"].as_str()?.into(),
+        text: text.unwrap_or_default().into(),
+        file,
+        album: value["media_group_id"].as_str().map(Into::into),
         date: value["date"].as_i64()?,
         reply_to: value["reply_to_message"]["message_id"].as_i64(),
         forwarded: !(value["forward_origin"].is_null() && value["forward_date"].is_null()),
@@ -146,13 +201,17 @@ impl Bot {
         }
     }
 
-    fn call(&self, method: &str, body: Value, time: Duration) -> Result<Value, Failure> {
-        let url = format!("{}/bot{}/{method}", self.server, self.token);
-        let hide = |text: String| text.replace(&self.token, "TOKEN");
-        let answer = curl::post(&url, &body.to_string(), time).map_err(|e| match e {
-            Failure::Network(why) => Failure::Network(hide(why)),
-            other => other,
-        })?;
+    fn hide(&self, text: &str) -> String {
+        text.replace(&self.token, "TOKEN")
+    }
+
+    /// What comes of `ask`, which gets the address of a method.
+    fn result(
+        &self,
+        method: &str,
+        ask: impl FnOnce(&str) -> Result<Vec<u8>, Failure>,
+    ) -> Result<Value, Failure> {
+        let answer = self.ask(&format!("bot{}/{method}", self.token), ask)?;
         let answer: Answer = serde_json::from_slice(&answer)
             .map_err(|_| Failure::Network("the answer is not from the Bot API".into()))?;
         if answer.ok {
@@ -160,8 +219,23 @@ impl Bot {
         }
         Err(match answer.parameters.and_then(|p| p.retry_after) {
             Some(seconds) => Failure::Busy(seconds),
-            None => Failure::Refused(answer.error_code, hide(answer.description)),
+            None => Failure::Refused(answer.error_code, self.hide(&answer.description)),
         })
+    }
+
+    fn ask(
+        &self,
+        path: &str,
+        ask: impl FnOnce(&str) -> Result<Vec<u8>, Failure>,
+    ) -> Result<Vec<u8>, Failure> {
+        ask(&format!("{}/{path}", self.server)).map_err(|e| match e {
+            Failure::Network(why) => Failure::Network(self.hide(&why)),
+            other => other,
+        })
+    }
+
+    fn call(&self, method: &str, body: Value, time: Duration) -> Result<Value, Failure> {
+        self.result(method, |url| curl::post(url, &body.to_string(), time))
     }
 
     fn quick(&self, method: &str, body: Value) -> Result<Value, Failure> {
@@ -195,12 +269,68 @@ impl Bot {
             "link_preview_options": { "is_disabled": true },
         });
         if !buttons.is_empty() {
-            let row = |b: &Button| json!([{ "text": b.label, "callback_data": b.data }]);
-            let rows: Vec<_> = buttons.iter().map(row).collect();
-            body["reply_markup"] = json!({ "inline_keyboard": rows });
+            body["reply_markup"] = keyboard(buttons);
         }
         let sent = self.quick("sendMessage", body)?;
         Ok(sent["message_id"].as_i64().unwrap_or_default())
+    }
+
+    /// Put another text and other buttons in place of a message's. The phone
+    /// makes no sound for it.
+    pub fn edit(
+        &self,
+        chat: i64,
+        message: i64,
+        text: &str,
+        buttons: &[Button],
+    ) -> Result<(), Failure> {
+        let body = json!({
+            "chat_id": chat,
+            "message_id": message,
+            "text": text,
+            "link_preview_options": { "is_disabled": true },
+            "reply_markup": keyboard(buttons),
+        });
+        self.quick("editMessageText", body).map(drop)
+    }
+
+    /// The bytes of a file somebody sent, at most `GET` of them.
+    pub fn get(&self, file: &File) -> Result<Vec<u8>, Failure> {
+        let found = self.quick("getFile", json!({ "file_id": file.id }))?;
+        let path = found["file_path"].as_str().unwrap_or_default();
+        // It becomes part of an address, beside the token.
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
+        if path.is_empty() || !path.bytes().all(plain) || path.split('/').any(|p| p == "..") {
+            return Err(Failure::Network("the service named no file".into()));
+        }
+        self.ask(&format!("file/bot{}/{path}", self.token), |url| {
+            curl::get(url, GET, FILE_TIME)
+        })
+    }
+
+    /// Send a file with a text below it. As a picture it is shown in the chat,
+    /// made smaller by the service.
+    pub fn send_file(
+        &self,
+        chat: i64,
+        path: &Path,
+        name: &str,
+        text: &str,
+        picture: bool,
+    ) -> Result<(), Failure> {
+        let (method, field) = match picture {
+            true => ("sendPhoto", "photo"),
+            false => ("sendDocument", "document"),
+        };
+        let chat = chat.to_string();
+        let mut fields = vec![("chat_id", chat.as_str())];
+        if !text.is_empty() {
+            fields.push(("caption", text));
+        }
+        self.result(method, |url| {
+            curl::post_file(url, &fields, (field, path, name), FILE_TIME)
+        })
+        .map(drop)
     }
 
     /// Take the buttons off a message.
@@ -214,6 +344,12 @@ impl Bot {
         self.quick("answerCallbackQuery", json!({ "callback_query_id": press }))
             .map(drop)
     }
+}
+
+fn keyboard(buttons: &[Button]) -> Value {
+    let row = |b: &Button| json!([{ "text": b.label, "callback_data": b.data }]);
+    let rows: Vec<_> = buttons.iter().map(row).collect();
+    json!({ "inline_keyboard": rows })
 }
 
 /// Cut a text into messages, at the end of a line where there is one.
@@ -321,6 +457,36 @@ mod tests {
         for i in [1, 3, 4] {
             assert_eq!(updates[i].what, What::Other);
         }
+    }
+
+    #[test]
+    fn a_file_has_a_name_a_size_and_the_words_below_it() {
+        let read = |mut value: Value| {
+            value["chat"] = json!({"id": 5, "type": "private"});
+            value["from"] = json!({"id": 5});
+            value["date"] = json!(7);
+            message(&value)
+        };
+        let size = |id: &str, size: u64| json!({"file_id": id, "file_size": size});
+        let photo = json!([size("s", 9), size("m", 900), size("l", GET + 1)]);
+        let photo = read(json!({"photo": photo, "caption": "/send 1", "media_group_id": "g"}));
+        let photo = photo.unwrap();
+        assert_eq!(
+            (photo.text.as_str(), photo.album.as_deref()),
+            ("/send 1", Some("g"))
+        );
+        let file = photo.file.unwrap();
+        assert_eq!(
+            (file.id.as_str(), file.name.as_str(), file.size),
+            ("m", "photo.jpg", Some(900))
+        );
+        let document = read(json!({"document": {"file_id": "d", "file_name": "../a b"}})).unwrap();
+        assert_eq!(
+            (document.text.as_str(), document.file.unwrap().name.as_str()),
+            ("", "../a b")
+        );
+        assert!(read(json!({"sticker": {"file_id": "x"}})).is_none());
+        assert!(read(json!({"photo": []})).is_none());
     }
 
     #[test]
