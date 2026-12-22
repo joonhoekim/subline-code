@@ -372,7 +372,7 @@ fn launch_reply(root: &Path, reject: bool) -> thread::JoinHandle<()> {
             .unwrap();
         assert!(matches!(
             wire::read(&mut socket).unwrap(),
-            Some(Request::New { .. })
+            Some(Request::Make { .. })
         ));
         if reject {
             wire::write(&mut socket, &Notice::Error("spawn denied".into())).unwrap();

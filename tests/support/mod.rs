@@ -145,7 +145,7 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
     wire::write(&mut socket, &Request::Environment(vars)).unwrap();
     wire::write(
         &mut socket,
-        &Request::New {
+        &Request::Make {
             name: Some(name.into()),
             size: wire::Size {
                 cols: 80,
@@ -160,7 +160,7 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
     .unwrap();
     assert!(matches!(
         wire::read(&mut socket).unwrap(),
-        Some(Notice::Attached { .. })
+        Some(Notice::Made { .. })
     ));
 }
 

@@ -270,7 +270,7 @@ fn a_browser_ends_with_the_last_session_that_used_it() {
             &url,
             &file,
         ];
-        let request = Request::New {
+        let request = Request::Make {
             name: Some(name.into()),
             size: Size {
                 cols: 80,

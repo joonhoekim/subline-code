@@ -188,7 +188,7 @@ fn create_session(
     wire::write(&mut socket, &Request::Environment(vars))?;
     wire::write(
         &mut socket,
-        &Request::New {
+        &Request::Make {
             name: start.name,
             size: Size {
                 cols: 80,
@@ -200,15 +200,15 @@ fn create_session(
             command: start.command,
         },
     )?;
-    let Notice::Attached { name } = receive(&mut socket)? else {
-        return Err(io::Error::other("Could not start the session"));
-    };
-    // Resolve the ID while attached so a rename or exit cannot silently
-    // redirect us to another session that took the same name.
-    wire::write(&mut socket, &Request::List)?;
-    let id = attached_id(&mut socket, name)?;
-    wire::write(&mut socket, &Request::Detach)?;
-    Ok(id)
+    // Nobody shows it yet, so that a program that ends at once stays in the
+    // list with its output.
+    loop {
+        match receive(&mut socket)? {
+            Notice::Made { id, .. } => return Ok(id.0),
+            // Another change of the daemon can be told first.
+            _ => continue,
+        }
+    }
 }
 
 /// Add `NAME=value` entries in place of any with the same name.
@@ -222,23 +222,6 @@ pub(crate) fn replace_vars(vars: &mut Vec<Vec<u8>>, new: &[Vec<u8>]) {
     let mut last: Vec<_> = last.cloned().collect();
     last.reverse();
     vars.extend(last);
-}
-
-fn attached_id(socket: &mut impl io::Read, mut name: String) -> io::Result<u64> {
-    loop {
-        match receive(socket)? {
-            Notice::Attached { name: new } => name = new,
-            Notice::Exited(_) => return Err(io::Error::other("The session ended at once")),
-            Notice::Sessions(list) => {
-                return list
-                    .into_iter()
-                    .find(|s| s.name == name && s.ended.is_none() && s.attached > 0)
-                    .map(|s| s.id.0)
-                    .ok_or_else(|| io::Error::other("The session is unavailable"));
-            }
-            _ => {}
-        }
-    }
 }
 
 type Snapshot = Vec<wire::SessionInfo>;
@@ -692,34 +675,22 @@ mod tests {
     }
 
     #[test]
-    fn creation_follows_rename_and_refuses_a_reused_name_after_exit() {
-        let mut original = entry(5, None, None, None);
-        original.attached = 1;
-        let mut replacement = entry(9, None, None, None);
-        replacement.attached = 1;
-        replacement.name = "abel".into();
-        for exited in [true, false] {
-            let mut peer = std::collections::VecDeque::new();
-            let change = if exited {
-                Notice::Exited(wire::Exit { code: Some(0) })
-            } else {
-                Notice::Attached {
-                    name: original.name.clone(),
-                }
-            };
-            wire::write(&mut peer, &change).unwrap();
-            wire::write(
-                &mut peer,
-                &Notice::Sessions(vec![replacement.clone(), original.clone()]),
-            )
-            .unwrap();
-            let id = attached_id(&mut peer, "abel".into());
-            if exited {
-                assert!(id.is_err());
-            } else {
-                assert_eq!(id.unwrap(), 5);
-            }
-        }
+    fn a_session_is_made_without_being_shown_by_who_makes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ours, mut theirs) = Stream::pair().unwrap();
+        let made = Notice::Made {
+            id: wire::SessionId(5),
+            name: "abel".into(),
+        };
+        wire::write(&mut theirs, &Notice::Sessions(vec![])).unwrap();
+        wire::write(&mut theirs, &made).unwrap();
+        let id = create_session(dir.path(), Start::default(), || Ok(ours)).unwrap();
+        assert_eq!(id, 5);
+        let environment = wire::read(&mut theirs).unwrap();
+        assert!(matches!(environment, Some(Request::Environment(_))));
+        let asked = wire::read(&mut theirs).unwrap();
+        assert!(matches!(asked, Some(Request::Make { .. })), "{asked:?}");
+        assert!(matches!(wire::read::<Request>(&mut theirs), Ok(None)));
     }
 
     #[test]
