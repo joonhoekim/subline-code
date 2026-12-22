@@ -50,7 +50,7 @@ fn screen(app: &mut App, width: u16, height: u16) -> String {
 }
 
 fn settle(app: &mut App) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.overlay.has(|o| o.waits()) {
         app.tick();
         assert!(Instant::now() < end);

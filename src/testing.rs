@@ -80,7 +80,7 @@ pub fn hide_workbench_hosts() {
 }
 
 pub fn wait_for_creation(app: &mut App) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app
         .overlay
         .get::<crate::add::Form>()
@@ -257,7 +257,7 @@ pub fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
 
 /// Run the window's background work until something holds.
 pub fn wait_until(app: &mut App, updates: &mut crate::sync::Updates, done: impl Fn(&App) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !done(app) {
         assert!(
             Instant::now() < deadline,

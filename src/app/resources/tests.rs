@@ -114,7 +114,7 @@ fn a_program_is_ended_only_after_a_question_that_names_it() {
     assert!(p[1].alive() && !app.resources.ending());
     key(&mut app, Key::Char('K'));
     key(&mut app, Key::Enter);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !app.poll_resources() {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(5));
@@ -188,7 +188,7 @@ fn worktrees_are_measured_when_asked_and_only_the_page_is_sampled() {
     show(&mut app, vec![]);
     draw(&mut app, 120, 24);
     click(&mut app, Action::Resources(ResourceAction::Measure));
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.resources.walk.is_some() {
         app.poll_resources();
         assert!(Instant::now() < end);

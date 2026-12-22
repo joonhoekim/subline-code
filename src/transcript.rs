@@ -1,20 +1,29 @@
 //! Conversation records that agents save on this machine, shown as turns.
-//! A record is read from its end in parts, and nothing of it is kept on disk.
+//! A record of lines is read from its end in parts. Other kinds are read whole.
+//! Nothing of either is kept on disk here.
 mod claude;
 mod codex;
-mod entries;
+mod edits;
+pub mod entries;
+pub mod excerpt;
 pub mod find;
+pub(crate) mod gemini;
 pub mod job;
-mod layout;
+pub mod layout;
 mod markdown;
+pub(crate) mod opencode;
 mod reader;
 pub mod stopped;
 pub mod view;
+pub(crate) mod whole;
 
 use crate::agents::resume;
 pub(crate) use layout::wrap;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Longer texts are cut, with a note of how much is missing.
 const TEXT_LIMIT: usize = 256 * 1024;
@@ -40,6 +49,11 @@ pub enum Event {
         failed: bool,
         diff: Arc<str>,
     },
+    /// What a call changed, told apart from its result.
+    Edit {
+        id: String,
+        diff: Arc<str>,
+    },
     Note(String),
     Error(String),
     /// Repeated for each part of one answer, so `answer` tells them apart.
@@ -63,30 +77,82 @@ pub trait Format: Sync {
     fn decode(&self, record: &Value) -> Decoded;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Claude,
     Codex,
+    Gemini,
+    OpenCode,
 }
 
 impl Kind {
-    /// The format of a reported conversation, when slc can read it.
-    pub fn of(resume: Option<&str>, transcript: Option<&str>) -> Option<Self> {
-        let of =
-            |resume, transcript| match resume::conversation(resume, transcript)?.program.as_str() {
-                "claude" => Some(Self::Claude),
-                "codex" => Some(Self::Codex),
-                _ => None,
-            };
-        transcript?;
-        of(resume, None).or_else(|| of(None, transcript))
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Gemini, Self::OpenCode];
+
+    /// The agent's id in the list of known agents.
+    pub fn agent(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Gemini => "gemini",
+            Self::OpenCode => "opencode",
+        }
     }
 
-    fn format(self) -> &'static dyn Format {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini CLI",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    pub fn named(agent: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.agent() == agent)
+    }
+
+    /// The format of a file, by how its agent names it.
+    fn of_file(path: &Path) -> Option<Self> {
+        if let Some(found) = resume::conversation(None, path.to_str()) {
+            return Self::named(&found.program);
+        }
+        let folder = path.parent()?;
+        let extension = path.extension().and_then(|e| e.to_str());
+        if folder.file_name()? == "chats" && matches!(extension, Some("json" | "jsonl")) {
+            Some(Self::Gemini)
+        } else {
+            (folder.extension()? == "db").then_some(Self::OpenCode)
+        }
+    }
+
+    /// Where the record of a reported conversation is and its format, when slc
+    /// can read it. Nothing is looked up on the disk.
+    pub fn of(resume: Option<&str>, transcript: Option<&str>) -> Option<(PathBuf, Self)> {
+        let wanted = resume::conversation(resume, None);
+        let kind = wanted.as_ref().and_then(|w| Self::named(&w.program));
+        let path = match transcript {
+            Some(path) => PathBuf::from(path),
+            // It reports no file, because all of its conversations are in one.
+            None if kind == Some(Self::OpenCode) => opencode::database()?.join(wanted?.id),
+            None => return None,
+        };
+        let kind = kind.or_else(|| Self::of_file(&path))?;
+        path.is_absolute().then_some((path, kind))
+    }
+
+    pub(crate) fn format(self) -> &'static dyn Format {
         match self {
             Self::Claude => &claude::Claude,
             Self::Codex => &codex::Codex,
+            Self::Gemini => &gemini::Gemini,
+            Self::OpenCode => &opencode::OpenCode,
         }
+    }
+
+    /// Whether earlier parts of the record can change, so that a position is
+    /// the number of a message and not a place in the file.
+    fn whole(self) -> bool {
+        matches!(self, Self::Gemini | Self::OpenCode)
     }
 }
 
@@ -177,3 +243,4 @@ fn arguments(input: &Value) -> Arc<str> {
 
 #[cfg(test)]
 mod tests;
+pub mod turns;

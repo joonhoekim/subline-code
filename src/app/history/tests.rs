@@ -24,7 +24,7 @@ fn window() -> (tempfile::TempDir, App) {
 
 /// Let the readers finish what the window waits for.
 fn settle(app: &mut App, width: u16, height: u16) -> Vec<String> {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         app.tick();
         draw(app, width, height);

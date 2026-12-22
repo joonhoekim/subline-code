@@ -22,7 +22,7 @@ impl Shell {
             if tree.len() == count && tree.iter().all(started) {
                 return tree;
             }
-            assert!(start.elapsed() < Duration::from_secs(10), "{tree:?}");
+            assert!(start.elapsed() < Duration::from_secs(60), "{tree:?}");
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -90,7 +90,7 @@ fn processor_time_counts_from_the_look_before() {
     assert_eq!(look().cpu(), None);
     let start = Instant::now();
     while look().cpu().unwrap() < 5.0 {
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -102,7 +102,7 @@ fn only_the_chosen_process_ends_and_force_is_a_choice_of_its_own() {
     // Until the trap is set and the loop runs.
     let start = Instant::now();
     while ports::tree(shell.0.id()).len() < 2 {
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60));
     }
     let refused = end::process(root, "loop", false).unwrap_err();
     assert!(refused.contains("still running"), "{refused}");

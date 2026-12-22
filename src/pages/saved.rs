@@ -21,6 +21,8 @@ pub enum Saved {
         number: u64,
     },
     Pull {},
+    Past {},
+    Tokens {},
     /// The folder of the checkout, or empty for the worktree itself.
     Commit(PathBuf),
     History(PathBuf),
@@ -43,13 +45,16 @@ enum Known {
     Issues {},
     Issue { number: u64 },
     Pull {},
+    Past {},
+    Tokens {},
     Commit(PathBuf),
     Branch(PathBuf),
     History(PathBuf),
 }
 
-const KNOWN: [&str; 10] = [
-    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Commit", "Branch", "History",
+const KNOWN: [&str; 12] = [
+    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Past", "Tokens", "Commit",
+    "Branch", "History",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -72,6 +77,8 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Issues {} => Self::Issues {},
                 Known::Issue { number } => Self::Issue { number },
                 Known::Pull {} => Self::Pull {},
+                Known::Past {} => Self::Past {},
+                Known::Tokens {} => Self::Tokens {},
                 Known::Commit(dir) => Self::Commit(dir),
                 Known::History(dir) => Self::History(dir),
                 Known::Branch(dir) => Self::Branch(dir),
@@ -103,6 +110,8 @@ mod tests {
             r#"{"Issues":{}}"#,
             r#"{"Issue":{"number":12}}"#,
             r#"{"Pull":{}}"#,
+            r#"{"Past":{}}"#,
+            r#"{"Tokens":{}}"#,
         ] {
             let saved: Saved = serde_json::from_str(text).unwrap();
             assert!(!matches!(saved, Saved::Unknown(_)), "{text}");

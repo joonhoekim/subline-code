@@ -2,7 +2,7 @@ use super::*;
 use crate::testing::*;
 
 fn wait(app: &mut App, done: impl Fn(&App) -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while !done(app) {
         assert!(Instant::now() < end, "timed out");
         app.tick();

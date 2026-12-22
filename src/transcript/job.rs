@@ -3,6 +3,7 @@ use super::{
     Kind,
     reader::{self, Id, Line, Record},
     view::View,
+    whole,
 };
 use crate::{
     App, Page,
@@ -60,6 +61,8 @@ pub struct Request {
 pub enum Change {
     None,
     Replace,
+    /// The same record with other contents. The position stays.
+    Refresh,
     Before,
     After,
 }
@@ -85,7 +88,12 @@ pub struct Reply {
 impl Request {
     pub fn read(self) -> Reply {
         Reply {
-            result: self.load().map_err(|e| e.to_string()),
+            result: if self.kind.whole() {
+                whole::load(&self)
+            } else {
+                self.load()
+            }
+            .map_err(|e| e.to_string()),
             path: self.path,
             serial: self.serial,
             have: self.have,
@@ -99,8 +107,16 @@ impl Request {
         let have = self
             .have
             .filter(|h| h.id == record.id && h.end <= record.len);
-        let Some(have) = have else {
-            return self.latest(&mut record);
+        let known = have.is_some();
+        let have = match (have, &self.want) {
+            (Some(have), _) => have,
+            // Nothing is loaded, and the place to look from is known.
+            (None, Want::Find { from, .. }) => Range {
+                id: record.id,
+                start: *from,
+                end: *from,
+            },
+            (None, _) => return self.latest(&mut record),
         };
         let same = |record: &mut Record, target| -> io::Result<Loaded> {
             Ok(Loaded {
@@ -152,6 +168,9 @@ impl Request {
         let end = record.complete()?;
         let from = from.min(end);
         let Some(target) = record.search(from, back, end, &self.cancel, wanted)? else {
+            if !known {
+                return self.latest(&mut record);
+            }
             return same(&mut record, None);
         };
         if (have.start..have.end).contains(&target) {

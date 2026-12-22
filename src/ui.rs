@@ -1,7 +1,7 @@
 use crate::app::{
     AgentAction, ChangeAction, Command, DecisionAction, ExplorerAction, FileAction, ForgeAction,
-    IncomingAction, ProjectAction, ResourceAction, SearchAction, SessionAction, TabAction,
-    ViewAction, WorktreeAction, command,
+    IncomingAction, PastAction, ProjectAction, ResourceAction, SearchAction, SessionAction,
+    TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -251,6 +251,14 @@ fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect, copying: bool) 
     cut(line, 0, if end > 10 { end } else { 0 })
 }
 
+/// The way from the sessions of the worktree to every conversation.
+fn agents_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
+    let end = line.width.saturating_sub(4 + 8);
+    let action = Action::Past(PastAction::Search);
+    layout.button(f, cut(line, end, 8), "Search", false, action);
+    cut(line, 0, if end > 15 { end } else { 0 })
+}
+
 fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
     let a = layout.right;
@@ -293,6 +301,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             line = files_toolbar(f, layout, line, app.explorer.stops());
             app.explorer.progress().unwrap_or("EXPLORER".into())
         } else {
+            line = agents_toolbar(f, layout, line);
             "CONVERSATIONS".into()
         };
         row(
