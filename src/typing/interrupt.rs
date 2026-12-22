@@ -1,5 +1,5 @@
 //! Stop the turn of an agent with the key that its user would press.
-use super::{KEYS_APART, Typing, Who, Why, ready};
+use super::{HELD, KEYS_APART, Typing, Who, Why, ready};
 use crate::{
     sessions,
     tasks::{
@@ -95,6 +95,7 @@ pub fn interrupt(stream: &mut Stream, to: &Place, program: &str) -> Result<Inter
         Ok(None) => return Ok(Interrupted::Resting),
         Ok(Some(_)) => {}
     }
+    let held = Instant::now();
     match keys.hold(stream)? {
         (true, _) => {}
         (false, true) => return Ok(Interrupted::Refused(Why::Draft)),
@@ -107,22 +108,63 @@ pub fn interrupt(stream: &mut Stream, to: &Place, program: &str) -> Result<Inter
         Ok(Err(why)) => Ok(Err(Interrupted::Refused(why))),
         Err(e) => Err(e),
     };
-    keys.release(stream);
-    let (since, record) = match pressed? {
-        Ok(pressed) => pressed,
-        Err(outcome) => return Ok(outcome),
+    let (since, record) = match pressed {
+        Ok(Ok(pressed)) => pressed,
+        Ok(Err(outcome)) => {
+            keys.release(stream);
+            return Ok(outcome);
+        }
+        Err(e) => {
+            keys.release(stream);
+            return Err(e);
+        }
     };
-    let start = Instant::now();
-    while start.elapsed() < PROOF_WITHIN {
+    let proven = |s: &SessionInfo| {
+        rests(s, since) || record.as_ref().is_some_and(|r| r.seen().unwrap_or(false))
+    };
+    let mut outcome = settle(stream, to, held + HELD, proven);
+    keys.release(stream);
+    if matches!(outcome, Ok(Interrupted::Unproven)) {
+        outcome = settle(stream, to, held + PROOF_WITHIN, proven);
+    }
+    outcome
+}
+
+/// Look until the turn is over. The report comes a moment after the key, and
+/// until then the agent looks busy to everybody. So the hold stays for the first
+/// part of this, or a second sender would press again, and at rest that key
+/// opens a menu.
+fn settle(
+    stream: &mut Stream,
+    to: &Place,
+    until: Instant,
+    proven: impl Fn(&SessionInfo) -> bool,
+) -> Result<Interrupted> {
+    while Instant::now() < until {
         thread::sleep(KEYS_APART);
-        let Some(session) = look(stream, to)? else {
-            return Ok(Interrupted::Refused(Why::Gone));
-        };
-        if rests(&session, since) || record.as_ref().is_some_and(|r| r.seen().unwrap_or(false)) {
-            return Ok(Interrupted::Stopped);
+        match look(stream, to)? {
+            None => return Ok(Interrupted::Refused(Why::Gone)),
+            Some(session) if proven(&session) => return Ok(Interrupted::Stopped),
+            Some(_) => {}
         }
     }
     Ok(Interrupted::Unproven)
+}
+
+/// Press the key under a hold that began at `held`, and keep that until the
+/// agent rests or the hold is over.
+pub(super) fn escape_once(
+    stream: &mut Stream,
+    keys: &Typing<'_>,
+    to: &Place,
+    presses: usize,
+    held: Instant,
+) -> Result<()> {
+    let since = observe::now_ms();
+    escape(stream, keys, presses)?;
+    // The key went in, whatever is seen of it.
+    let _ = settle(stream, to, held + HELD, |s| rests(s, since));
+    Ok(())
 }
 
 /// When the key went in, and the record from just before it.
@@ -139,7 +181,7 @@ fn press(
 }
 
 /// Press Escape as the program in the session reads it.
-pub(super) fn escape(stream: &mut Stream, keys: &Typing<'_>, presses: usize) -> Result<()> {
+fn escape(stream: &mut Stream, keys: &Typing<'_>, presses: usize) -> Result<()> {
     let screen = observe::peek(stream, keys.id, 1);
     let apart =
         screen.is_some_and(|s| s.modes.kitty & (kitty::DISAMBIGUATE | kitty::ALL_AS_ESCAPES) != 0);

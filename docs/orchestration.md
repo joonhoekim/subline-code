@@ -208,7 +208,7 @@ An agent deep in its work runs none of those commands for a while. So `tell` als
 The agent reads the typed line after its turn. `slc task tell R1 'TEXT' --interrupt` stops that turn first, with the key a user would press: Escape for Claude Code, Codex and Gemini CLI, and twice for OpenCode.
 
 - The key goes in only while the agent reports through the slt hook that it is busy. At rest the key could open a menu, and at a permission request it would refuse it. Text that a person typed and did not submit also keeps it out.
-- The command says that the turn was stopped only once the agent reports rest or its record says that the turn was interrupted. After eight seconds without either it says so. Look at the session then, because the key is not sent again.
+- The command says that the turn was stopped only once the agent reports rest or its record says that the turn was interrupted. After eight seconds without either it says so. Look at the session then, because the key is not sent again. For the first seconds nothing else can type there, so two commands at once do not press twice.
 - The instruction is recorded in every case. The line follows as without the option, so a worker that was not stopped reads it after its turn.
 - A repeated request does not stop the turn that follows.
 

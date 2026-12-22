@@ -799,6 +799,10 @@ fn a_turn_is_stopped_once_with_the_agents_key_before_the_instruction() {
     tell(root, name, Activity::Busy);
     let told = interrupt(root, "four");
     until(|| stops(root) == 1);
+    // Its report takes a moment, in which nobody may press the key again.
+    let second = said(interrupt(root, "at the same time"));
+    assert!(second.contains("another program types there"), "{second}");
+    assert_eq!(stops(root), 1);
     let lines = typed(root, "1").len();
     tell(root, name, Activity::Idle);
     let said_four = said(told);

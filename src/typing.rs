@@ -250,6 +250,7 @@ pub fn stop(
         shell: false,
         from: None,
     };
+    let held = Instant::now();
     if !typing.hold(stream)?.0 {
         return Ok(Typed::Refused(Why::Held));
     }
@@ -259,7 +260,7 @@ pub fn stop(
             Ok(presses) => presses,
             Err(why) => return Ok(Typed::Refused(why)),
         };
-        interrupt::escape(stream, &typing, presses)?;
+        interrupt::escape_once(stream, &typing, place, presses, held)?;
         Ok(Typed::Sent)
     })();
     let _ = wire::write(stream, &Request::numbered(typing.id, Act::Release));
