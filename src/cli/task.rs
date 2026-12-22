@@ -4,7 +4,7 @@ use crate::{
     sessions::clean,
     tasks::{
         Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, id, is_worker,
-        preview, print_card, print_inbox, process_note, state_dir, watch, worktree,
+        place, preview, print_card, print_inbox, process_note, roster, state_dir, watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -23,6 +23,7 @@ const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SC
 slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS]
 slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
+slc task workers [--all] [--finished] [--repo DIR] [--json]
 slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
 slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
@@ -56,6 +57,8 @@ existing conversation when a decision needs user input. Offer choices and a
 reasoned recommendation when useful. Summarize verified outcomes and material
 risks in that conversation. Keep routine coordination and retries internal.
 Inbox and watch cover the task database unless --repo selects one worktree.
+Workers lists the runs started from this session with their process and activity,
+those that need the lead first. --all lists every lead's runs.
 Watch reads one batch of events after a sequence number. The default wait is zero.
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
@@ -72,6 +75,7 @@ const LEAD: &[(&str, usize)] = &[
     ("follow-up", 2),
     ("list", 0),
     ("inbox", 0),
+    ("workers", 0),
     ("watch", 0),
     ("show", 1),
     ("preview", 1),
@@ -186,6 +190,7 @@ fn run(args: &[OsString]) -> Result<()> {
         return worker::run(&mut db, &dir, binding, call);
     }
     match op {
+        "workers" => roster::run(&mut db, options)?,
         "watch" => watch::run(&db, options)?,
         "preview" => preview::run(&db, id(&pos[1], 'R')?, options)?,
         "new" | "follow-up" => {
@@ -279,6 +284,9 @@ fn run(args: &[OsString]) -> Result<()> {
             let task = id(&pos[1], 'T')?;
             let root = db.task(task)?.root;
             let claim = db.claim_with_limit(task, command, limit, &key)?;
+            if claim.ticket.is_some() {
+                place::lead(&mut db, claim.id)?;
+            }
             dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
             println!("R{}", claim.id)
         }

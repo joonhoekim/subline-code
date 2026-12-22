@@ -1,13 +1,16 @@
 -- Installed on existing databases too. Only subsequent transitions are recorded.
+-- The triggers below write every kind. A list of allowed kinds here would need a
+-- new table for each addition.
 CREATE TABLE task_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL CHECK(kind IN (
-    'create','start','register','ask','reply','delivery','ack','review','accepted','stopped','ready'
-  )),
+  kind TEXT NOT NULL,
   task INTEGER NOT NULL REFERENCES tasks(id),
   run INTEGER REFERENCES runs(id),
-  question INTEGER REFERENCES questions(id)
+  question INTEGER REFERENCES questions(id),
+  -- NULL for events recorded before times were kept.
+  at_ms INTEGER DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER))
 );
+CREATE INDEX events_of_run ON task_events(run, seq);
 
 CREATE TRIGGER event_create AFTER INSERT ON tasks BEGIN
   INSERT INTO task_events(kind,task) VALUES('create',NEW.id);

@@ -44,6 +44,25 @@ Replace `PROGRAM ARG` with a trusted local worker program and its arguments. The
 
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
+## Worker list
+
+`slc task workers` answers what every worker is at. Those that need the lead come first, each with the reason and the command that helps.
+
+```text
+2 need attention · 1 working · 0 stopped · 4 accepted  (--finished lists all)
+R2  T2  running  busy 12s  #14 alive  output 1s ago  last ask 40s ago  tabs: Keep focus on the active tab
+    question  Q1  Which tab should retain focus?
+      slc task reply Q1 'ANSWER'
+```
+
+| Part | Meaning |
+| --- | --- |
+| `busy`, `waiting`, `error`, `idle` | What the agent in the session reports through the slt hook, and for how long. Without a report, a known agent counts as busy while it writes output. `quiet` means a program that reports nothing wrote nothing for a few seconds. |
+| `alive`, `ended`, `unknown` | Whether the process that registered the run still exists. The process start time and the boot are compared too, so a reused session number or PID never counts. `unknown` means the run has no such record. |
+| `last KIND` | The newest event of the run and its age. |
+
+In a session the list holds the runs started from that session and everything delegated below them. `--all` lists every lead's runs, as does the command outside a session. Add `--finished` for stopped and accepted runs, `--repo DIR` for one worktree or `--json` for all fields. A lead that continues in another session no longer matches the session that started the runs. Use `--all` there.
+
 ## Following events
 
 An event tells the lead what changed while it was away. The inbox shows what still needs attention. To use both, take a cursor before reading the inbox. A change during the read may appear in both. Check the current task before acting.

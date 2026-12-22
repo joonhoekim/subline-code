@@ -1,10 +1,39 @@
 //! Committed task transitions for lead observers.
 use crate::Store;
 use anyhow::{Context, Result, ensure};
-use rusqlite::params;
+use rusqlite::{Transaction, params};
 use std::path::Path;
 
 pub const BATCH_SIZE: i64 = 256;
+
+/// Add the event log, or carry an earlier one over. Sequence numbers stay, so a
+/// cursor saved before the upgrade still works. A program from before the upgrade
+/// fires the new triggers and reads the same columns.
+pub(super) fn install(tx: &Transaction<'_>) -> Result<()> {
+    let old = tx.table_exists(None, "task_events")?;
+    if old && tx.column_exists(None, "task_events", "at_ms")? {
+        return Ok(());
+    }
+    if old {
+        let triggers = tx
+            .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'event_*'")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for name in triggers {
+            tx.execute_batch(&format!("DROP TRIGGER \"{name}\""))?;
+        }
+        tx.execute_batch("ALTER TABLE task_events RENAME TO earlier_events")?;
+    }
+    tx.execute_batch(include_str!("events.sql"))?;
+    if old {
+        tx.execute_batch(
+            "INSERT INTO task_events(seq,kind,task,run,question,at_ms)
+             SELECT seq,kind,task,run,question,NULL FROM earlier_events ORDER BY seq;
+             DROP TABLE earlier_events",
+        )?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Event {

@@ -20,9 +20,11 @@ mod dependencies;
 pub mod events;
 mod preview;
 mod read;
+mod supervision;
 pub use dependencies::Dependency;
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
+pub use supervision::{Assigned, Place, Scope};
 
 pub struct Store(Connection);
 pub struct Worker<'a> {
@@ -59,6 +61,10 @@ fn required(s: &str) -> Result<()> {
     Ok(())
 }
 
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().context("expected UTF-8 worktree path")
+}
+
 const FILE: &str = "tasks.sqlite3";
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -86,18 +92,22 @@ impl Store {
         if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?
         } else {
-            ensure!(version == 1, "unsupported database version {version}")
+            ensure!(
+                version == 1,
+                "the task database has format {version}, which a newer slc wrote. This slc reads format 1. Update it, or use the slc that wrote the database"
+            )
         }
         // Keep version 1 so workers launched before the upgrade can still report.
         if !tx.table_exists(None, "task_dependencies")? {
             tx.execute_batch(include_str!("dependencies.sql"))?;
         }
-        if !tx.table_exists(None, "task_events")? {
-            tx.execute_batch(include_str!("events.sql"))?;
-        }
         if !tx.table_exists(None, "delegations")? {
             tx.execute_batch(include_str!("delegation.sql"))?;
         }
+        if !tx.table_exists(None, "run_processes")? {
+            tx.execute_batch(include_str!("supervision.sql"))?;
+        }
+        events::install(&tx)?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (
                 run INTEGER PRIMARY KEY REFERENCES runs(id),

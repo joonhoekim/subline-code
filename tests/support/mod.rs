@@ -1,0 +1,151 @@
+//! Commands against a private daemon and store. Each test file uses a part.
+#![allow(dead_code)]
+use std::{
+    path::Path,
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use subline_terminal_proto::{
+    self as wire, Act, Activity, Notice, Request, SessionInfo, Teller, Told,
+};
+
+pub struct Daemon(pub Child);
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+pub fn isolated(root: &Path, program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    for (k, _) in std::env::vars_os() {
+        if k.as_encoded_bytes().starts_with(b"SUBLINE_") {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.current_dir(root)
+        .env("SUBLINE_CODE_STATE_DIR", root.join("state"))
+        .env("SUBLINE_TERMINAL_SOCKET", root.join("daemon.sock"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("xdg"))
+        .env("HOME", root)
+        .stdin(Stdio::null());
+    cmd
+}
+pub fn cli(root: &Path, args: &[&str]) -> Output {
+    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+pub fn ok(root: &Path, args: &[&str]) -> String {
+    let output = cli(root, args);
+    assert!(
+        output.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+pub fn until(mut test: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(12);
+    while !test() {
+        assert!(Instant::now() < end, "timed out waiting for worker");
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+/// A private daemon, ready to answer.
+pub fn daemon(root: &Path) -> Daemon {
+    let daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
+    until(|| root.join("daemon.sock").exists());
+    daemon
+}
+
+pub fn connect(root: &Path) -> wire::Stream {
+    let mut socket = wire::Stream::connect(root.join("daemon.sock")).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let version = wire::VERSION;
+    wire::write(&mut socket, &Request::Hello { version }).unwrap();
+    assert!(matches!(
+        wire::read(&mut socket).unwrap(),
+        Some(Notice::Hello { .. })
+    ));
+    socket
+}
+
+pub fn sessions(root: &Path) -> Vec<SessionInfo> {
+    let mut socket = connect(root);
+    wire::write(&mut socket, &Request::List).unwrap();
+    match wire::read(&mut socket).unwrap() {
+        Some(Notice::Sessions(list)) => list,
+        other => panic!("expected sessions, got {other:?}"),
+    }
+}
+
+pub fn session(root: &Path, name: &str) -> SessionInfo {
+    let mut found = None;
+    until(|| {
+        found = sessions(root)
+            .into_iter()
+            .find(|s| s.name == name && s.ended.is_none());
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// What an agent's hook tells about its session.
+pub fn tell(root: &Path, name: &str, state: Activity) {
+    let id = session(root, name).id;
+    let mut socket = connect(root);
+    let told = Told {
+        by: Teller::Hook,
+        ..Told::status(Some((state, String::new())))
+    };
+    wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
+    wire::write(&mut socket, &Request::List).unwrap();
+    assert!(matches!(
+        wire::read(&mut socket).unwrap(),
+        Some(Notice::Sessions(_))
+    ));
+}
+
+/// A session running `command`, as a person or an agent would have opened it.
+pub fn shell(root: &Path, name: &str, command: &[&str]) {
+    let mut socket = connect(root);
+    let mut vars: Vec<Vec<u8>> = isolated(root, "true")
+        .get_envs()
+        .filter_map(|(k, v)| {
+            let v = v?;
+            Some([k.as_encoded_bytes(), b"=", v.as_encoded_bytes()].concat())
+        })
+        .collect();
+    vars.push(format!("PATH={}", std::env::var("PATH").unwrap()).into_bytes());
+    wire::write(&mut socket, &Request::Environment(vars)).unwrap();
+    wire::write(
+        &mut socket,
+        &Request::New {
+            name: Some(name.into()),
+            size: wire::Size {
+                cols: 80,
+                rows: 24,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            cwd: Some(root.to_owned()),
+            command: command.iter().map(|s| s.to_string()).collect(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        wire::read(&mut socket).unwrap(),
+        Some(Notice::Attached { .. })
+    ));
+}

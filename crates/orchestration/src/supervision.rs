@@ -1,0 +1,159 @@
+//! Which process runs an assignment, who leads it, and what every run is at.
+use super::{Result, Store};
+use rusqlite::{OptionalExtension, params};
+use std::path::PathBuf;
+
+/// A session and the process it started with. A session number can be reused
+/// after the daemon restarts, a process identity cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The daemon's socket path, as the bytes of the path.
+    pub daemon: Vec<u8>,
+    pub session: u64,
+    pub process: String,
+}
+
+/// Which runs to list.
+#[derive(Clone, Debug, Default)]
+pub struct Scope {
+    /// Runs started by this lead and everything delegated below them.
+    pub lead: Option<i64>,
+    /// A canonical worktree.
+    pub root: Option<PathBuf>,
+}
+
+/// The current run of a task, with what the store knows about its progress.
+#[derive(Clone, Debug)]
+pub struct Assigned {
+    pub task: i64,
+    pub run: i64,
+    pub root: PathBuf,
+    pub goal: String,
+    pub owner: String,
+    pub state: String,
+    pub decision: Option<String>,
+    pub session: Option<String>,
+    /// Missing for a run whose supervisor did not record it.
+    pub place: Option<Place>,
+    /// The file name of the worker program.
+    pub program: Option<String>,
+    pub parent_run: Option<i64>,
+    pub started_ms: Option<i64>,
+    /// The newest event of this run.
+    pub last_event: Option<(String, Option<i64>)>,
+    /// The oldest question without an answer.
+    pub question: Option<(i64, String)>,
+    /// A reply the worker has not read or acknowledged.
+    pub unconfirmed_reply: Option<i64>,
+    /// Delegated tasks that still run or await review.
+    pub open_children: u32,
+}
+
+impl Store {
+    /// Remember which process answers for a run. Called by its supervisor.
+    pub fn runs_in(&mut self, run: i64, place: &Place, program: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO run_processes(run,daemon,process,program) VALUES(?,?,?,?)",
+            params![run, place.daemon, place.process, program],
+        )?;
+        Ok(())
+    }
+
+    pub fn find_lead(&self, place: &Place) -> Result<Option<i64>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT id FROM leads WHERE daemon=? AND session=? AND process=?",
+                params![place.daemon, place.session as i64, place.process],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn lead(&mut self, place: &Place) -> Result<i64> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO leads(daemon,session,process) VALUES(?,?,?)",
+            params![place.daemon, place.session as i64, place.process],
+        )?;
+        Ok(self.find_lead(place)?.expect("the lead was just recorded"))
+    }
+
+    /// The tree of `run` belongs to `lead` from now on.
+    pub fn set_lead(&mut self, run: i64, lead: i64) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO run_leads(root_run,lead)
+             SELECT root,?2 FROM run_roots WHERE run=?1",
+            params![run, lead],
+        )?;
+        Ok(())
+    }
+
+    /// The current run of every task in scope, the oldest first.
+    pub fn assigned(&self, scope: &Scope) -> Result<Vec<Assigned>> {
+        let root = scope
+            .root
+            .as_deref()
+            .map(|path| super::utf8(path))
+            .transpose()?;
+        let mut stmt = self.0.prepare_cached(
+            "SELECT t.id,r.id,t.root,t.goal,t.owner,r.state,r.decision,r.session,
+                p.daemon,p.process,p.program,d.parent_run,
+                (SELECT at_ms FROM task_events WHERE run=r.id AND kind='start'),
+                e.kind,e.at_ms,q.id,q.body,
+                (SELECT min(id) FROM questions
+                 WHERE run=r.id AND answer IS NOT NULL AND acknowledged=0),
+                (SELECT count(*) FROM delegations c JOIN tasks ct ON ct.id=c.task
+                 JOIN runs cr ON cr.id=ct.current_run
+                 WHERE c.parent_run=r.id AND cr.state IN ('starting','running','review'))
+             FROM tasks t JOIN runs r ON r.id=t.current_run
+             JOIN run_roots rr ON rr.run=r.id
+             LEFT JOIN run_leads l ON l.root_run=rr.root
+             LEFT JOIN run_processes p ON p.run=r.id
+             LEFT JOIN delegations d ON d.task=t.id
+             LEFT JOIN task_events e ON e.seq=(SELECT max(seq) FROM task_events WHERE run=r.id)
+             LEFT JOIN questions q ON q.id=(SELECT min(id) FROM questions
+                                            WHERE run=r.id AND answer IS NULL)
+             WHERE (?1 IS NULL OR l.lead=?1) AND (?2 IS NULL OR t.root=?2)
+             ORDER BY r.id",
+        )?;
+        let rows = stmt.query_map(params![scope.lead, root], |r| {
+            let session: Option<String> = r.get(7)?;
+            let place = match (
+                r.get::<_, Option<Vec<u8>>>(8)?,
+                session.as_ref().and_then(|s| s.parse().ok()),
+                r.get(9)?,
+            ) {
+                (Some(daemon), Some(session), Some(process)) => Some(Place {
+                    daemon,
+                    session,
+                    process,
+                }),
+                _ => None,
+            };
+            let kind: Option<String> = r.get(13)?;
+            let at = r.get(14)?;
+            let question: Option<i64> = r.get(15)?;
+            Ok(Assigned {
+                task: r.get(0)?,
+                run: r.get(1)?,
+                root: PathBuf::from(r.get::<_, String>(2)?),
+                goal: r.get(3)?,
+                owner: r.get(4)?,
+                state: r.get(5)?,
+                decision: r.get(6)?,
+                session,
+                place,
+                program: r.get(10)?,
+                parent_run: r.get(11)?,
+                started_ms: r.get(12)?,
+                last_event: kind.map(|kind| (kind, at)),
+                question: question
+                    .map(|id| r.get(16).map(|body| (id, body)))
+                    .transpose()?,
+                unconfirmed_reply: r.get(17)?,
+                open_children: r.get(18)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}

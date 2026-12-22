@@ -51,6 +51,14 @@ impl Process {
         Some(format!("{}:{boot}:{}", self.pid, self.start))
     }
 
+    /// Whether the process with this [`Self::identity`] still runs. None when the
+    /// system does not say. A reused PID or an earlier boot counts as ended.
+    pub fn runs(identity: &str) -> Option<bool> {
+        boot()?;
+        let pid = identity.split(':').next()?.parse().ok()?;
+        Some(Self::read(pid).and_then(Self::identity).as_deref() == Some(identity))
+    }
+
     pub fn current(self) -> bool {
         Self::read(self.pid) == Some(self)
     }
@@ -157,6 +165,8 @@ mod tests {
             Process::read(process.pid).unwrap().identity()
         );
         assert_ne!(process.identity(), stale.identity());
+        assert_eq!(Process::runs(&process.identity().unwrap()), Some(true));
+        assert_eq!(Process::runs(&stale.identity().unwrap()), Some(false));
         assert!(scan(&Roots::from([(7, stale)])).is_empty());
     }
 }

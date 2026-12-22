@@ -1,8 +1,11 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod bridge;
 pub(crate) mod browser;
+mod observe;
+pub(crate) mod place;
 pub(crate) mod preview;
 mod process;
+pub(crate) mod roster;
 pub(crate) mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};
@@ -320,7 +323,11 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
     let dir = state_dir()?;
     let mut db = Store::open(&dir)?;
     let token = db.register(run, &env::var("SUBLINE_CODE_TICKET")?, &session)?;
-    // This is supplementary evidence. An unavailable monitor leaves the status unknown.
+    // Both are supplementary evidence. Without them the status stays unknown.
+    if let Some(place) = place::of_supervisor(&session) {
+        let name = Path::new(program).file_name().unwrap_or_default();
+        let _ = db.runs_in(run, &place, &name.to_string_lossy());
+    }
     let mut monitor = None;
     let result = (|| -> Result<_> {
         let task = db.context(&Worker {
