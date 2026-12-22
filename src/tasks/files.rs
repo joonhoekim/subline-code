@@ -24,9 +24,10 @@ fn changed(root: &Path, here: &Path, name: &str) -> Result<String> {
         _ => path,
     };
     let within = real.strip_prefix(root).ok();
-    let within = within.filter(|p| p.components().all(|c| matches!(c, Component::Normal(_))));
-    let within =
-        within.with_context(|| format!("{name} is not inside the worktree {}", root.display()))?;
+    let normal = |p: &&Path| p.components().all(|c| matches!(c, Component::Normal(_)));
+    let within = within.filter(|p| !p.as_os_str().is_empty()).filter(normal);
+    let within = within
+        .with_context(|| format!("{name} is no file inside the worktree {}", root.display()))?;
     Ok(within.to_str().context("expected a UTF-8 path")?.into())
 }
 
@@ -68,7 +69,7 @@ mod tests {
         );
         assert_eq!(of("tree", "gone/x.rs").as_deref(), Some("gone/x.rs"));
         assert_eq!(of("link", "src/x.rs").as_deref(), Some("src/x.rs"));
-        for outside in ["../x", "/etc/passwd", "gone/../../x", ".."] {
+        for outside in ["../x", "/etc/passwd", "gone/../../x", "..", ".", ""] {
             assert_eq!(of("tree", outside), None, "{outside}");
         }
     }

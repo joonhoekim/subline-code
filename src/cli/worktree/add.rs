@@ -284,14 +284,20 @@ fn look_up(request: &mut Request, from: &str) -> Result<()> {
 
 /// An instruction from a file, or `-` for standard input.
 pub fn read(path: &str) -> Result<String> {
-    // One more than an argument can hold, so that a longer text is refused.
-    let mut text = String::new();
+    // More than an argument can hold.
+    const LIMIT: usize = 200_000;
+    let mut bytes = vec![];
     let result = if path == "-" {
-        io::stdin().take(200_000).read_to_string(&mut text)
+        io::stdin().take(LIMIT as u64).read_to_end(&mut bytes)
     } else {
-        File::open(path).and_then(|f| f.take(200_000).read_to_string(&mut text))
+        File::open(path).and_then(|f| f.take(LIMIT as u64).read_to_end(&mut bytes))
     };
     result.with_context(|| format!("Cannot read {path}"))?;
+    // Before the text is looked at, as the cut can go through a character.
+    ensure!(bytes.len() < LIMIT, "{path} is longer than {LIMIT} bytes");
+    let text = String::from_utf8(bytes)
+        .ok()
+        .with_context(|| format!("{path} is not UTF-8 text"))?;
     ensure!(!text.trim().is_empty(), "{path} is empty");
     Ok(text)
 }

@@ -55,6 +55,12 @@ fn a_text_comes_from_a_file_or_standard_input_as_it_is() {
     fs::write(root.join("empty"), "\n").unwrap();
     assert!(refused(root, &["task", "new", "--file", "empty"]).contains("empty"));
     assert!(refused(root, &["task", "new", "goal", "--file", "goal.md"]).contains("not both"));
+
+    // Longer than a text may be, and cut inside a character.
+    fs::write(root.join("long"), format!("x{}", "가".repeat(90_000))).unwrap();
+    assert!(refused(root, &["task", "new", "--file", "long"]).contains("is longer than"));
+    fs::write(root.join("bytes"), b"a\xff").unwrap();
+    assert!(refused(root, &["task", "new", "--file", "bytes"]).contains("not UTF-8"));
 }
 
 #[test]
