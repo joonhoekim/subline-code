@@ -2,6 +2,7 @@
 use super::*;
 
 use crate::{
+    held,
     project_settings::Script,
     projects::{self, Tree},
     remove,
@@ -103,15 +104,18 @@ impl WorktreeAction {
                 app.switch(i)?;
                 let tree = app.current().tree.clone();
                 let stores = app.stores.clone();
+                if let Some(from) = held::source(&tree.root).map_err(|e| clean(&e))? {
+                    app.overlay
+                        .open(held::dialog::Dialog::new(tree, from, stores));
+                    return Ok(());
+                }
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let settings = stores.load(&tree.project);
                     let _ = tx.send(match settings.script("setup") {
                         Script::Ready(text) => setup::start(&tree, &settings, &text, &After::Shell),
-                        Script::None => Err("No setup command. Add one with P".into()),
-                        Script::Unapproved(_) => {
-                            Err("The setup command waits for your approval. Read it with P".into())
-                        }
+                        Script::None => Err(setup::MISSING.into()),
+                        Script::Unapproved(_) => Err(setup::UNAPPROVED.into()),
                     });
                 });
                 app.starting = Some(rx);

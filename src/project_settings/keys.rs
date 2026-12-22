@@ -85,7 +85,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         name: "wait_for_setup",
-        label: "Agent waits for setup",
+        label: "Wait for setup",
         kind: Kind::Switch,
         description: "Start an agent after the setup command succeeded. With false it starts beside it.",
         default: "true",

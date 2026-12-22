@@ -15,6 +15,7 @@ pub mod local;
 pub mod log;
 pub mod problem;
 pub mod pull;
+mod quick;
 pub mod remote;
 pub mod run;
 pub mod status;

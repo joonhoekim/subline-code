@@ -136,6 +136,8 @@ pub struct Preview {
     selecting: select::Selecting,
     table: RefCell<Option<Table>>,
     picture: Option<picture::Picture>,
+    /// It begins like a picture, but cannot be read as one.
+    damaged: bool,
     /// Where a tab became spaces, as (line, byte), for columns from other tools.
     tabs: Vec<(u32, u32)>,
 }
@@ -552,6 +554,11 @@ impl Preview {
         self.want.get() > self.limit
     }
 
+    /// Whether what it shows stands on lines of the file.
+    pub fn has_lines(&self) -> bool {
+        self.error.is_none() && self.shows_text()
+    }
+
     /// Whether the text itself is on screen, and not a table or a picture.
     pub fn shows_text(&self) -> bool {
         self.picture.is_none() && !self.shows_table()
@@ -586,6 +593,7 @@ impl Preview {
             height: Cell::new(1),
             layout: Default::default(),
             stamp,
+            damaged: error.kind() == io::ErrorKind::InvalidData,
             error: Some(format!("Cannot reload file · {error}")),
             limit,
             want: Cell::new(limit),
@@ -752,6 +760,7 @@ impl Preview {
             selecting: Default::default(),
             table: Default::default(),
             picture,
+            damaged: false,
             tabs,
         })
     }

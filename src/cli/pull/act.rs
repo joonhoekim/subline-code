@@ -64,6 +64,7 @@ struct Plan {
 
 pub fn run(word: &str, root: &Path, mut options: Options, as_json: bool) -> Result<()> {
     let yes = options.flag("--yes");
+    let meant = matches!(word, "create" | "comment") && options.flag("--quick-actions");
     let plan = if word == "create" {
         create(root, options)?
     } else {
@@ -71,6 +72,7 @@ pub fn run(word: &str, root: &Path, mut options: Options, as_json: bool) -> Resu
     };
     eprintln!("{}", plan.title);
     plan.lines.iter().for_each(|l| terminal::quote(l));
+    name_actions(&plan.act.quick_actions(plan.client.repo.kind), meant)?;
     if !yes {
         ensure!(
             terminal::present(),
@@ -95,6 +97,21 @@ pub fn run(word: &str, root: &Path, mut options: Options, as_json: bool) -> Resu
         let sign = plan.client.repo.kind.sign();
         println!("{}  {sign}{number}", plan.act.done());
     }
+    Ok(())
+}
+
+/// Lines of the text that do something when they arrive need their own word.
+pub(super) fn name_actions(actions: &[String], meant: bool) -> Result<()> {
+    if actions.is_empty() {
+        return Ok(());
+    }
+    eprintln!("GitLab carries out these lines instead of showing them:");
+    actions.iter().for_each(|l| terminal::quote(l));
+    ensure!(
+        meant,
+        "Nothing was sent. Add --quick-actions when the user wants these lines to act, \
+         or put them in a block of code"
+    );
     Ok(())
 }
 

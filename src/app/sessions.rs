@@ -91,7 +91,10 @@ impl SessionAction {
                 }
             }
             Self::Open(id) => {
-                let Some(owner) = app.trees.iter().position(|w| w.session(id).is_some()) else {
+                // Also behind a tab that lost its connection. Opening it takes
+                // up the session again.
+                let listed = |w: &Worktree| w.sessions.iter().any(|s| s.id == id);
+                let Some(owner) = app.trees.iter().position(listed) else {
                     return Ok(());
                 };
                 let page = Page::Terminal(id);
