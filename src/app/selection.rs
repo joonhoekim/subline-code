@@ -6,7 +6,7 @@ use crate::{
     files::Preview,
     notes::Side,
     sessions::reorders,
-    typing::Choose,
+    typing::{Choose, LIMIT},
     ui::{ClearOverlay, Layout, cut, inset, row, strip},
 };
 use crossterm::event::{MouseButton, MouseEventKind};
@@ -178,7 +178,15 @@ impl SelectionAction {
                 context_menu::copy_bytes(text.as_bytes())?;
             }
             Self::Send(tab) => {
-                let dialog = Dialog::new(app, app.need_selection(tab)?);
+                let selection = app.need_selection(tab)?;
+                // The dialog would lay out all of it for each frame.
+                if selection.text.iter().map(|l| l.len() + 3).sum::<usize>() > LIMIT {
+                    let limit = LIMIT / 1024;
+                    return Err(format!(
+                        "The selection is over {limit} KiB. Select less of it"
+                    ));
+                }
+                let dialog = Dialog::new(app, selection);
                 app.overlay.open(dialog);
             }
             Self::Session(_) | Self::Deliver | Self::CopyText | Self::Close => {}

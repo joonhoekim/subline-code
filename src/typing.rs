@@ -14,7 +14,7 @@ mod target;
 
 pub use choose::Choose;
 use target::candidates;
-pub use target::{To, command, deliver};
+pub use target::{LIMIT, To, command, deliver};
 
 use crate::{
     sessions,

@@ -67,3 +67,17 @@ fn lines_are_selected_with_keys_and_the_dialog_shows_the_exact_text() {
         assert!(!app.overlay.is_open());
     }
 }
+
+#[test]
+fn a_selection_that_no_session_takes_is_refused_before_the_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut app = app(&root, "a.txt", &format!("{}\n", "x".repeat(LIMIT)));
+    draw(&mut app, 120, 24);
+    let tab = app.current().active.unwrap();
+    app.act(Action::Selection(SelectionAction::Lines(1)))
+        .unwrap();
+    let refused = app.act(Action::Selection(SelectionAction::Send(tab)));
+    assert!(refused.unwrap_err().contains("over 128 KiB"));
+    assert!(!app.overlay.is_open());
+}

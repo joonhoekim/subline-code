@@ -11,7 +11,7 @@ use subline_terminal_proto::{
 };
 
 /// In bytes. An agent reads a longer text by itself, from a file or a command.
-const LIMIT: usize = 128 * 1024;
+pub const LIMIT: usize = 128 * 1024;
 
 /// The sessions that can get text, the likely one first. `shown` are the
 /// open terminal tabs with the active one first.
