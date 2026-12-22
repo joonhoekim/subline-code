@@ -71,8 +71,10 @@ fn one_line_goes_in_once_after_the_reset() {
     assert!(said.contains("Continue where you stopped"), "{said}");
     until(|| !typed(root, "a").is_empty());
     until(|| state(root).contains("continued"));
-    // The record still ends with the limit, and nothing more may follow.
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    // The record still ends with the limit, and nothing more may follow: the
+    // helper has ended, and another window that looks starts none.
+    let lock = fs::File::open(root.join("state/after-limit/helper.lock")).unwrap();
+    until(|| lock.try_lock().is_ok());
     assert_eq!(typed(root, "a").len(), 1);
     end(root);
 }

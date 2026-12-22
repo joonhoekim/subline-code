@@ -44,7 +44,8 @@ fn run(args: &[OsString]) -> Result<()> {
     };
     if op == "off" {
         let all = store.list().map_err(Error::msg)?;
-        let entry = all.iter().find(|e| match id {
+        // Another daemon counts its sessions from one as well.
+        let entry = all.iter().filter(|e| e.here()).find(|e| match id {
             Some(id) => e.session == id,
             None => Some(&*e.name) == name,
         });

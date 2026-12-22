@@ -36,6 +36,8 @@ const GRACE_CLAUDE: u64 = 5 * 60;
 /// Counted from the reset. A line that comes much later surprises.
 pub const GIVE_UP: u64 = 30 * 60;
 const TICK: Duration = Duration::from_secs(3);
+/// The longest time between two looks while nothing changes.
+const REST: Duration = Duration::from_secs(24);
 
 const FILE: StateFile = StateFile {
     name: "sessions.json",
@@ -70,6 +72,12 @@ impl Entry {
     /// Whether a line may still follow.
     pub fn active(&self) -> bool {
         matches!(self.state, State::On | State::Waiting(_))
+    }
+
+    /// Whether it is of the daemon that commands here talk to.
+    pub fn here(&self) -> bool {
+        let daemon = std::path::absolute(wire::paths::local_socket_path());
+        daemon.is_ok_and(|daemon| daemon == self.daemon)
     }
 
     fn place(&self) -> Place {
@@ -300,22 +308,35 @@ pub fn serve(dir: &Path) -> Result<(), String> {
         if held.is_none() {
             return Ok(());
         }
+        let (mut before, mut pause) = (vec![], TICK);
         loop {
             let entries: Vec<_> = store.list()?.into_iter().filter(Entry::active).collect();
             if entries.is_empty() {
                 break;
             }
-            for entry in entries {
+            for entry in &entries {
                 let seen = seen.entry(entry.process.clone()).or_default();
-                step(&store, &entry, seen)?;
+                step(&store, entry, seen)?;
             }
-            thread::sleep(TICK);
+            pause = pause_after(pause, entries == before, &entries, now());
+            before = entries;
+            thread::sleep(pause);
         }
         drop(held);
         // A session that came while the lock was still taken found a helper.
         if !store.list()?.iter().any(Entry::active) {
             return Ok(());
         }
+    }
+}
+
+/// Rarer looks while nothing changes, except once a line may go in: then the
+/// agent can come to rest at any moment.
+fn pause_after(last: Duration, same: bool, entries: &[Entry], now: u64) -> Duration {
+    let due = |e: &Entry| matches!(e.state, State::Waiting(at) if now >= at);
+    match same && !entries.iter().any(due) {
+        true => (last * 2).min(REST),
+        false => TICK,
     }
 }
 
@@ -429,11 +450,8 @@ mod tests {
         assert_eq!(after(Some(1000), 1001 + GIVE_UP), be(State::GaveUp));
     }
 
-    #[test]
-    fn a_change_for_a_session_that_was_turned_off_is_lost() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Store::at(&temp.path().canonicalize().unwrap());
-        let entry = Entry {
+    fn entry() -> Entry {
+        Entry {
             session: 3,
             process: "1:x:2".into(),
             name: "a".into(),
@@ -441,7 +459,23 @@ mod tests {
             program: "claude".into(),
             state: State::Waiting(7),
             note: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_helper_looks_less_often_while_nothing_changes() {
+        let pause = |last, same, now| pause_after(last, same, &[entry()], now);
+        assert_eq!(pause(TICK, true, 0), TICK * 2);
+        assert_eq!(pause(REST, true, 0), REST);
+        assert_eq!(pause(REST, false, 0), TICK);
+        assert_eq!(pause(REST, true, 7), TICK, "the limit has reset");
+    }
+
+    #[test]
+    fn a_change_for_a_session_that_was_turned_off_is_lost() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(&temp.path().canonicalize().unwrap());
+        let entry = entry();
         assert!(store.list().unwrap().is_empty());
         store.edit(|all| all.push(entry.clone())).unwrap();
         assert_eq!(store.list().unwrap(), [entry]);
