@@ -386,3 +386,6 @@ impl App {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -153,6 +153,9 @@ impl Overlay for Details {
 }
 
 #[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;

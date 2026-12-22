@@ -422,3 +422,6 @@ pub fn history(
     }
     result
 }
+
+#[cfg(test)]
+mod tests;

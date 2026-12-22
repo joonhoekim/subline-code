@@ -72,3 +72,31 @@ impl Overlay for Help {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn every_key_can_be_reached_in_a_small_window_and_a_click_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![root.path().into()]).unwrap();
+        app.act(Action::Help).unwrap();
+        let shown = |app: &mut App| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+            terminal.draw(|f| app.layout = ui::draw(f, app)).unwrap();
+            terminal.backend().to_string()
+        };
+        let last = crate::app::help(&app).last().unwrap().1;
+        assert!(!shown(&mut app).contains(last));
+        let wheel = |app: &mut App, kind| pointer_event(app, (30, 5), kind);
+        for _ in 0..20 {
+            wheel(&mut app, MouseEventKind::ScrollDown);
+        }
+        assert!(shown(&mut app).contains(last));
+        wheel(&mut app, MouseEventKind::ScrollUp);
+        assert!(!shown(&mut app).contains(last));
+        wheel(&mut app, MouseEventKind::Down(MouseButton::Left));
+        assert!(!app.overlay.is::<ui::Help>());
+    }
+}

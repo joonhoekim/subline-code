@@ -240,3 +240,6 @@ impl Overlay for Form {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

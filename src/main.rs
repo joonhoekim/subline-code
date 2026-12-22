@@ -31,6 +31,8 @@ mod settings;
 mod state_file;
 mod sync;
 mod tasks;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod tools;
 mod tree;

@@ -50,3 +50,6 @@ impl ChangeAction {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

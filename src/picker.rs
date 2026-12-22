@@ -328,3 +328,6 @@ impl Picker {
         Ok(Stay)
     }
 }
+
+#[cfg(test)]
+mod tests;

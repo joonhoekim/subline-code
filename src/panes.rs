@@ -312,3 +312,6 @@ impl Previews {
         dirty
     }
 }
+
+#[cfg(test)]
+mod tests;

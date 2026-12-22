@@ -254,6 +254,3 @@ impl App {
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -576,6 +576,9 @@ impl Overlay for Dialog {
 }
 
 #[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

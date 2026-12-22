@@ -146,3 +146,6 @@ impl App {
         self.switch(index)
     }
 }
+
+#[cfg(test)]
+mod tests;

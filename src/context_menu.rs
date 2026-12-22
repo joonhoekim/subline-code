@@ -500,3 +500,6 @@ pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -30,7 +30,11 @@ The old status bar repeated both periods for each service, leaving less room for
 
 | Location | Responsibility |
 | --- | --- |
-| `src/main.rs`, `src/ui.rs`, `src/pointer.rs` | Event loop, workbench layout and input dispatch |
+| `src/main.rs`, `src/app.rs`, `src/app/` | Startup, event loop, window state, actions and commands, one file per area |
+| `src/ui.rs`, `src/ui/`, `src/widgets/`, `src/pointer.rs` | Workbench layout, shared controls and pointer input |
+| `src/overlay.rs`, `src/pages.rs`, `src/pages/` | Dialogs over the window and the kinds of tabs |
+| `src/cli.rs`, `src/cli/` | Command line, one file per command family |
+| `src/background.rs`, `src/state_file.rs`, `src/settings.rs` | Background readers, private files and preferences |
 | `src/catalog.rs`, `src/registry.rs`, `src/discovery.rs` | Shared project membership, change detection and Git discovery |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
@@ -41,6 +45,28 @@ The old status bar repeated both periods for each service, leaving less room for
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
 
 Reading conversation records, starting programs and sending input follow [one set of limits](boundaries.md).
+
+## Adding a feature
+
+A feature lives in its own module. It joins the workbench with a line in each list or match below. The compiler reports a match that misses a new variant.
+
+| To add | Write | Join it in | Example |
+| --- | --- | --- | --- |
+| A command line command | A `cli::Command` with its usage, notes and `run`, in a file under `src/cli/` | `COMMANDS` in `src/cli.rs`, which is also the top-level help | `src/cli/ports.rs` |
+| State of the window | A struct in the feature's module | One field of `App` in `src/app.rs` | `app::tools::Tools` |
+| An action | An action enum with `run` and `keeps_terminal`, in a file under `src/app/` | One variant of `Action` and its arms in `src/app.rs` | `FileAction::Wrap` in `src/app/files.rs` |
+| A command a person can choose | An `app::Command` constant with its name, key, action and `available` | `ALL` in `src/app/commands.rs`. Keys and the help page follow. Menus and buttons use the constant's name and key. | `files::WRAP` in `src/app/files.rs` |
+| A dialog | A type that implements `overlay::Overlay`. Open it with `app.overlay.open`. | Nothing else | `usage::Details`, and `catalog::ask_to_remove` for a confirmation |
+| A tab kind | A file under `src/pages/` | A variant of `Page` and one line in each match in `src/pages.rs`. To survive a restart, also a kind in `src/pages/saved.rs`. | `src/pages/diff.rs` |
+| A setting | A `settings::Setting` constant in the feature's module | `DECLARED` in `src/settings/declared.rs`. The settings page and file follow. | `files::WRAP` in `src/files.rs` |
+| A background reader | A `background::Job` with its pace, what it reads and how the result applies | The list in `Updates` in `src/sync.rs` | `sync::FileJob` |
+| A private state file | A `state_file::StateFile` constant with a size limit, used through a `Directory` | Nothing else | `usage::CACHE` |
+
+Use the text field, list, filterable list and confirmation in `src/widgets.rs`. Never read a file, run a program or wait on the input thread. Use a background reader.
+
+Two commands can share a key on different screens. A command whose `action` returns None leaves the key to the next one in `ALL`. `available` decides whether to offer a command. Its key can still explain what is missing.
+
+Put tests in `tests.rs` beside the module and start them with `use crate::testing::*`. It has a window to draw into, keys, clicks and sessions.
 
 ## Shared data and local views
 

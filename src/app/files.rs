@@ -82,3 +82,6 @@ impl FileAction {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

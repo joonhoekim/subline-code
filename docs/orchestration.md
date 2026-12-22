@@ -29,7 +29,7 @@ From the checkout, run `./slc task --help`. The following example assumes the fi
 
 ```sh
 ./slc task new 'Keep focus on the active tab after closing its neighbour' \
-  --owner tabs --files 'src/workspace.rs and src/tests.rs' \
+  --owner tabs --files 'src/workspace.rs and src/workspace/tests.rs' \
   --expect 'Report the failing case and test result' --request tabs-1
 ./slc task start T1 --request tabs-run-1 -- PROGRAM ARG
 ./slc task list
@@ -103,7 +103,7 @@ Use the command prefix from the worker brief. For example, in a shell that prese
 ```sh
 "$SUBLINE_CODE_BIN" children
 "$SUBLINE_CODE_BIN" delegate 'Test tab focus after closing a neighbour' \
-  --owner tests --files 'src/tests.rs' --expect 'Regression test and result' \
+  --owner tests --files 'src/workspace/tests.rs' --expect 'Regression test and result' \
   --request focus-test -- PROGRAM ARG
 "$SUBLINE_CODE_BIN" children --timeout 30
 ```

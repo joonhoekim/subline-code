@@ -379,3 +379,6 @@ impl Overlay for Browser {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;
