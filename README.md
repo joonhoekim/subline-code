@@ -349,7 +349,7 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
-Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. Both say **NEVER ASKS PERMISSION** when your defaults, or the agent's command for this, let it continue without asking. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
 #### Context and usage limits
 

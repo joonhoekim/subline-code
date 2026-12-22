@@ -22,6 +22,13 @@ pub struct Record {
     pub at: u64,
 }
 
+/// The button when the agent will ask nothing, from the longest to the shortest.
+const UNASKED: [&str; 3] = [
+    "Resume · NEVER ASKS PERMISSION",
+    "Resume · NEVER ASKS",
+    "NEVER ASKS",
+];
+
 pub fn title(record: &Record) -> String {
     format!("○ {}", record.session)
 }
@@ -32,14 +39,23 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
     };
     let wanted = record.conversation();
     let alive = wanted.is_some_and(|w| resume::alive(&app.reports, &w).is_some());
-    let title = if alive { "Go to session" } else { "Resume" };
+    let titles: &[&str] = match alive {
+        true => &["Go to session"],
+        false if app.resumes_unasked(record) => &UNASKED,
+        false => &["Resume"],
+    };
+    let fits = |title: &&&str| title.width() as u16 + 2 <= line.width;
+    let title = *titles
+        .iter()
+        .find(fits)
+        .unwrap_or(&titles[titles.len() - 1]);
     let key = if app.show_keys() && line.width >= 40 {
         command::agents::RESUME.key()
     } else {
         String::new()
     };
     let extra = if key.is_empty() { 2 } else { key.width() + 3 };
-    let width = (title.len() + extra) as u16;
+    let width = (title.width() + extra) as u16;
     let button = cut(line, line.width.saturating_sub(width), width);
     let action = Action::Agents(AgentAction::Resume(index));
     layout.shortcut(f, button, &key, title, true, action);

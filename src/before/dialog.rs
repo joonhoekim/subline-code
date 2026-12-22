@@ -3,7 +3,7 @@ use super::{Entry, Key, dismiss, now, screen};
 use crate::keys::before;
 use crate::{
     Action, App,
-    agents::catalog,
+    agents::{catalog, options::NEVER},
     app::BeforeAction,
     overlay::{Flow, Overlay},
     sessions::{Session, clean},
@@ -209,6 +209,7 @@ impl Overlay for Dialog {
             }
             let (text, ink) = match &self.plans[i] {
                 None => ("…".to_owned(), p.muted),
+                Some(Ok(note)) if note.starts_with(NEVER) => (note.clone(), p.red),
                 Some(Ok(note)) => (note.clone(), p.muted),
                 Some(Err(why)) => (why.clone(), p.gold),
             };
