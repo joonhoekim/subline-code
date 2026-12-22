@@ -446,3 +446,27 @@ fn running_work_keeps_a_commit_and_the_window_from_ending_unasked() {
     w.shows("Stopped");
     assert_eq!(w.r.there("main"), before);
 }
+
+#[test]
+fn the_keys_of_the_tab_never_act_on_the_window() {
+    let r = remote();
+    let mut w = window(r);
+    let before = w.text();
+    for c in ['g', 's', 'x', '1', '2', 'v'] {
+        draw(&mut w.app, 120, 40);
+        let event = KeyEvent::new(Key::Char(c), KeyModifiers::NONE);
+        let error = w.app.handle(Event::Key(event)).unwrap_err();
+        assert!(error.starts_with("No "), "{c}: {error}");
+        assert_eq!(w.text(), before, "{c}");
+    }
+    // The same key twice aborts the rebase and then does nothing.
+    let mut w = conflict();
+    w.key('x');
+    w.run('a');
+    assert!(commands::find(&w.app, &KeyEvent::new(Key::Char('x'), KeyModifiers::NONE)).is_some());
+    let _ = w.app.handle(Event::Key(KeyEvent::new(
+        Key::Char('x'),
+        KeyModifiers::NONE,
+    )));
+    assert!(matches!(w.app.current().page(), Some(Page::Branch(_))));
+}

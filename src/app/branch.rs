@@ -52,7 +52,10 @@ pub enum BranchAction {
     New,
 }
 
-/// A key that acts on the branch tab while it has the focus.
+/// A key that acts on the branch tab while it has the focus. It never falls
+/// through to its meaning in the rest of the window, not even when there is
+/// nothing to act on: a second press of the key that aborts a rebase would
+/// close the tab.
 const fn own(
     name: &'static str,
     key: &'static str,
@@ -145,48 +148,48 @@ pub const CONTINUE: Command = Command {
     key: "g",
     bindings: &[char('g').once()],
     help: HelpRow::Shared,
-    action: |app| go(app, Step::Continue),
-    available: |app| go(app, Step::Continue).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Continue))),
+    available: |app| waits(app, Step::Continue),
 };
 pub const SKIP: Command = Command {
     name: "Skip this commit…",
     key: "s",
     bindings: &[char('s').once()],
     help: HelpRow::Shared,
-    action: |app| go(app, Step::Skip),
-    available: |app| go(app, Step::Skip).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Skip))),
+    available: |app| waits(app, Step::Skip),
 };
 pub const ABORT: Command = Command {
     name: "Abort the merge or rebase…",
     key: "x",
     bindings: &[char('x').once()],
     help: HelpRow::Shared,
-    action: |app| go(app, Step::Abort),
-    available: |app| go(app, Step::Abort).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Abort))),
+    available: |app| waits(app, Step::Abort),
 };
 pub const FIRST: Command = Command {
     name: "Take the first side",
     key: "1",
     bindings: &[char('1').once()],
     help: HelpRow::Shared,
-    action: |app| on_file(app).map(|i| Action::Branch(BranchAction::Take(i, Side::First))),
-    available: |app| on_file(app).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Take(i, Side::First))),
+    available: on_file,
 };
 pub const SECOND: Command = Command {
     name: "Take the second side",
     key: "2",
     bindings: &[char('2').once()],
     help: HelpRow::Shared,
-    action: |app| on_file(app).map(|i| Action::Branch(BranchAction::Take(i, Side::Second))),
-    available: |app| on_file(app).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Take(i, Side::Second))),
+    available: on_file,
 };
 pub const RESOLVE: Command = Command {
     name: "Mark as resolved",
     key: "v",
     bindings: &[char('v').once()],
     help: HelpRow::Shared,
-    action: |app| on_file(app).map(|i| Action::Branch(BranchAction::Resolve(i))),
-    available: |app| on_file(app).is_some(),
+    action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Resolve(i))),
+    available: on_file,
 };
 pub const COPY: Command = Command {
     name: "Copy the output of Git",
@@ -239,17 +242,14 @@ pub fn desk_at(app: &App, tab: usize) -> Option<&Desk> {
     }
 }
 
-fn go(app: &App, step: Step) -> Option<Action> {
-    let operation = shown(app)?.snapshot()?.operation.as_ref()?;
-    if step == Step::Skip && operation.kind == Kind::Merge {
-        return None;
-    }
-    on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, step)))
+/// Whether something waits that this step applies to.
+fn waits(app: &App, step: Step) -> bool {
+    let operation = shown(app).and_then(|d| d.snapshot()?.operation.as_ref());
+    operation.is_some_and(|o| step != Step::Skip || o.kind != Kind::Merge)
 }
 
-fn on_file(app: &App) -> Option<usize> {
-    shown(app)?.file()?;
-    on_tab(app)
+fn on_file(app: &App) -> bool {
+    shown(app).is_some_and(|d| d.file().is_some())
 }
 
 /// A line that the server wrote for the user, not one about its progress.
@@ -592,7 +592,11 @@ impl BranchAction {
                 Ok(())
             }
             Self::Go(_, step) => {
-                let operation = shown.operation.as_ref().ok_or("Nothing waits here")?;
+                let operation = shown.operation.as_ref();
+                let operation = operation.ok_or("No merge or rebase waits here")?;
+                if step == Step::Skip && operation.kind == Kind::Merge {
+                    return Err("A merge has no single commit to skip".into());
+                }
                 let task = Task::Go(operation.kind, step);
                 if step != Step::Continue {
                     app.ask_step(root, &shown, operation, step);
