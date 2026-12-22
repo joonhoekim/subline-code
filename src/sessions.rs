@@ -141,7 +141,7 @@ fn handshake(socket: &mut (impl io::Read + io::Write)) -> io::Result<()> {
     }
 }
 
-fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
+pub(crate) fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
     match wire::read(socket)? {
         Some(Notice::Error(reason)) => Err(io::Error::other(reason)),
         None => Err(io::Error::other("Disconnected")),
@@ -246,6 +246,7 @@ struct Inbox {
     workers: Vec<Worker>,
     latest: Option<Result<Snapshot, String>>,
     ended: HashSet<u64>,
+    closed: HashSet<u64>,
     roots: ports::Roots,
     listeners: HashMap<ports::Process, Vec<u16>>,
     changed: bool,
@@ -288,6 +289,11 @@ impl Inbox {
         list.retain(|s| {
             if s.ended.is_some() {
                 self.ended.insert(s.id.0);
+                // A signal can be the start of a shutdown.
+                let code = s.ended.as_ref().and_then(|e| e.code);
+                if code.is_some_and(|code| code < 128) {
+                    self.closed.insert(s.id.0);
+                }
                 return false;
             }
             let visible = Some(s.id) != own && !is_workbench(&s.name, s.program.as_deref());
@@ -309,6 +315,8 @@ pub struct Update {
     pub workers: Vec<Worker>,
     pub rows: Vec<Session>,
     pub ended: HashSet<u64>,
+    /// Those of the ended ones whose program ended by itself.
+    pub closed: HashSet<u64>,
 }
 
 #[derive(Default)]
@@ -381,6 +389,7 @@ impl Feed {
             None => return None,
         };
         let ended = std::mem::take(&mut inbox.ended);
+        let closed = std::mem::take(&mut inbox.closed);
         let workers = inbox.workers.clone();
         inbox.changed = false;
         let roots = inbox.roots.clone();
@@ -433,6 +442,7 @@ impl Feed {
         Some(Ok(Update {
             rows,
             ended,
+            closed,
             workers,
         }))
     }
@@ -808,6 +818,7 @@ mod tests {
         drop(inbox);
         let update = feed.at(1000).unwrap().unwrap();
         assert_eq!(update.ended, [1].into());
+        assert_eq!(update.closed, [1].into());
         assert_eq!(update.rows.len(), 1);
         assert_eq!(update.rows[0].id, 2);
     }

@@ -48,6 +48,14 @@ fn has(lines: &[String], text: &str) -> bool {
 #[test]
 fn the_history_shows_commits_and_leads_to_their_changes() {
     let (_temp, mut app) = window();
+    // The list of what to review ends with it. H opens it as well.
+    app.act(Action::Review(crate::app::ReviewAction::Choose))
+        .unwrap();
+    for c in "all commits".chars() {
+        key(&mut app, Key::Char(c));
+    }
+    key(&mut app, Key::Enter);
+    assert!(matches!(app.current().page(), Some(Page::History(_))));
     key(&mut app, Key::Char('H'));
     let lines = settle(&mut app, 120, 30);
     assert!(has(&lines, "● [main] Change 20"), "{lines:?}");

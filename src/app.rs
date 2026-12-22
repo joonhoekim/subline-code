@@ -1,6 +1,8 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
+pub mod agents;
 pub mod automations;
+pub mod before;
 pub mod blame;
 mod changes;
 pub mod commands;
@@ -12,6 +14,7 @@ pub mod incoming;
 mod input;
 pub mod links;
 pub mod projects;
+pub mod quick;
 pub mod review;
 mod run;
 pub mod search;
@@ -19,10 +22,13 @@ pub mod sessions;
 pub mod staging;
 pub mod tabs;
 pub mod tools;
+pub mod transcript;
 pub mod view;
 pub mod worktrees;
 
 pub use crate::jump::JumpAction;
+pub use agents::AgentAction;
+pub use before::BeforeAction;
 pub use blame::BlameAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
@@ -32,6 +38,7 @@ pub use forge::ForgeAction;
 pub use history::HistoryAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
+pub use quick::QuickAction;
 pub use review::ReviewAction;
 pub use run::run;
 pub use search::SearchAction;
@@ -39,6 +46,7 @@ pub use sessions::SessionAction;
 pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
+pub use transcript::ReadAction;
 pub use view::ViewAction;
 pub use worktrees::WorktreeAction;
 
@@ -46,8 +54,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        automations, blame, commit, files, forge, history, projects, review, search, sessions,
-        tabs, tools, view, worktrees,
+        agents, automations, before, blame, commit, files, forge, history, projects, quick, review,
+        search, sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -78,6 +86,10 @@ pub enum Action {
     Projects(ProjectAction),
     Worktrees(WorktreeAction),
     Sessions(SessionAction),
+    Agents(AgentAction),
+    Before(BeforeAction),
+    Quick(QuickAction),
+    Read(ReadAction),
     Files(FileAction),
     Changes(ChangeAction),
     Review(ReviewAction),
@@ -119,6 +131,7 @@ impl Action {
         match self {
             Action::Projects(a) => a.keeps_terminal(),
             Action::Sessions(a) => a.keeps_terminal(),
+            Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Review(a) => a.keeps_terminal(),
@@ -131,6 +144,7 @@ impl Action {
             Action::Jump(_) => true,
             Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
+            | Action::Quick(_)
             | Action::Usage
             | Action::Settings
             | Action::Automations
@@ -171,6 +185,16 @@ pub struct App {
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
+    pub launches: agents::Launches,
+    pub before: crate::before::Before,
+    pub before_failed: bool,
+    pub reopening: Option<before::Reopening>,
+    /// Sessions of this daemon that ended by themselves.
+    pub closed: HashSet<u64>,
+    /// The loaded parts of the records in open tabs.
+    pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
+    /// Text on its way into a session.
+    pub sending: Option<Receiver<Result<(), String>>>,
     /// Opens as a tab before the pending one does.
     pub beside: Option<u64>,
     pub starting: Option<Receiver<Result<u64, String>>>,
@@ -242,6 +266,13 @@ impl App {
             live: Live::default(),
             attached: false,
             pending: None,
+            launches: Default::default(),
+            before: Default::default(),
+            before_failed: false,
+            reopening: None,
+            closed: Default::default(),
+            transcripts: Default::default(),
+            sending: None,
             beside: None,
             starting: None,
             preview_at: Instant::now(),
@@ -287,6 +318,10 @@ impl App {
             Action::Projects(a) => a.run(self)?,
             Action::Worktrees(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
+            Action::Agents(a) => a.run(self)?,
+            Action::Before(a) => a.run(self)?,
+            Action::Quick(a) => a.run(self)?,
+            Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
@@ -342,6 +377,8 @@ impl App {
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
+            || self.poll_sending()
+            || self.poll_reopening()
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()

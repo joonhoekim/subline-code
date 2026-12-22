@@ -175,6 +175,10 @@ impl Contents {
                 key: Some(name.to_owned()),
                 message,
             };
+            // Quick commands are read where they are listed.
+            if name == "quick" {
+                continue;
+            }
             let Some(key) = keys::find(name) else {
                 let note = "Unknown key, kept as it is".into();
                 contents.unknown.push(problem(at, name, note));

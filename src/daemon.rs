@@ -47,6 +47,12 @@ fn socket() -> (Option<OsString>, PathBuf) {
     (Some(path.clone().into()), path)
 }
 
+/// The file that a running daemon listens on.
+pub(crate) fn path() -> io::Result<PathBuf> {
+    let (explicit, path) = socket();
+    socket_path(explicit.as_deref(), path)
+}
+
 pub(crate) fn connect_existing() -> io::Result<Stream> {
     let (explicit, path) = socket();
     Stream::connect(socket_path(explicit.as_deref(), path)?)

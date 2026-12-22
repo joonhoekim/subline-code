@@ -9,7 +9,9 @@ use super::{
     supervise::Work,
 };
 use crate::{
-    add, agent_command, create,
+    add,
+    agents::catalog,
+    create,
     include::Progress,
     project_settings::{Script, Settings, Stores},
     projects::{self, Tree},
@@ -188,7 +190,7 @@ impl Claim {
             return Err(format!("Folder unavailable: {}", d.folder.display()));
         }
         let command = match &d.program {
-            Program::Agent(name) => agent_command::command(name, &d.prompt)?,
+            Program::Agent(name) => catalog::command(name, &d.prompt)?,
             Program::Command(words) => words.clone(),
         };
         let tree = tree(&d.folder);
