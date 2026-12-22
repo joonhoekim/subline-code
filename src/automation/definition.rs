@@ -1,6 +1,9 @@
 //! One automation as the user wrote it: a TOML file that a person can read
 //! and change. An edit touches only the keys it names, so comments stay.
-use super::schedule::{self, Schedule};
+use super::{
+    runs::Run,
+    schedule::{self, Schedule},
+};
 use crate::agent_command;
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
@@ -14,6 +17,8 @@ pub const HEADING: &str = "\
 /// Minutes, unless the file says otherwise.
 const LIMIT: i64 = 2 * 60;
 const LATE: i64 = 60;
+/// Runs at once with `overlap = "parallel"`.
+const MOST: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Program {
@@ -53,6 +58,8 @@ pub struct Definition {
     pub schedule: Schedule,
     pub enabled: bool,
     pub overlap: Overlap,
+    /// How many runs may go on at once where they may overlap.
+    pub most: usize,
     /// Minutes a run may take.
     pub limit: i64,
     /// Minutes after which a missed run is not made up for.
@@ -207,6 +214,14 @@ impl Definition {
                 .map(|(o, _)| *o)
                 .ok_or("overlap · Use skip, parallel or replace")?,
         };
+        let most = match from.take("max_parallel") {
+            None => MOST,
+            Some(item) => {
+                let count = item.as_integer().and_then(|n| usize::try_from(n).ok());
+                let count = count.filter(|n| *n > 0);
+                count.ok_or("max_parallel · Expected a whole number from 1")?
+            }
+        };
         let limit = from.minutes("limit", LIMIT)?;
         let late = from.minutes("late", LATE)?;
         let check = from.text("check")?;
@@ -224,10 +239,26 @@ impl Definition {
             schedule,
             enabled,
             overlap,
+            most,
             limit,
             late,
             check,
         })
+    }
+
+    /// Why no run may start beside the ones that are going.
+    pub fn full(&self, runs: &[Run]) -> Option<String> {
+        let going: Vec<_> = runs.iter().filter(|r| r.outcome.going()).collect();
+        let last = going.last()?;
+        match self.overlap {
+            Overlap::Skip => Some(format!("Run {} was still going", last.id)),
+            Overlap::Parallel if going.len() >= self.most => Some(format!(
+                "{} runs were still going, and max_parallel is {}",
+                going.len(),
+                self.most
+            )),
+            _ => None,
+        }
     }
 
     /// What runs, in a few words.
@@ -256,6 +287,7 @@ impl Definition {
             "timezone": self.schedule.zone,
             "enabled": self.enabled,
             "overlap": self.overlap.word(),
+            "max_parallel": self.most,
             "limit_minutes": self.limit,
             "late_minutes": self.late,
             "check": self.check,
@@ -274,6 +306,7 @@ mod tests {
         let d = Definition::parse("n", SMALL).unwrap();
         assert!(d.enabled && !d.fresh && d.check.is_none());
         assert_eq!((d.overlap, d.limit, d.late), (Overlap::Skip, 120, 60));
+        assert_eq!(d.most, 4);
         for (more, expected) in [
             ("cron = \"0 9 * * *\"", "one schedule"),
             ("command = [\"make\"]", "agent or command"),
@@ -281,6 +314,9 @@ mod tests {
             ("limit = 3", "limit · "),
             ("limit = \"soon\"", "limit · "),
             ("overlap = \"queue\"", "overlap · "),
+            ("max_parallel = 0", "max_parallel · "),
+            ("max_parallel = -1", "max_parallel · "),
+            ("max_parallel = \"4\"", "max_parallel · "),
             ("worktree = \"old\"", "worktree · "),
             ("base = \"main\"", "base · "),
             ("enabled = \"yes\"", "enabled · "),

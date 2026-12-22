@@ -1,6 +1,6 @@
-//! Tell the user about a run that failed, with the terminal's own `push`
+//! Tell the user when an automation begins to fail and when it works again, with the terminal's own `push`
 //! command where it has one. It sends the names and the result, never output.
-use super::{runs::Outcome, service};
+use super::{runs::News, service, store::Store};
 use std::{
     env,
     path::PathBuf,
@@ -9,7 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WAIT: Duration = Duration::from_secs(10);
+/// The terminal gives the user's own command 20 seconds.
+const WAIT: Duration = Duration::from_secs(25);
 
 fn program() -> PathBuf {
     const NAME: &str = "subline-terminal";
@@ -61,12 +62,24 @@ fn available() -> bool {
         })
 }
 
-pub fn failure(name: &str, id: u64, outcome: Outcome) {
-    if !outcome.failure() || !available() {
-        return;
+/// Call this once a run has ended, whatever its result.
+pub fn tell(store: &Store, name: &str, id: u64) {
+    let how = match store.news(name, id) {
+        Ok(Some(News::Fails(outcome))) => outcome.word(),
+        Ok(Some(News::Works)) => "succeeded again",
+        _ => return,
+    };
+    let text = format!("Run {id} {how}. See slc auto runs {name}");
+    if !(available() && send(name, &text)) {
+        // The next failure tries again.
+        let _ = store.update(name, id, |r| r.told = false);
     }
-    let text = format!("Run {id} {}. See slc auto runs {name}", outcome.word());
+}
+
+fn send(name: &str, text: &str) -> bool {
     // It starts the daemon where none runs.
     let command = service::outside(program());
-    run(command, &["push", "--title", name, &text], Stdio::null());
+    let child = run(command, &["push", "--title", name, text], Stdio::null());
+    // It has ended, and its result is kept.
+    child.is_some_and(|mut c| c.wait().is_ok_and(|status| status.success()))
 }

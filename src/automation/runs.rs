@@ -98,6 +98,10 @@ pub struct Run {
     /// Nothing is left to do about that worktree.
     #[serde(default)]
     pub tidy: bool,
+    /// The user was told that the automation fails, by this run or by one
+    /// before it in the same series.
+    #[serde(default)]
+    pub told: bool,
     /// The agent's conversation, and the command that opens it again.
     pub conversation: Option<String>,
     pub resume: Option<String>,
@@ -119,6 +123,7 @@ impl Run {
             folder: None,
             worktree: false,
             tidy: false,
+            told: false,
             conversation: None,
             resume: None,
         }
@@ -169,6 +174,48 @@ impl Runs {
     pub fn get(&mut self, id: u64) -> Option<&mut Run> {
         self.runs.iter_mut().find(|r| r.id == id)
     }
+
+    /// What the end of a run changes for the user: the first failure of a
+    /// series, and the first success after one the user knows of.
+    fn news(&mut self, id: u64) -> Option<News> {
+        let outcome = self.get(id)?.outcome;
+        if !outcome.failure() && outcome != Outcome::Succeeded {
+            return None;
+        }
+        // Runs can overlap, so the last one to end counts. The others say
+        // nothing about whether it works.
+        let mut others: Vec<_> = self.runs.iter().filter(|r| r.id != id).collect();
+        others.sort_by_key(|r| (r.end.unwrap_or(r.start), r.id));
+        let known = others
+            .iter()
+            .rev()
+            .take_while(|r| r.outcome != Outcome::Succeeded)
+            .any(|r| r.outcome.failure() && r.told);
+        if !outcome.failure() {
+            return known.then_some(News::Works);
+        }
+        // Also on one that stays silent, because the oldest are forgotten.
+        self.get(id)?.told = true;
+        (!known).then_some(News::Fails(outcome))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum News {
+    Fails(Outcome),
+    Works,
+}
+
+/// The highest number a run left a file for. A new list must not use one
+/// again: a session of that run may still be there.
+fn highest(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let number = |e: fs::DirEntry| {
+        let name = e.file_name();
+        let rest = name.to_str()?.strip_prefix("run-")?;
+        rest.split('.').next()?.parse().ok()
+    };
+    entries.filter_map(number).max().unwrap_or(0)
 }
 
 /// Held by whoever is responsible for a run at the moment.
@@ -234,10 +281,17 @@ impl Store {
             .read(&dir)
             .map_err(|e| failed(&dir.join(RUNS.name), e))?;
         let Some(bytes) = bytes else {
-            return Ok(Runs::default());
+            return Ok(Runs {
+                last: highest(&dir),
+                runs: vec![],
+            });
         };
-        serde_json::from_slice(&bytes)
-            .map_err(|e| format!("{} · {e}", dir.join(RUNS.name).display()))
+        serde_json::from_slice(&bytes).map_err(|e| {
+            format!(
+                "{} is damaged · {e}. Repair it, or remove it to start a new list",
+                dir.join(RUNS.name).display()
+            )
+        })
     }
 
     /// The runs as they are now, the oldest first. Nothing is written.
@@ -266,6 +320,18 @@ impl Store {
             dir.save(self, &mut dir.runs(self)?)?;
         }
         Ok(lost)
+    }
+
+    /// What to tell the user about a run that ended, written down as told.
+    pub fn news(&self, name: &str, id: u64) -> Result<Option<News>, String> {
+        if !self.folder(name).exists() {
+            return Ok(None);
+        }
+        let dir = self.lock(name)?;
+        let mut runs = dir.runs(self)?;
+        let news = runs.news(id);
+        dir.save(self, &mut runs)?;
+        Ok(news)
     }
 
     /// Change one run. A run whose automation was removed is left alone.
@@ -330,6 +396,49 @@ impl Locked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_series_of_failures_is_told_once_and_so_is_its_end() {
+        use Outcome::*;
+        let mut runs = Runs::default();
+        let mut end = |outcome| {
+            let id = runs.add(outcome, None, Timestamp::now()).id;
+            let news = runs.news(id);
+            // Only so many records are kept.
+            let from = runs.runs.len().saturating_sub(3);
+            runs.runs.drain(..from);
+            news
+        };
+        assert_eq!(end(Succeeded), None);
+        assert_eq!(end(Failed), Some(News::Fails(Failed)));
+        for outcome in [TimedOut, Failed, Skipped, Failed, Failed, Stopped] {
+            assert_eq!(end(outcome), None);
+        }
+        assert_eq!(end(Succeeded), Some(News::Works));
+        assert_eq!(end(Succeeded), None);
+        assert_eq!(end(Interrupted), Some(News::Fails(Interrupted)));
+        // The message did not get through.
+        runs.runs.last_mut().unwrap().told = false;
+        let id = runs.add(Failed, None, Timestamp::now()).id;
+        assert_eq!(runs.news(id), Some(News::Fails(Failed)));
+    }
+
+    #[test]
+    fn a_damaged_list_is_named_and_a_new_one_uses_no_old_number() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(&temp.path().canonicalize().unwrap());
+        let dir = store.lock("n").unwrap();
+        dir.write(&RUNS, b"{\"last\": 1").unwrap();
+        let _session = store.hold("n", 7).unwrap();
+        let error = store.runs("n").unwrap_err();
+        assert!(
+            error.contains("automations/n/runs.json is damaged"),
+            "{error}"
+        );
+        fs::remove_file(store.folder("n").join(RUNS.name)).unwrap();
+        let mut runs = dir.runs(&store).unwrap();
+        assert_eq!(runs.add(Outcome::Starting, None, Timestamp::now()).id, 8);
+    }
 
     #[test]
     fn a_run_nobody_holds_is_interrupted_and_old_runs_go_with_their_output() {

@@ -197,6 +197,45 @@ fn a_session_of_a_run_opens_in_the_worktree_of_its_folder() {
 }
 
 #[test]
+fn a_run_that_is_still_starting_can_be_stopped() {
+    let mut desk = Desk::new();
+    let dir = desk.store.lock("night").unwrap();
+    let mut runs = dir.runs(&desk.store).unwrap();
+    let id = runs.add(Outcome::Starting, None, Timestamp::now()).id;
+    let _hold = desk.store.hold("night", id).unwrap();
+    dir.save(&desk.store, &mut runs).unwrap();
+    drop(dir);
+    desk.fresh();
+    click(&mut desk.app, Action::Choice(ROWS + 1));
+    desk.settle();
+    click(&mut desk.app, Action::Choice(STOP));
+    let ask = desk.app.overlay.get::<Ask>().unwrap();
+    assert!(ask.text[0].contains("still starting"));
+    key(&mut desk.app, Key::Char('s'));
+    desk.settle();
+    let run = desk.store.runs("night").unwrap().pop().unwrap();
+    assert_eq!((run.id, run.outcome), (id, Outcome::Stopped));
+}
+
+#[test]
+fn a_damaged_list_of_runs_is_named_with_its_file() {
+    let mut desk = Desk::new();
+    let file = desk.store.folder("night").join("runs.json");
+    fs::write(&file, "{").unwrap();
+    key(&mut desk.app, Key::Down);
+    desk.fresh();
+    for (width, height) in [(200, 24), (80, 24), (44, 10)] {
+        assert!(desk.text(width, height).contains("unreadable"));
+    }
+    let text = desk.text(200, 24).replace(['\n', '│', ' '], "");
+    assert!(text.contains("night/runs.jsonisdamaged"), "{text}");
+    draw(&mut desk.app, 120, 24);
+    key(&mut desk.app, Key::Enter);
+    let text = desk.text(120, 24);
+    assert!(text.contains("cannot be read") && !text.contains("No runs yet"));
+}
+
+#[test]
 fn an_empty_page_says_how_to_begin() {
     let mut desk = Desk::new();
     for name in ["build", "night"] {

@@ -217,7 +217,7 @@ impl Supervisor {
             r.finish(outcome, note);
             r.code = code;
         });
-        push::failure(&self.name, self.id, outcome);
+        push::tell(&self.store, &self.name, self.id);
     }
 
     fn look(&mut self) -> Option<SessionInfo> {

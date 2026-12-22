@@ -11,5 +11,5 @@ pub mod service;
 mod store;
 pub mod supervise;
 
-pub use definition::{Changes, Definition, Program};
+pub use definition::{Changes, Definition, Overlap, Program};
 pub use store::Store;
