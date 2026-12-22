@@ -22,6 +22,11 @@ pub(super) fn process(pid: u32) -> Option<Process> {
     Some(Process { pid, parent, start })
 }
 
+pub(super) fn name(pid: u32) -> Option<String> {
+    let name = fs::read(format!("/proc/{pid}/comm")).ok()?;
+    Some(String::from_utf8_lossy(&name).trim_end().to_owned())
+}
+
 pub(super) fn children(pid: u32) -> io::Result<Vec<u32>> {
     // Children are listed under the particular thread which forked them.
     let mut children = vec![];
