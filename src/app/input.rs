@@ -23,6 +23,7 @@ impl App {
 
     pub fn handle(&mut self, e: Event) -> Result<bool, String> {
         self.feedback.handle(&self.layout, &e);
+        self.listing.input(&e);
         if matches!(e, Event::Resize(..) | Event::Key(_)) {
             self.drag = None;
         }
@@ -96,6 +97,9 @@ impl App {
             return result;
         }
         if let Some(result) = self.past_input(&e) {
+            return result;
+        }
+        if let Some(result) = self.listing_input(&e) {
             return result;
         }
         if let Some(result) = self.filter_input(&e) {

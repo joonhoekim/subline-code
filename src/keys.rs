@@ -76,6 +76,7 @@ places! {
     OpenFile "Open file",
     Folders "Choosing a folder",
     NewWorktree "New worktree",
+    Cleanup "Removing several worktrees",
     SwitchBranch "Switching branches",
     Before "Sessions from before",
     Decision "Questions for you",

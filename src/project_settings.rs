@@ -71,7 +71,6 @@ impl Stores {
         }
     }
 
-    #[cfg(test)]
     pub fn state_dir(&self) -> Option<PathBuf> {
         self.state.clone()
     }

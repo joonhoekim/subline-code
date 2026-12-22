@@ -137,6 +137,11 @@ dialogs! {
         PATH "folders.path" "Type a path" [other(Key::F(2))];
         UP "folders.up" "Folder above" [other(Key::Backspace)];
     }
+    cleanup Cleanup {
+        PICK "cleanup.pick" "Choose a worktree" [char(' ')];
+        ALL "cleanup.all" "Choose all or none" [char('a')];
+        ALONE "cleanup.alone" "Remove this one by itself" [char('d'), other(Key::Delete)];
+    }
     new_worktree NewWorktree {
         EXISTING "new-worktree.existing" "New or existing branch" [other(Key::F(2))];
     }

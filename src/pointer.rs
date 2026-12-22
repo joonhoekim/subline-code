@@ -1,4 +1,7 @@
-use crate::app::{CommitAction, FileAction, ReviewAction, StagingAction, TabAction, ViewAction};
+use crate::app::{
+    CommitAction, FileAction, ProjectAction, ReviewAction, StagingAction, TabAction, ViewAction,
+    WorktreeAction,
+};
 use crate::{Action, App, Panel, panes::Divider};
 use crossterm::event::{
     KeyModifiers,
@@ -7,10 +10,20 @@ use crossterm::event::{
     MouseEventKind::{Down, Drag as Dragging, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, Up},
 };
 use ratatui::layout::Position;
+use std::path::PathBuf;
 
 pub enum Drag {
     Tab {
         index: usize,
+        at: Option<Position>,
+    },
+    /// A worktree or, by its heading, a project in Workspace.
+    Row {
+        root: PathBuf,
+        project: bool,
+        /// Where the button went down.
+        from: Position,
+        /// Where the pointer is, once it left that line.
         at: Option<Position>,
     },
     Border(Divider),
@@ -22,6 +35,19 @@ pub enum Drag {
 }
 
 impl App {
+    /// The worktree or project whose row is drawn at a position of Workspace,
+    /// and whether it is the heading of a project.
+    pub fn row_at(&self, p: Position) -> Option<(usize, bool)> {
+        if !self.layout.left.contains(p) {
+            return None;
+        }
+        match self.layout.hit(p)? {
+            Action::Worktrees(WorktreeAction::Switch(i)) => Some((i, false)),
+            Action::Projects(ProjectAction::Fold(i)) => Some((i, true)),
+            _ => None,
+        }
+    }
+
     pub fn pointer(&mut self, m: MouseEvent) -> Result<bool, String> {
         let p = Position::new(m.column, m.row);
         if self.drag.is_none() && self.attached {
@@ -56,6 +82,34 @@ impl App {
                             return Ok(true);
                         }
                         self.drag = Some(Drag::Tab { index, at: None });
+                    } else if let Action::Worktrees(WorktreeAction::Switch(index)) = action
+                        && self.layout.left.contains(p)
+                    {
+                        if m.modifiers.intersects(
+                            KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
+                        ) {
+                            let range = m.modifiers.contains(KeyModifiers::SHIFT);
+                            self.mark_worktree(index, range);
+                            return Ok(true);
+                        }
+                        self.listing.clear_marks();
+                        let root = self.roots[index].clone();
+                        let open = self.act(action)?;
+                        self.drag = Some(Drag::Row {
+                            root,
+                            project: false,
+                            from: p,
+                            at: None,
+                        });
+                        return Ok(open);
+                    } else if let Action::Projects(ProjectAction::Fold(index)) = action {
+                        // A click folds when the button is released.
+                        self.drag = Some(Drag::Row {
+                            root: self.roots[index].clone(),
+                            project: true,
+                            from: p,
+                            at: None,
+                        });
                     } else if let Action::Commit(CommitAction::Write(tab)) = action {
                         self.act(action)?;
                         self.commit_click(tab, p);
@@ -152,6 +206,35 @@ impl App {
                         };
                         self.widths[*i] = Some(size.clamp(if *i == 0 { 15 } else { 23 }, 70));
                     }
+                    Drag::Row {
+                        root,
+                        project,
+                        from: start,
+                        ..
+                    } if release => {
+                        let from = self.roots.iter().position(|r| r == root);
+                        let (Some(from), project) = (from, *project) else {
+                            return Ok(true);
+                        };
+                        // The rows can move below a pointer that did not.
+                        // That is a click and moves nothing.
+                        if p.y == start.y {
+                            return match project {
+                                true => self.act(Action::Projects(ProjectAction::Fold(from))),
+                                false => Ok(true),
+                            };
+                        }
+                        return match self.row_at(p) {
+                            Some((to, _)) if to != from => {
+                                self.move_row(from, to, project).map(|()| true)
+                            }
+                            Some((_, true)) if project => {
+                                self.act(Action::Projects(ProjectAction::Fold(from)))
+                            }
+                            _ => Ok(true),
+                        };
+                    }
+                    Drag::Row { from, at, .. } => *at = (p.y != from.y).then_some(p),
                     Drag::Tab { index, at } => {
                         let index = *index;
                         if release {
