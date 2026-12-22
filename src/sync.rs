@@ -1,89 +1,29 @@
-//! Refresh only the visible resources. The workers send contents back, never
-//! selection, scroll offsets or focus. Slow Git operations cannot stall file reads.
+//! Keep the files, folders and Git results on screen current.
 use crate::{
-    App, Page, Panel, changes,
+    App, Page, Panel,
+    background::{Job, Pace, Reader, Source},
+    changes,
     files::{FileStamp, Listing, Preview, TreeWatch},
     panes::Passive,
     sessions::clean,
 };
-use std::{
-    path::PathBuf,
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Duration};
 
-pub struct Updates {
-    files: Worker<FileJob, FileUpdate>,
-    git: Worker<GitJob, GitUpdate>,
-}
+/// Every background reader of the window. Each has its own thread, so a slow
+/// Git operation cannot stall file reads.
+pub struct Updates(Vec<Box<dyn Source>>);
 
 impl Updates {
     pub fn start() -> Self {
-        Self {
-            files: Worker::start(Duration::from_millis(700), FileJob::read),
-            git: Worker::start(Duration::from_secs(3), GitJob::read),
-        }
+        Self(vec![Reader::<FileJob>::start(), Reader::<GitJob>::start()])
     }
 
     pub fn tick(&mut self, app: &mut App) -> bool {
-        if app.trees.get(app.selected).is_none() {
-            return false;
+        let mut changed = false;
+        for source in &mut self.0 {
+            changed |= source.tick(app);
         }
-        let files = self.files.tick(app, FileJob::visible, FileUpdate::apply);
-        if app.current().changes_requested && self.git.next.is_some() {
-            self.git.next = Some(Instant::now());
-        }
-        let git = self.git.tick(app, GitJob::visible, GitUpdate::apply);
-        files || git
-    }
-}
-
-// Keep at most one request in flight. A long scan gets the same idle interval
-// as a short one, instead of immediately starting another scan.
-struct Worker<J, R> {
-    send: mpsc::Sender<J>,
-    replies: mpsc::Receiver<R>,
-    next: Option<Instant>,
-    interval: Duration,
-}
-
-impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
-    fn start(interval: Duration, read: fn(J) -> R) -> Self {
-        let (send, requests) = mpsc::channel();
-        let (publish, replies) = mpsc::channel();
-        std::thread::spawn(move || {
-            for job in requests {
-                if publish.send(read(job)).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            send,
-            replies,
-            interval,
-            next: Some(Instant::now()),
-        }
-    }
-
-    fn tick(
-        &mut self,
-        app: &mut App,
-        visible: fn(&App) -> Option<J>,
-        apply: fn(R, &mut App) -> bool,
-    ) -> bool {
-        let now = Instant::now();
-        if let Ok(result) = self.replies.try_recv() {
-            self.next = Some(now + self.interval);
-            return apply(result, app);
-        }
-        if self.next.is_some_and(|t| now >= t)
-            && let Some(job) = visible(app)
-        {
-            let _ = self.send.send(job);
-            self.next = None;
-        }
-        false
+        changed
     }
 }
 
@@ -110,9 +50,12 @@ struct FileUpdate {
     files: Vec<(usize, PathBuf, Preview)>,
 }
 
-impl FileJob {
+impl Job for FileJob {
+    type Reply = FileUpdate;
+    const PACE: Pace = Pace::fixed(Duration::from_millis(700));
+
     fn visible(app: &App) -> Option<Self> {
-        let w = app.current();
+        let w = app.trees.get(app.selected)?;
         let tree = visible(app, Panel::Files).then(|| w.files.watch());
         let mut files = vec![];
         for (i, page) in panes(app) {
@@ -148,6 +91,10 @@ impl FileJob {
             tree: self.tree.and_then(TreeWatch::scan),
             files,
         }
+    }
+
+    fn apply(reply: FileUpdate, app: &mut App) -> bool {
+        !app.trees.is_empty() && reply.apply(app)
     }
 }
 
@@ -203,9 +150,18 @@ struct GitUpdate {
     diffs: Vec<(usize, changes::Key, Vec<String>)>,
 }
 
-impl GitJob {
+impl Job for GitJob {
+    type Reply = GitUpdate;
+    const PACE: Pace = Pace::fixed(Duration::from_secs(3));
+
+    fn urgent(app: &App) -> bool {
+        app.trees
+            .get(app.selected)
+            .is_some_and(|w| w.changes_requested)
+    }
+
     fn visible(app: &App) -> Option<Self> {
-        let w = app.current();
+        let w = app.trees.get(app.selected)?;
         let diffs: Vec<_> = panes(app)
             .filter_map(|(i, page)| match page {
                 Page::Diff(path) => Some((i, path.clone())),
@@ -238,6 +194,10 @@ impl GitJob {
             changes,
             diffs,
         }
+    }
+
+    fn apply(reply: GitUpdate, app: &mut App) -> bool {
+        !app.trees.is_empty() && reply.apply(app)
     }
 }
 

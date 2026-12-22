@@ -1,6 +1,7 @@
 mod add;
 mod agents;
 mod artifacts;
+mod background;
 mod catalog;
 mod changes;
 mod cli;
@@ -1352,11 +1353,11 @@ fn run(
             dirty = true;
             continue;
         }
+        if updates.tick(&mut app) {
+            dirty = true;
+            continue;
+        }
         if !app.trees.is_empty() {
-            if updates.tick(&mut app) {
-                dirty = true;
-                continue;
-            }
             previews.schedule(&mut app);
         }
         let wait = if app.attached { 25 } else { 160 };
