@@ -4,6 +4,7 @@ use crate::{
         Item, Questions,
         card::Card,
         questions::{Draft, State},
+        requests::Request,
     },
     testing::*,
 };
@@ -188,4 +189,77 @@ fn a_question_that_ended_elsewhere_says_so_and_takes_no_answer() {
     key(&mut app, Key::Char('n'));
     let card = app.overlay.get::<Card>().unwrap();
     assert!(matches!(&card.item, Item::Question(q) if q.text == "Next?"));
+}
+
+fn request(root: &Path, id: u64, command: &str) -> Request {
+    Request {
+        pending: subline_terminal_proto::Pending {
+            id,
+            asked: subline_terminal_proto::Permission {
+                session: subline_terminal_proto::SessionId(3),
+                agent: "claude".into(),
+                tool: "Bash".into(),
+                input: serde_json::json!({ "command": command }).to_string(),
+                always: vec!["Always allow make".into()],
+                questions: vec![],
+            },
+            name: "builder".into(),
+            since_ms: 1,
+            until_ms: u64::MAX,
+        },
+        root: root.into(),
+    }
+}
+
+#[test]
+fn a_permission_shows_all_of_its_command_and_enter_alone_allows_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, _) = window(temp.path());
+    let root = app.current().tree.root.join("sub");
+    let long = format!("echo {}; rm -rf \u{202e}/tmp/x\n\tsecond", "a ".repeat(60));
+    app.board.requests = vec![request(&root, 7, &long)];
+    let text = screen(&mut app, 120, 24);
+    assert!(
+        text.contains("1 for you") && text.contains("Bash: echo a a"),
+        "{text}"
+    );
+    key(&mut app, Key::Char('W'));
+    let text = screen(&mut app, 100, 30);
+    for part in [
+        "claude asks to use Bash in builder",
+        "rm -rf \\u{202e}/tmp/x",
+        "→second",
+        "Allow this once",
+        "Always allow make",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("Write"), "{text}");
+    for code in [Key::Enter, Key::Char('w'), Key::Enter] {
+        key(&mut app, code);
+        assert!(!app.overlay.has(|o| o.waits()));
+    }
+    // There is no daemon here, so nothing is sent and the card says so.
+    key(&mut app, Key::Char('1'));
+    draw(&mut app, 100, 30);
+    key(&mut app, Key::Enter);
+    settle(&mut app);
+    assert!(app.error.as_ref().unwrap().starts_with("Not sent"));
+    assert!(app.overlay.is_open());
+}
+
+#[test]
+fn another_request_under_the_same_number_does_not_take_the_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, _) = window(temp.path());
+    let root = app.current().tree.root.clone();
+    app.board.requests = vec![request(&root, 7, "make")];
+    key(&mut app, Key::Char('W'));
+    key(&mut app, Key::Char('1'));
+    draw(&mut app, 100, 30);
+    app.board.requests = vec![request(&root, 7, "make clean")];
+    app.tick();
+    assert!(screen(&mut app, 100, 30).contains("No longer asked"));
+    key(&mut app, Key::Enter);
+    assert!(!app.overlay.has(|o| o.waits()));
 }

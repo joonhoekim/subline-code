@@ -19,6 +19,11 @@ fn bytes(socket: &Path) -> Result<Vec<u8>> {
     Ok(path::absolute(socket)?.into_os_string().into_vec())
 }
 
+/// The daemon this command talks to, as a place names it.
+pub(crate) fn local_daemon() -> Result<Vec<u8>> {
+    bytes(&wire::paths::local_socket_path())
+}
+
 /// Tells a process from any other one that had its number.
 pub(super) fn identity(pid: u32) -> Option<String> {
     Process::read(pid)?.identity()

@@ -27,9 +27,9 @@ use subline_terminal_proto::{self as wire, Act, Activity, Told};
 pub(crate) use {
     into::type_line,
     observe::now_ms,
-    place::own as own_place,
+    place::{local_daemon, own as own_place},
     roster::short,
-    whose::{Whose, here},
+    whose::{Whose, here, whose},
 };
 
 pub(crate) struct Card {

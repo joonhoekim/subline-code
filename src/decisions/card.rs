@@ -1,6 +1,6 @@
 //! The card on which the user decides. It opens only on request and sends
 //! nothing before a choice was made and confirmed.
-use super::{Item, Part, Verdict};
+use super::{Item, Part, Reply, Verdict};
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
@@ -36,7 +36,7 @@ pub struct Card {
     pub parts: Vec<Part>,
     /// The part on screen.
     pub at: usize,
-    answers: Vec<Vec<String>>,
+    answers: Vec<Reply>,
     pub picked: BTreeSet<usize>,
     pub field: TextField,
     pub writing: Option<Writing>,
@@ -117,11 +117,8 @@ impl Card {
             Some(Writing::Reason) => Verdict::Refuse(self.field.trim().into()),
             written => {
                 let answer = match written {
-                    Some(_) => vec![self.field.trim().to_owned()],
-                    None => {
-                        let options = &self.part().options;
-                        self.picked.iter().map(|i| options[*i].0.clone()).collect()
-                    }
+                    Some(_) => Reply::Words(self.field.trim().to_owned()),
+                    None => Reply::Options(self.picked.iter().copied().collect()),
                 };
                 self.answers.truncate(self.at);
                 self.answers.push(answer);
@@ -137,22 +134,18 @@ impl Card {
                 Verdict::Answers(self.answers.clone())
             }
         };
-        self.send(app, verdict)
+        self.send(app, verdict);
+        Ok(())
     }
 
-    fn send(&mut self, app: &App, verdict: Verdict) -> Result<(), String> {
-        let store = app
-            .board
-            .store
-            .clone()
-            .ok_or("No folder for private files")?;
+    fn send(&mut self, app: &App, verdict: Verdict) {
+        let store = app.board.store.clone();
         let item = self.item.clone();
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let _ = send.send(item.settle(&store, verdict));
+            let _ = send.send(item.settle(store.as_ref(), verdict));
         });
         self.sending = Some(receive);
-        Ok(())
     }
 
     fn key(&mut self, k: KeyEvent) -> Result<Option<Action>, String> {

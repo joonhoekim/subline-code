@@ -126,7 +126,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card) {
         title += &format!(" · {} of {}", card.at + 1, card.parts.len());
     }
     row(f, r, 0, fit(&title, r.width).fg(p.gold).bold());
-    let place = match app.tree_of(card.item.root()) {
+    let place = match app.place_of(&card.item) {
         Some(i) => {
             let tree = &app.trees[i].tree;
             let branch = if tree.git {

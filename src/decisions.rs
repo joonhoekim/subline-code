@@ -1,20 +1,25 @@
-//! What waits for the user: questions a lead put with `slc ask`. They show as
-//! a card that opens only when the user asks for it.
+//! What waits for the user: questions a lead put with `slc ask`, and requests
+//! an agent's hook holds until somebody answers. Both show on the same card,
+//! which opens only when the user asks for it.
 pub mod body;
 pub mod card;
 mod nudge;
 pub mod questions;
+pub mod requests;
 mod state;
 
 pub use nudge::nudge;
 pub use questions::{Question, Questions};
+pub use requests::Request;
 pub use state::{Board, QuestionJob};
 use std::path::Path;
+use subline_terminal_proto::Decision;
 
 /// Something that waits, as last read.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Question(Question),
+    Request(Request),
 }
 
 /// One choice to make on a card.
@@ -29,13 +34,32 @@ pub struct Part {
     pub other: bool,
 }
 
+/// The answer to one part.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    Options(Vec<usize>),
+    Words(String),
+}
+
 /// What the user decided.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     /// The answers to each part.
-    Answers(Vec<Vec<String>>),
+    Answers(Vec<Reply>),
     /// No, with a reason that may be empty.
     Refuse(String),
+}
+
+impl Reply {
+    fn words(self, options: &[String]) -> Vec<String> {
+        match self {
+            Self::Options(picked) => {
+                let label = |i: usize| options.get(i).cloned();
+                picked.into_iter().filter_map(label).collect()
+            }
+            Self::Words(text) => vec![text],
+        }
+    }
 }
 
 impl Item {
@@ -43,12 +67,25 @@ impl Item {
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Question(a), Self::Question(b)) => a.is(b.id, b.asked_ms),
+            (Self::Request(a), Self::Request(b)) => requests::same(&a.pending, &b.pending),
+            _ => false,
         }
     }
 
     pub fn title(&self) -> String {
         match self {
             Self::Question(q) => format!("Question D{} from {}", q.id, self.asker()),
+            Self::Request(r) => {
+                let asked = &r.pending.asked;
+                let agent = body::visible(&asked.agent);
+                match asked.questions.is_empty() {
+                    true => {
+                        let tool = body::visible(&asked.tool);
+                        format!("{agent} asks to use {tool} in {}", self.asker())
+                    }
+                    false => format!("{agent} has a question in {}", self.asker()),
+                }
+            }
         }
     }
 
@@ -56,6 +93,7 @@ impl Item {
     pub fn refusal(&self) -> &'static str {
         match self {
             Self::Question(_) => "Decline",
+            Self::Request(_) => "Deny",
         }
     }
 
@@ -63,6 +101,7 @@ impl Item {
     pub fn summary(&self) -> String {
         match self {
             Self::Question(q) => body::visible(&q.text.replace('\n', " ")),
+            Self::Request(r) => requests::summary(&r.pending.asked),
         }
     }
 
@@ -73,12 +112,14 @@ impl Item {
                 Some(asker) => body::visible(&asker.name),
                 None => "a command outside a session".into(),
             },
+            Self::Request(r) => body::visible(&r.pending.name),
         }
     }
 
     pub fn root(&self) -> &Path {
         match self {
             Self::Question(q) => &q.root,
+            Self::Request(r) => &r.root,
         }
     }
 
@@ -95,24 +136,32 @@ impl Item {
                 several: false,
                 other: true,
             }],
+            Self::Request(r) => requests::parts(&r.pending.asked),
         }
     }
 
     /// Bring the verdict to who asked, unless it is no longer asked. It may
     /// wait for another program, so not on the input thread.
-    pub fn settle(&self, store: &Questions, verdict: Verdict) -> Result<(), String> {
+    pub fn settle(&self, store: Option<&Questions>, verdict: Verdict) -> Result<(), String> {
         match self {
             Self::Question(q) => {
+                let store = store.ok_or("No folder for private files")?;
                 let state = match verdict {
                     Verdict::Answers(parts) => {
-                        let words: Vec<_> = parts.into_iter().flatten().collect();
-                        questions::State::Answered(words.join("\n"))
+                        let words = parts.into_iter().flat_map(|p| p.words(&q.options));
+                        questions::State::Answered(words.collect::<Vec<_>>().join("\n"))
                     }
                     Verdict::Refuse(why) => questions::State::Declined(why),
                 };
-                store.end(q.id, q.asked_ms, state)
+                store
+                    .end(q.id, q.asked_ms, state)
+                    .map_err(|e| format!("{e:#}"))
+            }
+            Self::Request(r) => {
+                let decision: Decision = requests::decision(&r.pending.asked, verdict)?;
+                let mut socket = crate::sessions::connect().map_err(|e| e.to_string())?;
+                requests::answer(&mut socket, &r.pending, decision)
             }
         }
-        .map_err(|e| format!("{e:#}"))
     }
 }

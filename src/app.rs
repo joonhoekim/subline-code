@@ -315,6 +315,7 @@ impl App {
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
         self.poll_tools()
+            || self.poll_requests()
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()

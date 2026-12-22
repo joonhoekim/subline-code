@@ -308,6 +308,8 @@ An agent can put a decision to you with [`slc ask`](docs/orchestration.md#questi
 
 Choose an option by click or number and then **Send**. **Write** takes an answer in your own words, and **Decline** a reason why not. **Next** goes to another question. A question longer than the card has to be scrolled to its end before anything is sent. The answer goes back to the session that asked.
 
+Permission requests of agents in sessions you opened show on the same kind of card, with the tool and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
+
 ## Tabs and context menus
 
 Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
@@ -494,7 +496,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
 | Space | Toggle full width |
-| W | Open the questions that wait for you |
+| W | Open the questions and permission requests that wait for you |
 | ? / q | Show shortcuts / quit |
 
 Click the worktree, tab, sidebar entry or footer control to use it. Scroll over the main view to read a file or diff. Below 100 columns only the focused sidebar appears. Below 74 columns input mode hides both sidebars. The workbench pauses input below 44 columns or 10 rows.

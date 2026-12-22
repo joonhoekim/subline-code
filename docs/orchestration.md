@@ -150,6 +150,17 @@ The command prints an ID such as `D1` and waits up to 540 seconds, or `--timeout
 
 An open workbench types the line about an answer. If none is open, the answer waits for `slc ask wait`.
 
+### Permission requests on the same card
+
+With `agents.hold_permissions = true` in subline-terminal, the hook of an agent holds a permission request in the session daemon. The workbench follows these and shows those of sessions the user opened as a card at their worktree.
+
+- **Read before allowing.** The card has the whole request. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
+- **No default.** No option is chosen when the card opens, so Enter alone does nothing.
+- **Stale requests.** Before it answers, slc reads the request again and compares all of it. One that changed, ended or was answered in the terminal is refused with the reason.
+- **Lasting choices** are the agent's own, with the agent's words.
+
+A request of a worker's session is not shown here, as it belongs to the lead.
+
 ## Waking the lead
 
 An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls or leaves an instruction unread:

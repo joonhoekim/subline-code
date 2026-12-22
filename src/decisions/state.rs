@@ -1,6 +1,6 @@
 //! What waits, as the window knows it. The file of the questions is read when
 //! it changed.
-use super::{Item, Question, Questions, nudge, questions::Stamp};
+use super::{Item, Question, Questions, Request, nudge, questions::Stamp, requests::Watch};
 use crate::{
     App,
     background::{Job, Pace},
@@ -11,6 +11,9 @@ pub struct Board {
     /// None when there is no place to keep them.
     pub store: Option<Questions>,
     pub questions: Vec<Question>,
+    pub requests: Vec<Request>,
+    /// None in a test, and before the window runs.
+    pub watch: Option<Watch>,
     stamp: Stamp,
     /// Look again at once, after an answer of this window.
     pub again: bool,
@@ -25,6 +28,8 @@ impl Default for Board {
                 .and_then(Result::ok)
                 .map(|dir| Questions::at(&dir)),
             questions: vec![],
+            requests: vec![],
+            watch: None,
             stamp: None,
             again: false,
         }
@@ -32,14 +37,16 @@ impl Default for Board {
 }
 
 impl Board {
-    /// Everything that waits for the user, the oldest first.
+    /// Everything that waits for the user. Requests come first, as an agent
+    /// stands still at each and they run out.
     pub fn items(&self) -> Vec<Item> {
         let open = self.questions.iter().filter(|q| q.open());
-        open.cloned().map(Item::Question).collect()
+        let requests = self.requests.iter().cloned().map(Item::Request);
+        requests.chain(open.cloned().map(Item::Question)).collect()
     }
 
     pub fn count(&self) -> usize {
-        self.questions.iter().filter(|q| q.open()).count()
+        self.requests.len() + self.questions.iter().filter(|q| q.open()).count()
     }
 
     pub fn waits(&self, item: &Item) -> bool {
@@ -58,6 +65,7 @@ impl Board {
     pub fn settled(&mut self, item: &Item) {
         match item {
             Item::Question(done) => self.questions.retain(|q| !q.is(done.id, done.asked_ms)),
+            Item::Request(done) => self.requests.retain(|r| r.pending.id != done.pending.id),
         }
         self.stamp = None;
     }
@@ -76,8 +84,27 @@ impl App {
     /// What waits at a worktree.
     pub fn waiting_at(&self, tree: usize) -> Vec<Item> {
         let mut items = self.board.items();
-        items.retain(|item| self.tree_of(item.root()) == Some(tree));
+        items.retain(|item| self.place_of(item) == Some(tree));
         items
+    }
+
+    /// The worktree that shows the session, or the one around its folder.
+    pub fn place_of(&self, item: &Item) -> Option<usize> {
+        let shows = |id| self.trees.iter().position(|w| w.session(id).is_some());
+        let shown = match item {
+            Item::Question(_) => None,
+            Item::Request(r) => shows(r.pending.asked.session.0),
+        };
+        shown.or_else(|| self.tree_of(item.root()))
+    }
+
+    pub fn poll_requests(&mut self) -> bool {
+        let latest = self.board.watch.as_ref().and_then(Watch::latest);
+        let Some(requests) = latest else {
+            return false;
+        };
+        self.board.requests = requests;
+        true
     }
 }
 
