@@ -214,6 +214,7 @@ pub(crate) mod saved;
 pub(crate) mod settings;
 mod sidebar;
 mod source_control;
+mod staging;
 pub(crate) mod usage;
 pub(crate) use help::Help;
 
@@ -615,7 +616,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         return layout;
     }
     let both = a.width >= 100;
-    let full = app.wide || (a.width < 74 && app.attached);
+    let full = app.wide || (a.width < 74 && (app.attached || app.is_writing()));
     let left = if full || (!both && app.focus_right) {
         0
     } else {
@@ -764,6 +765,8 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         (label.as_str(), palette.gold)
     } else if app.attached {
         (" Terminal ", palette.mint)
+    } else if app.is_writing() {
+        (" Message ", palette.mint)
     } else if !w.marked.is_empty() {
         label = format!(" {} selected ", w.marked.len());
         (label.as_str(), palette.mint)

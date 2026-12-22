@@ -359,11 +359,17 @@ impl Worktree {
         if self.changes == report {
             return requested;
         }
-        let key = self.changes.items.get(self.change).map(|c| &c.key);
-        self.change = report
+        // Follow the selected path. When it left the list, go on with the
+        // nearest one that is still there.
+        let new: std::collections::HashMap<_, _> = (report.items.iter().enumerate())
+            .map(|(i, c)| (&c.key, i))
+            .collect();
+        let (before, after) = self
+            .changes
             .items
-            .iter()
-            .position(|c| Some(&c.key) == key)
+            .split_at(self.change.min(self.changes.items.len()));
+        self.change = (after.iter().chain(before.iter().rev()))
+            .find_map(|c| new.get(&c.key).copied())
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
         self.change_rows.take();
         self.changes = report;

@@ -339,9 +339,9 @@ command!(
 command!(
     NOTE,
     "Add note…",
-    "c",
-    char('c'),
-    HelpRow::Group(|_| ("c  /  N", "Add a review note / all notes")),
+    "C",
+    char('C'),
+    HelpRow::Group(|_| ("C  /  N", "Add a review note / all notes")),
     |app| {
         let tab = diff(app).or_else(|| file(app))?;
         Some(Action::Review(ReviewAction::Note(tab)))

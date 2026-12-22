@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ProjectAction, ReviewAction, SearchAction, SessionAction, TabAction,
-    ToolAction, ViewAction, WorktreeAction, command,
+    ChangeAction, CommitAction, FileAction, ProjectAction, ReviewAction, SearchAction,
+    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -233,6 +233,10 @@ impl App {
                     let key = &w.changes.items.get(i)?.key;
                     pages.push(Page::Diff(key.clone()));
                     add("Open diff", Run(Action::View(ViewAction::Open(i))));
+                    let line = w.change_rows().selected(i)?;
+                    for (label, action) in self.staging_menu(line) {
+                        add(&label, Run(action));
+                    }
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -276,6 +280,13 @@ impl App {
                     if row.folded { "Expand" } else { "Collapse" },
                     Run(Action::Changes(ChangeAction::Fold(line))),
                 );
+                for (label, action) in self.staging_menu(line) {
+                    add(&label, Run(action));
+                }
+                if let Some(group) = w.change_rows().repo(line) {
+                    let open = CommitAction::Open(Some(group));
+                    add("Write a commit", Run(Action::Commit(open)));
+                }
                 add(
                     if w.change_tree {
                         "Show list"

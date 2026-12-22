@@ -1,8 +1,12 @@
+pub mod act;
+pub mod commit;
 mod committed;
 pub mod follow;
 pub mod load;
+mod output;
 pub mod patch;
 pub mod path;
+pub mod repo;
 pub mod view;
 pub mod words;
 
@@ -82,7 +86,7 @@ pub struct Group {
 }
 
 // A different repository can take the same name between status and diff.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Checkout {
     directory: (u64, u64),
     marker: (u64, u64),

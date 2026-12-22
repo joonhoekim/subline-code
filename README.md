@@ -130,7 +130,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. A lead sees all its workers with `slc task workers` and can have its session [woken when one needs it](docs/orchestration.md#waking-the-lead). Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
 
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
@@ -212,7 +212,7 @@ Click a line or press Enter to move through a diff with ↑ and ↓. Side by sid
 
 ### Review notes
 
-Click **+ Note** on a line, or select lines and press `c`, to write a note about them. In a file tab, `c` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
+Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
 
 A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
 
@@ -227,6 +227,29 @@ slc notes send 3 5 --to lead --no-enter
 slc notes resolve 3
 slc notes clear --resolved   # or --sent, --all or IDs
 ```
+
+### Staging and discarding
+
+Click **+** at the end of a row to stage a file, a folder or a whole section, and **−** to take it out again. The bar at the bottom of the panel does the same for the selected row. Ctrl-click or Alt-click files to select several, or Shift-click for a range. With the keyboard, `V` selects a file, Shift+↑ and Shift+↓ extend the selection and Esc clears it. `S` stages the selection, or unstages it when it is staged. The context menu has the same actions.
+
+**Discard** or `X` returns files under **Changes** to their staged version and removes new files. A dialog names the files first. Their current contents go to the system trash through `gio`, `trash-put` or `trash`. Without one of these programs the dialog says that the contents are lost for good, and a file that changes while the dialog is open stays.
+
+- Staging a conflicted file marks it as resolved. The workbench asks first if lines such as `<<<<<<<` remain.
+- Unstaging during a merge asks first, because the merge commit would lack those changes.
+- A submodule is staged at its current commit. Commit or discard changes inside it from its own checkout.
+- When another Git command holds the index, the panel says so and offers **Retry**. The workbench never removes `index.lock`.
+
+### Committing
+
+Click **Commit** at the bottom of **Changes** or press `c` to open the commit tab. It has a message for each worktree and lists the staged files. In a folder with several repositories, select a row of the one to commit first. Enter starts a new line and Ctrl+S commits. The counter shows the length of the first line, in gold above 50 characters and in red above 72. Drafts are kept across restarts. Esc returns the keys to the workbench, and Enter or a click goes back to the message.
+
+If an agent has staged something since the list was drawn, the tab names the difference and commits nothing until you ask again. As with `git commit` in a shell, files staged while a hook runs become part of the commit. The tab names them afterwards, so that you can amend.
+
+- Hooks run in the background with their output in the tab. **Cancel commit** or Alt+X ends the hook and everything it started. After a failure the whole output stays, up to about 5,500 lines. Scroll it with the wheel or PgUp and PgDn, or copy it with Alt+O.
+- **Amend** or Alt+A loads the message of the last commit and sets your draft aside. The workbench asks first if a remote branch already has that commit.
+- Hooks and signing programs get no terminal, so they cannot ask for a passphrase in the workbench. A graphical prompt still works. Otherwise unlock the key in a shell first, for example with `ssh-add`.
+- During a merge, cherry-pick or squash the message starts with the one Git prepared.
+- Lines that begin with `#` are part of the message.
 
 ## Tabs and context menus
 
@@ -375,6 +398,11 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
+| S / X | Stage or unstage / discard the selection in Changes |
+| V or Shift+↑ / Shift+↓ | Select several files in Changes |
+| c | Write a commit |
+| Ctrl+S | Commit from the commit tab |
+| Alt+A / Alt+O / Alt+X | Amend / copy the output / cancel or dismiss in the commit tab |
 | Enter | Open the selection or attach to the selected terminal preview |
 | Ctrl+P | Open a file by name, path or `path:line` |
 | / | Search the contents of the worktree |
@@ -401,7 +429,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | y / z / m | List the files of a diff / fold / mark as viewed |
 | d | Show a diff side by side or unified |
 | Shift+↑ / Shift+↓ | Select lines in a diff |
-| c / N | Add a review note / open all notes |
+| C / N | Add a review note / open all notes |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |
 | Shift+L | List the links of a Markdown file |

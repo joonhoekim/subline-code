@@ -1,6 +1,7 @@
 //! Keep the files, folders and Git results on screen current.
 use crate::{
     App, Page, Panel,
+    app::commit::{CommitJob, drafts::SaveJob},
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
     diff::{Document, scope::Scopes},
@@ -23,6 +24,8 @@ impl Updates {
             Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
             Reader::<NotesJob>::start(),
+            Reader::<CommitJob>::start(),
+            Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
         ])
     }
@@ -40,7 +43,7 @@ fn visible(app: &App, panel: Panel) -> bool {
     !app.layout.right.is_empty() && app.current().panel == panel
 }
 
-fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
+pub fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
     app.layout.geometry.panes.iter().filter_map(|pane| {
         let tab = app.current().tabs.get(pane.tab)?;
         Some((pane.tab, &tab.page))
@@ -329,6 +332,7 @@ impl GitUpdate {
             && app.current().git_children(&app.trees) == self.children
         {
             changed |= app.current_mut().set_changes(self.changes);
+            app.drop_old_marks();
         }
         changed
     }

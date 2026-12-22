@@ -2,6 +2,7 @@
 //! actions, its commands and what they do.
 mod changes;
 mod commands;
+pub mod commit;
 pub mod files;
 mod input;
 pub mod projects;
@@ -9,6 +10,7 @@ pub mod review;
 mod run;
 pub mod search;
 pub mod sessions;
+pub mod staging;
 pub mod tabs;
 pub mod tools;
 pub mod view;
@@ -16,12 +18,14 @@ pub mod worktrees;
 
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
+pub use commit::CommitAction;
 pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use review::ReviewAction;
 pub use run::run;
 pub use search::SearchAction;
 pub use sessions::SessionAction;
+pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
 pub use view::ViewAction;
@@ -30,7 +34,9 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, review, search, sessions, tabs, tools, view, worktrees};
+    pub use super::{
+        commit, files, projects, review, search, sessions, tabs, tools, view, worktrees,
+    };
 }
 
 use crate::{
@@ -63,6 +69,8 @@ pub enum Action {
     Files(FileAction),
     Changes(ChangeAction),
     Review(ReviewAction),
+    Staging(StagingAction),
+    Commit(CommitAction),
     Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
@@ -96,6 +104,8 @@ impl Action {
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Review(a) => a.keeps_terminal(),
+            Action::Staging(a) => a.keeps_terminal(),
+            Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
@@ -148,6 +158,8 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub staging: staging::Staging,
+    pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -212,6 +224,8 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            staging: Default::default(),
+            commits: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -245,6 +259,8 @@ impl App {
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
+            Action::Staging(a) => a.run(self)?,
+            Action::Commit(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
@@ -258,7 +274,7 @@ impl App {
             }
             Action::Help => self.overlay.open(ui::Help::default()),
             Action::Theme => theme::toggle(),
-            Action::Quit => return Ok(false),
+            Action::Quit => return Ok(self.quit()),
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
@@ -275,6 +291,7 @@ impl App {
     /// Whether a thread is about to answer something the user asked for.
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
+            || self.staging.busy()
             || self.find_waits()
             || crate::sync::reads(self)
             || self.is_waiting()
@@ -285,6 +302,8 @@ impl App {
         let searched = self.poll_search();
         self.poll_tools()
             || self.poll_notes()
+            || self.poll_staging()
+            || self.poll_commits()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

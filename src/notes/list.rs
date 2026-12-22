@@ -492,7 +492,7 @@ impl Overlay for Dialog {
                 f,
                 area,
                 3,
-                "Select lines in a diff and press c.".fg(p.muted),
+                "Select lines in a diff and press C.".fg(p.muted),
             );
             return;
         }

@@ -141,7 +141,7 @@ fn a_note_is_written_in_the_diff_changed_from_the_list_and_deleted_after_a_quest
     let (_temp, mut app) = window();
     open(&mut app, Set::Changes);
     press(&mut app, Key::Char('>'));
-    press(&mut app, Key::Char('c'));
+    press(&mut app, Key::Char('C'));
     assert!(app.overlay.is::<form::Form>());
     // An empty note is not saved and the form stays.
     key(&mut app, Key::Enter);
@@ -219,7 +219,7 @@ fn a_drag_selects_lines_and_a_file_takes_a_note_on_any_range() {
     app.open_page(Page::File(root.join("a.rs")));
     app.load().unwrap();
     draw(&mut app, 120, 24);
-    key(&mut app, Key::Char('c'));
+    key(&mut app, Key::Char('C'));
     key(&mut app, Key::Tab);
     key(&mut app, Key::Backspace);
     type_text(&mut app, "2-3");
@@ -243,7 +243,7 @@ fn the_exact_text_shows_before_it_is_sent_and_the_likely_session_comes_first() {
     let (_temp, mut app) = window();
     open(&mut app, Set::Changes);
     press(&mut app, Key::Char('>'));
-    press(&mut app, Key::Char('c'));
+    press(&mut app, Key::Char('C'));
     type_text(&mut app, "Explain this");
     save(&mut app);
     let root = app.current().tree.root.clone();

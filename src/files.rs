@@ -313,6 +313,11 @@ impl Files {
         self.generation = next();
     }
 
+    /// Discard replies that were read before now.
+    pub(crate) fn outdate(&mut self) {
+        self.invalidate();
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
