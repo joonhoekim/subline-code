@@ -893,7 +893,7 @@ fn a_conversation_is_read_on_from_a_cursor_also_after_the_worker_ended() {
     fs::write(root.join("done-1"), "").unwrap();
     // It looks at the file after a key.
     let key = subline_terminal_proto::Request::Input(b"x".to_vec());
-    subline_terminal_proto::wire::write(&mut person(root, "slc-worker-R1"), &key).unwrap();
+    subline_terminal_proto::write(&mut person(root, "slc-worker-R1"), &key).unwrap();
     until(|| worker_ended(root));
     let next = read(&["--after", first["cursor"].as_str().unwrap()]);
     let entries = next["untrusted_entries"].as_array().unwrap();
