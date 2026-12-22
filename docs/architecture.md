@@ -198,6 +198,8 @@ An agent can add, move or delete files while a menu is open. A row number would 
 
 The marks of the tree come from the same scan as Changes and are reduced to one state for each path. While only Files is open, a slower scan keeps them current. It backs off when nothing changes.
 
+A selection in a file tab is stored as lines and byte positions of the source, so it survives another width, wrapping and new contents. In the reading view one row can stand for several source lines, and the letters on screen are not the ones in the file. A selection there covers whole source lines, which is also what a note needs.
+
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. Colours come from a thread that reads the whole text. Until it answers, each line keeps its colours and moves with the text around it, so typing in a long file never waits. Another thread watches the file. A change there is compared with the text the editor last read. Lines changed on one side only are merged, and the others are left to the person. The editor keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
 ## Jumping

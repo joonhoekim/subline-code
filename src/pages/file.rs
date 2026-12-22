@@ -6,6 +6,7 @@ use crate::{
     files::Preview,
     find::{Control, Text},
     live,
+    notes::Side,
     panes::Passive,
     sessions::clean,
     theme,
@@ -41,8 +42,39 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: R
         for (at, link) in file.draw_marked(f, area, app.find_marks(index), root) {
             layout.add(at, Action::Files(FileAction::Link(index, link)));
         }
+        draw_notes(f, layout, app, file);
     } else {
         app.current().files.draw_file(f, area)
+    }
+}
+
+/// Mark the first visible line of every open note beside the text. A click
+/// opens the note.
+fn draw_notes(f: &mut Frame, layout: &mut Layout, app: &App, file: &Preview) {
+    let path = file.path().strip_prefix(&app.current().tree.root);
+    let notes = app.book().open().filter(|note| {
+        note.side == Side::New && !note.outdated && path.as_ref() == Ok(&note.path.as_path())
+    });
+    let mut notes = notes.peekable();
+    if notes.peek().is_none() {
+        return;
+    }
+    let shown = file.rows_on_screen();
+    for note in notes {
+        let first = (note.line as usize).saturating_sub(1);
+        let last = first + note.code.len().max(1) - 1;
+        let row = shown.iter().find(|r| r.first <= last && r.last >= first);
+        // In the reading view the mark stands in the margin.
+        let margin = u16::from(file.is_reading());
+        let Some(at) = row.filter(|r| r.row.x >= margin).map(|r| Rect {
+            x: r.row.x - margin,
+            width: 1,
+            ..r.row
+        }) else {
+            continue;
+        };
+        f.render_widget("●".fg(theme::get().gold), at);
+        layout.add(at, Action::Review(ReviewAction::Edit(note.id)));
     }
 }
 
@@ -83,6 +115,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         }
         if file.is_reading() {
             return cut(crumb, 0, end);
+        }
+        if file.has_selection() && !compact {
+            control(6, "Copy", true, Action::Files(FileAction::Copy(index)));
         }
         let wrap = file.view().wrap;
         control(

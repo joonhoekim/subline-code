@@ -113,3 +113,44 @@ fn new_file_wrap_default_never_overwrites_a_tab_choice() {
     app.open_right(Some(0)).unwrap();
     assert!(!app.current().tabs[0].text_view.wrap);
 }
+
+#[test]
+fn selected_lines_of_a_file_go_into_a_note_and_a_mark_opens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    app.open_file(&root.join("a.txt"), None).unwrap();
+    let from = rendered_point(&mut app, "two", 120, 24);
+    let to = rendered_point(&mut app, "three", 120, 24);
+    drag(&mut app, from, (to.0 + 1, to.1));
+    let file = app.current().files.preview().unwrap();
+    assert_eq!(file.selected_text().as_deref(), Some("two\nth"));
+    key(&mut app, Key::Char('C'));
+    let text = screen(&mut app, 120, 24).join("\n");
+    assert!(text.contains("Lines 2-3"), "{text}");
+    key(&mut app, Key::Esc);
+    // The keyboard goes on from there, and Esc drops only the selection.
+    let shift = KeyEvent::new(Key::Down, KeyModifiers::SHIFT);
+    app.handle(Event::Key(shift)).unwrap();
+    let file = app.current().files.preview().unwrap();
+    assert_eq!(file.selected_text().as_deref(), Some("two\nthree\nfour"));
+    key(&mut app, Key::Esc);
+    assert!(!app.current().files.preview().unwrap().has_selection());
+    // A click names the line for a note.
+    pointer_event(&mut app, to, MouseEventKind::Down(MouseButton::Right));
+    let menu = rendered_point(&mut app, "Copy path and line", 120, 24);
+    assert!(menu.1 >= to.1);
+    let note = rendered_point(&mut app, "Add note", 120, 24);
+    pointer_event(&mut app, note, MouseEventKind::Down(MouseButton::Left));
+    pointer_event(&mut app, note, MouseEventKind::Up(MouseButton::Left));
+    let text = screen(&mut app, 120, 24).join("\n");
+    assert!(text.contains("Lines 3 "), "{text}");
+}
+
+#[test]
+fn quoted_code_gets_a_fence_that_it_does_not_contain() {
+    let path = Path::new("a.rs");
+    assert_eq!(super::fenced(path, "x"), "```rs\nx\n```");
+    assert_eq!(super::fenced(path, "````"), "`````rs\n````\n`````");
+}

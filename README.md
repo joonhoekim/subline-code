@@ -189,6 +189,8 @@ Markdown files open for reading, with headings, lists, tables, quotes, footnotes
 
 Click a link to follow it, or press Shift+L to choose one from a list. A link to a file opens it in a tab, at the heading or line it names. Links outside the worktree stay closed. A web link opens in the default browser. Images show as **▧** and their description. In a subline-terminal window, a local image inside the worktree also gets a thumbnail where the terminal has room for one. Click the name to follow it like any other link. Nothing is fetched from the web to draw a document.
 
+Drag over text in a file tab to select it, or click a line number to select lines. Shift+↑ and Shift+↓ select lines from the keyboard. Press `y` or click **Copy** to copy the text, or `Y` to copy it with the file name and line numbers for a message to an agent. The same actions are in the menu of a right-click. In the reading view of a Markdown file a selection takes whole lines of the source.
+
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window and is meant for quick fixes:
 
 | Keys | Action |
@@ -321,7 +323,7 @@ Click a line or press Enter to move through a diff with ↑ and ↓. Side by sid
 
 ### Review notes
 
-Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
+Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, select lines and press `C` or click **Note**. This works in the reading view of a Markdown file as well. Without a selection the form asks for the lines. A **●** beside a line marks its notes. Click it to edit them. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
 
 A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
 
@@ -523,6 +525,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | e | Edit the current file |
 | F2 / Del | Rename / delete the selected file in Files |
 | Shift+F10 / Menu | Actions for the selected file in Files |
+| y / Y | Copy selected text of a file / with its name and lines |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
 | , | Open Settings |
@@ -544,7 +547,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
 | d | Show a diff side by side or unified |
-| Shift+↑ / Shift+↓ | Select lines in a diff |
+| Shift+↑ / Shift+↓ | Select lines in a diff or file |
 | C / N | Add a review note / open all notes |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |

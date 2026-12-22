@@ -246,6 +246,9 @@ impl App {
                         command::explorer::COPY_RELATIVE.name,
                         Explore(Verb::CopyRelative, path.clone(), false),
                     );
+                    for (label, action) in self.copy_menu(i) {
+                        add(label, Run(action));
+                    }
                     add(
                         command::explorer::REVEAL.name,
                         Run(Action::Explorer(ExplorerAction::Reveal(i))),
@@ -405,6 +408,18 @@ impl App {
                     Run(Action::Sessions(SessionAction::Open(id))),
                 );
                 add("New shell here", Shell(owner));
+            }
+            None if let Some(tab) = self.file_at(at) => {
+                pages.push(w.tabs.get(tab)?.page.clone());
+                for (label, action) in self.copy_menu(tab) {
+                    add(label, Run(action));
+                }
+                let note = Action::Review(ReviewAction::Note(tab));
+                add(command::review::NOTE.name, Run(note));
+                let edit = Action::Files(FileAction::Edit(tab));
+                add(command::files::EDIT.name, Run(edit));
+                let reveal = Action::Explorer(ExplorerAction::Reveal(tab));
+                add(command::explorer::REVEAL.name, Run(reveal));
             }
             None | Some(Action::Explorer(ExplorerAction::New)) if self.in_explorer(at) => {
                 paths = true;

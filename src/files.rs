@@ -6,6 +6,7 @@ mod markdown;
 pub mod operate;
 mod place;
 mod reading;
+pub mod select;
 mod text;
 
 pub(crate) use highlight::{Highlight, Ink};
@@ -125,6 +126,9 @@ pub struct Preview {
     /// Where to go once the size of the pane and that part of the file are known.
     goal: Cell<Option<Place>>,
     mark: Cell<Option<place::Mark>>,
+    /// Where the text was drawn last.
+    area: Cell<Rect>,
+    selection: Cell<Option<select::Selection>>,
     /// Where a tab became spaces, as (line, byte), for columns from other tools.
     tabs: Vec<(u32, u32)>,
 }
@@ -581,6 +585,8 @@ impl Preview {
             anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
+            area: Default::default(),
+            selection: Default::default(),
             tabs: vec![],
         }))
     }
@@ -600,6 +606,7 @@ impl Preview {
             line: place::follow(&old.lines, &self.lines, mark.line),
             ..mark
         }));
+        self.keep_selection(old);
     }
 
     pub(crate) fn set_top(&self, top: usize) {
@@ -710,6 +717,8 @@ impl Preview {
             anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
+            area: Default::default(),
+            selection: Default::default(),
             tabs,
         })
     }

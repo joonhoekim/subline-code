@@ -10,6 +10,7 @@ use crate::{
         view::Node,
     },
     diff::{Go, Row, SPLIT_WIDTH, Spot, View, outline, scope},
+    files::Preview,
     notes::{Note, Side, form, list, store::Op},
 };
 use std::path::Path;
@@ -624,10 +625,16 @@ impl App {
         let form = match page {
             Some(Page::File(path)) => {
                 self.remember();
-                let line = self.current().tabs[tab].top + 1;
+                let top = self.current().tabs[tab].top;
+                let file = self.file_preview(tab);
+                let lines = file.map_or(top..=top, Preview::chosen_lines);
                 let path = path.strip_prefix(&root);
                 let path = path.map_err(|_| "Notes belong to files of the worktree")?;
-                form::Form::file(root.clone(), path.into(), line)
+                form::Form::file(
+                    root.clone(),
+                    path.into(),
+                    lines.start() + 1..=lines.end() + 1,
+                )
             }
             _ => {
                 let place = self.view(tab).and_then(View::place);
@@ -754,6 +761,14 @@ impl App {
             self.look(Some(tab), |view| {
                 if !view.selects(row) {
                     view.point(row, Some(side), false);
+                }
+            });
+        } else if self.layout.hit(at).is_none()
+            && let Some(tab) = self.file_at(at)
+        {
+            self.adjust_file(tab, |file| {
+                if !file.selects(at) {
+                    file.press(at, false);
                 }
             });
         }

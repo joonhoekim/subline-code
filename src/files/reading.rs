@@ -9,7 +9,7 @@ use crate::{
     find::Marks,
     settings::{Kind, Preferences, Setting},
 };
-use ratatui::{Frame, layout::Rect, text::Line};
+use ratatui::{Frame, layout::Rect, style::Style, text::Line};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -244,6 +244,17 @@ impl Preview {
         document.text_at(&rows, self.row(&rows))
     }
 
+    /// The source lines behind the rows on screen.
+    pub(super) fn reading_rows(&self, height: usize) -> Vec<(usize, usize)> {
+        let width = self.layout.width.get();
+        let Some(document) = self.reading().filter(|_| width > 0) else {
+            return vec![];
+        };
+        let rows = document.rows(width);
+        let shown = rows.iter().skip(self.row(&rows)).take(height);
+        shown.map(|row| row.source).collect()
+    }
+
     pub(super) fn draw_reading(
         &self,
         f: &mut Frame,
@@ -260,6 +271,7 @@ impl Preview {
             width: area.width - 2 * margin,
             ..area
         };
+        self.area.set(area);
         self.layout.width.set(area.width.into());
         self.height.set(area.height.into());
         let Some(document) = self.reading() else {
@@ -273,6 +285,15 @@ impl Preview {
         let first = self.row(&rows);
         let marked = self.mark.get().map(|mark| mark.line);
         let targets = document.draw(f, area, first, marked, marks, pictures);
+        if let Some(selected) = self.selected_lines() {
+            for (row, shown) in area.rows().zip(&rows[first.min(rows.len())..]) {
+                let (from, to) = shown.source;
+                if from <= *selected.end() && to >= *selected.start() {
+                    let style = Style::new().bg(theme::get().selected);
+                    f.buffer_mut().set_style(row, style);
+                }
+            }
+        }
         let left = rows.len().saturating_sub(first);
         if self.truncated && left < area.height.into() {
             self.draw_limit(f, area.rows().nth(left).expect("the row is inside"));
