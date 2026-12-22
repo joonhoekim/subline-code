@@ -5,14 +5,16 @@
 //! Every sender keeps the same rules. The process behind the session is the one
 //! that was meant, at each step. A session that asks a question gets nothing.
 //! Before Enter the text has to show on the screen with nothing in front of it,
-//! no draft of the user may be there, and the program must still be an agent.
+//! no draft of the user may be there, and the program must still be an agent. Only
+//! a quick command the user chose for a shell runs there. A prompt stands in front
+//! of what is typed into a shell, so any output after the text counts as showing it.
 mod choose;
 mod screen;
 mod target;
 
 pub use choose::Choose;
 use target::candidates;
-pub use target::{To, deliver};
+pub use target::{To, command, deliver};
 
 use crate::{
     sessions,
@@ -150,6 +152,7 @@ pub fn line(
         text: line,
         enter: true,
         take_back: true,
+        shell: false,
         from: None,
     }
     .run(
@@ -166,9 +169,12 @@ pub fn line(
 }
 
 /// `text` as a terminal pastes it. Nothing in it can end the paste.
-fn pasted(text: &str) -> Vec<u8> {
+fn pasted(text: &str, bracketed: bool) -> Vec<u8> {
     let text = plain(text).replace('\n', "\r");
-    format!("\x1b[200~{text}\x1b[201~").into_bytes()
+    match bracketed {
+        true => format!("\x1b[200~{text}\x1b[201~").into_bytes(),
+        false => text.into_bytes(),
+    }
 }
 
 fn plain(text: &str) -> String {
@@ -184,6 +190,8 @@ struct Typing<'a> {
     /// Text that was not sent goes away again. Only for one line that the
     /// program wrote itself. What a user chose to send stays for the user.
     take_back: bool,
+    /// The user means the shell that is there to have the text.
+    shell: bool,
     /// The session the text comes from, for the marks between panes.
     from: Option<SessionId>,
 }
@@ -229,8 +237,11 @@ impl Typing<'_> {
         let Some(before) = observe::peek(stream, self.id, ROWS) else {
             return Ok(Typed::Refused(Why::Unreadable));
         };
-        // Without this mode a program takes every line break as Enter.
-        if !before.modes.bracketed_paste {
+        // Without this mode a program takes every line break as Enter. A shell
+        // may, when the user wants the lines run anyway.
+        let bracketed = before.modes.bracketed_paste;
+        let lines = plain(self.text).contains('\n');
+        if !bracketed && !(self.shell && (self.enter || !lines)) {
             return Ok(Typed::Refused(Why::NoPaste));
         }
         if !claim()? {
@@ -242,13 +253,22 @@ impl Typing<'_> {
         }
         let marks = screen::Marks::new(&plain(self.text));
         let old = marks.find(&before.text());
-        self.send(stream, pasted(self.text), self.from)?;
+        let quiet = match self.shell {
+            true => self.active(stream)?,
+            false => None,
+        };
+        self.send(stream, pasted(self.text, bracketed), self.from)?;
         if !self.enter {
             return Ok(Typed::Sent);
         }
         let beside_text = loop {
             thread::sleep(KEYS_APART);
-            if let Some(now) = observe::peek(stream, self.id, ROWS)
+            if self.shell {
+                // A password prompt shows nothing.
+                if self.active(stream)? != quiet {
+                    break false;
+                }
+            } else if let Some(now) = observe::peek(stream, self.id, ROWS)
                 && let Some(beside) = marks.find(&now.text()).new_since(&old)
             {
                 break beside;
@@ -279,6 +299,12 @@ impl Typing<'_> {
         self.send(stream, b"\r".to_vec(), None)?;
         thread::sleep(KEYS_APART);
         Ok(Typed::Sent)
+    }
+
+    /// When the session last wrote something. None once it is gone.
+    fn active(&self, stream: &mut Stream) -> Result<Option<u64>> {
+        let list = sessions::list(stream)?;
+        Ok(list.iter().find(|s| s.id == self.id).map(|s| s.active_ms))
     }
 
     fn take_back(&self, stream: &mut Stream, keys: &[u8]) -> Result<()> {

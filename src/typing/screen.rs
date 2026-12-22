@@ -64,7 +64,10 @@ impl Found {
     pub fn new_since(&self, old: &Self) -> Option<bool> {
         for (old, now) in [(&old.first, &self.first), (&old.folded, &self.folded)] {
             if appeared(old, now) {
-                return now.last().map(|(_, beside)| *beside);
+                // A line that was there already, such as a hint below the
+                // input, can have the same words.
+                let new = now.iter().rfind(|row| !old.contains(row));
+                return new.or(now.last()).map(|(_, beside)| *beside);
             }
         }
         appeared(&old.last, &self.last).then_some(false)
@@ -125,6 +128,13 @@ mod tests {
         assert_eq!(since(&["> [Pasted text #1 +3 lines]"]), Some(false));
         assert_eq!(since(&["> fix [Pasted text #1 +3 lines]"]), Some(true));
         assert_eq!(since(&["│ Name the thing it does │"]), Some(false));
+        // A hint below the input has the same word and stays where it is.
+        let word = Marks::new("edits");
+        let old = word.find(&rows(&["> ", "accept edits on"]));
+        let now = word.find(&rows(&["> edits", "accept edits on"]));
+        assert_eq!(now.new_since(&old), Some(false));
+        let now = word.find(&rows(&["> no edits", "accept edits on"]));
+        assert_eq!(now.new_since(&old), Some(true));
         // A line of its own never folds, so such a row is something else.
         let line = Marks::new("Read it");
         let old = line.find(&rows(&["> "]));

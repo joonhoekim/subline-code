@@ -8,6 +8,7 @@ use crate::{
     sessions::clean,
     theme,
     tree::fit,
+    typing::To,
     ui::{ClearOverlay, Layout, cut, inset, label, row, strip},
     widgets::{Confirm, Finder, Reply},
 };
@@ -29,8 +30,8 @@ pub struct Place {
     pub root: PathBuf,
     pub project: PathBuf,
     pub values: Values,
-    /// The open session, and whether an agent is in front there.
-    pub session: Option<(u64, bool)>,
+    /// The open session with what is in front there.
+    pub session: Option<To>,
 }
 
 pub struct Dialog {
@@ -127,7 +128,7 @@ impl Dialog {
 
     fn text(&self, quick: &Quick) -> Result<String, String> {
         // An agent reads text, a shell reads words.
-        let agent = self.place.session.is_some_and(|(_, agent)| agent);
+        let agent = self.place.session.as_ref().is_some_and(To::agent);
         expand(
             &quick.text,
             &self.place.values,
