@@ -201,7 +201,16 @@ pub fn hot_restart(root: &Path) {
     });
     // The daemon refuses to become the file it already runs.
     let newer = root.join("newer-terminald");
-    std::fs::copy(program.unwrap(), &newer).unwrap();
+    // By another process. A program that a test starts meanwhile would inherit
+    // the open file, and a file open for writing cannot run.
+    let mut cp = Command::new("cp");
+    assert!(
+        cp.arg(program.unwrap())
+            .arg(&newer)
+            .status()
+            .unwrap()
+            .success()
+    );
     let program = newer;
     wire::write(&mut socket, &Request::HotRestart { program }).unwrap();
     // The connection ends with the old program.
