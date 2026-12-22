@@ -16,8 +16,6 @@ pub enum HistoryAction {
     File(usize),
     /// The commits of a file in the Changes panel, by its place in the list.
     Changed(usize),
-    /// The commits of a file in the Files panel, by its row.
-    Listed(usize),
     /// The commit that a diff tab shows, with its message.
     Commit(usize),
     /// Type in the search field.
@@ -106,14 +104,6 @@ impl HistoryAction {
                 let (dir, path) = app.split_checkout(&change.key.path);
                 app.show_file_history(dir, &path)?;
             }
-            Self::Listed(row) => {
-                let files = &app.current().files;
-                let (path, _, _) = files.entry_at(row).ok_or("The list has changed")?;
-                let path = path.strip_prefix(files.root());
-                let path = path.map_err(|_| "This file is not in the worktree")?;
-                let (dir, path) = app.split_checkout(path);
-                app.show_file_history(dir, &path)?;
-            }
             Self::Commit(tab) => {
                 let page = app.current().tabs.get(tab).map(|t| t.page.clone());
                 if let Some(Page::Review(scope)) = page
@@ -200,7 +190,7 @@ impl App {
         self.active_history()
     }
 
-    fn show_file_history(&mut self, dir: PathBuf, path: &Path) -> Result<(), String> {
+    pub fn show_file_history(&mut self, dir: PathBuf, path: &Path) -> Result<(), String> {
         let text = log::of_path(path).ok_or("This file name cannot be searched for")?;
         let history = self.open_history(dir)?;
         history.message = None;

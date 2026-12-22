@@ -296,6 +296,7 @@ impl Page {
                         root: path.parent().unwrap_or(&path).to_owned(),
                         path,
                         top: 0,
+                        wrap: true,
                     });
                     app.overlay.open(page);
                     Ok(true)

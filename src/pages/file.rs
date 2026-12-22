@@ -6,6 +6,7 @@ use crate::{
     files::Preview,
     find::{Control, Text},
     live,
+    notes::Side,
     panes::Passive,
     sessions::clean,
     theme,
@@ -38,18 +39,53 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: R
         // A picture would be drawn over a dialog.
         let pictures = !app.overlay.is_open() && live::supports_web();
         let root = pictures.then(|| app.current().files.root());
+        if let Some(picture) = file.picture() {
+            let shown = app.pictures.shown(&file.source());
+            return picture.draw(f, area, crate::pictures::cell(), shown);
+        }
         for (at, link) in file.draw_marked(f, area, app.find_marks(index), root) {
             layout.add(at, Action::Files(FileAction::Link(index, link)));
         }
+        draw_notes(f, layout, app, file);
     } else {
         app.current().files.draw_file(f, area)
+    }
+}
+
+/// Mark the first visible line of every open note beside the text. A click
+/// opens the note.
+fn draw_notes(f: &mut Frame, layout: &mut Layout, app: &App, file: &Preview) {
+    let path = file.path().strip_prefix(&app.current().tree.root);
+    let notes = app.book().open().filter(|note| {
+        note.side == Side::New && !note.outdated && path.as_ref() == Ok(&note.path.as_path())
+    });
+    let mut notes = notes.peekable();
+    if notes.peek().is_none() {
+        return;
+    }
+    let shown = file.rows_on_screen();
+    for note in notes {
+        let first = (note.line as usize).saturating_sub(1);
+        let last = first + note.code.len().max(1) - 1;
+        let row = shown.iter().find(|r| r.first <= last && r.last >= first);
+        // In the reading view the mark stands in the margin.
+        let margin = u16::from(file.is_reading());
+        let Some(at) = row.filter(|r| r.row.x >= margin).map(|r| Rect {
+            x: r.row.x - margin,
+            width: 1,
+            ..r.row
+        }) else {
+            continue;
+        };
+        f.render_widget("●".fg(theme::get().gold), at);
+        layout.add(at, Action::Review(ReviewAction::Edit(note.id)));
     }
 }
 
 pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, crumb: Rect) -> Rect {
     let compact = crumb.width < 32;
     let mut end = crumb.width;
-    let mut control = |width: u16, label, selected, action| {
+    let mut control = |width: u16, label: &str, selected, action| {
         // Every button has a key, so a narrow pane can leave some out.
         if end < width {
             return;
@@ -67,14 +103,29 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         control(7, "Send…", true, Action::Selection(Send(index)));
         control(6, "Copy", false, Action::Selection(Copy(index)));
     }
-    if compact || !app.show_keys() {
+    let picture = app
+        .file_preview(index)
+        .is_some_and(|f| f.picture().is_some());
+    if picture {
+        // There is no text to edit.
+    } else if compact || !app.show_keys() {
         control(5, "Edit", true, Action::Files(FileAction::Edit(index)));
     } else {
         control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
     }
-    if !compact {
+    if !compact && !picture {
         let note = Action::Review(ReviewAction::Note(index));
         control(6, "Note", false, note);
+    }
+    if let Some(file) = app.file_preview(index)
+        && let Some(picture) = file.picture()
+    {
+        let percent = format!("{}%", picture.percent());
+        let fit = Action::Files(FileAction::Fit(index));
+        control(3, "+", false, Action::Files(FileAction::Zoom(index, true)));
+        control(6, &percent, picture.is_fitted(), fit);
+        control(3, "−", false, Action::Files(FileAction::Zoom(index, false)));
+        return cut(crumb, 0, end);
     }
     if let Some(file) = app.file_preview(index) {
         let (width, label) = if compact { (3, "⌕") } else { (6, "Find") };
@@ -85,6 +136,24 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
             let label = if on && !compact { "✓ Read" } else { "Read" };
             let read = Action::Files(FileAction::Read(index));
             control(if compact { 5 } else { 8 }, label, on, read);
+        }
+        if file.is_table() {
+            let on = file.shows_table();
+            let label = if on && !compact { "✓ Table" } else { "Table" };
+            let table = Action::Files(FileAction::Read(index));
+            control(if compact { 6 } else { 9 }, label, on, table);
+        }
+        if file.shows_table() {
+            if file.table_columns() > 1 {
+                control(3, "›", false, Action::Files(FileAction::Pan(index, 1)));
+                control(3, "‹", false, Action::Files(FileAction::Pan(index, -1)));
+            }
+            if let Some(status) = file.table_status().filter(|_| crumb.width >= 64) {
+                let width = status.chars().count() as u16;
+                end = end.saturating_sub(width + 2);
+                row(f, cut(crumb, end, width), 0, status.fg(theme::get().muted));
+            }
+            return cut(crumb, 0, end);
         }
         if file.is_reading() {
             return cut(crumb, 0, end);
@@ -122,7 +191,11 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
 }
 
 pub fn show(app: &mut App, index: usize, path: &Path) -> Result<(), String> {
+    let follow = app.preferences.on(&crate::app::explorer::FOLLOW);
     let w = app.current_mut();
+    if follow {
+        w.files.reveal(path, false);
+    }
     let tab = &mut w.tabs[index];
     w.files.show(Some(path), tab.top)?;
     if let Some(preview) = w.files.preview() {

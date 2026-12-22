@@ -1,35 +1,45 @@
 //! File editing owns the terminal until the user returns to the workbench.
-use crate::{sessions::clean, theme};
+mod buffer;
+mod colour;
+mod compare;
+mod disk;
+mod draw;
+mod input;
+mod merge;
+mod search;
+mod view;
+
+use crate::{files::follow, sessions::clean};
+use buffer::{Buffer, Kind};
+use colour::Colour;
+use compare::Compare;
 use crossterm::{
     cursor::{Hide, Show},
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode as Key, KeyEventKind, KeyModifiers as Mod, MouseButton, MouseEventKind,
+        Event, MouseEventKind,
     },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{
-    DefaultTerminal, Frame,
-    layout::Rect,
-    style::{Style, Stylize},
-    text::Line,
-    widgets::Block,
-};
-use ratatui_textarea::{CursorMove, TextArea};
+use disk::{Content, LIMIT, Saved, Watch};
+use ratatui::{DefaultTerminal, layout::Rect};
+use search::Search;
 use std::{
     env,
-    fs::File,
-    io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::Permissions,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
+use view::View;
 
 pub struct Request {
     pub path: PathBuf,
     pub root: PathBuf,
     pub top: usize,
+    pub wrap: bool,
 }
 
 pub fn run(terminal: &mut DefaultTerminal, request: Request) -> io::Result<()> {
@@ -49,16 +59,32 @@ pub fn run(terminal: &mut DefaultTerminal, request: Request) -> io::Result<()> {
         return external(&request, &editor);
     }
     let mut editor = Editor::open(&request.path, request.top)?;
+    editor.view.wrap = request.wrap;
+    let mut stale = true;
     loop {
-        terminal.draw(|f| editor.draw(f))?;
-        loop {
-            let input = event::read()?;
-            if !matches!(input, Event::Mouse(m) if m.kind == MouseEventKind::Moved) {
-                if editor.handle(input) {
-                    return Ok(());
-                }
-                break;
-            }
+        stale |= editor.poll();
+        if stale {
+            terminal.draw(|f| editor.draw(f))?;
+            stale = false;
+        }
+        let wait = if editor.colour.waiting() { 15 } else { 250 };
+        if !event::poll(Duration::from_millis(wait))? {
+            continue;
+        }
+        let input = event::read()?;
+        if matches!(input, Event::Mouse(m) if m.kind == MouseEventKind::Moved) {
+            continue;
+        }
+        if editor.handle(input) {
+            return Ok(());
+        }
+        stale = true;
+        // The terminal takes copied text from the same stream as the screen.
+        let copied = std::mem::take(&mut editor.copied);
+        if !copied.is_empty() {
+            let mut out = io::stdout();
+            out.write_all(&copied)?;
+            out.flush()?;
         }
     }
 }
@@ -102,314 +128,270 @@ fn external(request: &Request, setting: &str) -> io::Result<()> {
     Ok(())
 }
 
-const LIMIT: u64 = 512 * 1024;
-
-fn read(path: &Path) -> io::Result<(String, std::fs::Metadata)> {
-    if path.canonicalize()? != path || !path.symlink_metadata()?.is_file() {
-        return Err(io::Error::other("File path changed"));
-    }
-    let file = File::options()
-        .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 {
-        return Err(io::Error::other("Use an external editor for linked files"));
-    }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other(
-            "Use an external editor for files over 512 KiB",
-        ));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| io::Error::other("Expected UTF-8 text"))?;
-    Ok((text, meta))
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     Save,
     Close,
     Cancel,
     Discard,
+    Wrap,
+    Find,
+    Case,
+    Step(isize),
+    Replace,
+    ReplaceAll,
+    /// The keyboard goes to the first or the second field of the search.
+    Field(bool),
+    CloseSearch,
+    Compare,
+    Merge,
+    Theirs,
+    Mine,
+}
+
+/// The lines of a text that this editor can show and write back unchanged.
+fn parse(text: &str) -> io::Result<(&'static str, Vec<String>)> {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines: Vec<_> = text.split(newline).map(str::to_owned).collect();
+    let unusual = |line: &String| {
+        line.len() > u16::MAX.into() || line.chars().any(|c| c.is_control() && c != '\t')
+    };
+    if lines.iter().any(unusual) {
+        return Err(io::Error::other(
+            "Use an external editor for binary data, mixed line endings or very long lines",
+        ));
+    }
+    Ok((newline, lines))
 }
 
 struct Editor<'a> {
     path: &'a Path,
-    original: String,
+    /// The file as it was read or saved last.
+    seen: Content,
+    /// What another program made of it since, while there are edits here.
+    conflict: Option<Content>,
+    permissions: Permissions,
     newline: &'static str,
-    area: TextArea<'a>,
-    scrolled: Option<TextArea<'a>>,
-    dirty: bool,
+    buffer: Buffer,
+    /// Whether the text differs from the file, and for which version.
+    dirty: (u64, bool),
+    view: View,
+    /// The wheel moved the text away from the cursor.
+    away: bool,
+    /// The column that moving up and down returns to.
+    goal: Option<usize>,
+    colour: Colour,
+    watch: Watch,
+    search: Option<Search>,
+    compare: Option<Compare>,
     confirm: bool,
     message: String,
-    body: Rect,
+    /// What was copied here last, and what the terminal still has to hear.
+    clip: String,
+    copied: Vec<u8>,
     buttons: Vec<(Rect, Action)>,
 }
 
 impl<'a> Editor<'a> {
     fn open(path: &'a Path, top: usize) -> io::Result<Self> {
-        let (original, _) = read(path)?;
-        let newline = if original.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        let lines: Vec<_> = original.split(newline).collect();
-        if lines.len() > u16::MAX.into()
-            || lines.iter().any(|line| {
-                line.len() > u16::MAX.into() || line.chars().any(|c| c.is_control() && c != '\t')
-            })
-        {
-            return Err(io::Error::other(
-                "Use an external editor for binary data, mixed line endings or very long lines",
-            ));
-        }
-        let mut area = TextArea::from(lines);
-        let p = theme::get();
-        area.set_style(Style::new().fg(p.text).bg(p.base));
-        area.set_cursor_line_style(Style::new().bg(p.side));
-        area.set_line_number_style(Style::new().fg(p.muted));
-        area.set_cursor_style(Style::new().fg(p.base).bg(p.mint));
-        area.set_selection_style(Style::new().bg(p.selected));
-        area.move_cursor(CursorMove::Jump(top.min(u16::MAX as usize) as u16, 0));
+        let (text, meta) = disk::read(path)?;
+        let (newline, lines) = parse(&text)?;
+        let mut buffer = Buffer::new(lines);
+        buffer.cursor = buffer.clamp((top, 0));
+        let view = View::at(buffer.cursor.0);
         Ok(Self {
             path,
-            original,
+            seen: Some(text),
+            conflict: None,
+            permissions: meta.permissions(),
             newline,
-            area,
-            scrolled: None,
-            dirty: false,
+            dirty: (buffer.version(), false),
+            buffer,
+            view,
+            away: false,
+            goal: None,
+            colour: Colour::start(path),
+            watch: Watch::of(path),
+            search: None,
+            compare: None,
             confirm: false,
             message: String::new(),
-            body: Rect::default(),
-            buttons: Vec::new(),
+            clip: String::new(),
+            copied: vec![],
+            buttons: vec![],
         })
     }
 
+    fn text(&self) -> String {
+        self.buffer.lines().join(self.newline)
+    }
+
+    fn is_dirty(&mut self) -> bool {
+        let version = self.buffer.version();
+        if self.dirty.0 != version {
+            self.dirty = (version, self.seen.as_ref() != Some(&self.text()));
+        }
+        self.dirty.1
+    }
+
+    /// The file on disk is `seen` now.
+    fn settle(&mut self, seen: Content) {
+        self.dirty = (self.buffer.version(), seen.as_ref() != Some(&self.text()));
+        self.seen = seen;
+        self.conflict = None;
+        self.compare = None;
+    }
+
+    /// Take in what happened in the background. True when the screen changed.
+    fn poll(&mut self) -> bool {
+        let splices = self.buffer.take_splices();
+        self.colour.follow(splices, self.buffer.lines());
+        let version = self.buffer.version();
+        let mut changed = self.colour.poll(version, self.buffer.lines());
+        match self.watch.news() {
+            None => {}
+            Some(Ok(content)) => changed |= self.on_disk(content),
+            Some(Err(error)) => {
+                self.message = clean(&error);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Another look at the file found this.
+    fn on_disk(&mut self, content: Content) -> bool {
+        if content == self.seen {
+            // The other program took its change back.
+            let had = self.conflict.take().is_some();
+            self.compare = self.compare.take().filter(|_| !had);
+            return had;
+        }
+        if self.conflict.as_ref() == Some(&content) {
+            return false;
+        }
+        if content.as_ref() == Some(&self.text()) {
+            self.settle(content);
+            return true;
+        }
+        if !self.is_dirty()
+            && let Some(text) = &content
+        {
+            match parse(text) {
+                Ok((newline, lines)) => {
+                    self.newline = newline;
+                    self.set_lines(&lines);
+                    self.settle(content);
+                    self.message = "The file changed on disk and was read again".into();
+                }
+                Err(error) => self.message = error.to_string(),
+            }
+            return true;
+        }
+        self.compare = None;
+        self.conflict = Some(content);
+        true
+    }
+
+    /// Replace the text as one step that changes only the lines that differ.
+    /// The cursor stays on its line.
+    fn set_lines(&mut self, new: &[String]) {
+        let old = self.buffer.lines();
+        let count = old.len();
+        let end = |line: usize| (line, old[line].len());
+        let (line, byte) = self.buffer.cursor;
+        let cursor = (follow(old, new, line), byte);
+        let parts = merge::diff(old, new).into_iter().map(|h| {
+            let text = new[h.new.clone()].join("\n");
+            let (a, b) = (h.old.start, h.old.end);
+            if a < b && !h.new.is_empty() {
+                ((a, 0), end(b - 1), text)
+            } else if a < b && b < count {
+                ((a, 0), (b, 0), text)
+            } else if a < b {
+                (a.checked_sub(1).map_or((0, 0), end), end(b - 1), text)
+            } else if a < count {
+                ((a, 0), (a, 0), text + "\n")
+            } else {
+                (end(count - 1), end(count - 1), format!("\n{text}"))
+            }
+        });
+        let parts = parts.collect();
+        self.buffer.replace_all(parts, Kind::Other);
+        self.buffer.cursor = self.buffer.clamp(cursor);
+    }
+
+    /// The text that the other program wrote, if this editor can hold it.
+    fn theirs(&mut self) -> Option<(&'static str, Vec<String>)> {
+        let text = self.conflict.as_ref()?.as_ref()?;
+        match parse(text) {
+            Ok(found) => Some(found),
+            Err(error) => {
+                self.message = error.to_string();
+                None
+            }
+        }
+    }
+
+    fn take_theirs(&mut self) {
+        let Some((newline, lines)) = self.theirs() else {
+            return;
+        };
+        self.newline = newline;
+        self.set_lines(&lines);
+        let seen = self.conflict.take().flatten();
+        self.settle(seen);
+        self.message = "Read from disk. Ctrl+Z brings your text back".into();
+    }
+
+    fn keep_mine(&mut self) {
+        if let Some(seen) = self.conflict.take() {
+            self.settle(seen);
+            self.message = "Your text stays. Save writes it to the file".into();
+        }
+    }
+
+    fn merge(&mut self) {
+        let Some((newline, theirs)) = self.theirs() else {
+            return;
+        };
+        let base = self.seen.as_deref().map(parse);
+        let Some(Ok((_, base))) = base else {
+            self.message = "A line is too long to merge. Compare, then take or keep".into();
+            return;
+        };
+        let merged = merge::merge(&base, self.buffer.lines(), &theirs);
+        self.newline = newline;
+        self.set_lines(&merged.lines);
+        let seen = self.conflict.take().flatten();
+        self.settle(seen);
+        self.message = match merged.overlaps.len() {
+            0 => "Merged. Save writes the result".into(),
+            count => {
+                self.buffer.cursor = self.buffer.clamp((merged.overlaps[0].start, 0));
+                let places = if count == 1 { "place" } else { "places" };
+                format!("Merged. {count} {places} changed twice and kept your text · Ctrl+D shows")
+            }
+        };
+    }
+
     fn save(&mut self) -> io::Result<()> {
-        let text = self.area.lines().join(self.newline);
-        if text.len() as u64 > LIMIT {
-            return Err(io::Error::other(
-                "File exceeds the built-in editor limit of 512 KiB",
-            ));
-        }
-        if text != self.original {
-            let mut temp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
-            temp.write_all(text.as_bytes())?;
-            let (current, meta) = read(self.path)?;
-            if current != self.original {
-                return Err(io::Error::other(
-                    "File changed on disk. Your edits are still open.",
-                ));
+        let text = self.text();
+        if self.seen.as_ref() != Some(&text) {
+            match disk::save(self.path, &self.seen, &self.permissions, &text)? {
+                Saved::Done => self.settle(Some(text)),
+                Saved::Changed(content) => {
+                    self.on_disk(content);
+                    if self.is_dirty() {
+                        return Err(io::Error::other(
+                            "File changed on disk. Your edits are still open.",
+                        ));
+                    }
+                }
             }
-            let replacement = temp.as_file().metadata()?;
-            if meta.mode() & 0o6200 != 0o200
-                || replacement.uid() != meta.uid()
-                || replacement.gid() != meta.gid()
-            {
-                return Err(io::Error::other(
-                    "Use an external editor for protected files",
-                ));
-            }
-            temp.as_file().set_permissions(meta.permissions())?;
-            temp.as_file().sync_all()?;
-            temp.persist(self.path)?;
-            self.original = text;
         }
-        self.dirty = false;
         self.message = "Saved".into();
         Ok(())
-    }
-
-    fn action(&mut self, action: Action) -> bool {
-        match action {
-            Action::Save => match self.save() {
-                Ok(()) => return self.confirm,
-                Err(e) => {
-                    self.message = clean(&e.to_string());
-                    self.confirm = false;
-                }
-            },
-            Action::Close => {
-                if !self.dirty || self.area.lines().join(self.newline) == self.original {
-                    return true;
-                }
-                self.confirm = true;
-            }
-            Action::Cancel => self.confirm = false,
-            Action::Discard => return true,
-        }
-        false
-    }
-
-    fn handle(&mut self, input: Event) -> bool {
-        use Action::*;
-        match input {
-            Event::Key(k) if k.kind == KeyEventKind::Release => (),
-            Event::Mouse(m)
-                if matches!(
-                    m.kind,
-                    MouseEventKind::Down(MouseButton::Left)
-                        | MouseEventKind::Drag(MouseButton::Left)
-                ) =>
-            {
-                let point = (m.column, m.row).into();
-                let drag = matches!(m.kind, MouseEventKind::Drag(_));
-                if !drag
-                    && let Some((_, action)) = self.buttons.iter().find(|(r, _)| r.contains(point))
-                {
-                    return self.action(*action);
-                }
-                if !self.confirm && self.body.contains(point) {
-                    let view = self.scrolled.as_ref().unwrap_or(&self.area);
-                    let (y, x) = view.scroll_offset();
-                    let row = y.saturating_add(m.row - self.body.y);
-                    let col = x.saturating_add(
-                        (m.column - self.body.x).saturating_sub(self.area.line_number_width()),
-                    );
-                    let pos = view.screen_to_data(row.into(), col.into());
-                    self.scrolled = None;
-                    if drag || m.modifiers.contains(Mod::SHIFT) {
-                        if !self.area.is_selecting() {
-                            self.area.start_selection();
-                        }
-                    } else {
-                        self.area.cancel_selection();
-                    }
-                    self.area
-                        .move_cursor(CursorMove::Jump(pos.0 as u16, pos.1 as u16));
-                }
-            }
-            Event::Key(k) if k.code == Key::Esc => {
-                return self.action(if self.confirm { Cancel } else { Close });
-            }
-            Event::Key(k) if k.modifiers.contains(Mod::CONTROL) && k.code == Key::Char('s') => {
-                return self.action(Save);
-            }
-            Event::Key(k) if self.confirm => match k.code {
-                Key::Char('s') => return self.action(Save),
-                Key::Char('d') => return self.action(Discard),
-                _ => (),
-            },
-            _ if self.confirm => (),
-            Event::Key(k) => {
-                self.scrolled = None;
-                self.message.clear();
-                self.dirty |= match (k.modifiers, k.code) {
-                    (Mod::CONTROL, Key::Char('z')) => self.area.undo(),
-                    (Mod::CONTROL, Key::Char('y')) => self.area.redo(),
-                    (Mod::CONTROL, Key::Char('a')) => {
-                        self.area.select_all();
-                        false
-                    }
-                    (_, Key::Char(c)) if c.is_control() => false,
-                    _ => self.area.input(k),
-                };
-            }
-            Event::Paste(text) => {
-                self.scrolled = None;
-                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                if text
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
-                {
-                    self.message = "Paste contains control characters".into();
-                } else {
-                    self.message.clear();
-                    self.dirty |= self.area.insert_str(text);
-                }
-            }
-            Event::Mouse(m) if self.body.contains((m.column, m.row).into()) => {
-                if matches!(
-                    m.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    // The widget's scroll method moves its caret. Scroll a copy
-                    // until the user clicks a new position or resumes typing.
-                    let view = self.scrolled.get_or_insert_with(|| {
-                        let mut view = self.area.clone();
-                        view.cancel_selection();
-                        view.set_cursor_style(Style::default());
-                        view.set_cursor_line_style(Style::default());
-                        view
-                    });
-                    view.scroll(if m.kind == MouseEventKind::ScrollUp {
-                        (-3, 0)
-                    } else {
-                        (3, 0)
-                    });
-                    if view.scroll_offset() == self.area.scroll_offset() {
-                        self.scrolled = None;
-                    }
-                }
-            }
-            _ => (),
-        }
-        false
-    }
-
-    fn draw(&mut self, f: &mut Frame) {
-        let a = f.area();
-        let p = theme::get();
-        self.buttons.clear();
-        self.body = Rect::default();
-        f.render_widget(Block::new().bg(p.base).fg(p.text), a);
-        if a.width < 32 || a.height < 4 {
-            f.render_widget("Enlarge to edit", a);
-            return;
-        }
-        let name = clean(&self.path.file_name().unwrap_or_default().to_string_lossy());
-        let mark = if self.dirty { "●" } else { " " };
-        let cursor = self.area.cursor();
-        let header = Rect::new(0, 0, a.width, 1);
-        f.render_widget(
-            Line::from(format!(" {mark} {name}")).fg(p.mint).bold(),
-            Rect {
-                width: a.width.saturating_sub(14),
-                ..header
-            },
-        );
-        f.render_widget(
-            Line::from(format!(" {}:{} ", cursor.0 + 1, cursor.1 + 1))
-                .right_aligned()
-                .fg(p.muted),
-            header,
-        );
-        self.body = Rect::new(0, 1, a.width, a.height - 2);
-        f.render_widget(self.scrolled.as_ref().unwrap_or(&self.area), self.body);
-        let bar = Rect::new(0, a.height - 1, a.width, 1);
-        f.render_widget(Block::new().bg(p.side), bar);
-        let mut x = 0;
-        let buttons: &[_] = if self.confirm {
-            &[
-                ("s Save", Action::Save),
-                ("d Discard", Action::Discard),
-                ("Esc Back", Action::Cancel),
-            ]
-        } else {
-            &[("Ctrl+S Save", Action::Save), ("Esc Close", Action::Close)]
-        };
-        for &(text, action) in buttons {
-            let width = text.len() as u16 + 2;
-            let r = Rect::new(x, bar.y, width, 1);
-            f.render_widget(Line::from(text).centered().fg(p.mint).bold(), r);
-            self.buttons.push((r, action));
-            x += width;
-        }
-        let note = if self.confirm {
-            "Unsaved changes"
-        } else {
-            &self.message
-        };
-        let status = if usize::from(a.width - x) < note.len() {
-            f.render_widget(Block::new().bg(p.side), header);
-            header
-        } else {
-            Rect::new(x, bar.y, a.width - x, 1)
-        };
-        f.render_widget(Line::from(note).fg(p.gold), status);
     }
 }
 

@@ -6,6 +6,7 @@ mod committed;
 pub mod filter;
 pub mod follow;
 pub mod load;
+pub mod marks;
 pub mod measure;
 pub mod output;
 pub mod patch;
