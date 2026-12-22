@@ -330,9 +330,12 @@ impl App {
                             Run(Action::Read(ReadAction::HandOffRow(i))),
                         );
                     }
-                    if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
+                    if let Some(Page::Conversation(record)) = w.agent_page(i) {
                         add(
-                            command::agents::RESUME.name,
+                            match self.resumes_unasked(&record) {
+                                true => "Resume · NEVER ASKS PERMISSION",
+                                false => command::agents::RESUME.name,
+                            },
                             Run(Action::Agents(AgentAction::ResumeRow(i))),
                         );
                     }

@@ -2,6 +2,7 @@
 use crate::{
     App, Page, Panel,
     app::{
+        agents::ModeJob,
         branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
@@ -62,6 +63,7 @@ impl Updates {
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
             Reader::<RoomJob>::start(),
+            Reader::<ModeJob>::start(),
         ])
     }
 
