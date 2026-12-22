@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use std::ffi::OsString;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Check programs, hooks, skills and folders",
     usage: "slc doctor [--json]",
     notes: "doctor looks at the programs slc needs, the hooks and skills of the agents, the
 session daemon, messages and private folders. It changes nothing, prints the

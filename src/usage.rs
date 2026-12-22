@@ -1,6 +1,7 @@
 //! Local usage snapshots. Only the displayed percentages and reset times persist.
 mod rollout;
 
+use crate::tasks::observe::now;
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
@@ -16,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,13 +36,6 @@ pub struct Limits {
 pub struct Usage {
     pub codex: Limits,
     pub claude: Limits,
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 fn window(used: f64, reset: u64, now: u64) -> Option<Window> {

@@ -115,10 +115,10 @@ pub const PAGE_DOWN: Command = Command {
 };
 pub const WIDE: Command = Command {
     id: "view.wide",
-    name: "Toggle full width",
+    name: "Wide view",
     place: Place::Window,
     bindings: &[char(' ')],
-    help: HelpRow::Row(&["view.wide"], "Toggle full width"),
+    help: HelpRow::Row(&["view.wide"], "Wide view"),
     action: |_| Some(Action::View(ViewAction::Wide)),
     available: |_| true,
 };
@@ -160,6 +160,10 @@ fn enter(app: &App) -> Option<Action> {
     }
     let terminal = app.terminal().is_some();
     let shown = w.panel == Panel::Agents && w.agent_page(w.agent).as_ref() == w.page();
+    // Enter on a file opens its diff, and once more goes into it.
+    if app.focus_right && w.panel == Panel::Changes && w.shows_change() {
+        return Some(Action::Review(ReviewAction::Focus));
+    }
     Some(if app.focus_right && !(terminal && shown) {
         Action::View(ViewAction::OpenSelected)
     } else if terminal {
@@ -167,6 +171,18 @@ fn enter(app: &App) -> Option<Action> {
     } else {
         Action::View(ViewAction::Select(w.panel))
     })
+}
+
+impl crate::workspace::Worktree {
+    /// Whether the selected row of Changes is the diff in the active tab.
+    fn shows_change(&self) -> bool {
+        let rows = self.change_rows();
+        let open = rows
+            .selected(self.change)
+            .is_some_and(|line| !rows.lines[line].folded);
+        let change = self.changes.items.get(self.change).filter(|_| open);
+        change.is_some_and(|c| self.page() == Some(&Page::Diff(c.key.clone())))
+    }
 }
 
 impl ViewAction {

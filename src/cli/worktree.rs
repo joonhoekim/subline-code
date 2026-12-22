@@ -11,6 +11,7 @@ use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Add, prepare, link and remove worktrees",
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
 slc worktree add BRANCH ... [--agent NAME [--prompt TEXT | --prompt-file FILE] | -- PROGRAM ARGS]
 slc worktree add --from NUMBER|URL [BRANCH] ...
@@ -73,6 +74,6 @@ pub(super) fn one_line(error: impl AsRef<str>) -> Error {
 
 pub(super) fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
     let (i, mut trees) = super::discover(folder)?;
-    ensure!(trees[i].git, crate::projects::no_checkout());
+    ensure!(trees[i].git, crate::advice::no_checkout(folder));
     Ok(trees.swap_remove(i))
 }

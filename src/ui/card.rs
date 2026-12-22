@@ -191,6 +191,12 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, card: &Card) {
         format!("Lines {}–{last} of {total} · ↑ ↓", first + 1).fg(p.gold)
     } else if card.writing == Some(Writing::Reason) {
         "The reason may stay empty".fg(p.muted)
+    } else if card.writing.is_none() && !card.ready() && !card.part().options.is_empty() {
+        // Enter does nothing until then, and its button is not there.
+        match card.part().options.len() {
+            1 => "Choose with 1 or a click".fg(p.muted),
+            n => format!("Choose with 1 to {n} or a click").fg(p.muted),
+        }
     } else {
         "".into()
     };

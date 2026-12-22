@@ -10,7 +10,7 @@ SUBLINE_CODE_LAYOUT=review slc
 
 `--layout` takes precedence over `SUBLINE_CODE_LAYOUT`. Use 1–64 ASCII letters, digits, dots, underscores or hyphens. Start with a letter or digit. Set the variable for one window at a time. If another window owns that name, the second opens with layout persistence disabled.
 
-Without a name, a local subline-terminal session can reopen its view while its host session and daemon socket stay the same. Session numbers can repeat after a daemon restart, so the automatic key includes the socket's device, inode and change time. A new graphical window has a different host. Without a local host key, unnamed views stay in memory. The arrangement of sessions [from before a reboot](../README.md#after-a-reboot) is kept separately, by worktree.
+Without a name, a local subline-terminal session can reopen its view while its host session and daemon socket stay the same. Session numbers can repeat after a daemon restart, so the automatic key includes the socket's device, inode and change time. A new graphical window has a different host. Without a local host key, unnamed views stay in memory. The arrangement of sessions [from before a reboot](agents.md#after-a-reboot) is kept separately, by worktree.
 
 ## What returns
 

@@ -80,7 +80,7 @@ pub const SAVED: Command = Command {
     name: "Saved artifacts",
     place: Place::Window,
     bindings: &[char('i')],
-    help: HelpRow::Row(&["window.saved"], "Browse saved project artifacts"),
+    help: HelpRow::Row(&["window.saved"], "Saved artifacts"),
     action: |_| Some(Action::Saved),
     available: |_| true,
 };
@@ -100,7 +100,7 @@ pub const SETTINGS: Command = Command {
     bindings: &[char(',')],
     help: HelpRow::Row(
         &["window.settings", "window.theme"],
-        "Settings / switch colours",
+        "Settings / switch theme",
     ),
     action: |_| Some(Action::Settings),
     available: |_| true,
@@ -117,7 +117,7 @@ pub const SETUP: Command = Command {
 };
 pub const THEME: Command = Command {
     id: "window.theme",
-    name: "Switch colours",
+    name: "Switch theme",
     place: Place::Window,
     bindings: &[char('t')],
     help: HelpRow::Shared,
@@ -163,7 +163,7 @@ const DRAG_BORDER: Command = gesture("Drag border", "Resize a pane or sidebar");
 
 /// Commands that belong to no area.
 pub mod general {
-    pub use super::{HELP, KEYS, QUIT, SAVED, SETTINGS, THEME, USAGE};
+    pub use super::{HELP, KEYS, QUIT, SAVED, SETTINGS, USAGE};
 }
 
 /// In the order of the help page. An area lists its commands here.
@@ -358,6 +358,7 @@ pub const ALL: &[&Command] = &[
     &transcript::HAND_OFF,
     &quick::QUICK,
     &sessions::NEW,
+    &sessions::END,
     &worktrees::REFRESH,
     &tools::FIRST,
     &decisions::SHOW,
@@ -395,21 +396,107 @@ pub fn find(app: &App, key: &KeyEvent) -> Option<Action> {
     None
 }
 
-/// The rows of the help page. A command without a key has none.
-pub fn help(app: &App) -> impl Iterator<Item = (String, &'static str)> {
-    ALL.iter().filter_map(|c| match c.help {
-        HelpRow::Own => Some((c.shortcut().keys()?, c.name)),
-        HelpRow::Offered if !(c.available)(app) => None,
-        HelpRow::Offered => Some((c.shortcut().keys()?, c.name)),
-        HelpRow::Row(ids, text) => Some((keys::together(ids)?, text)),
-        HelpRow::Gesture(keys, text) => Some((keys.into(), text)),
-        HelpRow::Shared => None,
-    })
+/// The parts of the help page, each with the beginnings of the ids in it. What
+/// a new user needs comes first, and an id goes to the first part that has it.
+const PARTS: &[(&str, &[&str])] = &[
+    (
+        "To begin with",
+        &[
+            "jump.",
+            "agents.",
+            "decisions.",
+            "view.enter",
+            "F6",
+            "Right click",
+            "incoming.",
+        ],
+    ),
+    (
+        "Projects and worktrees",
+        &["projects.", "worktrees.", "sessions.", "before.", "forge."],
+    ),
+    (
+        "Lists and files",
+        &[
+            "view.up",
+            "view.sidebar",
+            "view.files",
+            "files.",
+            "explorer.",
+            "search.",
+            "selection.",
+            "view.page",
+        ],
+    ),
+    (
+        "Changes and commits",
+        &["changes.", "staging.", "commit.", "branch."],
+    ),
+    (
+        "Diffs and notes",
+        &["diff.", "notes.", "history.", "blame."],
+    ),
+    (
+        "Conversations and commands",
+        &["conversation.", "past.", "quick.", "automations."],
+    ),
+    ("Tabs and panes", &["tabs.", "Shift click", "Drag"]),
+    ("Window", &[""]),
+];
+
+/// The rows of the help page below the names of its parts, which have no key.
+/// A command without a key has no row.
+pub fn help(app: &App) -> Vec<(String, &'static str)> {
+    rows(|command| (command.available)(app))
+}
+
+fn rows(available: impl Fn(&Command) -> bool) -> Vec<(String, &'static str)> {
+    let mut parts: Vec<_> = PARTS.iter().map(|(name, _)| (*name, vec![])).collect();
+    for command in ALL {
+        let (id, row) = match command.help {
+            HelpRow::Offered if !available(command) => continue,
+            HelpRow::Own | HelpRow::Offered => (
+                command.id,
+                command.shortcut().keys().zip(Some(command.name)),
+            ),
+            HelpRow::Row(ids, text) => (ids[0], keys::together(ids).zip(Some(text))),
+            HelpRow::Gesture(keys, text) => (keys, Some((keys.into(), text))),
+            HelpRow::Shared => continue,
+        };
+        let has = |(_, starts): &(_, &[&str])| starts.iter().any(|s| id.starts_with(s));
+        if let (Some(row), Some(part)) = (row, PARTS.iter().position(has)) {
+            parts[part].1.push(row);
+        }
+    }
+    parts.retain(|(_, rows)| !rows.is_empty());
+    let rows = |(name, rows)| std::iter::once((String::new(), name)).chain(rows);
+    parts.into_iter().flat_map(rows).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SLC_WRITE_KEYS=1 cargo test lists_every_key` brings the page up to date.
+    #[test]
+    fn the_guide_lists_every_key() {
+        let mut page = String::from(
+            "# Keys\n\nThese are the keys unless you [choose others](settings.md#keys). \
+             `?` shows the current ones. In a terminal press F6 first.\n",
+        );
+        for (key, text) in rows(|_| true) {
+            page += &match key.is_empty() {
+                true => format!("\n## {text}\n\n| Keys | Action |\n| --- | --- |\n"),
+                false => format!("| {} | {text} |\n", key.replace('|', "\\|")),
+            };
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/keys.md");
+        if std::env::var_os("SLC_WRITE_KEYS").is_some() {
+            std::fs::write(path, &page).unwrap();
+        }
+        let guide = std::fs::read_to_string(path).unwrap();
+        assert!(guide == page, "docs/keys.md is not what the commands say");
+    }
 
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {

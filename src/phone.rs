@@ -25,7 +25,7 @@ const FILE: StateFile = StateFile {
 /// The longest instruction, in characters.
 const INSTRUCTION: usize = 8000;
 
-pub const NO_DAEMON: &str = "no session service runs on the computer";
+pub const NO_DAEMON: &str = "no session daemon runs on the computer";
 
 /// Where an agent may be started, and which.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

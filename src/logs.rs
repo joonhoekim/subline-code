@@ -19,6 +19,19 @@ pub fn start() {
     if !owner && let Ok(path) = path() {
         log::start(path);
     }
+    // `slc … | head` closes the pipe before all is printed, which println!
+    // answers with a panic. That is the end of the work and no failure.
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>();
+        if said.is_some_and(|s| {
+            s.starts_with("failed printing to stdout") && s.contains("(os error 32)")
+        }) {
+            // As a shell reports a program that ended by SIGPIPE.
+            std::process::exit(141);
+        }
+        before(info);
+    }));
 }
 
 /// The same with a state directory that is known.

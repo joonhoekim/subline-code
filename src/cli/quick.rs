@@ -12,6 +12,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Keep and run named commands",
     usage: "slc quick list [--json]
 slc quick run NAME [FOLDER]
 slc quick add NAME [--insert | --send] [--project] TEXT
@@ -21,10 +22,7 @@ one in a session of its own and prints the session number. One that goes into
 an open session (--insert, --send) runs from the workbench. A repository offers
 its own as [[quick]] tables in .slc.toml, and each asks for approval once.",
     own_help: false,
-    claims: |args| {
-        let known = ["list", "run", "add", "remove"];
-        args[0] == "quick" && args.get(1).is_some_and(|a| known.iter().any(|k| a == k))
-    },
+    claims: |args| args[0] == "quick",
     run: |args| run(&args[1..]),
 };
 

@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use subline_terminal_proto as wire;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Continue a session after its usage limit has reset",
     usage: "slc continue [on | off] [SESSION]",
     notes: "continue on types one fixed line into the session, once, when its last turn ended
 at a usage limit and that has reset. SESSION is a name or #ID, and the session

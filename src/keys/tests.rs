@@ -392,7 +392,7 @@ fn a_changed_key_acts_and_the_help_page_and_the_buttons_name_it() {
     // Ctrl+C is a way out that nobody can lose.
     let end = crate::app::commands::find(&app, &press(Key::Char('c'), Mod::CONTROL));
     assert_eq!(end, Some(Action::Quit));
-    let rows: Vec<_> = crate::app::commands::help(&app).collect();
+    let rows: Vec<_> = crate::app::commands::help(&app);
     assert!(rows.iter().any(|(k, _)| k == "Esc / Alt+Q"));
     install(Chosen::default());
 }

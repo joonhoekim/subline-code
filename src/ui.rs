@@ -337,7 +337,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             }
             return;
         }
-        Panel::Agents if app.offline => "slt offline",
+        Panel::Agents if app.offline => "No session daemon",
         Panel::Agents => "No sessions",
         Panel::Changes => return source_control::draw(f, layout, app, body),
     };
@@ -643,9 +643,18 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     paint(f, a, palette.base);
     if app.interrupted {
+        let why = match app.offline {
+            true => "The session daemon does not answer.",
+            false => "The session or its project is gone.",
+        };
         row(f, a, 0, "Terminal input stopped".fg(palette.gold));
-        row(f, a, 2, "Session or project unavailable.".fg(palette.text));
-        row(f, a, 3, "Click or press Esc to continue.".fg(palette.mint));
+        row(f, a, 2, why.fg(palette.text));
+        row(
+            f,
+            a,
+            3,
+            "Click or press Esc for the workbench.".fg(palette.mint),
+        );
         return layout;
     }
     if a.width < 44 || a.height < 10 {
@@ -900,6 +909,8 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             buttons.push((command.key(), title, action));
         }
     };
+    // What is used many times a day. Jump and the menu of the tab strip have the
+    // rest.
     offer(&crate::jump::OPEN, "Jump");
     if app.wide {
         offer(&command::view::WIDE, "Restore");
@@ -907,17 +918,12 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     let before = app.before.of(&w.tree.root).count();
     let before = format!("{before} from before");
     offer(&command::before::SHOW, &before);
-    offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
     offer(&command::agents::LAUNCH, "New");
     offer(&command::quick::QUICK, "Quick");
-    offer(&command::files::OPEN, "Open file");
     offer(&command::search::SHOW, "Search");
-    if let Some(tool) = app.tools.list.first() {
-        offer(&command::tools::FIRST, tool.name.as_str());
-    }
     if !app.wide {
-        offer(&command::view::WIDE, "Focus");
+        offer(&command::view::WIDE, "Wide");
     }
     for command in [
         &command::tabs::UNSPLIT,
@@ -927,7 +933,6 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         offer(command, command.name);
     }
     offer(&command::resources::SHOW, "Resources");
-    offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;
     let quit = if show {
@@ -941,7 +946,8 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         let key_len = if show { key.width() + 3 } else { 0 };
         let len = title.width() + key_len + 2;
         if len > room.saturating_sub(x) as usize {
-            break;
+            // A shorter one behind it may still fit, such as Jump.
+            continue;
         }
         let rect = cut(bottom, x, len as u16);
         layout.shortcut(f, rect, if show { &key } else { "" }, title, false, action);
@@ -956,9 +962,90 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         Action::Quit,
     );
     if let Some(error) = &app.error {
-        let line = strip(main, main.height - 1);
-        paint(f, line, palette.rule);
-        row(f, line, 0, format!(" {error}").fg(palette.red))
+        // The end of a message often says what to do.
+        let lines = ask::wrap(
+            &crate::advice::with(error),
+            usize::from(main.width.saturating_sub(2)).max(1),
+        );
+        let height = (lines.len() as u16).min((main.height / 2).max(1));
+        for (i, text) in lines.iter().take(height.into()).enumerate() {
+            let line = strip(main, main.height - height + i as u16);
+            paint(f, line, palette.rule);
+            row(f, line, 0, format!(" {text}").fg(palette.red))
+        }
     }
     layout
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    fn shown(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| app.layout = ui::draw(f, app)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn a_long_error_shows_its_end_which_says_what_to_do() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![root.path().into()]).unwrap();
+        let error = "The folder of the worktree cannot be read any more. Mount the disk again";
+        app.error = Some(error.into());
+        for (width, height) in [(120, 36), (80, 24), (44, 10)] {
+            let screen = shown(&mut app, width, height);
+            for word in error.split(' ') {
+                assert!(screen.contains(word), "{width}: {word}\n{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_bar_has_room_for_all_its_buttons() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![root.path().into()]).unwrap();
+        for shortcuts in [false, true] {
+            app.preferences.shortcuts = shortcuts;
+            let screen = shown(&mut app, 120, 36);
+            let bar = screen.lines().last().unwrap();
+            for name in [
+                "Jump",
+                "Keys",
+                "New",
+                "Quick",
+                "Search",
+                "Wide",
+                "Resources",
+            ] {
+                assert!(bar.contains(name), "{name}: {bar}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_smallest_window_offers_the_jump_list() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![root.path().into()]).unwrap();
+        app.current_mut().open(Page::Terminal(7));
+        assert!(shown(&mut app, 44, 10).contains(" Jump "));
+    }
+
+    #[test]
+    fn a_lost_daemon_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![root.path().into()]).unwrap();
+        app.offline = true;
+        app.interrupted = true;
+        assert!(shown(&mut app, 44, 10).contains("The session daemon does not answer."));
+        app.interrupted = false;
+        app.current_mut().open(Page::Terminal(7));
+        app.current_mut().panel = Panel::Agents;
+        let screen = shown(&mut app, 80, 24);
+        let wide = shown(&mut app, 120, 36);
+        assert!(wide.contains("No session daemon"), "{wide}");
+        for part in ["The session daemon", "have ended"] {
+            assert!(screen.contains(part), "{part}: {screen}");
+        }
+    }
 }

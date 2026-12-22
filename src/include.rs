@@ -1,7 +1,7 @@
 //! Copy files that Git ignores, such as `.env`, from the main checkout into a
 //! new worktree. Git decides what matches a pattern and what is ignored. The
 //! copy never leaves either checkout, follows no link and replaces nothing.
-use crate::create;
+use crate::{create, resources::size};
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -57,15 +57,6 @@ pub struct Plan {
     pub skipped: Vec<String>,
 }
 
-pub fn size(bytes: u64) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{} KB", bytes >> 10),
-        1_048_576..1_073_741_824 => format!("{} MB", bytes >> 20),
-        _ => format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64),
-    }
-}
-
 /// Files left out of a copy that are named one by one.
 pub(crate) const MOST_NOTES: usize = 20;
 
@@ -103,8 +94,10 @@ impl Plan {
 
     /// The question to ask before a copy this large. None when it is small.
     pub fn question(&self, limit: u64) -> Option<String> {
-        (self.bytes > limit || self.files.len() > MANY)
-            .then(|| format!("Copy {} in {} files?", size(self.bytes), self.files.len()))
+        (self.bytes > limit || self.files.len() > MANY).then(|| {
+            let s = if self.files.len() == 1 { "" } else { "s" };
+            format!("Copy {} in {} file{s}?", size(self.bytes), self.files.len())
+        })
     }
 }
 
@@ -469,7 +462,7 @@ mod tests {
         fs::write(repo.join("a.secret"), vec![1; 5000]).unwrap();
         let plan = plan(&repo, &["*.secret".into()]).unwrap();
         assert_eq!(plan.question(5000), None);
-        assert_eq!(plan.question(4999).unwrap(), "Copy 4 KB in 1 files?");
+        assert_eq!(plan.question(4999).unwrap(), "Copy 4.9 KB in 1 file?");
         let progress = Arc::new(Progress::default());
         progress.cancel.store(true, Relaxed);
         assert!(
@@ -481,7 +474,7 @@ mod tests {
         copy(&plan, &target, &progress).unwrap();
         assert_eq!(
             progress.text(&plan).unwrap(),
-            "Copying 1 of 1 files · 4 KB of 4 KB"
+            "Copying 1 of 1 files · 4.9 KB of 4.9 KB"
         );
     }
 }

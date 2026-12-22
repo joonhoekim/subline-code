@@ -391,3 +391,17 @@ fn commits_that_were_squashed_into_the_main_branch_are_named_as_such() {
 fn git_count(repo: &Path) -> String {
     create::run(create::git(repo).args(["count-objects"])).unwrap()
 }
+
+#[test]
+fn the_button_says_discard_only_where_work_is_lost() {
+    use super::look::{Kind, Loss};
+    let loss = |kind| Loss {
+        kind,
+        title: String::new(),
+        items: vec![],
+    };
+    assert_eq!(dialog::verb(&[]), "Remove");
+    assert_eq!(dialog::verb(&[loss(Kind::Sessions)]), "Remove");
+    let both = [loss(Kind::Changes), loss(Kind::Sessions)];
+    assert_eq!(dialog::verb(&both), "Discard");
+}

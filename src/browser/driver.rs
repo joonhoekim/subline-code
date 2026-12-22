@@ -93,19 +93,14 @@ fn executable() -> Result<PathBuf> {
             return Ok(path.into());
         }
     }
-    let path = env::var_os("PATH").unwrap_or_default();
-    for name in [
+    let names = [
         "google-chrome",
         "chromium",
         "google-chrome-stable",
         "chromium-browser",
-    ] {
-        for dir in env::split_paths(&path).filter(|p| p.is_absolute()) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
+    ];
+    if let Some(found) = names.into_iter().find_map(crate::config::on_path) {
+        return Ok(found);
     }
     bail!("set SUBLINE_CODE_BROWSER to the absolute path of Chrome or Chromium")
 }

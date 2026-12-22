@@ -17,6 +17,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Open and operate web pages in a browser of the worktree",
     usage: "slc browser --help",
     notes: "",
     own_help: true,

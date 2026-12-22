@@ -1,6 +1,6 @@
 //! Local startup for explicit session creation. The protocol client's connect_or_start
 //! can hot restart a running daemon, which the workbench must leave alone.
-use crate::service;
+use crate::{service, sessions::clean};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -25,7 +25,7 @@ fn socket_path(explicit: Option<&OsStr>, path: PathBuf) -> io::Result<PathBuf> {
     if explicit.is_none() && !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Set an absolute XDG_STATE_HOME or HOME for the local session service",
+            "Set an absolute XDG_STATE_HOME or HOME for the session daemon",
         ));
     }
     Ok(path)
@@ -79,6 +79,14 @@ fn missing(error: &io::Error) -> bool {
     )
 }
 
+/// Nothing listens and nothing may be started: a socket of the caller's own,
+/// or SLC_NO_AUTOSTART.
+fn absent(path: &Path, error: &io::Error) -> io::Error {
+    let path = clean(&path.to_string_lossy());
+    let said = format!("The session daemon is not running. Start subline-terminald ({path})");
+    io::Error::new(error.kind(), said)
+}
+
 fn connect<T>(
     path: &Path,
     enabled: bool,
@@ -86,7 +94,8 @@ fn connect<T>(
     start: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<T> {
     match dial() {
-        Err(e) if enabled && missing(&e) => {}
+        Err(e) if missing(&e) && !enabled => return Err(absent(path, &e)),
+        Err(e) if missing(&e) => {}
         result => return result,
     }
 
@@ -160,9 +169,15 @@ fn start() -> io::Result<()> {
             Ok(())
         });
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| io::Error::new(e.kind(), format!("Could not start {DAEMON}: {e}")))?;
+    let mut child = command.spawn().map_err(|e| {
+        let said = match e.kind() {
+            io::ErrorKind::NotFound => {
+                format!("{DAEMON} is neither beside slc nor on PATH. Install subline-terminal")
+            }
+            _ => format!("Could not start {DAEMON}: {e}"),
+        };
+        io::Error::new(e.kind(), said)
+    })?;
     thread::spawn(move || child.wait());
     Ok(())
 }
@@ -218,6 +233,11 @@ mod tests {
         ] {
             let err = connect(&path, enabled, fails(NotFound), unexpected_start).unwrap_err();
             assert_eq!(err.kind(), NotFound);
+            let said = err.to_string();
+            assert!(
+                said.contains("not running") && said.contains("missing"),
+                "{said}"
+            );
         }
     }
 

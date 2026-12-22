@@ -105,21 +105,13 @@ impl Explorer {
         let work = self.work.as_ref()?;
         Some(match work.progress.copied() {
             0 => work.name.into(),
-            bytes => format!("{} {}", work.name, size(bytes)),
+            bytes => format!("{} {}", work.name, crate::resources::size(bytes)),
         })
     }
 
     /// Whether what runs now can be stopped.
     pub fn stops(&self) -> bool {
         self.work.as_ref().is_some_and(|work| work.stops)
-    }
-}
-
-fn size(bytes: u64) -> String {
-    match bytes >> 20 {
-        0 => "< 1 MiB".into(),
-        mib @ 1..1024 => format!("{mib} MiB"),
-        mib => format!("{:.1} GiB", mib as f64 / 1024.0),
     }
 }
 

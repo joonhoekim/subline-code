@@ -165,7 +165,7 @@ dialogs! {
     }
     decision Decision {
         WRITE "decision.write" "Write an answer" [char('w')];
-        REFUSE "decision.refuse" "Refuse" [char('x')];
+        REFUSE "decision.refuse" "Decline or deny" [char('x')];
         NEXT "decision.next" "Next question" [char('n')];
     }
     artifact Artifact {

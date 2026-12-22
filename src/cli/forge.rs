@@ -6,6 +6,7 @@ use std::{ffi::OsString, path::PathBuf};
 use subline_forge::{Problem, Programs, status};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Check the access to GitHub or GitLab",
     usage: "slc forge status [--repo FOLDER] [--json]",
     notes: "forge status checks access to GitHub or GitLab through gh or glab and names the
 command that fixes a problem.",

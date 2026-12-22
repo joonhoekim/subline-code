@@ -8,6 +8,7 @@ use anyhow::{Error, Result, bail};
 use std::{ffi::OsString, fs, path::Path};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Teach agents to use slc",
     usage: "slc skill [browser | lead]
 slc skill install [DIR | --dry-run]
 slc skill check

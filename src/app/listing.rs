@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     cleanup,
     listing::{self, FILTER as LIMIT, SETTINGS},
+    overlay::Flow,
     remove,
     widgets::{self, Edit},
 };
@@ -204,12 +205,25 @@ impl App {
         rows
     }
 
-    /// Name every session that ends, and end those only.
     fn ask_to_end_marked(&mut self) {
+        let marked = self.marked().into_iter();
+        let ids = marked.flat_map(|i| self.trees[i].sessions.iter().map(|s| s.id));
+        self.ask_to_end_sessions(ids.collect());
+    }
+
+    pub fn ask_to_end_one(&mut self, id: u64) {
+        self.ask_to_end_sessions(vec![id]);
+    }
+
+    /// Name every session that ends, and end those only.
+    fn ask_to_end_sessions(&mut self, ids: Vec<u64>) {
         let mut names = vec![];
         let mut sessions = vec![];
-        for i in self.marked() {
+        for i in 0..self.trees.len() {
             for s in &self.trees[i].sessions {
+                if !ids.contains(&s.id) {
+                    continue;
+                }
                 names.push(format!("{} · {}", self.worktree_name(i), clean(s.label())));
                 sessions.push((s.id, s.name.clone(), s.identity.clone()));
             }
@@ -217,25 +231,41 @@ impl App {
         if sessions.is_empty() {
             return;
         }
-        let title = match sessions.len() {
-            1 => "End 1 session?".into(),
-            n => format!("End {n} sessions?"),
-        };
+        // One is asked about as on the page Resources.
+        if let [(_, name, _)] = &sessions[..] {
+            let title = format!("End session {}?", clean(name));
+            self.overlay.open(widgets::Confirm {
+                title,
+                note: "Its programs stop. The worktree stays as it is.".into(),
+                items: names,
+                button: "End",
+                run: Box::new(move |app| {
+                    app.end_now(sessions.clone());
+                    Ok(Flow::Close)
+                }),
+            });
+            return;
+        }
+        let title = format!("End {} sessions?", sessions.len());
         let note = "Their programs stop. The worktrees stay as they are.";
         // It scrolls and takes no answer before every name was on screen.
         let ask = widgets::Ask::new(title, note, names, vec![('e', "End")], |app, choice| {
             if choice.is_some() {
-                let (send, receive) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let ended = remove::end_named(&sessions);
-                    let _ = send.send(ended.map_err(|e| e.to_string()));
-                });
-                app.sending = Some(receive);
-                app.listing.clear_marks();
+                app.end_now(sessions);
             }
             Ok(true)
         });
         self.overlay.open(ask);
+    }
+
+    fn end_now(&mut self, sessions: Vec<remove::Seen>) {
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let ended = remove::end_named(&sessions);
+            let _ = send.send(ended.map_err(|e| e.to_string()));
+        });
+        self.sending = Some(receive);
+        self.listing.clear_marks();
     }
 
     /// Keys for the filter of the list while it is typed. None leaves an event

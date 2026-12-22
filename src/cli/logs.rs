@@ -5,6 +5,7 @@ use anyhow::{Error, Result};
 use std::ffi::OsString;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Show the log of the workbench",
     usage: "slc logs [-n LINES]",
     notes: "",
     own_help: true,

@@ -280,7 +280,7 @@ pub(super) fn once_in(
                 here: vec![],
                 closed: HashSet::new(),
                 places: vec![],
-                now: super::now(),
+                now: crate::tasks::observe::now(),
             });
             Some(alive)
         };

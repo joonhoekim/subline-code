@@ -797,3 +797,19 @@ fi
     assert!(ok(root, &["task", "inbox"]).is_empty());
     assert_eq!(ok(root, &["task", "list"]).matches("closed").count(), 3);
 }
+
+#[test]
+fn an_empty_list_says_so_where_a_script_does_not_count_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (args, says) in [
+        (&["task", "list"][..], "No tasks in this worktree"),
+        (&["task", "list", "--ready"], "No task is ready"),
+        (&["task", "inbox"], "Nothing needs attention"),
+    ] {
+        let out = cli(root, args);
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(says), "{said}");
+    }
+}

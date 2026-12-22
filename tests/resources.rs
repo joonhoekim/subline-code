@@ -127,5 +127,5 @@ fn worktrees_are_measured_without_a_daemon() {
         assert!(!out.status.success());
         assert!(text(&out.stderr).contains("Usage: slc resources"));
     }
-    assert!(text(&slc(&root, &["--help"]).stdout).contains("--disk"));
+    assert!(text(&slc(&root, &["resources", "--help"]).stdout).contains("--disk"));
 }

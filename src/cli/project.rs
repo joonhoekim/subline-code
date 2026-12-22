@@ -15,6 +15,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Add, find and remove projects, and change their settings",
     usage: "slc project add FOLDER
 slc project scan FOLDER
 slc project add --recursive FOLDER

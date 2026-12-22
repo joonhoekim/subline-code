@@ -89,3 +89,16 @@ fn failures_are_kept_in_a_private_file_and_shown() {
     assert!(shown.contains("Settings: "), "{shown}");
     assert!(text(&slc(root, &["logs", "--help"]).stdout).contains("never written"));
 }
+
+#[test]
+fn a_reader_that_leaves_early_is_no_crash() {
+    let temp = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = command(temp.path(), &["--help"]);
+    let output = command.stdout(writer).stderr(Stdio::piped()).output();
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(141));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert!(!temp.path().join("state/slc.log").exists());
+}

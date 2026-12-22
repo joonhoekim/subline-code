@@ -9,6 +9,7 @@ use std::{
 use subline_terminal_proto as wire;
 
 pub(super) const COMMAND: Command = Command {
+    about: "List the TCP ports that sessions listen on",
     usage: "slc ports [--json] [SESSION]",
     notes: "",
     own_help: true,

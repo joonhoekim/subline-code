@@ -11,13 +11,12 @@ pub(super) const USAGE: &str = "slc [--window] [--layout NAME] [FOLDER ...]
 slc --isolated [--layout NAME] [FOLDER ...]";
 
 pub(super) const NOTES: &str =
-    "Folders join the shared project list. With no folder, reopen that list.
-If empty, slc adds the current directory unless it is home or --window
-was given. --isolated uses only the supplied folders or the current directory.
---layout NAME saves and restores this window's view. Defaults to SUBLINE_CODE_LAYOUT
-or the current local subline-terminal session when available.
-Removing a project only changes the list. Use ./ before a folder whose name
-matches a command. Press w for a worktree, ? for keys and F6 for workbench focus.
+    "Open the workbench. Folders join the shared project list. Without one it opens
+that list, or adds the current folder when the list is empty.
+--isolated leaves the list alone and shows only the folders given.
+--layout NAME keeps this window's view under a name and brings it back.
+Write ./ before a folder that is named like a command.
+In the window, ? lists the keys and F12 jumps to anything by name.
 ";
 
 pub struct Startup {
@@ -27,7 +26,23 @@ pub struct Startup {
     pub layout: Option<crate::layout_store::Key>,
 }
 
+/// What is meant by a first word that is neither a command nor a folder.
+fn unknown(args: &[OsString]) -> Option<String> {
+    let word = args.first()?;
+    let known = ["--layout", "--isolated", "--window"];
+    if known.iter().any(|k| word == k) || Path::new(word).is_dir() {
+        return None;
+    }
+    let word = clean(&word.to_string_lossy());
+    Some(format!(
+        "{word} is neither a command nor a folder. See slc --help"
+    ))
+}
+
 pub(super) fn run(args: &[OsString]) -> io::Result<Startup> {
+    if let Some(problem) = unknown(args) {
+        return Err(io::Error::other(problem));
+    }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(io::Error::other("Run in an interactive terminal"));
     }
@@ -125,6 +140,19 @@ mod tests {
             &["--layout", "a", "--layout", "b"],
         ] {
             assert!(startup(&args.iter().map(OsString::from).collect::<Vec<_>>()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_neither_a_command_nor_a_folder_is_named() {
+        let said = unknown(&["worktrees".into()]).unwrap();
+        assert!(said.contains("worktrees is neither") && said.contains("--help"));
+        assert!(unknown(&["--colour".into()]).is_some());
+        for fine in [&["."][..], &["--window"], &["--layout", "x"], &[]] {
+            assert_eq!(
+                unknown(&fine.iter().map(OsString::from).collect::<Vec<_>>()),
+                None
+            );
         }
     }
 

@@ -232,6 +232,7 @@ fn a_permission_shows_all_of_its_command_and_enter_alone_allows_nothing() {
         "→second",
         "Allow this once",
         "Always allow make",
+        "Choose with 1 to 2",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }

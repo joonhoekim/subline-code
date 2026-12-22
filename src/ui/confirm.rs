@@ -38,7 +38,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, ask: &Confirm)
         row(f, r, 3 + shown as u16, more.fg(p.muted));
     }
     let bar = strip(r, r.height - 1);
-    layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
+    layout.shortcut(f, cut(bar, 0, 11), "Esc", "Back", false, Action::Cancel);
     let size = (ask.button.width() as u16 + 8).max(14);
     layout.shortcut(
         f,

@@ -3,6 +3,7 @@
 //! ended at a limit, it waits for the reset that the record names, types one
 //! fixed line once, and is done with the session. It gives up when the session
 //! does not take the line soon enough.
+use crate::tasks::observe::now;
 use crate::{
     ports::Process,
     sessions::{self, clean},
@@ -123,10 +124,6 @@ pub fn clock(seconds: u64) -> String {
         Some((_, time)) if local_time(now()).and_then(|t| day(&t)) == day(&at) => time.into(),
         _ => at,
     }
-}
-
-fn now() -> u64 {
-    crate::tasks::observe::now_ms() / 1000
 }
 
 /// The sessions it is on for, kept in a private folder.

@@ -76,7 +76,7 @@ pub mod command {
     pub use super::{
         agents, automations, before, blame, branch, commit, explorer, files, forge, history,
         instructions, listing, projects, quick, resources, review, room, search, selection,
-        sessions, tabs, tools, transcript, view, worktrees,
+        sessions, tabs, transcript, view, worktrees,
     };
 }
 

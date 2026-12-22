@@ -20,6 +20,7 @@ use subline_forge::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Read, create, answer and merge pull requests",
     usage: "slc pr status [--repo FOLDER] [--json]
 slc pr view|checks|diff [NUMBER|URL] [--repo FOLDER] [--json]
 slc pr log [NUMBER|URL] [--job NAME|ID] [--all] [--repo FOLDER] [--json]
@@ -86,7 +87,7 @@ fn run(args: &[OsString]) -> Result<()> {
 fn project(root: &Path) -> Result<(PathBuf, Vec<(PathBuf, String)>)> {
     let (i, trees) = super::discover(root)?;
     let here = &trees[i];
-    ensure!(here.git, crate::projects::no_checkout());
+    ensure!(here.git, crate::advice::no_checkout(root));
     let project = trees.iter().filter(|t| t.git && t.project == here.project);
     let all = project.map(|t| (t.root.clone(), t.branch.clone()));
     Ok((here.root.clone(), all.collect()))

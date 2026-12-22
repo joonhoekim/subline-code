@@ -774,7 +774,7 @@ impl Report {
         }
         if !self.sessions.is_empty() {
             let names: Vec<_> = self.sessions.iter().map(|s| s.name.clone()).collect();
-            let title = count(names.len(), "running session", "running sessions");
+            let title = count(names.len(), "running session ends", "running sessions end");
             add(Kind::Sessions, title, &names);
         }
         if !self.tasks.is_empty() {

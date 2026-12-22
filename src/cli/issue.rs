@@ -10,6 +10,7 @@ use subline_forge::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "List and read issues",
     usage: "slc issue list [SEARCH ...] [--state open|closed|all] [--mine] [--limit N] [--repo FOLDER] [--json]
 slc issue show NUMBER|URL [--repo FOLDER] [--json]",
     notes: "issue list searches for words, label:NAME, author:NAME and assignee:NAME. Text

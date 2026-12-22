@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use subline_core::Store;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Send the user a message",
     usage: "slc notify TEXT [--title TITLE]",
     notes: "",
     own_help: true,

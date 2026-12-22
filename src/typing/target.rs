@@ -113,12 +113,12 @@ impl To {
             }
             Why::Workbench => "Choose a session that is not a workbench".into(),
             Why::NoAgent | Why::NotInFront | Why::NoReport => format!(
-                "{name} runs no coding agent, and a shell would run the text as commands. Send without Enter."
+                "{name} runs no coding agent, and a shell would run the text. Send without Enter."
             ),
             Why::Waiting => format!("{name} is waiting for an answer. Give it first."),
-            Why::Draft => format!(
-                "{name} has text you did not submit. Submit or clear it, or send without Enter."
-            ),
+            Why::Draft => {
+                format!("{name} has text you did not submit. Clear it, or send without Enter.")
+            }
             Why::Held => format!("Something else is typing into {name}. Try again."),
             Why::Unreadable => format!("The screen of {name} cannot be read. Try again."),
             Why::NoPaste => {

@@ -20,6 +20,7 @@ use std::{
 use subline_terminal_proto as wire;
 
 pub(super) const COMMAND: Command = Command {
+    about: "List and send review notes",
     usage: "slc notes [list] [--all] [--json]
 slc notes send [ID...] [--to SESSION] [--no-enter | --print]
 slc notes resolve ID...

@@ -12,6 +12,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Show a file, a worktree or an artifact in an open window",
     usage: "slc open PATH[:LINE[:COLUMN]] [--diff] [--focus] [--window WINDOW]
 slc open --worktree [FOLDER] | --artifact ID [--focus] [--window WINDOW]",
     notes: "",

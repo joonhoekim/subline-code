@@ -19,6 +19,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Show memory, processor time and disk space",
     usage: "slc resources [--json] [--disk]",
     notes: "",
     own_help: true,
