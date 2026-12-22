@@ -11,7 +11,10 @@ use crate::{
     typing,
 };
 use anyhow::{Context, Result};
-use subline_connectors::{Failure, telegram::Button};
+use subline_connectors::{
+    Failure,
+    telegram::{Bot, Button},
+};
 use subline_core::Place;
 use subline_terminal_proto::SessionInfo;
 
@@ -125,7 +128,7 @@ impl Turn {
         }
     }
 
-    fn put(&mut self, account: &Account, text: String, stop: bool, now: u64) -> Result<()> {
+    fn put(&mut self, api: &Bot, text: String, stop: bool, now: u64) -> Result<()> {
         let button = match stop {
             true => Some(match self.button.take() {
                 Some(word) => word,
@@ -138,9 +141,11 @@ impl Turn {
             data: format!("{word}:stop"),
         });
         let buttons: Vec<_> = buttons.collect();
-        let api = account.api();
         let done = api.edit(self.chat, self.message, &text, &buttons);
         self.button = button;
+        // Until it arrived nobody knows what the phone shows, so that the next
+        // look tries again, also when only the button is new.
+        self.shown.clear();
         done?;
         (self.shown, self.shown_ms) = (text, now);
         Ok(())
@@ -193,7 +198,7 @@ impl Turns {
         // The older message about the same agent would tell of this work too.
         for turn in self.all.iter_mut().filter(|t| t.place == given.place) {
             let text = turn.over(OTHER, now);
-            if let Err(e) = turn.put(account, text, false, now) {
+            if let Err(e) = turn.put(&account.api(), text, false, now) {
                 eprintln!("slc telegram: {}", clean(&e.to_string()));
             }
         }
@@ -263,11 +268,12 @@ impl Turns {
             Err(_) if now < *self.away_since.get_or_insert(now) + AWAY_MS => return Ok(()),
             Err(_) => vec![],
         };
+        let api = account.api();
         let mut failed = None;
         let mut left = vec![];
         for mut turn in std::mem::take(&mut self.all) {
             let session = place::session(&list, &turn.place);
-            match step(&mut turn, account, session, now) {
+            match step(&mut turn, &api, session, now) {
                 Ok(true) => {}
                 Ok(false) => left.push(turn),
                 Err(e) => {
@@ -322,7 +328,7 @@ impl Turns {
         let line = format!("You stopped it after {}.", age(turn.after(now)));
         let text = turn.text(&line);
         // It is stopped, whatever becomes of the message.
-        if let Err(e) = turn.put(account, text, false, now) {
+        if let Err(e) = turn.put(&account.api(), text, false, now) {
             eprintln!("slc telegram: {}", clean(&e.to_string()));
         }
         self.save(accounts)
@@ -342,7 +348,7 @@ fn told(result: std::result::Result<(), Failure>) -> Result<()> {
 }
 
 /// Whether nothing more is to be told of it.
-fn step(turn: &mut Turn, account: &Account, s: Option<&SessionInfo>, now: u64) -> Result<bool> {
+fn step(turn: &mut Turn, api: &Bot, s: Option<&SessionInfo>, now: u64) -> Result<bool> {
     let long = turn.after(now) >= LONG_MS;
     let (text, stops, over) = match turn.look(s, now) {
         _ if turn.after(now) > FOLLOW_MS => (turn.text(UNKNOWN), false, Some(UNKNOWN)),
@@ -361,7 +367,7 @@ fn step(turn: &mut Turn, account: &Account, s: Option<&SessionInfo>, now: u64) -
     if over.is_none() && (same || now.saturating_sub(turn.shown_ms) < APART_MS) {
         return Ok(false);
     }
-    if !same && let Err(e) = turn.put(account, text, stops, now) {
+    if !same && let Err(e) = turn.put(api, text, stops, now) {
         return match e.downcast::<Failure>() {
             Ok(e) => told(Err(e)).map(|()| true),
             Err(e) => Err(e),
@@ -373,7 +379,7 @@ fn step(turn: &mut Turn, account: &Account, s: Option<&SessionInfo>, now: u64) -
     {
         let time = age(turn.after(now));
         let text = format!("{}: {}, after {time}.", turn.name, why.to_lowercase());
-        told(account.api().send(turn.chat, &text, &[]).map(drop))?;
+        told(api.send(turn.chat, &text, &[]).map(drop))?;
     }
     Ok(over.is_some())
 }
@@ -462,6 +468,21 @@ mod tests {
             turn().look(Some(&never), 100_000 + BEGINS_MS),
             Look::Over(UNKNOWN)
         );
+    }
+
+    #[test]
+    fn a_button_that_did_not_arrive_is_sent_again() {
+        // Nobody listens on the port of a listener that is gone.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", gone.local_addr().unwrap());
+        drop(gone);
+        let api = Bot::new("42:x", Some(&address));
+        let mut t = turn();
+        (t.shown, t.shown_ms) = (t.text("It works."), 101_000);
+        let own = session(Activity::Busy, 90_000, 102_000);
+        for now in [107_000, 108_000] {
+            assert!(step(&mut t, &api, Some(&own), now).is_err());
+        }
     }
 
     #[test]

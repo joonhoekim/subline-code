@@ -219,11 +219,14 @@ impl Bot {
         }
         Err(match answer.parameters.and_then(|p| p.retry_after) {
             Some(seconds) => Failure::Busy(seconds),
-            None => Failure::Refused(answer.error_code, self.hide(&answer.description)),
+            // Trouble of the service itself, which passes.
+            None if answer.error_code >= 500 => Failure::Network(why),
+            None => Failure::Refused(answer.error_code, why),
         })
     }
 
     fn ask(
+        let why = self.hide(&answer.description);
         &self,
         path: &str,
         ask: impl FnOnce(&str) -> Result<Vec<u8>, Failure>,
@@ -291,7 +294,11 @@ impl Bot {
             "link_preview_options": { "is_disabled": true },
             "reply_markup": keyboard(buttons),
         });
-        self.quick("editMessageText", body).map(drop)
+        match self.quick("editMessageText", body) {
+            // An earlier try arrived and its answer did not.
+            Err(Failure::Refused(400, why)) if why.contains("message is not modified") => Ok(()),
+            other => other.map(drop),
+        }
     }
 
     /// The bytes of a file somebody sent, at most `GET` of them.
@@ -519,3 +526,21 @@ mod tests {
         assert!(pieces("").is_empty());
     }
 }
+    #[test]
+    fn a_change_that_was_made_already_is_done_and_trouble_there_passes() {
+        let (bot, served) = once(
+            r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same"}"#,
+        );
+        assert_eq!(bot.edit(5, 1, "It works.", &[]), Ok(()));
+        served.join().unwrap();
+        let (bot, served) =
+            once(r#"{"ok":false,"error_code":400,"description":"message to edit not found"}"#);
+        let gone = bot.edit(5, 1, "It works.", &[]);
+        assert!(matches!(gone, Err(Failure::Refused(400, _))));
+        served.join().unwrap();
+        let (bot, served) = once(r#"{"ok":false,"error_code":502,"description":"Bad Gateway"}"#);
+        let trouble = bot.edit(5, 1, "It works.", &[]);
+        assert!(matches!(trouble, Err(Failure::Network(_))), "{trouble:?}");
+        served.join().unwrap();
+    }
+
