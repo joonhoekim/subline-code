@@ -20,7 +20,7 @@ fn bytes(socket: &Path) -> Result<Vec<u8>> {
 }
 
 /// The live session a place names, or None when the process behind it changed.
-pub(super) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a SessionInfo> {
+pub(crate) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a SessionInfo> {
     list.iter().find(|s| {
         s.id.0 == place.session
             && s.ended.is_none()

@@ -5,11 +5,11 @@ use crate::{
     notes::{
         Book, Note,
         message::message,
-        send::{To, deliver},
         store::{Op, apply, current},
     },
     sessions::{self, clean},
     tasks,
+    typing::{To, deliver},
 };
 use anyhow::{Context, Error, Result, bail};
 use std::{
@@ -252,7 +252,9 @@ fn target(roots: &[PathBuf], active: usize, name: Option<&str>, book: &Book) -> 
     });
     let last = book.notes.iter().filter_map(|n| n.sent.as_ref());
     let last = last.max_by_key(|s| s.at).map(|s| &*s.session);
-    let used = list.iter().find(|s| Some(&*clean(&s.name)) == last);
+    let used = list
+        .iter()
+        .find(|s| Some(&*sessions::display_name(s)) == last);
     match (&list[..], used) {
         ([one], _) => Ok(To::new(&socket, one)),
         (_, Some(used)) => Ok(To::new(&socket, used)),

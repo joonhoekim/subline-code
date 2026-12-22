@@ -1,6 +1,6 @@
 use crate::app::{
     AgentAction, ChangeAction, Command, FileAction, ForgeAction, IncomingAction, ProjectAction,
-    SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
+    ResourceAction, SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -533,11 +533,46 @@ fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserve
         true,
         Action::Settings,
     );
+    let start = resources_mark(f, layout, app, bar, start, reserved);
     if !app.preferences.usage {
         return start;
     }
     let x = reserved.min(start.saturating_sub(5));
     start - usage::badges(f, layout, cut(bar, x, start - x), app.usage)
+}
+
+/// A shortage of memory or disk comes before the usage limits. Returns where
+/// it begins.
+fn resources_mark(
+    f: &mut Frame,
+    layout: &mut Layout,
+    app: &App,
+    bar: Rect,
+    end: u16,
+    reserved: u16,
+) -> u16 {
+    let Some(mark) = app.resources.alerts.mark() else {
+        return end;
+    };
+    if app.trees.is_empty() {
+        return end;
+    }
+    let room = end.saturating_sub(reserved.min(18));
+    let mark = if mark.width() + 2 <= room.into() {
+        mark
+    } else {
+        "!".into()
+    };
+    let start = end.saturating_sub(mark.width() as u16 + 2);
+    let area = cut(bar, start, end - start);
+    row(
+        f,
+        area,
+        0,
+        Line::from(mark.fg(theme::get().gold).bold()).centered(),
+    );
+    layout.add(area, Action::Resources(ResourceAction::Show));
+    start
 }
 
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
@@ -846,6 +881,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     ] {
         offer(command, command.name);
     }
+    offer(&command::resources::SHOW, "Resources");
     offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;

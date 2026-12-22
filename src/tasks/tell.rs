@@ -1,9 +1,9 @@
 //! `slc task tell`: an instruction for a running worker, and its way there.
-use super::{
-    observe::{self, Observer},
+use super::observe::{self, Observer};
+use crate::{
+    sessions::clean,
     typing::{self, Typed, Who},
 };
-use crate::sessions::clean;
 use anyhow::Result;
 use std::io::Write;
 use subline_core::{Assigned, Message, Scope, Store, Worker};
@@ -37,9 +37,9 @@ pub(super) fn point(
             if let Some(since) = claimed {
                 db.unclaim_line(run.run, since)?;
             }
-            Err(why)
+            Err(why.text())
         }
-        Typed::Unsent(why) => Err(why),
+        Typed::Unsent(why) => Err(why.text()),
     })
 }
 

@@ -273,6 +273,12 @@ impl Preview {
         let first = self.row(&rows);
         let marked = self.mark.get().map(|mark| mark.line);
         let targets = document.draw(f, area, first, marked, marks, pictures);
+        for (line, row) in area.rows().zip(rows.iter().skip(first)) {
+            for part in row.parts.iter().filter(|p| p.x < line.width) {
+                let at = Rect::new(line.x + part.x, line.y, line.width - part.x, 1);
+                self.selecting.drew(at, part.text, part.range.clone());
+            }
+        }
         let left = rows.len().saturating_sub(first);
         if self.truncated && left < area.height.into() {
             self.draw_limit(f, area.rows().nth(left).expect("the row is inside"));
