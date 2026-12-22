@@ -2,7 +2,7 @@
 pub(crate) mod approvals;
 pub(crate) mod bridge;
 pub(crate) mod end;
-mod into;
+pub(crate) mod into;
 pub(crate) mod observe;
 pub(crate) mod place;
 pub(crate) mod preview;

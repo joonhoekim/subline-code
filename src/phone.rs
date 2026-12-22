@@ -4,7 +4,7 @@ use crate::{
     add::{Program, Request},
     agents::{
         catalog::{self, Agent},
-        launcher,
+        launcher, options,
     },
     decisions::body,
     include::Progress,
@@ -74,7 +74,9 @@ pub fn allow(dir: &Path, folder: &str, agent: Option<&str>) -> Result<Project> {
         }
     };
     // The phone always sends an instruction, and not every agent takes one.
-    catalog::command(&agent, "x").map_err(Error::msg)?;
+    let found = catalog::find(&agent).map_err(Error::msg)?;
+    found.start("x").map_err(Error::msg)?;
+    options::asks(&found).map_err(Error::msg)?;
     let project = Project { root, agent };
     change(dir, |all| {
         if !all.contains(&project) {
@@ -155,11 +157,12 @@ impl Project {
     /// Start the agent in the folder as it is.
     pub fn start(&self, text: &str) -> Result<Begun> {
         let agent = self.ready()?;
-        let command = agent.start(text).map_err(Error::msg)?;
         let trees = projects::direct(std::slice::from_ref(&self.root));
         let tree = trees.iter().find(|t| t.root == self.root);
         let main = tree.map_or(&self.root, |t| &t.project);
-        let session = launcher::start(&agent, main, &self.root, command).map_err(Error::msg)?;
+        let settings = Stores::user().load(main);
+        let launch = options::launch_asking(&self.agent, text, &settings).map_err(Error::msg)?;
+        let session = launcher::start(&agent, main, &self.root, launch).map_err(Error::msg)?;
         Ok(Begun {
             session,
             notes: vec![],
@@ -176,6 +179,7 @@ impl Project {
         let tree = tree.context("the folder is no Git checkout, so it takes no branch")?;
         let mut request = Request::new(tree, Stores::user());
         request.branch = branch.into();
+        request.phone = true;
         request.program = Program::Agent {
             name: self.agent.clone(),
             prompt: text.into(),

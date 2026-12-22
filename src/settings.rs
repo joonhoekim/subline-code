@@ -264,6 +264,7 @@ pub enum Control {
     Effect(TextEffect),
     Back,
     Defaults,
+    Setup,
     /// Open the page of keys. It comes back here.
     Keys,
     Cancel,
@@ -433,6 +434,7 @@ impl Dialog {
                 Key::Enter => Apply,
                 _ if keys::settings::DEFAULTS.pressed(&k) => Defaults,
                 _ if keys::settings::KEYS.pressed(&k) => Keys,
+                _ if keys::settings::SETUP.pressed(&k) => Setup,
                 Key::Up | Key::Down | Key::Tab | Key::BackTab => {
                     let fields: Vec<_> = Field::visible(&app.preferences).collect();
                     let len = fields.len();
@@ -517,6 +519,13 @@ impl Dialog {
             Cancel => {
                 self.dismissed(app);
                 return Flow::Close;
+            }
+            Setup => {
+                self.dismissed(app);
+                return Flow::then(|app| {
+                    app.overlay.open(crate::doctor::page::Page::open());
+                    Ok(true)
+                });
             }
             Apply => {
                 let saved = config_dir()

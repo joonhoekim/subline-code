@@ -219,15 +219,6 @@ pub fn check(name: &str, prompt: &str) -> Result<(), String> {
     find(name)?.start(prompt).map(drop)
 }
 
-/// The command that starts the agent of that name with a first prompt.
-pub fn command(name: &str, prompt: &str) -> Result<Vec<String>, String> {
-    let agent = find(name)?;
-    if !agent.installed() {
-        return Err(agent.missing());
-    }
-    agent.start(prompt)
-}
-
 /// Where the user's file is, for messages.
 pub fn file() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FILE))
@@ -241,6 +232,13 @@ fn runs(path: &Path) -> bool {
 impl Agent {
     pub fn program(&self) -> &str {
         self.command.first().map_or("", String::as_str)
+    }
+
+    /// Whether it is one of the list here and not the user's own command, of
+    /// which nothing is known.
+    pub fn known(&self) -> bool {
+        let program = |k: &&Known| k.id == self.id && k.command[0] == self.program();
+        KNOWN.iter().any(|k| program(&k))
     }
 
     pub fn installed(&self) -> bool {

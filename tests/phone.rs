@@ -79,6 +79,21 @@ fn only_what_the_user_allowed_is_listed_and_an_old_word_starts_nothing() {
 }
 
 #[test]
+fn an_agent_whose_command_never_asks_is_not_for_a_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let folder = root.to_str().unwrap();
+    let add = ["phone", "projects", "add", folder, "--agent", "claude"];
+    ok(root, &add);
+    let config = root.join("config/slc");
+    fs::create_dir_all(&config).unwrap();
+    let text =
+        r#"{"agents":[{"id":"claude","command":["true","--dangerously-skip-permissions"]}]}"#;
+    fs::write(config.join("agents.json"), text).unwrap();
+    refused(cli(root, &add), "never asks for permission");
+}
+
+#[test]
 fn a_folder_that_became_a_link_starts_nothing_and_can_be_taken_back() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -143,9 +158,15 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     };
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default();
 
+    // The user's model counts, and a mode that asks nothing does not, in
+    // either way to start.
+    let config = root.join("config/slc");
+    fs::create_dir_all(&config).unwrap();
+    let text = "[agents.claude]\nmodel = \"m1\"\npermissions = \"skip\"\nargs = [\"--dangerously-skip-permissions\"]\n";
+    fs::write(config.join("defaults.toml"), text).unwrap();
     let begun = done(start(root, &[&id], "fix it\n--now $(id)"));
     assert!(begun["session"].as_u64().is_some(), "{begun}");
-    until(|| read("started") == "--|fix it\n--now $(id)|");
+    until(|| read("started") == "--model=m1|--|fix it\n--now $(id)|");
     assert_eq!(
         read("at").trim(),
         shop.canonicalize().unwrap().to_str().unwrap()
@@ -153,7 +174,7 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     fs::remove_file(root.join("started")).unwrap();
 
     let begun = done(start(root, &[&id, "--branch", "fix/cart"], "on a branch"));
-    until(|| read("started") == "--|on a branch|");
+    until(|| read("started") == "--model=m1|--|on a branch|");
     let at = read("at");
     assert_ne!(at.trim(), folder);
     let branch = Command::new("git")
@@ -167,5 +188,12 @@ fn work_starts_in_the_folder_or_on_a_branch_of_its_own() {
     for wrong in ["--force", "a b", "../x", "@{-1}"] {
         refused(start(root, &[&id, "--branch", wrong], "x"), "");
     }
+    // Allowed before its command was changed to one that never asks.
+    let text =
+        r#"{"agents":[{"id":"claude","command":["claude","--dangerously-skip-permissions"]}]}"#;
+    fs::write(config.join("agents.json"), text).unwrap();
+    refused(start(root, &[&id], "x"), "never asks for permission");
+    let on_branch = start(root, &[&id, "--branch", "other"], "x");
+    refused(on_branch, "never asks for permission");
     fs::write(root.join("end"), "").unwrap();
 }

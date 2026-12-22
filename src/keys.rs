@@ -61,6 +61,7 @@ places! {
     PastList "Past conversations, in the list",
     Lists "Lists of settings, automations and matches",
     Settings "Settings",
+    Setup "Setup",
     HandOff "Handing off a conversation",
     Keys "This page",
     ProjectSettings "Project settings",

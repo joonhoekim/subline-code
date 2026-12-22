@@ -82,6 +82,13 @@ send one with secrets in it.
 - Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
   `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
 
+## Checking the setup
+
+`slc doctor` names what is missing on this machine, with a command for each
+problem. Show the user the commands. Run one that changes a hook, a skill or a
+setting only when they ask for it, and leave `slc continue on` and the
+permissions an agent starts with to them.
+
 ## Showing something to the user
 
 - `slc open PATH[:LINE[:COLUMN]]` opens a file in the window this session belongs

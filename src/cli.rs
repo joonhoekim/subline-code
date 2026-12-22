@@ -1,5 +1,6 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
+mod after_limit;
 mod agent;
 pub(crate) mod artifact;
 mod ask;
@@ -7,6 +8,7 @@ mod auto;
 mod browser;
 mod context;
 mod conversations;
+mod doctor;
 mod forge;
 mod issue;
 mod logs;
@@ -20,6 +22,7 @@ mod pull;
 mod quick;
 mod resources;
 mod show;
+mod skill;
 mod task;
 mod telegram;
 mod terminal;
@@ -68,6 +71,9 @@ const COMMANDS: &[Command] = &[
     telegram::COMMAND,
     notify::COMMAND,
     usage::COMMAND,
+    after_limit::COMMAND,
+    skill::COMMAND,
+    doctor::COMMAND,
     conversations::COMMAND,
     forge::COMMAND,
     issue::COMMAND,

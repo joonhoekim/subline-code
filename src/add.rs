@@ -3,7 +3,10 @@
 //! before the last step.
 use crate::{
     Action, App,
-    agents::catalog::{self, Agent},
+    agents::{
+        catalog::{self, Agent},
+        options,
+    },
     create, forge,
     include::{self, Progress},
     overlay::{Flow, Overlay},
@@ -60,6 +63,8 @@ pub struct Request {
     /// The issue or pull request it is for.
     pub origin: Option<forge::start::Origin>,
     pub program: Program,
+    /// Started from a phone, where no agent starts that never asks.
+    pub phone: bool,
     /// A worktree of this branch that is already there. Only the program
     /// starts in it.
     pub open: Option<PathBuf>,
@@ -78,6 +83,7 @@ impl Request {
             path: Default::default(),
             origin: None,
             program: Program::None,
+            phone: false,
             open: None,
             keep_shell: false,
         }
@@ -92,12 +98,21 @@ impl Request {
 
     /// Read the project's settings and look at what a creation involves.
     pub fn prepare(self) -> Result<Prepared, String> {
+        let mut settings = self.stores.load(&self.source.project);
+        let mut vars = vec![];
         let command = match &self.program {
             Program::None => vec![],
-            Program::Agent { name, prompt } => catalog::command(name, prompt)?,
+            Program::Agent { name, prompt } => {
+                let launch = match self.phone {
+                    true => options::launch_asking(name, prompt, &settings)?,
+                    false => options::launch(name, prompt, &settings)?,
+                };
+                vars = launch.vars;
+                launch.command
+            }
             Program::Command(words) => words.clone(),
         };
-        let settings = self.stores.load(&self.source.project);
+        settings.add_variables(vars.clone());
         let mut copy = include::Plan::default();
         if self.open.is_none() {
             // A bare repository has no checkout of its own to copy from.
@@ -113,6 +128,7 @@ impl Request {
             request: self,
             settings,
             command,
+            vars,
             copy,
             answers: BTreeMap::new(),
             copies: None,
@@ -125,6 +141,8 @@ pub struct Prepared {
     request: Request,
     settings: Settings,
     command: Vec<String>,
+    /// Those of the agent, which outlive a new reading of the settings.
+    vars: Vec<Vec<u8>>,
     copy: include::Plan,
     /// The texts the user approved, or None for one to leave out.
     answers: BTreeMap<&'static str, Option<String>>,
@@ -198,6 +216,7 @@ impl Prepared {
         }
         if self.answers.values().any(Option::is_some) {
             self.settings = self.request.stores.load(&project);
+            self.settings.add_variables(self.vars.clone());
             for (key, text) in &self.answers {
                 if text.is_some() && self.settings.unapproved(key).is_some() {
                     return Err(format!("The {key} setting changed. Try again"));

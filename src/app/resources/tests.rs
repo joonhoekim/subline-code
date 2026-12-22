@@ -79,7 +79,7 @@ fn a_program_is_ended_only_after_a_question_that_names_it() {
             group(2, "build", false, vec![program(p[2], "make", 2.0, heavy)]),
             group(
                 3,
-                "slc-worker-R1",
+                "slc-worker-R98765",
                 true,
                 vec![program(p[3], "worker", 1.0, 5)],
             ),
@@ -92,7 +92,7 @@ fn a_program_is_ended_only_after_a_question_that_names_it() {
     }
     let text = screen(&mut app, 120, 24).join("\n");
     assert!(
-        text.contains("Task workers") && !text.contains("R1"),
+        text.contains("Task workers") && !text.contains("R98765"),
         "{text}"
     );
     assert_eq!(app.resources.selected, Some(Item::Session(1)));
@@ -134,7 +134,7 @@ fn what_cannot_be_ended_here_says_why() {
         group(1, "host", false, vec![program(p[0], "sh", 0.0, 10)]),
         group(
             3,
-            "slc-worker-R1",
+            "slc-worker-R98765",
             true,
             vec![program(p[1], "worker", 1.0, 5)],
         ),

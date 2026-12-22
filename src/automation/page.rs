@@ -2,7 +2,7 @@
 //! runs before it. Everything is read and done on threads, because a check, a
 //! worktree or a disk can take a while.
 use super::{
-    definition::Definition,
+    definition::{Definition, Program},
     runner::{self, Claim},
     runs::Run,
     schedule, scheduler,
@@ -11,7 +11,9 @@ use super::{
 };
 use crate::keys::{automations as keys, lists};
 use crate::{
-    Action, App, editor,
+    Action, App,
+    agents::catalog,
+    editor,
     overlay::{Flow, Overlay},
     project_settings::Stores,
     sessions::clean,
@@ -24,10 +26,14 @@ use crossterm::event::{
 use jiff::Timestamp;
 use ratatui::Frame;
 use std::{
+    collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
-    sync::mpsc::{self, Receiver, Sender},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -53,6 +59,8 @@ pub struct Row {
     pub runs: Vec<(Run, Option<u64>)>,
     /// Why the runs cannot be read.
     pub damaged: Option<String>,
+    /// Its agent starts without permission questions.
+    pub skips: bool,
 }
 
 struct Seen {
@@ -70,6 +78,7 @@ enum Done {
 pub struct Page {
     store: Store,
     stores: Stores,
+    projects: Arc<Mutex<Projects>>,
     pub rows: Vec<Row>,
     /// Something starts the automations on time.
     pub on: bool,
@@ -89,7 +98,23 @@ pub struct Page {
     edited: Option<String>,
 }
 
-fn look(store: &Store) -> Result<Seen, String> {
+/// The project of each folder. Git tells it, and the page reads every few seconds.
+type Projects = HashMap<PathBuf, PathBuf>;
+
+/// Whether the agent of an automation starts without permission questions.
+/// Nobody may be there to see what it does.
+pub fn skips(d: &Definition, stores: &Stores, projects: &mut Projects) -> bool {
+    let Program::Agent(name) = &d.program else {
+        return false;
+    };
+    let folder = d.folder.clone();
+    let project = projects
+        .entry(folder)
+        .or_insert_with_key(|folder| runner::tree(folder).project);
+    catalog::find(name).is_ok_and(|a| stores.load(project).agent(&a.id).skips(&a))
+}
+
+fn look(store: &Store, stores: &Stores, projects: &mut Projects) -> Result<Seen, String> {
     let now = Timestamp::now();
     let rows = store.list()?.into_iter().map(|(name, definition)| {
         let next = match &definition {
@@ -110,6 +135,9 @@ fn look(store: &Store) -> Result<Seen, String> {
         Row {
             runs: runs.collect(),
             damaged,
+            skips: definition
+                .as_ref()
+                .is_ok_and(|d| skips(d, stores, projects)),
             name,
             definition,
             next,
@@ -126,6 +154,7 @@ impl Page {
         Self {
             store,
             stores,
+            projects: Arc::default(),
             rows: vec![],
             on: true,
             loaded: false,
@@ -183,13 +212,18 @@ impl Page {
         self.reading = true;
         self.read = Some(Instant::now());
         let (store, tx) = (self.store.clone(), self.done.0.clone());
+        let (stores, projects) = (self.stores.clone(), self.projects.clone());
         let edited = self.edited.take();
         thread::spawn(move || {
             if let Some(name) = edited {
                 let private = fs::Permissions::from_mode(0o600);
                 let _ = fs::set_permissions(store.path(&name), private);
             }
-            let _ = tx.send(Done::Seen(look(&store)));
+            let _ = tx.send(Done::Seen(look(
+                &store,
+                &stores,
+                &mut projects.lock().unwrap(),
+            )));
         });
     }
 

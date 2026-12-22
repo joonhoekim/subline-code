@@ -80,6 +80,11 @@ impl Record {
         Ok(0)
     }
 
+    /// The last bytes, at most `most` of them.
+    pub fn tail(&mut self, most: u64) -> io::Result<Vec<u8>> {
+        self.bytes(self.len.saturating_sub(most), self.len)
+    }
+
     /// The end of the last complete line.
     pub fn complete(&mut self) -> io::Result<u64> {
         self.line_start(self.len)
