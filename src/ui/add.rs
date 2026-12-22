@@ -108,6 +108,14 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
             );
             continue;
         }
+        if let Some(brief) = form.brief.as_ref().filter(|_| field == Field::Prompt) {
+            row(f, r, 0, title.fg(palette.muted));
+            let first = clean(brief.lines().next().unwrap_or_default());
+            let place = cut(r, 10, r.width.saturating_sub(10));
+            let line = super::document::beginning(&first, place.width);
+            row(f, place, 0, line.fg(palette.text));
+            continue;
+        }
         let focus = form.field == field && !form.busy();
         row(
             f,
@@ -226,7 +234,8 @@ fn agent(f: &mut Frame, layout: &mut Layout, form: &Form, area: Rect, focus: boo
     layout.button(f, cut(area, 17, 3), "›", false, Action::Choice(1));
     let chosen = form.agent.map(|i| &form.agents[i]);
     let skips = chosen.zip(form.settings.as_ref());
-    if skips.is_some_and(|(a, s)| s.agent(&a.id).skips(a)) {
+    let asks = form.request.asks;
+    if !asks && skips.is_some_and(|(a, s)| s.agent(&a.id).skips(a)) {
         let rest = cut(area, 21, area.width.saturating_sub(21));
         row(
             f,

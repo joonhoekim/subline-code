@@ -215,7 +215,17 @@ The same pass collects the tokens of each request. Agents copy earlier lines int
 
 The edits of a turn become a diff tab of their own kind. The record is read again from the line that starts the turn, because the page keeps only a part of a long record. Hunks of one file are joined in the order of the edits: applying them to each other would need the file as it was, which most records do not have.
 
-A handoff passes a text and never a record. The formats of the agents hold signatures, tool names and states that another agent could not honour, and a converted record would claim that it had done the work itself.
+## Handing work to an agent
+
+`src/instructions` has one entry for each kind of work, with a built-in text. An instruction has no placeholders. A template that a user or a repository writes could otherwise put a quoted log outside of its quote or leave out the note that it is data. So slc appends the facts itself, in `facts.rs`, and quotes each line of them.
+
+There are two ways, because the results differ. A task needs a session in which the agent can ask, so it goes through the same dialog as the handoff of a conversation. A text for a field needs no conversation. `draft.rs` runs the agent once and takes what it prints.
+
+Nobody watches the second kind, so its rights are fixed there and the arguments and permissions the user set for sessions do not reach it. It runs in an empty folder of the state directory. Both agents read instruction files, hooks and servers from the folder they start in, and their documents do not promise that an option leaves out every one of them. `claude` runs without any tool, server or hook. The user's own settings still count, because the login can depend on them, and hooks that an administrator set cannot be turned off. `codex exec` runs in its read-only sandbox and without the user's configuration, because the servers named in it run outside of that sandbox. Its documents do not promise that it reads no file there. A hostile diff could therefore ask for the content of one, and the user reads the draft before it goes anywhere. An agent is added only after its `--help` shows a way to hold it to reading. A wrapper with another name is not used, since it could drop the arguments.
+
+`given.rs` chooses what a draft is written from. It lists every changed file with its count of lines and shows the changes only up to a limit, because a lock file can be larger than all the rest. Names and contents that look like secrets are left out by a short list. That catches the usual accidents and is no scanner, and the question before the first draft says so. What was given is compared again when the answer arrives. A draft about other changes would look right and be wrong.
+
+A conversation is handed on differently: a handoff passes a text and never a record. The formats of the agents hold signatures, tool names and states that another agent could not honour, and a converted record would claim that it had done the work itself.
 
 ## Issues and pull requests
 

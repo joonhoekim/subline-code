@@ -125,6 +125,14 @@ pub fn detached(command: &mut Command) -> &mut Command {
 /// Unlike the reading commands this one leaves pathspecs and optional locks
 /// alone, because hooks and filters inherit such options.
 pub fn command(root: &Path) -> Command {
+    let mut command = attached(root);
+    detached(&mut command);
+    command
+}
+
+/// The same for a runner that detaches the program itself. Doing it twice
+/// fails.
+pub fn attached(root: &Path) -> Command {
     let mut command = Command::new("git");
     for key in [
         "GIT_DIR",
@@ -141,7 +149,6 @@ pub fn command(root: &Path) -> Command {
         command.env_remove(key);
     }
     command.env("GIT_TERMINAL_PROMPT", "0").current_dir(root);
-    detached(&mut command);
     command
 }
 

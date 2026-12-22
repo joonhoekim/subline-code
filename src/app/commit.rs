@@ -10,6 +10,7 @@ use crate::{
         commit::{self, End, Order, Run, Snapshot, State},
         repo::Repo,
     },
+    instructions::draft::Drafting,
     overlay::Flow,
     widgets::Confirm,
 };
@@ -162,6 +163,11 @@ pub struct Desk {
     pub output: Vec<String>,
     version: u64,
     pub report: Option<Report>,
+    /// The last commit failed, not because the user stopped it.
+    failed: bool,
+    pub drafting: Drafting,
+    /// The message before a draft took its place, and that draft.
+    replaced: Option<(String, String)>,
     /// The first row of the list or output, and how far it can go.
     pub top: Cell<usize>,
     pub last: Cell<usize>,
@@ -205,6 +211,9 @@ impl Desk {
             output: vec![],
             version: 0,
             report: None,
+            failed: false,
+            drafting: Drafting::Off,
+            replaced: None,
             top: Cell::new(0),
             last: Cell::new(0),
             area: Cell::default(),
@@ -274,8 +283,63 @@ impl Desk {
             self.offered.clone_from(&new.prepared);
         }
         let changed = self.shown.as_ref() != Some(&new);
+        let print = |s: &Result<Snapshot, String>| s.as_ref().ok().map(|s| s.print);
+        if changed && self.shown.as_ref().and_then(print) != print(&new) {
+            self.drafting.outdate();
+        }
         self.shown = Some(new);
         changed
+    }
+
+    /// Why the last commit failed, while that is on the page.
+    pub fn refused(&self) -> Option<&str> {
+        match &self.report {
+            Some(Report::Failed(text)) if self.failed && self.run.is_none() => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Whether a message can be drafted: there is something to describe.
+    pub fn drafts(&self) -> bool {
+        let shown = self
+            .snapshot()
+            .filter(|_| self.run.is_none() && self.loaded);
+        shown.is_some_and(|s| s.conflicts == 0 && !s.staged.is_empty())
+    }
+
+    pub fn message(&self) -> String {
+        Self::written(self.text())
+    }
+
+    /// Put a draft in the place of the message.
+    pub fn place(&mut self, draft: &str) {
+        let before = self.message();
+        self.rewrite(draft);
+        self.replaced = Some((before, self.message()));
+    }
+
+    /// Whether the draft stands there unchanged, so that it can be taken back.
+    pub fn placed(&self) -> bool {
+        let draft = self.replaced.as_ref().map(|(_, draft)| draft);
+        draft.is_some_and(|d| *d == self.message())
+    }
+
+    pub fn take_back(&mut self) {
+        if let Some((before, _)) = self.replaced.take() {
+            self.rewrite(&before);
+        }
+        self.drafting = Drafting::Off;
+    }
+
+    fn rewrite(&mut self, text: &str) {
+        let lines: Vec<_> = text.split('\n').map(printable).collect();
+        let mut area = self.text().borrow_mut();
+        area.select_all();
+        area.insert_str(lines.join("\n"));
+        area.move_cursor(CursorMove::Top);
+        area.move_cursor(CursorMove::End);
+        drop(area);
+        self.edit += 1;
     }
 
     /// Why a commit is not possible now.
@@ -328,6 +392,10 @@ pub struct Commits {
 impl Commits {
     pub fn desk(&self, root: &Path) -> Option<&Desk> {
         self.desks.get(root)
+    }
+
+    pub fn desk_mut(&mut self, root: &Path) -> Option<&mut Desk> {
+        self.desks.get_mut(root)
     }
 
     /// The repository changed, so read it again now.
@@ -575,6 +643,7 @@ impl CommitAction {
                     desk.checked = false;
                 }
                 desk.edit += 1;
+                desk.drafting = Drafting::Off;
                 desk.report = None;
                 desk.output.clear();
                 desk.top.set(0);
@@ -670,6 +739,7 @@ impl App {
             desk.repo = repo;
         }
         self.commits.refresh();
+        self.hands.look();
     }
 
     fn start_commit(&mut self, root: &Path) {
@@ -680,6 +750,9 @@ impl App {
             return;
         };
         desk.report = None;
+        desk.failed = false;
+        desk.drafting = Drafting::Off;
+        desk.replaced = None;
         desk.output.clear();
         desk.version = 0;
         desk.top.set(usize::MAX);
@@ -694,6 +767,18 @@ impl App {
     pub fn poll_commits(&mut self) -> bool {
         let mut changed = false;
         let mut ended = vec![];
+        for desk in self.commits.desks.values_mut() {
+            if !desk.drafting.runs() {
+                continue;
+            }
+            let now = desk.message();
+            if let Some(draft) = desk.drafting.poll(&now) {
+                changed = true;
+                if let Some(text) = draft {
+                    desk.place(&text);
+                }
+            }
+        }
         for (root, desk) in &mut self.commits.desks {
             let Some(run) = &desk.run else { continue };
             let end = run.end();
@@ -777,6 +862,7 @@ impl App {
             }
             End::Stopped => Some(Report::Failed("Stopped. Nothing was committed.".into())),
             End::Failed(text) => {
+                desk.failed = true;
                 unseen = Some("The commit failed · see its tab");
                 Some(Report::Failed(clean(&text)))
             }

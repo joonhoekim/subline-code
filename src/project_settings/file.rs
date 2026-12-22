@@ -1,10 +1,14 @@
 //! One TOML file of settings. An edit changes only the value it names, so
 //! comments and keys of a newer version stay.
 use super::{
-    agents,
+    agents, instructions,
     keys::{self, Key, Kind, Value},
 };
-use crate::{agents::options::Options, state_file::Directory};
+use crate::{
+    agents::options::Options,
+    instructions::{Instruction, TABLE as INSTRUCTIONS},
+    state_file::Directory,
+};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -69,6 +73,8 @@ pub struct Contents {
     pub values: BTreeMap<&'static str, Value>,
     /// The options of agents by the agent's name.
     pub agents: BTreeMap<String, Options>,
+    /// What agents are told, by the kind of work.
+    pub instructions: BTreeMap<String, Instruction>,
     pub problems: Vec<Problem>,
     pub unknown: Vec<Problem>,
 }
@@ -199,6 +205,21 @@ impl Contents {
                 }
                 continue;
             }
+            if name == INSTRUCTIONS {
+                for (key, item) in item.as_table_like().into_iter().flat_map(|t| t.iter()) {
+                    let (found, wrong) = instructions::read(key, item, shared);
+                    for (option, span, message) in wrong {
+                        let name = format!("{name}.{key}{option}");
+                        contents.problems.push(problem(span, &name, message));
+                    }
+                    contents.instructions.insert(key.to_owned(), found);
+                }
+                if item.as_table_like().is_none() {
+                    let message = "Expected table".into();
+                    contents.problems.push(problem(at, name, message));
+                }
+                continue;
+            }
             let Some(key) = keys::find(name) else {
                 let note = "Unknown key, kept as it is".into();
                 contents.unknown.push(problem(at, name, note));
@@ -301,6 +322,19 @@ pub fn edit_agent(
 ) -> Result<String, String> {
     let mut document = open(path, text)?;
     agents::write(document.as_table_mut(), shared, agent, options)
+        .map_err(|e| format!("{} · {e}", path.display()))?;
+    written(&document)
+}
+
+/// Store what agents are told for one kind of work.
+pub fn edit_instruction(
+    path: &Path,
+    text: &str,
+    id: &str,
+    new: &Instruction,
+) -> Result<String, String> {
+    let mut document = open(path, text)?;
+    instructions::write(document.as_table_mut(), id, new)
         .map_err(|e| format!("{} · {e}", path.display()))?;
     written(&document)
 }

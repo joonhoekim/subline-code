@@ -1,5 +1,6 @@
-//! Give the work of a conversation to another agent. The new agent gets a
-//! brief that the user reads and changes first. Nothing converts a record.
+//! Give work to an agent: that of a conversation, or what a page shows. The
+//! agent gets a brief that the user reads and changes first. Nothing converts
+//! a record.
 use super::{
     catalog::{self, Agent, Prompt},
     launcher::{self, shown},
@@ -7,10 +8,13 @@ use super::{
 };
 use crate::{
     Action, App,
+    app::SessionAction,
+    instructions::{self, Work},
     overlay::{Flow, Overlay},
+    ports::{self, Process},
     project_settings::{Settings, Stores},
     projects::Tree,
-    sessions::clean,
+    sessions::{self, Session, clean},
     theme,
     transcript::{
         Kind,
@@ -18,6 +22,7 @@ use crate::{
         excerpt, turns,
     },
     tree::fit,
+    typing::{To, deliver},
     ui::{ClearOverlay, Layout, cut, inset, label, row, strip},
     workspace::Record,
 };
@@ -126,32 +131,65 @@ struct Found {
     brief: Result<String, String>,
 }
 
+/// What happens with the finished brief.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Goal {
+    /// A session in this worktree.
+    Session,
+    /// A new worktree for this issue, with the agent in it.
+    Issue(u64),
+}
+
 pub struct Handoff {
+    title: &'static str,
     root: PathBuf,
     project: PathBuf,
     /// The agent that had the conversation.
-    before: Kind,
+    before: Option<Kind>,
+    goal: Goal,
+    /// The brief is about something that others may have written, so nobody
+    /// gets it who asks for no permission.
+    asks: bool,
     read: Option<mpsc::Receiver<Found>>,
     agents: Vec<Agent>,
+    /// Agents that run in this worktree already.
+    sessions: Vec<Session>,
     /// How the user has agents start here.
     settings: Option<Settings>,
+    /// Among the agents, and the sessions after them.
     index: usize,
     brief: TextArea<'static>,
     original: String,
     /// Esc was pressed over a changed brief.
     leaving: bool,
     message: Option<String>,
+    /// It is on its way into a session.
+    sending: Option<mpsc::Receiver<Result<String, String>>>,
+}
+
+/// Work from a page of the window. `facts` runs on a thread.
+pub struct Order {
+    pub work: Work,
+    /// The checkout that the agent works in.
+    pub root: PathBuf,
+    pub project: PathBuf,
+    pub stores: Stores,
+    pub agents: Vec<Agent>,
+    pub sessions: Vec<Session>,
+    pub facts: Box<dyn FnOnce() -> Result<String, String> + Send>,
+    /// Start in a new worktree for this issue.
+    pub issue: Option<u64>,
 }
 
 /// The user answers for the whole brief, so it holds nothing they cannot see:
 /// no characters without a shape, and none that show the text in another order.
-fn seen(c: char) -> bool {
+pub(crate) fn seen(c: char) -> bool {
     let hidden = matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
         | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
     !c.is_control() && !hidden && !crate::sessions::reorders(c)
 }
 
-fn area(text: &str) -> TextArea<'static> {
+pub(crate) fn area(text: &str) -> TextArea<'static> {
     let clean = |line: &str| -> String {
         let line = line.replace('\t', "    ");
         line.chars().filter(|c| seen(*c)).collect()
@@ -187,42 +225,125 @@ impl Handoff {
         })
     }
 
-    fn with(tree: &Tree, before: Kind, agents: Vec<Agent>, brief: &str) -> Self {
-        let brief = area(brief);
-        // Another agent is the reason to be here.
-        let other = agents.iter().position(|a| a.id != before.agent());
-        Self {
-            root: tree.root.clone(),
-            project: tree.project.clone(),
-            before,
-            read: None,
+    /// Hand over what a page shows, under the instruction for it.
+    pub fn about(order: Order) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let Order {
+            work,
+            stores,
+            root,
+            project,
             agents,
-            settings: None,
-            index: other.unwrap_or(0),
-            original: brief.lines().join("\n"),
-            brief,
-            leaving: false,
-            message: None,
+            sessions,
+            facts,
+            issue,
+        } = order;
+        let of = project.clone();
+        thread::spawn(move || {
+            let settings = stores.load(&of);
+            let said = instructions::chosen(&settings, work);
+            let text = |facts| format!("{}\n\n{facts}", said.text.trim());
+            let brief = facts().map(text);
+            let takes = |a: &Agent| a.prompt != Prompt::None;
+            let mut agents: Vec<_> = agents.into_iter().filter(takes).collect();
+            let wanted = said.agent.as_deref();
+            // A stable sort keeps the others in their order.
+            agents.sort_by_key(|a| Some(a.id.as_str()) != wanted);
+            let known = agents
+                .first()
+                .is_some_and(|a| Some(a.id.as_str()) == wanted);
+            let problem = match wanted {
+                Some(id) if !known => {
+                    Some(format!("{id} is not installed. Another agent is chosen"))
+                }
+                _ if said.waits => {
+                    Some("The repository suggests another text. See Instructions for agents".into())
+                }
+                _ => None,
+            };
+            let _ = tx.send(Found {
+                agents,
+                settings: Some(settings),
+                problem,
+                brief,
+            });
+        });
+        Self {
+            title: work.title(),
+            before: None,
+            goal: issue.map_or(Goal::Session, Goal::Issue),
+            asks: true,
+            sessions,
+            read: Some(rx),
+            ..Self::empty(root, project)
         }
     }
 
-    fn found(&mut self, found: Found, tree: &Tree) {
+    fn empty(root: PathBuf, project: PathBuf) -> Self {
+        Self {
+            title: "Hand off",
+            root,
+            project,
+            before: None,
+            goal: Goal::Session,
+            asks: false,
+            read: None,
+            agents: vec![],
+            sessions: vec![],
+            settings: None,
+            index: 0,
+            brief: area(""),
+            original: String::new(),
+            leaving: false,
+            message: None,
+            sending: None,
+        }
+    }
+
+    fn with(tree: &Tree, before: Kind, agents: Vec<Agent>, brief: &str) -> Self {
+        Self {
+            before: Some(before),
+            ..Self::empty(tree.root.clone(), tree.project.clone())
+        }
+        .filled(agents, brief)
+    }
+
+    fn filled(self, agents: Vec<Agent>, brief: &str) -> Self {
+        let brief = area(brief);
+        // Another agent is the reason to hand on a conversation.
+        let before = self.before.map(Kind::agent);
+        let other = agents.iter().position(|a| Some(a.id.as_str()) != before);
+        Self {
+            agents,
+            index: other.unwrap_or(0),
+            original: brief.lines().join("\n"),
+            brief,
+            ..self
+        }
+    }
+
+    fn found(self, found: Found) -> Self {
         let (brief, failure) = match found.brief {
             Ok(brief) => (brief, None),
             Err(error) => (String::new(), Some(error)),
         };
-        let next = Self::with(tree, self.before, found.agents, &brief);
-        *self = Self {
-            root: self.root.clone(),
-            project: self.project.clone(),
+        Self {
+            read: None,
             message: failure.or(found.problem),
             settings: found.settings,
-            ..next
-        };
+            ..self.filled(found.agents, &brief)
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.read.is_some() || self.sending.is_some()
     }
 
     fn turn(&mut self, delta: isize) {
-        let count = self.agents.len() as isize;
+        if self.sending.is_some() {
+            return;
+        }
+        let count = (self.agents.len() + self.sessions.len()) as isize;
         if count > 0 {
             self.index = (self.index as isize + delta).rem_euclid(count) as usize;
         }
@@ -231,20 +352,48 @@ impl Handoff {
 
     fn options(&self, agent: &Agent) -> Options {
         let settings = self.settings.as_ref();
-        settings.map(|s| s.agent(&agent.id)).unwrap_or_default()
+        let options = settings.map(|s| s.agent(&agent.id)).unwrap_or_default();
+        match self.asks {
+            true => options.asking(agent),
+            false => options,
+        }
+    }
+
+    /// The running agent that is chosen.
+    fn session(&self) -> Option<&Session> {
+        self.sessions
+            .get(self.index.checked_sub(self.agents.len())?)
     }
 
     fn start(&mut self) -> Flow {
-        if self.read.is_some() {
+        if self.busy() {
+            return Flow::Stay;
+        }
+        let text = self.brief.lines().join("\n");
+        if text.trim().is_empty() {
+            self.message = Some("The brief is empty".into());
+            return Flow::Stay;
+        }
+        if let Some(session) = self.session() {
+            let (session, agents) = (session.clone(), self.agents.clone());
+            let (send, result) = mpsc::channel();
+            thread::spawn(move || {
+                let sent = asks(&session, &agents);
+                let _ = send.send(sent.and_then(|()| deliver(&To::from(&session), &text, true)));
+            });
+            self.sending = Some(result);
+            self.message = None;
             return Flow::Stay;
         }
         let Some(agent) = self.agents.get(self.index).cloned() else {
             self.message = Some("No agent that takes a brief is installed".into());
             return Flow::Stay;
         };
-        let text = self.brief.lines().join("\n");
-        if text.trim().is_empty() {
-            self.message = Some("The brief is empty".into());
+        if self.asks && self.options(&agent).skips(&agent) {
+            let name = clean(&agent.name);
+            self.message = Some(format!(
+                "The command for {name} never asks permission. Choose another agent"
+            ));
             return Flow::Stay;
         }
         let readable = self.settings.as_ref().map_or(Ok(()), Settings::readable);
@@ -256,6 +405,12 @@ impl Handoff {
             }
         };
         let (root, project) = (self.root.clone(), self.project.clone());
+        if let Goal::Issue(number) = self.goal {
+            return Flow::then(move |app| {
+                app.start_on_issue(number, agent, text);
+                Ok(true)
+            });
+        }
         Flow::then(move |app| {
             app.start_session(shown(&launch.command), move || {
                 launcher::start(&agent, &project, &root, launch)
@@ -291,7 +446,7 @@ impl Handoff {
             _ if crate::keys::hand_off::START.pressed(&key) => return self.start(),
             Key::Tab => self.turn(1),
             Key::BackTab => self.turn(-1),
-            _ if self.read.is_some() => {}
+            _ if self.busy() => {}
             Key::Char(c) if !ctrl && !key.modifiers.contains(Mod::ALT) => {
                 self.leaving = false;
                 self.message = None;
@@ -306,9 +461,12 @@ impl Handoff {
         Flow::Stay
     }
 
-    fn agents(&self, f: &mut Frame, layout: &mut Layout, line: Rect) {
+    fn targets(&self, f: &mut Frame, layout: &mut Layout, line: Rect) {
         let p = theme::get();
-        if self.agents.is_empty() {
+        let mut names: Vec<_> = self.agents.iter().map(|a| a.name.clone()).collect();
+        let running = self.sessions.iter();
+        names.extend(running.map(|s| format!("▸ {}", clean(s.label()))));
+        if names.is_empty() {
             let text = if self.read.is_some() {
                 "Looking for agents…"
             } else {
@@ -318,22 +476,123 @@ impl Handoff {
         }
         row(f, line, 0, "To ".fg(p.muted));
         // Start far enough on that the chosen one is on the line.
-        let width = |i: usize| self.agents[i].name.width() as u16 + 3;
+        let width = |i: usize| names[i].width().min(28) as u16 + 3;
         let mut first = 0;
         while first < self.index && (first..=self.index).map(width).sum::<u16>() + 3 > line.width {
             first += 1;
         }
         let mut x = 3;
-        for i in first..self.agents.len() {
+        for (i, name) in names.iter().enumerate().skip(first) {
             let button = cut(line, x, width(i) - 1);
             if button.width < 3 {
                 break;
             }
-            let name = fit(&self.agents[i].name, button.width - 2);
+            let name = fit(name, button.width - 2);
             layout.button(f, button, &name, i == self.index, Action::Choice(i));
             x += width(i);
         }
     }
+
+    /// What Start does, for the line above the buttons.
+    fn note(&self) -> (String, ratatui::style::Color) {
+        let p = theme::get();
+        let agent = self.agents.get(self.index);
+        let settings = self.settings.as_ref();
+        let usual = |a: &Agent| settings.is_some_and(|s| s.agent(&a.id).skips(a));
+        match &self.message {
+            _ if self.leaving => ("Esc again discards the changed brief".into(), p.gold),
+            Some(message) => (clean(message), p.red),
+            None if self.sending.is_some() => ("Sending…".into(), p.blue),
+            None if agent.is_some_and(|a| self.options(a).skips(a)) => (NEVER.into(), p.red),
+            None if self.asks && agent.is_some_and(usual) => (
+                "It asks permission this time. Others may have written this.".into(),
+                p.gold,
+            ),
+            None if self.asks && agent.is_some_and(|a| !Options::told(a)) => (
+                "slc cannot make this agent ask first. Its own settings decide.".into(),
+                p.gold,
+            ),
+            None => {
+                let text = match (self.session(), self.goal) {
+                    (Some(_), _) if self.asks => {
+                        "The running agent gets it with Enter, in the mode it is in now."
+                    }
+                    (Some(_), _) => "Edit the brief. The running agent gets it with Enter.",
+                    (_, Goal::Issue(_)) => "Edit the brief. The form for the worktree comes next.",
+                    _ => "Edit the brief. A new session gets it as its first prompt.",
+                };
+                (text.into(), p.muted)
+            }
+        }
+    }
+}
+
+/// Whether the agent in this session asks before it acts, as far as its
+/// arguments say. The user may have changed that inside of it.
+fn asks(session: &Session, agents: &[Agent]) -> Result<(), String> {
+    let mut socket = sessions::connect().map_err(|e| clean(&e.to_string()))?;
+    let list = sessions::list(&mut socket).map_err(|e| clean(&e.to_string()))?;
+    let found = list.iter().find(|s| s.id.0 == session.id);
+    // The number of a process on another machine says nothing here.
+    let own = ports::roots(&socket, &list).contains_key(&session.id);
+    let pid = found.filter(|_| own).and_then(|s| s.pid);
+    let front = pid.and_then(Process::front);
+    let below = front.map(ports::below).unwrap_or_default();
+    let commands = below.into_iter().filter_map(Process::arguments).collect();
+    let program = session.agent_program.as_deref();
+    let commands = started(program.unwrap_or_default(), commands);
+    if commands.is_empty() {
+        return Err(format!(
+            "Could not see how {} was started. Choose another one",
+            clean(&session.name)
+        ));
+    }
+    let mut never = commands.into_iter();
+    match never.any(|words| never_asks(program, agents, words)) {
+        true => Err(format!(
+            "{} was started to never ask permission. Choose another one",
+            clean(&session.name)
+        )),
+        false => Ok(()),
+    }
+}
+
+/// The commands among these that run the agent. The first is the one in front.
+/// A script can start the agent with arguments of its own, so those below it
+/// count too. What the agent itself runs has other names.
+fn started(program: &str, commands: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    const SHELLS: [&str; 6] = ["sh", "bash", "dash", "zsh", "fish", "ksh"];
+    let name = |word: &String| word.rsplit('/').next().unwrap_or_default().to_owned();
+    let script = |words: &Vec<String>| {
+        let first = words.first().map(name).unwrap_or_default();
+        SHELLS.contains(&first.trim_start_matches('-'))
+    };
+    let runs = |words: &Vec<String>| {
+        let names = words.iter().take(3).map(name);
+        names
+            .map(|n| n.trim_end_matches(".js").to_owned())
+            .any(|n| n == program)
+    };
+    let front = commands.first().filter(|w| !w.is_empty() && !script(w));
+    let mut found: Vec<_> = front.cloned().into_iter().collect();
+    let rest = commands.into_iter().skip(found.len());
+    found.extend(rest.filter(|words| !script(words) && runs(words)));
+    found
+}
+
+fn never_asks(program: Option<&str>, agents: &[Agent], words: Vec<String>) -> bool {
+    let id = program.unwrap_or_default().to_owned();
+    let known = agents
+        .iter()
+        .find(|a| a.id == id || a.program().ends_with(&id));
+    let agent = Agent {
+        id: known.map_or(id.clone(), |a| a.id.clone()),
+        name: id,
+        command: words,
+        prompt: Prompt::None,
+        resume: vec![],
+    };
+    Options::default().skips(&agent)
 }
 
 impl Overlay for Handoff {
@@ -363,12 +622,12 @@ impl Overlay for Handoff {
             r,
             0,
             Line::from(vec![
-                "Hand off".bold().fg(p.mint),
+                self.title.bold().fg(p.mint),
                 "   /   ".fg(p.rule),
                 place.fg(p.text),
             ]),
         );
-        self.agents(f, layout, strip(r, 1));
+        self.targets(f, layout, strip(r, 1));
         let gap = u16::from(r.height >= 14);
         let text = Rect {
             y: r.y + 2 + gap,
@@ -376,33 +635,31 @@ impl Overlay for Handoff {
             ..r
         };
         if self.read.is_some() {
-            row(f, text, 0, "Reading the conversation…".fg(p.muted));
+            let what = match self.before {
+                Some(_) => "Reading the conversation…",
+                None => "Collecting the facts…",
+            };
+            row(f, text, 0, what.fg(p.muted));
         } else {
             let mut area = self.brief.clone();
             area.set_style(Style::new().fg(p.text).bg(p.base));
             area.set_cursor_style(Style::new().fg(p.base).bg(p.mint));
             f.render_widget(&area, text);
         }
-        let agent = self.agents.get(self.index);
-        let skips = agent.is_some_and(|a| self.options(a).skips(a));
-        let (note, ink) = match &self.message {
-            _ if self.leaving => ("Esc again discards the changed brief".into(), p.gold),
-            Some(message) => (clean(message), p.red),
-            None if skips => (NEVER.into(), p.red),
-            None => (
-                "Edit the brief. A new session gets it as its first prompt.".into(),
-                p.muted,
-            ),
-        };
+        let (note, ink) = self.note();
         row(f, strip(r, r.height - 2), 0, fit(&note, r.width).fg(ink));
         let bar = strip(r, r.height - 1);
         layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
         if r.width >= 50 {
-            row(f, cut(bar, 14, 16), 0, "Tab other agent".fg(p.muted));
+            row(f, cut(bar, 14, 16), 0, "Tab another".fg(p.muted));
         }
         let start = cut(bar, bar.width.saturating_sub(16), 16);
         let key = crate::keys::hand_off::START.key();
-        layout.shortcut(f, start, &key, "Start", true, Action::Submit);
+        let title = match self.session() {
+            Some(_) => "Send",
+            None => "Start",
+        };
+        layout.shortcut(f, start, &key, title, true, Action::Submit);
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
@@ -411,7 +668,9 @@ impl Overlay for Handoff {
             Event::Key(key) => self.key(key),
             Event::Paste(text) => {
                 self.leaving = false;
-                self.insert(&text);
+                if !self.busy() {
+                    self.insert(&text);
+                }
                 Flow::Stay
             }
             Event::Mouse(m) => match m.kind {
@@ -425,8 +684,9 @@ impl Overlay for Handoff {
                 }
                 MouseEventKind::Down(MouseButton::Left) => {
                     match app.layout.hit((m.column, m.row).into()) {
-                        Some(Action::Choice(i)) => {
-                            self.index = i.min(self.agents.len().saturating_sub(1));
+                        Some(Action::Choice(i)) if self.sending.is_none() => {
+                            self.index = i;
+                            self.turn(0);
                             Flow::Stay
                         }
                         Some(Action::Submit) => self.start(),
@@ -441,18 +701,41 @@ impl Overlay for Handoff {
     }
 
     fn poll(&mut self, app: &mut App) -> Option<Flow> {
+        if let Some(sending) = &self.sending {
+            let result = match sending.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Ok(result) => result,
+                Err(_) => Err("Sending stopped".into()),
+            };
+            self.sending = None;
+            return Some(match (result, self.session().map(|s| s.id)) {
+                (Ok(name), Some(id)) => {
+                    app.sent_to = Some(name);
+                    Flow::then(move |app| app.act(Action::Sessions(SessionAction::Open(id))))
+                }
+                (Ok(_), None) => Flow::Close,
+                (Err(error), _) => {
+                    self.message = Some(error);
+                    Flow::Stay
+                }
+            });
+        }
         match self.read.as_ref()?.try_recv() {
             Ok(found) => {
-                let tree = app.current().tree.clone();
-                self.found(found, &tree);
+                let blank = Self::empty(self.root.clone(), self.project.clone());
+                *self = std::mem::replace(self, blank).found(found);
             }
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(_) => {
                 self.read = None;
-                self.message = Some("Reading the conversation failed".into());
+                self.message = Some("Reading the facts failed".into());
             }
         }
         Some(Flow::Stay)
+    }
+
+    fn waits(&self) -> bool {
+        self.busy()
     }
 
     fn needs_worktree(&self) -> bool {

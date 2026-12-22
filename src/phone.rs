@@ -179,7 +179,7 @@ impl Project {
         let tree = tree.context("the folder is no Git checkout, so it takes no branch")?;
         let mut request = Request::new(tree, Stores::user());
         request.branch = branch.into();
-        request.phone = true;
+        request.asks = true;
         request.program = Program::Agent {
             name: self.agent.clone(),
             prompt: text.into(),

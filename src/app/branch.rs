@@ -304,6 +304,8 @@ pub struct Desk {
     pub output: Vec<String>,
     version: u64,
     pub report: Option<Report>,
+    /// What the last task did, once it failed by itself.
+    failed: Option<String>,
     /// Why the last fetch by itself failed.
     pub unfetched: Option<String>,
     /// The selected file in conflict.
@@ -316,6 +318,16 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// What failed and why, while that is on the page.
+    pub fn refused(&self) -> Option<(&str, &str)> {
+        match &self.report {
+            Some(Report::Failed(text)) if self.run.is_none() => {
+                Some((self.failed.as_deref()?, text))
+            }
+            _ => None,
+        }
+    }
+
     fn new(repo: Repo) -> Self {
         Self {
             repo,
@@ -324,6 +336,7 @@ impl Desk {
             output: vec![],
             version: 0,
             report: None,
+            failed: None,
             unfetched: None,
             file: None,
             follow: Cell::new(false),
@@ -731,6 +744,7 @@ impl App {
             desk.repo = repo;
         }
         self.branches.refresh();
+        self.hands.look();
     }
 
     /// The checkouts whose changes or branch are on screen.
@@ -789,6 +803,7 @@ impl App {
             return Err("Git is still running here. Wait for it or cancel it".into());
         };
         desk.report = None;
+        desk.failed = None;
         desk.output.clear();
         desk.version = 0;
         desk.top.set(0);
@@ -815,6 +830,10 @@ impl App {
                 }
             }
             if let Some(end) = end {
+                desk.failed = match end.end {
+                    End::Failed(_) => Some(run.task.doing()),
+                    _ => None,
+                };
                 desk.run = None;
                 ended.push((root.clone(), end));
             }

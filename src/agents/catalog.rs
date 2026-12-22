@@ -242,15 +242,22 @@ impl Agent {
     }
 
     pub fn installed(&self) -> bool {
+        self.path().is_some()
+    }
+
+    /// The file that its program is, by its absolute path.
+    pub fn path(&self) -> Option<PathBuf> {
         let program = Path::new(self.program());
         if program.is_absolute() {
-            return runs(program);
+            return Some(program.to_owned()).filter(|p| runs(p));
         }
         // A relative path would mean another program in every folder.
-        program.components().count() == 1
-            && env::var_os("PATH").is_some_and(|path| {
-                env::split_paths(&path).any(|dir| dir.is_absolute() && runs(&dir.join(program)))
-            })
+        if program.components().count() != 1 {
+            return None;
+        }
+        let path = env::var_os("PATH")?;
+        let mut files = env::split_paths(&path).filter(|dir| dir.is_absolute());
+        files.find_map(|dir| Some(dir.join(program)).filter(|p| runs(p)))
     }
 
     pub fn missing(&self) -> String {
