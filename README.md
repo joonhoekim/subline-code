@@ -245,6 +245,29 @@ The Committed heading names the comparison branch. The workbench checks local re
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
+### Staging and discarding
+
+Click **+** at the end of a row to stage a file, a folder or a whole section, and **−** to take it out again. The bar at the bottom of the panel does the same for the selected row. Ctrl-click or Alt-click files to select several, or Shift-click for a range. With the keyboard, `V` selects a file, Shift+↑ and Shift+↓ extend the selection and Esc clears it. `S` stages the selection, or unstages it when it is staged. The context menu has the same actions.
+
+**Discard** or `X` returns files under **Changes** to their staged version and removes new files. A dialog names the files first. Their current contents go to the system trash through `gio`, `trash-put` or `trash`. Without one of these programs the dialog says that the contents are lost for good, and a file that changes while the dialog is open stays.
+
+- Staging a conflicted file marks it as resolved. The workbench asks first if lines such as `<<<<<<<` remain.
+- Unstaging during a merge asks first, because the merge commit would lack those changes.
+- A submodule is staged at its current commit. Commit or discard changes inside it from its own checkout.
+- When another Git command holds the index, the panel says so and offers **Retry**. The workbench never removes `index.lock`.
+
+### Committing
+
+Click **Commit** at the bottom of **Changes** or press `c` to open the commit tab. It has a message for each worktree and lists the staged files. In a folder with several repositories, select a row of the one to commit first. Enter starts a new line and Ctrl+S commits. The counter shows the length of the first line, in gold above 50 characters and in red above 72. Drafts are kept across restarts. Esc returns the keys to the workbench, and Enter or a click goes back to the message.
+
+If an agent has staged something since the list was drawn, the tab names the difference and commits nothing until you ask again. As with `git commit` in a shell, files staged while a hook runs become part of the commit. The tab names them afterwards, so that you can amend.
+
+- Hooks run in the background with their output in the tab. **Cancel commit** or Alt+X ends the hook and everything it started. After a failure the whole output stays, up to about 5,500 lines. Scroll it with the wheel or PgUp and PgDn, or copy it with Alt+O.
+- **Amend** or Alt+A loads the message of the last commit and sets your draft aside. The workbench asks first if a remote branch already has that commit.
+- Hooks and signing programs get no terminal, so they cannot ask for a passphrase in the workbench. A graphical prompt still works. Otherwise unlock the key in a shell first, for example with `ssh-add`.
+- During a merge, cherry-pick or squash the message starts with the one Git prepared.
+- Lines that begin with `#` are part of the message.
+
 ## Tabs and context menus
 
 Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
@@ -392,6 +415,11 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
+| S / X | Stage or unstage / discard the selection in Changes |
+| V or Shift+↑ / Shift+↓ | Select several files in Changes |
+| c | Write a commit |
+| Ctrl+S | Commit from the commit tab |
+| Alt+A / Alt+O / Alt+X | Amend / copy the output / cancel or dismiss in the commit tab |
 | Enter | Open the selection or attach to the selected terminal preview |
 | Ctrl+P | Open a file by name, path or `path:line` |
 | / | Search the contents of the worktree |

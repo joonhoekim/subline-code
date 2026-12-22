@@ -8,7 +8,7 @@ mod prompt;
 mod text;
 
 pub use ask::Ask;
-pub use confirm::Confirm;
+pub use confirm::{Confirm, Run};
 pub use finder::{Finder, Query, Reply, highlight};
 pub use list::List;
 pub use prompt::Prompt;

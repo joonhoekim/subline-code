@@ -19,6 +19,8 @@ pub enum Saved {
         number: u64,
     },
     Pull {},
+    /// The folder of the checkout, or empty for the worktree itself.
+    Commit(PathBuf),
     /// A kind this version does not have, retired or newer. It is kept as it
     /// was for worktrees that are not listed now.
     #[serde(untagged)]
@@ -36,9 +38,12 @@ enum Known {
     Issues {},
     Issue { number: u64 },
     Pull {},
+    Commit(PathBuf),
 }
 
-const KNOWN: [&str; 6] = ["File", "Diff", "Terminal", "Issues", "Issue", "Pull"];
+const KNOWN: [&str; 7] = [
+    "File", "Diff", "Terminal", "Issues", "Issue", "Pull", "Commit",
+];
 
 impl<'de> Deserialize<'de> for Saved {
     fn deserialize<D: de::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
@@ -59,6 +64,7 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Issues {} => Self::Issues {},
                 Known::Issue { number } => Self::Issue { number },
                 Known::Pull {} => Self::Pull {},
+                Known::Commit(dir) => Self::Commit(dir),
             },
         )
     }
@@ -77,6 +83,7 @@ mod tests {
     fn an_unknown_kind_is_kept_as_it_was_and_a_damaged_one_is_an_error() {
         for text in [
             r#"{"File":"src/a.rs"}"#,
+            r#"{"Commit":""}"#,
             r#"{"Diff":{"path":"a","section":"Staged"}}"#,
             r#"{"Terminal":{"id":7,"identity":"birth"}}"#,
             r#"{"Issues":{}}"#,
