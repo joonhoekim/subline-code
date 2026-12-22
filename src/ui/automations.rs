@@ -83,6 +83,9 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, page: &Page) {
     if count == 0 {
         let text = match (&page.past, page.loaded) {
             (_, false) => "Reading…",
+            (Some(_), _) if page.row().is_some_and(|r| r.damaged.is_some()) => {
+                "The list of its runs cannot be read."
+            }
             (Some(_), _) => "No runs yet. n starts one now.",
             _ => {
                 "Nothing here yet. slc auto add gives an agent or a program its times. \
@@ -169,6 +172,10 @@ fn automation(f: &mut Frame, line: Rect, item: &Row, longest: u16, chosen: bool,
     };
     row(f, cut(line, x, next - 1), 0, text.fg(ink_next));
     x += next;
+    if item.damaged.is_some() {
+        row(f, cut(line, x, last), 0, "unreadable".fg(p.red));
+        return;
+    }
     let Some((run, _)) = item.runs.first() else {
         return;
     };
@@ -208,6 +215,9 @@ fn notes_of(page: &Page) -> Vec<Line<'static>> {
     };
     if let Err(e) = &item.definition {
         return vec![clean(&e.replace('\n', " ")).fg(p.red).into()];
+    }
+    if let Some(e) = &item.damaged {
+        return vec![clean(e).fg(p.red).into()];
     }
     if page.past.is_none() && !page.on {
         let hint = "Timer off. Run slc auto service install.";
@@ -270,12 +280,15 @@ fn buttons(f: &mut Frame, layout: &mut Layout, bar: Rect, page: &Page) {
         layout.shortcut(f, cut(bar, right + 1, size), key, title, main, action);
     };
     let session = page.open().is_some();
+    let stop = page.stoppable().is_some();
     if page.past.is_some() {
         if page.run().is_some() {
             button("Enter", "Log", true, Action::Submit);
         }
         if session {
             button("o", "Open", false, Action::Choice(OPEN));
+        }
+        if stop {
             button("s", "Stop", false, Action::Choice(STOP));
         }
         button("n", "Run", false, Action::Choice(RUN));
@@ -289,6 +302,8 @@ fn buttons(f: &mut Frame, layout: &mut Layout, bar: Rect, page: &Page) {
     }
     if session {
         button("o", "Open", false, Action::Choice(OPEN));
+    } else if stop {
+        button("s", "Stop", false, Action::Choice(STOP));
     }
     button("e", "File", false, Action::Choice(FILE));
 }

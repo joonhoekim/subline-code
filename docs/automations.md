@@ -24,6 +24,7 @@ cron = "0 2 * * mon-fri"    # or every = "6h", or at = "2030-01-31 09:00"
 timezone = "Europe/Berlin"  # the computer's own when left out
 enabled = true
 overlap = "skip"            # or "parallel" or "replace"
+max_parallel = 4            # the most runs at once with "parallel"
 limit = "2h"
 late = "1h"
 check = "git fetch -q && ! git diff --quiet HEAD origin/main"
@@ -50,7 +51,7 @@ A run started by hand takes the same path as a run on the schedule. It only leav
 
 A program's run ends with the program: exit code 0 is a success. Its session closes, and up to 5,000 lines of its output stay in the run's log. An agent's run ends when the agent says that its turn is over. Its session stays open to be read. The next run closes it, unless you opened it after it ended. An agent that never says so runs until the limit, so use a form of the agent that ends by itself in that case, such as `-- codex exec 'Update the dependencies'`.
 
-With `worktree = "new"` each run gets a branch `auto/NAME-DATE-TIME-RUN` and the project's own worktree settings. The setup command counts towards the limit. The check and the creation of the worktree come before it, and `slc auto stop` also ends a run that is still there. A setup command from `.slc.toml` that you have not approved makes the run fail, and variables that you have not approved are left out. Once the session is gone, the next run removes the worktree if it has no change, no new commit and no session. Everything else stays.
+With `worktree = "new"` each run gets a branch `auto/NAME-DATE-TIME-RUN` and the project's own worktree settings. The setup command counts towards the limit. The check and the creation of the worktree come before it and have 10 minutes together. Then they are ended, with the hooks that Git started, and the run is `failed`. `slc auto stop` and the page also end a run that is still there. A setup command from `.slc.toml` that you have not approved makes the run fail, and variables that you have not approved are left out. Once the session is gone, the next run removes the worktree if it has no change, no new commit and no session. Everything else stays.
 
 | Result | Meaning |
 | --- | --- |
@@ -58,15 +59,15 @@ With `worktree = "new"` each run gets a branch `auto/NAME-DATE-TIME-RUN` and the
 | `timed-out` | Still going at its `limit`. It is asked to end, then killed after 10 seconds |
 | `stopped` | Ended by you, or replaced by a newer run |
 | `interrupted` | Its session, the computer or what was starting it went away |
-| `skipped` | The run before it was still going, with `overlap = "skip"` |
+| `skipped` | The run before it was still going, with `overlap = "skip"`, or as many as `max_parallel` allows were, with `"parallel"` |
 | `not-needed` | The check said so |
 | `missed` | Nothing could start it in time |
 
 The check runs with `sh` in the automation's folder for up to a minute. It asks for a run by succeeding. An exit code from 1 to 125 means that no run is needed. A check that cannot run, or takes too long, is a failed run, because a silent no would stop the automation for good.
 
-The last 50 runs that started are kept with their output, and the last 20 that did not. They are private files in `~/.local/state/subline-code/automations`. A run names the agent's conversation and the command that opens it again, where the agent told the terminal. The conversation itself is not copied.
+The last 50 runs that started are kept with their output, and the last 20 that did not. They are private files in `~/.local/state/subline-code/automations`. If a list of runs is damaged, the page and the commands name its file, and the automation does not run until you repair or remove it. A run names the agent's conversation and the command that opens it again, where the agent told the terminal. The conversation itself is not copied.
 
-A run that fails is sent with `subline-terminal push` where the terminal has that command. The message has the automation's name, the number of the run and its result, and never any output.
+The first failure of a series is sent with `subline-terminal push` where the terminal has that command, and so is the first success after it. The failures in between are only recorded. A message that could not be sent is tried again at the next failure. An agent that waits for your answer is told by the terminal itself each time, as in any session. The message has the automation's name, the number of the run and its result, and never any output.
 
 ## Starting on time
 
@@ -86,7 +87,7 @@ On Linux the timer runs while you are logged in. `loginctl enable-linger` keeps 
 
 ### Updates and Nix
 
-The timer calls slc by a path that stays the same, such as `~/.local/bin/slc` or a link in a profile. The next minute after an update already uses the new version, and a run that is going keeps the one it began with. A path in `/nix/store` is never written, because a garbage collection could remove it after an update. If slc is only known by such a path, the installation refuses and says so. Folders of the store are left out of `PATH` too.
+The timer calls slc by a path that stays the same, such as `~/.local/bin/slc` or a link in a profile. The next minute after an update already uses the new version, and a run that is going keeps the one it began with. If an update of the terminal changes its protocol meanwhile, slc can no longer see that the agent of such a run is done, so the run goes on to its limit and is `timed-out`. A path in `/nix/store` is never written, because a garbage collection could remove it after an update. If slc is only known by such a path, the installation refuses and says so. Folders of the store are left out of `PATH` too.
 
 ### A computer that was asleep
 
@@ -104,7 +105,7 @@ Press `J`, or right-click a project and choose **Automations…**. The page show
 | `Space` | Turns it on or off | |
 | `n` | Starts a run now | Starts a run now |
 | `o` | Opens the last session of its runs | Opens the session of the run |
-| `s` | Ends that session, after a question | Ends the run, after a question |
+| `s` | Ends that session or a run that is still starting, after a question | Ends the run, after a question |
 | `e` | Opens its file in your editor | |
 | `Esc` | Closes the page | Goes back to the list |
 
