@@ -3,7 +3,8 @@ use super::*;
 
 use crate::{
     project_settings::Script,
-    projects,
+    projects::{self, Tree},
+    remove,
     setup::{self, After},
 };
 
@@ -13,6 +14,7 @@ pub enum WorktreeAction {
     Switch(usize),
     /// Run the project's setup command again.
     Setup(usize),
+    Remove(usize),
     Refresh,
 }
 
@@ -31,6 +33,14 @@ pub const SETUP: Command = Command {
     help: HelpRow::Shared,
     action: |app| Some(Action::Worktrees(WorktreeAction::Setup(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
+};
+pub const REMOVE: Command = Command {
+    name: "Remove worktree…",
+    key: "D",
+    bindings: &[char('D')],
+    help: HelpRow::Group(|_| ("D", "Remove this worktree")),
+    action: |app| Some(Action::Worktrees(WorktreeAction::Remove(app.selected))),
+    available: |app| app.trees.get(app.selected).is_some_and(|w| linked(&w.tree)),
 };
 pub const NEXT: Command = Command {
     name: "Next worktree",
@@ -56,6 +66,11 @@ pub const REFRESH: Command = Command {
     action: |_| Some(Action::Worktrees(WorktreeAction::Refresh)),
     available: |_| true,
 };
+
+/// Whether it is a worktree beside the main checkout.
+pub fn linked(tree: &Tree) -> bool {
+    tree.git && tree.root != tree.project
+}
 
 fn cycle(app: &App, step: usize) -> Option<Action> {
     let next = (app.selected + step).checked_rem(app.trees.len())?;
@@ -94,6 +109,16 @@ impl WorktreeAction {
                     });
                 });
                 app.starting = Some(rx);
+            }
+            Self::Remove(i) => {
+                let Some(tree) = app.trees.get(i).map(|w| &w.tree) else {
+                    return Ok(());
+                };
+                if !linked(tree) {
+                    return Err("The main checkout cannot be removed".into());
+                }
+                let dialog = remove::dialog::Dialog::new(tree, app.stores.clone());
+                app.overlay.open(dialog);
             }
             Self::Switch(i) => {
                 app.switch(i)?;

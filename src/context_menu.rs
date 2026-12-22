@@ -316,6 +316,12 @@ impl App {
                     );
                 }
                 add("Copy path", Copy(tree.root.clone()));
+                if command::worktrees::linked(tree) {
+                    add(
+                        command::worktrees::REMOVE.name,
+                        Run(Action::Worktrees(WorktreeAction::Remove(i))),
+                    );
+                }
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;

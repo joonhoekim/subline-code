@@ -27,6 +27,7 @@ mod ports;
 mod project_settings;
 mod projects;
 mod registry;
+mod remove;
 mod saved;
 mod sessions;
 mod settings;

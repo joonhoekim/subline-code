@@ -47,6 +47,11 @@ impl Stores {
         }
     }
 
+    #[cfg(test)]
+    pub fn state_dir(&self) -> Option<PathBuf> {
+        self.state.clone()
+    }
+
     /// The user's file for a project. It may not exist yet.
     pub fn private(&self, project: &Path) -> Result<PathBuf, String> {
         let dir = self.config.as_ref().ok_or("No settings directory")?;

@@ -150,6 +150,7 @@ pub const ALL: &[&Command] = &[
     &projects::REMOVE,
     &projects::SETTINGS,
     &worktrees::ADD,
+    &worktrees::REMOVE,
     &view::DOWN,
     &view::UP,
     &worktrees::NEXT,

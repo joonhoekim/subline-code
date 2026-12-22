@@ -1,6 +1,6 @@
 # Projects and their worktrees
 
-How a project prepares its worktrees and what the repository may propose.
+How a project prepares its worktrees, what the repository may propose and what a removal checks.
 
 ## Project settings
 
@@ -68,3 +68,22 @@ Nothing is created until every question has an answer. Then Git makes the worktr
 **Setup.** The command runs with `sh -e`, so it stops at the first line that fails. It can read `SLC_MAIN_CHECKOUT`, `SLC_WORKTREE` and `SLC_BRANCH`. A waiting agent takes over the same session afterwards. A failed setup offers `r` to run it again, `c` to go on and `q` to close. The session is a plain shell script, so it survives the workbench.
 
 **Starting a program.** `-- PROGRAM ARGS` starts a program in a session of its own. The new path goes to standard output, everything else to standard error. If a session cannot start, the worktree stays and the command fails.
+
+## Removing a worktree
+
+`slc worktree remove FOLDER` looks first. Each kind of loss has a flag, and without a terminal the command refuses until every flag it names is given.
+
+| Loss | Flag |
+| --- | --- |
+| Uncommitted and untracked files | `--discard-changes` |
+| Commits on no remote, no tag and no other branch, on a detached HEAD or with `--delete-branch` | `--discard-commits` |
+| Repositories of submodules, which live in the worktree | `--discard-submodules` |
+| Ignored files filled in by hand, such as `.env`, that differ from the main checkout, and ignored repositories | `--discard-ignored` |
+| Running sessions | `--end-sessions` |
+| Open slc tasks | `--abandon-tasks` |
+
+Stashes and the branch stay in the repository. The answer mentions them. Build output that Git ignores goes without a word.
+
+The state is checked again just before the removal and after the sessions ended. A new change stops it. A failing archive command stops it too, unless you choose to skip it.
+
+The main checkout, a locked worktree, one that contains another worktree and a path that leads through a link are refused. Only `git worktree remove` deletes the folder. If it is interrupted after Git dropped its entry, run the removal again. slc then deletes the leftover, but only if it is the same folder and you confirm it.

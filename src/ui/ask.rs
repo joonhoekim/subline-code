@@ -67,7 +67,13 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, ask: &Ask) {
     );
     let r = inset(dialog, 2, 1);
     row(f, r, 0, ask.title.as_str().fg(p.gold).bold());
-    row(f, r, 1, ask.note.as_str().fg(p.muted));
+    let note = if ask.note.starts_with('/') && ask.note.width() > usize::from(r.width) {
+        // The end of a path says more than its start.
+        format!("…{}", projects::tail(&ask.note, r.width - 1))
+    } else {
+        ask.note.clone()
+    };
+    row(f, r, 1, note.fg(p.muted));
     let body = Rect::new(r.x, r.y + 3, r.width, r.height.saturating_sub(5));
     paint(f, body, p.base);
     let shown = usize::from(body.height);
@@ -96,5 +102,34 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, ask: &Ask) {
         let area = cut(bar, right + 1, size);
         let key = key.to_string();
         layout.shortcut(f, area, &key, label, i == 0, Action::Choice(i));
+    }
+}
+
+/// Work that a dialog waits for.
+pub(crate) fn progress(f: &mut Frame, layout: &mut Layout, title: &str, status: &str, stops: bool) {
+    let p = theme::get();
+    let a = f.area();
+    layout.targets.clear();
+    let (width, height) = (a.width.min(60), a.height.min(7));
+    let dialog = Rect::new(
+        a.x + (a.width - width) / 2,
+        a.y + (a.height - height) / 2,
+        width,
+        height,
+    );
+    f.render_widget(ClearOverlay, dialog);
+    f.render_widget(
+        Block::bordered()
+            .border_style(Style::new().fg(p.rule))
+            .bg(p.side),
+        dialog,
+    );
+    let r = inset(dialog, 2, 1);
+    row(f, r, 0, title.fg(p.mint).bold());
+    let line = layout.indicators.progress(strip(r, 2), status, p.blue);
+    row(f, r, 2, line);
+    if stops {
+        let area = cut(strip(r, r.height - 1), 0, 11);
+        layout.shortcut(f, area, "Esc", "Stop", false, Action::Cancel);
     }
 }

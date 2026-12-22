@@ -1,5 +1,6 @@
-//! Create and prepare worktrees with the same rules as the window.
+//! Create, prepare and remove worktrees with the same rules as the window.
 mod add;
+mod remove;
 mod setup;
 
 use super::Command;
@@ -9,11 +10,12 @@ use std::{ffi::OsString, path::Path};
 pub(super) const COMMAND: Command = Command {
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
 slc worktree add BRANCH ... [-- PROGRAM ARGS]
-slc worktree setup [FOLDER] [--approve-setup TEXT]",
+slc worktree setup [FOLDER] [--approve-setup TEXT]
+slc worktree remove FOLDER [--dry-run [--json]] [--delete-branch]",
     notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
 resolve inside the source checkout. With no --path the project's worktrees
 setting names the folder, by default PROJECT-BRANCH beside the main checkout.
-Success prints its path. See worktree add --help.",
+Success prints its path. See worktree add --help and worktree remove --help.",
     own_help: true,
     claims: |args| args[0] == "worktree",
     run,
@@ -31,8 +33,9 @@ fn run(args: &[OsString]) -> Result<()> {
     let (page, run): (&str, Run) = match op {
         "add" => (add::HELP, add::run),
         "setup" => (setup::HELP, setup::run),
+        "remove" => (remove::HELP, remove::run),
         _ if help => {
-            println!("{}\n\n{}", add::HELP, setup::HELP);
+            println!("{}\n\n{}\n{}", add::HELP, setup::HELP, remove::HELP);
             return Ok(());
         }
         _ => return Err(super::invalid()),

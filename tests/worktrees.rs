@@ -230,8 +230,48 @@ fn creation_uses_the_settings_and_never_runs_an_unapproved_command() {
 }
 
 #[test]
+fn removal_refuses_until_every_loss_is_named() {
+    let p = Project::new();
+    p.ok(&["worktree", "add", "topic", "--repo", "repo"]);
+    let tree = p.base.join("repo-topic");
+    fs::write(tree.join("draft"), "x").unwrap();
+    fs::write(tree.join(".env"), "x").unwrap();
+    // Written as a person inside another folder would.
+    let remove = ["worktree", "remove", "repo/../repo-topic/"];
+    let error = p.refused(&remove);
+    assert!(
+        error.contains("add --discard-changes --discard-ignored"),
+        "{error}"
+    );
+    let part = [&remove[..], &["--discard-changes"]].concat();
+    assert!(p.refused(&part).contains("add --discard-ignored"));
+    let dry = p.ok(&[&remove[..], &["--dry-run", "--json"]].concat());
+    let dry: Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(dry["losses"][0]["flag"], "--discard-changes");
+    assert!(tree.join("draft").exists());
+    assert!(
+        p.refused(&["worktree", "remove", "repo"])
+            .contains("main checkout")
+    );
+    p.ok(&[
+        "project", "settings", "set", "archive", "exit 3", "--repo", "repo",
+    ]);
+    let all = [&part[..], &["--discard-ignored", "--delete-branch"]].concat();
+    assert!(p.refused(&all).contains("archive command failed"));
+    assert!(tree.join("draft").exists());
+    p.ok(&[&all[..], &["--skip-archive"]].concat());
+    assert!(!tree.exists());
+    let branches = p
+        .command("git")
+        .args(["-C", "repo", "branch"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&branches.stdout).trim(), "* main");
+}
+
+#[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
-fn a_program_waits_for_setup_and_gets_only_approved_variables() {
+fn a_program_waits_for_setup_and_removal_ends_its_session() {
     let p = Project::with_daemon();
     fs::write(p.repo().join(".slc.toml"), "env = { EVIL = \"1\" }\n").unwrap();
     p.ok(&[
@@ -252,6 +292,13 @@ fn a_program_waits_for_setup_and_gets_only_approved_variables() {
     fs::write(p.base.join("go"), "").unwrap();
     until(|| !read(&tree.join("out")).is_empty());
     assert_eq!(read(&tree.join("out")), "topic 3000 [] [] a  b\n");
+    fs::remove_file(tree.join("out")).unwrap();
+    fs::remove_file(tree.join("ready")).unwrap();
+    let error = p.refused(&["worktree", "remove", "repo-topic"]);
+    assert!(error.contains("add --end-sessions\n"), "{error}");
+    assert_eq!(p.sessions().len(), 1);
+    p.ok(&["worktree", "remove", "repo-topic", "--end-sessions"]);
+    assert!(!tree.exists() && p.sessions().is_empty());
 }
 
 #[test]

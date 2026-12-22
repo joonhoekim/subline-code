@@ -93,6 +93,7 @@ From the repository root, the following commands run without an interactive term
 ./slc worktree add fix/scroll --repo ../project --existing --path ../scroll
 ./slc worktree add fix/tests --repo ../project -- npm test
 ./slc worktree setup ../project-fix-tests
+./slc worktree remove ../project-fix-tests --dry-run
 ```
 
 The CLI creates a new checkout and rejects branches already checked out. Check `context` and `git branch --list` after a late Git failure. A branch can survive a failed checkout. The workbench never resets or deletes it.
@@ -136,6 +137,10 @@ Inside the focused terminal, applications requesting mouse tracking receive cell
 ### Preparing a worktree
 
 A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
+
+### Removing a worktree
+
+Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
 
 ### CLI usage
 
@@ -315,6 +320,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| D | Remove the selected worktree, after a question |
 | P | Open the settings of the current project |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |

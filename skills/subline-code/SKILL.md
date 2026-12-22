@@ -40,4 +40,6 @@ and reuse it only to retry identical input after an uncertain response.
   settings and prints its path. Add `-- PROGRAM ARGS` to start a program there.
 - When a command says that the user has not approved a text from `.slc.toml`,
   show it to the user and let them decide. Never pass `--approve-setup`,
-  `--approve-env` or `--text` on your own.
+  `--approve-env`, `--approve-archive` or `--text` on your own.
+- Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
+  `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
