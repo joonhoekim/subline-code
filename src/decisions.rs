@@ -78,12 +78,14 @@ impl Item {
             Self::Request(r) => {
                 let asked = &r.pending.asked;
                 let agent = body::visible(&asked.agent);
-                match asked.questions.is_empty() {
-                    true => {
-                        let tool = body::visible(&asked.tool);
-                        format!("{agent} asks to use {tool} in {}", self.asker())
-                    }
-                    false => format!("{agent} has a question in {}", self.asker()),
+                let what = match asked.questions.is_empty() {
+                    true => format!("asks to use {}", body::visible(&asked.tool)),
+                    false => "has a question".into(),
+                };
+                // A session often has the name of its agent.
+                match self.asker() {
+                    asker if asker == agent => format!("{agent} {what}"),
+                    asker => format!("{agent} {what} in {asker}"),
                 }
             }
         }
