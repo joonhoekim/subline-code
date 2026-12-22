@@ -159,7 +159,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
     let w = a.width.min(80);
     let h = if detailed { 23 } else { a.height.min(16) };
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-    f.render_widget(Clear, r);
+    f.render_widget(ClearOverlay, r);
     f.render_widget(
         Block::bordered()
             .border_type(ratatui::widgets::BorderType::Rounded)

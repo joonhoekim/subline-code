@@ -22,7 +22,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
         width,
         height,
     );
-    f.render_widget(Clear, outer);
+    f.render_widget(ClearOverlay, outer);
     f.render_widget(
         Block::bordered()
             .title(" Saved · project ")

@@ -12,7 +12,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Clear},
+    widgets::Block,
 };
 use std::path::Path;
 use subline_terminal_proto::activity::State;
@@ -157,7 +157,9 @@ fn cut(a: Rect, x: u16, w: u16) -> Rect {
     )
 }
 mod controls;
+mod overlay;
 pub(crate) use controls::Feedback;
+pub(crate) use overlay::ClearOverlay;
 mod saved;
 mod settings;
 mod sidebar;
@@ -530,7 +532,7 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
     let w = a.width.min(61);
     let h = a.height.min(30);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-    f.render_widget(Clear, r);
+    f.render_widget(ClearOverlay, r);
     f.render_widget(
         Block::bordered()
             .border_style(Style::new().fg(palette.mint))
@@ -1036,7 +1038,7 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
         width,
         height,
     );
-    f.render_widget(Clear, dialog);
+    f.render_widget(ClearOverlay, dialog);
     f.render_widget(
         Block::bordered()
             .border_style(Style::new().fg(palette.mint))
@@ -1346,7 +1348,7 @@ fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
     let w = a.width.min(70);
     let h = if a.height >= 17 { 17 } else { 10 };
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-    f.render_widget(Clear, r);
+    f.render_widget(ClearOverlay, r);
     f.render_widget(
         Block::bordered()
             .border_type(ratatui::widgets::BorderType::Rounded)

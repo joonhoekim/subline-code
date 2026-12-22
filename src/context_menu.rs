@@ -1,11 +1,12 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
+use crate::ui::ClearOverlay;
 use crate::{Action, App, Event, Key, MouseButton, MouseEventKind, Page, Panel, Worktree, theme};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
     style::{Style, Stylize},
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, Paragraph},
 };
 use std::{
     collections::BTreeSet,
@@ -88,7 +89,7 @@ impl Menu {
 
     pub fn draw(&self, f: &mut Frame) {
         let t = theme::get();
-        f.render_widget(Clear, self.area);
+        f.render_widget(ClearOverlay, self.area);
         f.render_widget(
             Block::bordered()
                 .border_type(ratatui::widgets::BorderType::Rounded)

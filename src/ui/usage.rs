@@ -127,7 +127,7 @@ pub(super) fn details(f: &mut Frame, layout: &mut Layout, usage: Usage) -> Rect 
         .max(6)
         .min(a.height - 1);
     let outer = Rect::new(a.right() - w, a.bottom() - h - 1, w, h);
-    f.render_widget(Clear, outer);
+    f.render_widget(ClearOverlay, outer);
     f.render_widget(
         Block::bordered()
             .border_type(ratatui::widgets::BorderType::Rounded)
