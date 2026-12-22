@@ -210,7 +210,7 @@ fn watch(db: &mut Store, lead: i64) -> Result<()> {
     let mut looked: Option<Instant> = None;
     let mut tail = db.event_tail()?;
     let mut changed = Instant::now();
-    // The rest in which a line did not arrive. Another one would not either.
+    // The rest in which a line did not go through. Another one would not either.
     let mut deaf = None;
     while needed(db, lead)? {
         let now = db.event_tail()?;
@@ -273,18 +273,21 @@ fn attempt(
     });
     match (typed, earlier) {
         (Ok(Typed::Sent), _) => Ok(()),
-        (Ok(Typed::Refused(why)), _) => db.wake_note(lead, why),
-        (Ok(Typed::NotShown), Some(seq)) => {
+        (Ok(Typed::Refused(why)), claimed) => {
+            if let Some(seq) = claimed {
+                db.unclaim_wake(lead, seq)?;
+            }
+            db.wake_note(lead, why)
+        }
+        (Ok(Typed::Unsent(why)), claimed) => {
             *deaf = rest;
-            db.unclaim_wake(lead, seq)?;
-            db.wake_note(
-                lead,
-                "the session did not show the line, so it was not sent",
-            )
+            if let Some(seq) = claimed {
+                db.unclaim_wake(lead, seq)?;
+            }
+            db.wake_note(lead, why)
         }
         // Lost on the way. Whether the line arrived is unknown, so it stays claimed.
         (Err(e), _) => db.wake_note(lead, &clean(&format!("{e:#}"))),
-        (Ok(Typed::NotShown), None) => Ok(()),
     }
 }
 

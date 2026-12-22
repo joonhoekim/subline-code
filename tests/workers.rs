@@ -620,3 +620,64 @@ fn waking_needs_an_agent_that_reports_what_it_does() {
     );
     fs::write(root.join("done-silent"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_prompt_that_comes_up_while_the_line_is_typed_gets_no_enter() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    // It shows what it got only once the test says so.
+    let slow = agent("1", false).replace(
+        "*) text",
+        "*) touch got; until [ -e show ]; do sleep 0.01; done; text",
+    );
+    ok(root, &["task", "new", "agent"]);
+    ok(root, &["task", "start", "T1", "--", "sh", "-c", &slow]);
+    until(|| root.join("up-1").exists());
+    tell(root, "slc-worker-R1", Activity::Busy);
+    let told = std::thread::scope(|s| {
+        let told = s.spawn(|| cli(root, &["task", "tell", "R1", "one"]));
+        until(|| root.join("got").exists());
+        tell(root, "slc-worker-R1", Activity::Waiting);
+        fs::write(root.join("show"), "").unwrap();
+        told.join().unwrap()
+    });
+    assert!(
+        text(&told.stderr).contains("waits for a permission"),
+        "{told:?}"
+    );
+    until(|| root.join("cleared-1").exists());
+    assert!(typed(root, "1").is_empty());
+    // The prompt was answered, and the line goes in after all.
+    tell(root, "slc-worker-R1", Activity::Busy);
+    until(|| {
+        workers(root);
+        typed(root, "1").len() == 1
+    });
+    let line = &typed(root, "1")[0];
+    assert_eq!(line.matches("The lead sent").count(), 1, "{line}");
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_draft_the_daemon_does_not_know_of_is_neither_sent_nor_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    // As after a hot restart: the text is on the screen, and no key said so.
+    let drafted = agent("1", false).replace("h> '; touch", "h> my draft '; touch");
+    ok(root, &["task", "new", "agent"]);
+    ok(root, &["task", "start", "T1", "--", "sh", "-c", &drafted]);
+    until(|| root.join("up-1").exists());
+    tell(root, "slc-worker-R1", Activity::Busy);
+    let told = cli(root, &["task", "tell", "R1", "one"]);
+    assert!(text(&told.stderr).contains("unsent text"), "{told:?}");
+    until(|| fs::read_to_string(root.join("erased-1")).is_ok_and(|n| !n.trim().is_empty()));
+    let erased = fs::read_to_string(root.join("erased-1")).unwrap();
+    let line = "The lead sent an instruction. Read it with the instructions command.";
+    assert_eq!(erased.trim(), line.len().to_string());
+    assert!(typed(root, "1").is_empty());
+    fs::write(root.join("done-1"), "").unwrap();
+}

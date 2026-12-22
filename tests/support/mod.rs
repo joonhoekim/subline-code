@@ -157,12 +157,13 @@ pub fn agent(name: &str, deaf: bool) -> String {
     let echo = if deaf { ":" } else { "printf '%s' \"$key\"" };
     format!(
         "stty raw -echo; printf '\\033[?2004h> '; touch up-{name}
-cr=$(printf '\\r'); clear=$(printf '\\025'); text=
+cr=$(printf '\\r'); clear=$(printf '\\025'); del=$(printf '\\177'); text=
 while [ ! -e done-{name} ]; do
   key=$(dd bs=512 count=1 2>/dev/null)
   case $key in
     \"$cr\") printf '%s\\n' \"$text\" >> typed-{name}; text=; printf '\\r\\n> ' ;;
-    \"$clear\") text=; printf '\\r\\033[K> ' ;;
+    \"$clear\") text=; printf '\\r\\033[K> '; touch cleared-{name} ;;
+    \"$del\"*) printf '%s' \"$key\" | wc -c > erased-{name} ;;
     *) text=$text$key; {echo} ;;
   esac
 done"

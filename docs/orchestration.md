@@ -71,7 +71,7 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 
 | Reason | Raised |
 | --- | --- |
-| `ended` | At once when its command exits without a report. When its whole session was killed, at the next look. |
+| `ended` | At once when its command exits without a report. When its whole session was killed, at the next look, if its supervisor recorded its process. A worker launched by an slc from before the worker list has no such record. |
 | `waiting` | The session has waited 10 seconds for a permission or an answer. |
 | `error` | The agent reports that its turn ended on an error. |
 | `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. |
@@ -93,9 +93,9 @@ An agent deep in its work runs none of those commands for a while. So `tell` als
 
 - The session belongs to this run, and a known agent runs there or the agent reports through the slt hook.
 - It does not wait for a permission or an answer, and its input holds no text a person typed.
-- Its program takes pasted text, and the line shows on the screen before Enter goes in. Otherwise the line is taken back.
+- Its program takes pasted text. The line shows on the screen before Enter goes in, no other text stands in front of it, and no prompt came up meanwhile. Otherwise the line is taken back.
 
-`tell` says whether the line was typed, or why not. When the session was not ready, the next `task workers`, `task inbox` or `task watch` tries again. Each instruction is typed at most once, and several together share one line. `task workers` counts unread instructions, and `task show T1` has the state of each. One that stays unread for five minutes appears in the inbox and once as an `unread` event. A worker launched by an slc from before this command cannot read instructions, and shows up there.
+`tell` says whether the line was typed, or why not. When the session was not ready, the next `task workers`, `task inbox` or `task watch` tries again. Each instruction is sent into the session at most once, and several together share one line. A line that went in and did not show, or landed behind a draft, is not tried again. `task workers` counts unread instructions, and `task show T1` has the state of each. One that stays unread for five minutes appears in the inbox and once as an `unread` event. A worker launched by an slc from before this command cannot read instructions, and shows up there.
 
 Use `task reply` for an answer to a question. Use `task stop` when the work so far is of no use.
 
@@ -127,9 +127,9 @@ An agent that ended its turn reads no inbox. With `slc task wake on` in the lead
 Workers need attention. Run: slc task inbox
 ```
 
-It is off until the lead asks for it, and it covers only the runs that lead started and everything below them. `wake off` ends it. `wake status` shows whether it is on, how many events wait and why the last try typed nothing. After a lead continued in another session, `slc task wake on --take R1,R2` there makes it the lead of those runs.
+It is off until the lead asks for it, and it covers only the runs that lead started and everything below them. `wake off` ends it. `wake status` shows whether it is on, how many events wait and why the last try typed nothing. After a lead continued in another session, `slc task wake on --take R1,R2` there makes it the lead of those runs, and what still waits in them wakes it too.
 
-- **When it types.** Only while the lead's agent reports rest, is in front in its session and asks nothing, with no unsent text in its input and nobody using the session in the last three seconds. Otherwise it waits and tries again. The line has to show on the screen before Enter goes in.
+- **When it types.** Only while the lead's agent reports rest through the slt hook, is in front in its session and asks nothing, with no unsent text in its input and nobody using the session in the last three seconds. Otherwise it waits and tries again. The line has to show on the screen, with no other text in front of it, before Enter goes in.
 - **How often.** Events within about two seconds share one line. No event gets a second line. An event the lead has read with `inbox`, `watch`, `workers` or `show` in that session, or has settled with `reply`, `accept` or `stop`, gets none.
 - **No chain of leads.** Only what a worker did or failed to do wakes a lead. A worker cannot turn waking on, and nothing a woken lead does wakes another.
 
@@ -137,11 +137,11 @@ A small helper process does this, one for each lead. `wake on`, a start, and the
 
 | What goes wrong | What happens |
 | --- | --- |
-| The helper is killed | The next report or start brings it back. Until then no stall is noticed. |
-| The daemon restarts | A hot restart is passed over. After a cold one the session is gone, and waking goes off with a note. |
+| The helper is killed | The next report or start brings it back. Until then no stall is noticed. If it dies in the moment it types, that line may be lost, and the events stay in the inbox. |
+| The daemon restarts | A hot restart is passed over. It makes the daemon forget a draft, so slc also looks for text in front of its line and takes the line back. A draft that wrapped so that the line starts a row of its own is not seen. After a cold restart the session is gone, and waking goes off with a note. |
 | The agent quits and its shell is in front | Nothing is typed, so no shell runs the line. |
-| The line does not show, for example over a menu | It is taken back. The helper tries again after the lead's next turn. |
-| The agent does not report its state | `wake on` refuses, because a permission prompt would look like rest. Set up the slt hook, or keep a `task watch --attention` in the background. |
+| The line does not show, for example over a menu | It is taken back, as is a line that landed behind a draft. The helper tries again after the lead's next turn. |
+| The agent does not report its state through the hook | `wake on` refuses, also when somebody set a status by command, because a permission prompt would look like rest. Set up the slt hook, or keep a `task watch --attention` in the background. |
 | The lead ignores the line | The events stay in the inbox. They do not wake it again. |
 
 ## Following events

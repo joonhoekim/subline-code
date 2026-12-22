@@ -1,6 +1,6 @@
 //! `slc task tell`: an instruction for a running worker, and its way there.
 use super::{
-    observe::Observer,
+    observe::{self, Observer},
     typing::{self, Typed, Who},
 };
 use crate::sessions::clean;
@@ -24,13 +24,22 @@ pub(super) fn point(
         return Ok(Err("the session daemon does not answer"));
     };
     let program = run.program.as_deref().unwrap_or_default();
+    let mut claimed = None;
     let typed = typing::line(stream, place, Who::Worker(program), LINE, || {
-        db.claim_line(run.run)
+        let since = observe::now_ms() as i64;
+        let won = db.claim_line(run.run)?;
+        claimed = won.then_some(since);
+        Ok(won)
     })?;
     Ok(match typed {
         Typed::Sent => Ok(()),
-        Typed::Refused(why) => Err(why),
-        Typed::NotShown => Err("its session did not show the line, so it was not sent"),
+        Typed::Refused(why) => {
+            if let Some(since) = claimed {
+                db.unclaim_line(run.run, since)?;
+            }
+            Err(why)
+        }
+        Typed::Unsent(why) => Err(why),
     })
 }
 

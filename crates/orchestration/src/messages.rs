@@ -107,6 +107,16 @@ impl Store {
         )? > 0)
     }
 
+    /// The line claimed since `since_ms` was not typed, so a later look tries again.
+    pub fn unclaim_line(&mut self, run: i64, since_ms: i64) -> Result<()> {
+        self.0.execute(
+            "UPDATE run_messages SET typed_ms=NULL
+             WHERE run=? AND read_ms IS NULL AND typed_ms>=?",
+            [run, since_ms],
+        )?;
+        Ok(())
+    }
+
     /// Raise instructions that stayed unread for too long, once each.
     pub fn raise_unread(&mut self, now_ms: i64) -> Result<()> {
         self.0.execute(
