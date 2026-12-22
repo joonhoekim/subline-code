@@ -435,7 +435,7 @@ Each checkout shows only non-empty sections. A file can occur in several section
 | Staged | HEAD to index |
 | Committed | Merge base of the comparison branch and HEAD to HEAD |
 
-The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. The diff of a whole section recognises renames.
+The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. A branch started from another one in the workbench is compared with that one, and **Compare with…** on the [branch tab](#branches-and-remotes) chooses any other. The choice is kept for the branch in the repository's configuration as `branch.NAME.slcBase`. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. The diff of a whole section recognises renames.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
@@ -493,6 +493,32 @@ If an agent has staged something since the list was drawn, the tab names the dif
 - Hooks and signing programs get no terminal, so they cannot ask for a passphrase in the workbench. A graphical prompt still works. Otherwise unlock the key in a shell first, for example with `ssh-add`.
 - During a merge, cherry-pick or squash the message starts with the one Git prepared.
 - Lines that begin with `#` are part of the message.
+
+### Branches and remotes
+
+The first line of **Changes** shows the branch with the commits to push (↑) and to pull (↓), as of the last fetch. Click it, or press `b` in **Changes**, to open the branch tab. In a folder with several repositories, select a row of the one you mean and press `b`. The tab lists the commits that a push or pull would move and names the remote and branch. Its buttons and keys:
+
+| Action | What it does |
+| --- | --- |
+| Publish / Push (`p`) | Sends the listed commits. The first push makes the branch follow its new remote branch. With several remotes, or an upstream of another name, a list asks where to. `push.default`, `remote.pushDefault` and `branch.NAME.pushRemote` count as they do for `git push`. |
+| Pull (`u`) | Fetches and goes forward. When both sides have commits, it shows them and asks for **Rebase** or **Merge**. |
+| Sync (`y`) | Fetches, then pulls or pushes, whichever is due. It asks when both are. |
+| Force push… (`!`) | Replaces the remote branch. The question lists the commits it loses. The base branch needs a confirmation of its own first, and so do commits that never were on this branch here or that another person wrote. |
+| Rebase on… (`o`) | Fetches, shows the commits of both sides and rebases on the base branch, or merges it. |
+| Switch… (`b`) | Switches to a branch, follows one of a remote or creates one from the typed name (Ctrl+N). A branch that is open in another worktree leads there. |
+| Compare with… (`=`) | Chooses the base branch for this branch. |
+| Fetch (`f`) | Asks the remotes for news. Nothing else changes. |
+
+- Only these actions push, and no agent, refresh or file can start one. A push sends the commits on screen. When the branch, the remote branch or the files behind a question changed meanwhile, nothing happens and the tab says so.
+- A force push is refused by the server if the remote branch is not at the commit you were shown.
+- A switch away from commits that no branch has lists them first.
+- Nothing is stashed. A rebase needs a clean worktree. A merge or switch takes changed files along and stops when it would overwrite one.
+- A question names the sessions that work in the same files.
+- Commands run in the background with their output in the tab. Cancel with Alt+X. They get no terminal, so a passphrase or an unknown host key ends them with a hint at what to do in a shell.
+
+While a merge, rebase, cherry-pick or revert waits, the tab shows its step and the files in conflict. **Take** uses one side of the selected file, named by its branch. In a rebase the first side is the new base and the second your own commit. **Open** shows the file, and **Mark resolved** asks first when conflict markers remain. Then **Continue** (`g`), **Skip…** (`s`) or **Abort…** (`x`). Skip and Abort list what is lost. On this tab these keys, `1`, `2` and `v` do nothing else, even when nothing waits. Close the tab with Ctrl+W or its **×**. For a submodule, **Take** records the commit of that side and leaves the submodule's files alone. Run `git submodule update` for those.
+
+Fetching by itself is off. **Fetch by itself** in [Settings](#settings) sets the minutes between fetches. It covers the repositories shown in **Changes** or on a branch tab, never asks for a password and shows a failure on the tab only. The worktrees and windows of a repository share one fetch, and it ends when you start a task of your own.
 
 ### Questions for you
 
@@ -604,6 +630,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
+- **Fetch by itself** asks the remotes for new commits every 5, 15, 30 or 60 minutes while **Changes** or a [branch tab](#branches-and-remotes) shows the repository. It is off by default.
 - **Low memory** and **Low disk** set when the status bar marks a [shortage](#resources). The defaults are 5% of the memory and 5 GB.
 - **Keep last screens** saves the end of each session to read [after a reboot](#after-a-reboot).
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
@@ -656,6 +683,12 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | c | Write a commit |
 | Ctrl+S | Commit from the commit tab |
 | Alt+A / Alt+O / Alt+X | Amend / copy the output / cancel or dismiss in the commit tab |
+| b | Open the branch tab from Changes |
+| f / y / u / p | Fetch / sync / pull / push on the branch tab |
+| ! / o | Force push / rebase on the base branch, on the branch tab |
+| b / = | Switch branch / choose the base branch, on the branch tab |
+| g / s / x | Continue / skip / abort a waiting merge or rebase, on the branch tab |
+| 1 / 2 / v | Take the first or second side / mark a conflict resolved, on the branch tab |
 | Enter | Open the selection or attach to the selected terminal preview |
 | Ctrl+P | Open a file by name, path or `path:line` |
 | / | Search the contents of the worktree |
