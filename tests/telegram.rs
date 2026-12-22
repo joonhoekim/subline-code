@@ -759,7 +759,18 @@ fn a_file_answers_a_question_without_the_place_it_was_taken() {
             "document": {"file_id": "last", "file_name": "../a$(id) b.jpg"},
         })),
     );
-    telegram.wait_for("Sent: like this '/");
+    let (_, sent) = telegram.wait_for("Sent: like this '/");
+    let sent = sent["text"].as_str().unwrap();
+    assert!(sent.ends_with("Where it was taken was removed from the file."));
+    // A kind that slc cannot clean says so.
+    ok(root, &["ask", "And this?", "--later"]);
+    let (number, _) = telegram.wait_for("And this?");
+    let other = json!({
+        "reply_to_message": {"message_id": number},
+        "document": {"file_id": "new.jxl", "file_name": "new.jxl", "mime_type": "image/jxl"},
+    });
+    telegram.write_file(CHAT, "new.jxl", b"pixels", other);
+    telegram.wait_for("may say where it was taken");
     assert_eq!(telegram.count("Of files sent together"), 1);
     let answer = ok(root, &["ask", "wait", "D1", "--timeout", "5"]);
     let path = answer.split_once("like this '").unwrap().1;

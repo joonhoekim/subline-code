@@ -41,6 +41,10 @@ pub fn get(accounts: &Accounts, account: &Account, chat: i64, file: &File) -> Re
     ensure!(still, "the chat is no longer paired");
     let (bytes, note) = match without_place(bytes).map_err(Error::msg)? {
         Cleaned::Picture(bytes) => (bytes, " Where it was taken was removed from the file."),
+        Cleaned::Other(bytes) if file.picture => (
+            bytes,
+            " This kind of file was kept as it came and may say where it was taken.",
+        ),
         Cleaned::Other(bytes) => (bytes, ""),
     };
     let path = upload::keep(&file.name, &bytes)?;

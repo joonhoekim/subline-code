@@ -317,7 +317,7 @@ impl Desk {
             Ok(i) => Verdict::Answers(vec![Reply::Options(vec![i])]),
             Err(_) => Verdict::Refuse(String::new()),
         };
-        self.settle(&account, offer, verdict)
+        self.settle(&account, offer, verdict, "")
     }
 
     fn stop(&self, account: &Account, chat: i64, message: i64, word: &str) -> Result<()> {
@@ -341,7 +341,8 @@ impl Desk {
         }
     }
 
-    fn settle(&self, account: &Account, offer: Offer, verdict: Verdict) -> Result<()> {
+    /// `note` is about a file that goes with the answer.
+    fn settle(&self, account: &Account, offer: Offer, verdict: Verdict, note: &str) -> Result<()> {
         let Offer {
             chat,
             item,
@@ -370,7 +371,11 @@ impl Desk {
         self.act(account, chat, "answer", &detail, || {
             item.settle(Some(&self.store), verdict)
                 .map_err(anyhow::Error::msg)?;
-            Ok(format!("Sent: {}", short(&said, 200)))
+            let sent = format!("Sent: {}", short(&said, 200));
+            Ok(match note.trim() {
+                "" => sent,
+                note => format!("{sent}\n{note}"),
+            })
         })
     }
 
@@ -563,7 +568,7 @@ impl Desk {
                 };
                 // It may have been changed while the file came.
                 let account = self.accounts.read()?.unwrap_or_default();
-                self.settle(&account, offer, verdict)
+                self.settle(&account, offer, verdict, file.map_or("", |f| f.note))
             }
         }
     }

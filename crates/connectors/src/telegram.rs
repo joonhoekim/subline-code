@@ -69,6 +69,8 @@ pub struct File {
     pub id: String,
     pub name: String,
     pub size: Option<u64>,
+    /// Whether the sender's program calls it a picture or a video.
+    pub picture: bool,
 }
 
 /// A button below a message of the bot.
@@ -125,6 +127,11 @@ fn file(value: &Value) -> Option<File> {
             id: file["file_id"].as_str()?.into(),
             name: file["file_name"].as_str().unwrap_or(name).into(),
             size: file["file_size"].as_u64(),
+            picture: {
+                let kind = file["mime_type"].as_str().unwrap_or(name);
+                let mut kinds = ["image/", "video/", "photo.", "video."].iter();
+                kinds.any(|k| kind.starts_with(k))
+            },
         })
     };
     // The same picture in several sizes, the largest last.
@@ -217,6 +224,7 @@ impl Bot {
         if answer.ok {
             return Ok(answer.result);
         }
+        let why = self.hide(&answer.description);
         Err(match answer.parameters.and_then(|p| p.retry_after) {
             Some(seconds) => Failure::Busy(seconds),
             // Trouble of the service itself, which passes.
@@ -226,7 +234,6 @@ impl Bot {
     }
 
     fn ask(
-        let why = self.hide(&answer.description);
         &self,
         path: &str,
         ask: impl FnOnce(&str) -> Result<Vec<u8>, Failure>,
@@ -492,6 +499,18 @@ mod tests {
             (document.text.as_str(), document.file.unwrap().name.as_str()),
             ("", "../a b")
         );
+        let of = |kind: &str| {
+            let file = json!({"file_id": "d", "file_name": "a", "mime_type": kind});
+            read(json!({"document": file})).unwrap().file.unwrap()
+        };
+        assert!(of("image/jxl").picture && !of("text/plain").picture);
+        assert!(
+            read(json!({"photo": [size("s", 9)]}))
+                .unwrap()
+                .file
+                .unwrap()
+                .picture
+        );
         assert!(read(json!({"sticker": {"file_id": "x"}})).is_none());
         assert!(read(json!({"photo": []})).is_none());
     }
@@ -514,19 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_text_is_cut_into_messages_without_losing_any_of_it() {
-        let lines = "x".repeat(3000) + "\n" + &"y".repeat(3000);
-        let cut = pieces(&lines);
-        assert_eq!(cut.concat(), lines);
-        assert!(cut[0].ends_with("x\n"));
-        let wide = "😀".repeat(5000);
-        let cut = pieces(&wide);
-        assert_eq!(cut.concat(), wide);
-        assert!(cut.iter().all(|p| p.encode_utf16().count() <= MESSAGE));
-        assert!(pieces("").is_empty());
-    }
-}
-    #[test]
     fn a_change_that_was_made_already_is_done_and_trouble_there_passes() {
         let (bot, served) = once(
             r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same"}"#,
@@ -544,3 +550,16 @@ mod tests {
         served.join().unwrap();
     }
 
+    #[test]
+    fn a_long_text_is_cut_into_messages_without_losing_any_of_it() {
+        let lines = "x".repeat(3000) + "\n" + &"y".repeat(3000);
+        let cut = pieces(&lines);
+        assert_eq!(cut.concat(), lines);
+        assert!(cut[0].ends_with("x\n"));
+        let wide = "😀".repeat(5000);
+        let cut = pieces(&wide);
+        assert_eq!(cut.concat(), wide);
+        assert!(cut.iter().all(|p| p.encode_utf16().count() <= MESSAGE));
+        assert!(pieces("").is_empty());
+    }
+}

@@ -34,7 +34,7 @@ Allow each project on the computer first, with the agent that is started there:
 slc phone projects add ~/work/shop --agent claude
 ```
 
-The agent is one of `slc agent list` that takes a first instruction. Add a folder once more to allow another agent there. The page of `subline-terminal serve --start` starts work from the same list, there also on a new branch in a worktree of its own.
+The agent is one of `slc agent list` that takes a first instruction. Add a folder once more to allow another agent there. The page of `subline-terminal serve --start` starts work from the same list, there also on a new branch in a worktree of its own. The agent starts with its command in that list and asks for as much as it does at the computer. One you set up to ask for nothing asks for nothing here either.
 
 ## While an agent works
 
@@ -48,7 +48,7 @@ The agent needs its hook for this too. After a restart of the server older messa
 
 Send a picture or file with `/send NUMBER TEXT` or `/new NUMBER TEXT` as its caption, or as a reply to a question. slc checks the line first, then gets the file, keeps it where only you can read it and gives the agent its path. The copy is deleted after 7 days.
 
-- **Where a picture was taken is removed from it before it is kept.** That holds for JPEG, PNG, WebP, HEIC, AVIF and TIFF pictures and MP4 and MOV videos, and the answer says so. A damaged one is refused. Other files stay as they are. Telegram has the original.
+- **Where a picture was taken is removed from it before it is kept.** That holds for JPEG, PNG, WebP, HEIC, AVIF and TIFF pictures and MP4 and MOV videos, and the answer says so. A damaged one is refused. Other files stay as they are, and of a picture or video among them the answer says that it may tell the place. Telegram has the original.
 - A bot can get files up to 20 MB.
 - Of several files sent together only the one with the caption is taken.
 
@@ -58,7 +58,7 @@ To get files on the phone, name them on the computer:
 slc telegram send report.pdf shot.png --text 'The new front page'
 ```
 
-They go to every paired chat and to nobody else, up to 10 at a time and 50 MB each. Only regular files that were named are sent, never a folder. A picture is sent as it is, with the place in it if it has one. An agent can run this once you allow it with `slc telegram files on`. That also guards against mistakes only. A worker cannot, as its messages go to its lead.
+They go to every paired chat and to nobody else, up to 10 at a time and 50 MB each. Only regular files that were named are sent, never a folder. A picture is sent as it is, with the place in it if it has one. An agent can run this once you allow it with `slc telegram files on`. That is for any file you can read, also one outside its project, a `.env` or a key: slc looks at the name alone and follows links. So turn it on only for agents you would let read those. The setting guards against mistakes, as a program that runs as you can change it. A worker cannot send files, as its messages go to its lead.
 
 ## Permission requests
 
