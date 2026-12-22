@@ -13,6 +13,8 @@ slc ports --json '#42'
 Each JSON row in the array has `id`, `name` and `ports`. The ports are sorted
 and unique. `[]` means no listeners were found. `null` means discovery was
 unavailable. A remote target or unsupported platform returns an error.
+For another machine's sessions use `subline-terminal remote HOST --ports`, and
+`--forward PORT` to open one of them on this machine.
 
 The workbench checks approximately every three seconds in the background.
 It waits longer between scans on a busy machine or a large process tree.
