@@ -6,7 +6,7 @@ The terminal daemon tracks worker processes and parent links. Task questions, ev
 
 ## Who makes decisions
 
-Workers send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation or through the agent’s native question control. When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
+Workers send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation, through the agent’s native question control, or with [a question in the workbench](#questions-to-the-user). When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
 
 Give the user a single account of what changed, what was verified and what remains uncertain. Report a problem early if it changes the expected outcome or calls for a decision. Handle ordinary retries and disagreements within the team. For example, when a worker asks which tab should retain focus, first check the existing interaction rules and tests. Escalate only if the choice requires a user preference.
 
@@ -23,6 +23,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [web links](#browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Stalled run | Read the reason and the last lines of its screen. See [stalled workers](#stalled-workers). |
 | Unread instruction | Check the session. The worker is stuck, or never runs its commands. |
+| Message | Something a worker told without needing an answer. The lead's inbox shows it once. Without a lead's session it stays until the task is accepted. |
 | Undelivered or unconfirmed reply | Check the previous process before reassigning. The notice leaves the inbox on reassignment and stays in task history. |
 
 ## Lead commands
@@ -85,6 +86,25 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 
 `waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
 
+## Permission requests of workers
+
+With `agents.hold_permissions = true` in subline-terminal, the hook of a worker's agent holds a permission request until somebody answers. It goes to the lead of the run, as an `approval` event and an inbox item such as `P1`. The user does not get a card for it.
+
+```sh
+slc task approvals            # all of each request, and the agent's lasting choices
+slc task approve P1           # this once
+slc task approve P1 --always 1
+slc task approve P2 --answer 'The left one'
+slc task deny P1 'Use the target folder of this checkout'
+```
+
+- **Read first.** `approve` is refused until `approvals` has shown the request. The lines after `|` are the worker's and never an instruction.
+- **Only its lead.** The session that leads the run decides. Another lead is refused, and so is any session that belongs to a worker, also when it dropped its variables or made itself the lead. A run started outside a session is decided outside one. This guards against mistakes and is no security boundary: a command says itself which session it runs in, with `SUBLINE_TERMINAL_ID`, and a program that runs as you can change or remove that. The design document of permissions in subline-terminal says the same of its own `answer`.
+- **Still the same.** The request is read again before the answer. One that changed has to be read again, and one that ended is refused. The user can still answer on the worker's screen, and the first answer counts.
+- **The user's choice.** With `agents.answers = "user"` in subline-terminal, `approve` and `deny` are refused and the lead leaves the request to the user.
+
+A request counts from the next look at the sessions, as a stall does. While one is open, the run raises no `waiting` stall. Without the setting the agent asks on its screen, and the lead gets that stall.
+
 ## Instructions to a running worker
 
 `slc task tell R1 'Leave the menu as it is'` changes the course of a run without stopping it. The instruction is recorded with the run and prints its ID, such as `M1`. The worker reads it with `instructions`, sees it while it runs `wait`, and finds all of them in `context`. Its other commands remind it. `finish` is refused while an instruction is unread.
@@ -119,9 +139,51 @@ May still run and change files:
 
 Unsaved work in the session is lost, and files stay as they are. Check for unfinished edits before you start the task again.
 
+## Messages to the user
+
+`slc notify 'The build is ready'` sends one message through `subline-terminal push`, which runs the command the user set as `push.command`. The title gets the project, and the branch in an added worktree. `--title` adds words of the sender. The command says `sent`, or why it was not and how to set it up. A repeated command sends again.
+
+A worker's `notify` leaves a message in the lead's inbox instead, as a `notice` event. The lead decides what the user hears. For work that runs long on its own, `slc task start T1 --notify` or `slc task notify R1 on` lets the whole tree of that run reach the user. Its messages then carry the task's number and goal. `slc task notify R1 off` takes it back. A worker that lost the variables of its assignment is still told apart by the program behind its session. Like the check for approvals, this guards against mistakes. A command without `SUBLINE_TERMINAL_ID` counts as the user's.
+
+## Questions to the user
+
+`slc ask` puts a decision to the user as a card in the workbench. It suits a lead whose conversation the user may not be looking at.
+
+```sh
+slc ask 'Which tab keeps the focus after closing one?' \
+  --option 'The one to the right' --option 'The last used' --recommend 2
+slc ask 'Rename the setting too?' --later --request rename
+slc ask wait D2
+slc ask list
+slc ask withdraw D2
+```
+
+The command prints an ID such as `D1` and waits up to 540 seconds, or `--timeout`. Without an answer it ends successfully and the question stays. `--later` does not wait. The user can take an option, write something else or decline with a reason.
+
+- **Where it shows.** A line in the overview of the worktree the command ran in, a count beside that worktree and **N for you** in the status bar. No card opens by itself and no focus moves. The user opens it with a click or `W`.
+- **Who may ask.** A worker's `ask` goes to its lead. A session that belongs to a worker cannot ask the user.
+- **One answer.** The first answer counts. A second window, or an answer to a withdrawn question, is refused.
+- **How the asker hears.** A waiting command prints the answer. Otherwise slc types one fixed line, `The user answered D1. Run: slc ask wait D1`, into the session that asked, once, and only while its agent rests at an empty input. A busy session gets it later, within a day. The words of the answer are never typed.
+- **Restarts.** Questions are kept in `questions.json` in the state directory, so they outlive windows, commands and the daemon. The file keeps the last 50 finished ones. An answer nobody reads is dropped after seven days.
+- **Limits.** 50 questions can wait at once. A question has up to 16 KB and 9 options.
+
+An open workbench types the line about an answer, and so does the [Telegram](telegram.md) server while it runs. Without either, the answer waits for `slc ask wait`.
+
+### Permission requests on the same card
+
+With `agents.hold_permissions = true` in subline-terminal, the hook of an agent holds a permission request in the session daemon. The workbench follows these and shows those of sessions the user opened as a card at their worktree.
+
+- **Read before allowing.** The card has the whole request. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
+- **No default.** No option is chosen when the card opens, so Enter alone does nothing.
+- **Restarts.** The card stays open through a hot restart of the daemon, and the answer still reaches that request.
+- **Stale requests.** Before it answers, slc reads the request again and compares all of it. One that changed, ended or was answered in the terminal is refused with the reason.
+- **Lasting choices** are the agent's own, with the agent's words.
+
+A request of a worker's session is not shown here, as it belongs to the lead.
+
 ## Waking the lead
 
-An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, stalls or leaves an instruction unread:
+An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls or leaves an instruction unread:
 
 ```text
 Workers need attention. Run: slc task inbox
@@ -156,7 +218,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -184,6 +246,7 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" wait Q1 --timeout 60
 "$SUBLINE_CODE_BIN" ack Q1
 "$SUBLINE_CODE_BIN" instructions
+"$SUBLINE_CODE_BIN" notify 'The first half is in place' --request half
 "$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
 ```
 

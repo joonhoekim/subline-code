@@ -25,10 +25,14 @@ const PENDING: &str = "SELECT e.seq, coalesce(e.at_ms,0) FROM task_events e
     LEFT JOIN questions q ON q.id=e.question
     LEFT JOIN run_stalls s ON s.id=e.stall
     LEFT JOIN run_messages m ON m.id=e.message
+    LEFT JOIN run_notices n ON n.id=e.notice
+    LEFT JOIN run_approvals a ON a.id=e.approval
     WHERE w.id=? AND e.seen=0 AND e.seq>w.woken_seq AND CASE e.kind
       WHEN 'ask' THEN r.state='running' AND q.answer IS NULL
       WHEN 'review' THEN r.state='review'
       WHEN 'stall' THEN s.cleared_ms IS NULL
+      WHEN 'approval' THEN a.over_ms IS NULL AND r.state='running'
+      WHEN 'notice' THEN n.read_ms IS NULL AND r.state!='closed'
       WHEN 'unread' THEN m.read_ms IS NULL AND r.state IN ('starting','running')
       ELSE 0 END
     ORDER BY e.seq";
