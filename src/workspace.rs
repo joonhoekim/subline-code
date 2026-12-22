@@ -74,6 +74,7 @@ pub struct Worktree {
     pub search: crate::search::Search,
     /// By checkout, for the tabs that are open.
     pub histories: std::collections::HashMap<PathBuf, crate::history::History>,
+    pub blames: Vec<(crate::blame::Subject, crate::blame::Blame)>,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -113,6 +114,7 @@ impl Worktree {
             recent: vec![],
             search: Default::default(),
             histories: Default::default(),
+            blames: Default::default(),
             tree,
             tabs: vec![],
             active: None,

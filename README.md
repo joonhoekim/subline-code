@@ -311,6 +311,15 @@ Press `H`, or choose **All commits…** under **Review**, for the commits of all
 
 **File history** in the context menu of a file lists the commits of that file, also under its former names. Rewriting history is left to Git.
 
+### Blame
+
+**Blame** above a file, or **Blame this line** in the ⋯ menu of a diff, shows the commit, author and age of each line. A removed line in a diff opens the version it was removed from. The commit of the selected line is shown below.
+
+- Enter opens the changes of that commit at this file and `y` copies its ID.
+- `p` shows the file as it was before that commit, to go further back.
+
+Lines that are not committed yet say **new**. Commits listed in `.git-blame-ignore-revs` at the root of the repository are skipped, and the page says so. Files of up to 8 MiB and 100,000 lines are shown.
+
 ### Review notes
 
 Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.

@@ -322,13 +322,14 @@ impl App {
         Some(result.map(|()| true))
     }
 
-    /// A history on screen has not got all it needs.
+    /// A history or a blame on screen has not got all it needs.
     pub fn reads_past(&self) -> bool {
         let Some(w) = self.trees.get(self.selected) else {
             return false;
         };
         crate::sync::panes(self).any(|(_, page)| match page {
             Page::History(dir) => w.histories.get(dir).is_some_and(History::running),
+            Page::Blame(subject) => w.blame(subject).is_some_and(|b| b.running()),
             _ => false,
         })
     }

@@ -156,7 +156,7 @@ pub fn display(bytes: &[u8]) -> (Box<str>, Option<Box<str>>) {
 
 /// A name in a header: quoted with C escapes when it has unusual bytes, and
 /// followed by a tab when it has a space.
-fn name(field: &[u8]) -> Vec<u8> {
+pub fn name(field: &[u8]) -> Vec<u8> {
     let Some(quoted) = field.strip_prefix(b"\"") else {
         return field.strip_suffix(b"\t").unwrap_or(field).to_vec();
     };

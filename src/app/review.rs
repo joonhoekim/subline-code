@@ -801,6 +801,7 @@ impl App {
         let rows = view.drawn();
         let at = row.and_then(|row| rows.list.get(row));
         let mut items = vec![];
+        let mut code = false;
         let mut add = |name, action| items.push((name, Action::Review(action)));
         if let Some(Row::Spot(Spot::Note(_, id))) = at {
             let open = self.book().note(*id).is_some_and(|n| !n.resolved);
@@ -813,6 +814,7 @@ impl App {
         } else if at.is_none_or(|row| row.line(Side::New).is_some()) {
             add(NOTE.name, Note(tab));
             add("Copy lines", Copy(tab));
+            code = true;
         }
         add(NOTES.name, AllNotes);
         if view.single() {
@@ -827,6 +829,10 @@ impl App {
         // The smallest window has room for eight.
         if row.is_none() {
             add("Diff view…", Look(tab));
+        }
+        if code {
+            let blame = Action::Blame(BlameAction::Tab(tab));
+            items.push((command::blame::SHOW.name, blame));
         }
         items
     }

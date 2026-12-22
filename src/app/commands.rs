@@ -231,6 +231,7 @@ pub const ALL: &[&Command] = &[
     &history::FILE,
     &history::KEYS,
     &history::MORE,
+    &blame::SHOW,
     &review::NEXT_FILE,
     &review::PREVIOUS_FILE,
     &review::NEXT_CHANGE,

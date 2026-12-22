@@ -1,6 +1,7 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
 pub mod automations;
+pub mod blame;
 mod changes;
 pub mod commands;
 pub mod commit;
@@ -22,6 +23,7 @@ pub mod view;
 pub mod worktrees;
 
 pub use crate::jump::JumpAction;
+pub use blame::BlameAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
@@ -44,8 +46,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        automations, commit, files, forge, history, projects, review, search, sessions, tabs,
-        tools, view, worktrees,
+        automations, blame, commit, files, forge, history, projects, review, search, sessions,
+        tabs, tools, view, worktrees,
     };
 }
 
@@ -83,6 +85,7 @@ pub enum Action {
     Commit(CommitAction),
     Search(SearchAction),
     History(HistoryAction),
+    Blame(BlameAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -291,6 +294,7 @@ impl App {
             Action::Commit(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
             Action::History(a) => a.run(self)?,
+            Action::Blame(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -334,7 +338,7 @@ impl App {
     }
 
     pub fn tick(&mut self) -> bool {
-        let searched = self.poll_search() | self.poll_histories();
+        let searched = self.poll_search() | self.poll_histories() | self.poll_blames();
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()

@@ -13,6 +13,7 @@ pub mod stream;
 pub mod view;
 pub mod words;
 
+use crate::notes::Side;
 use std::{
     ffi::OsStr,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -64,6 +65,16 @@ pub struct Comparison {
     pub label: String,
     base: String,
     head: String,
+}
+
+impl Comparison {
+    /// The commit on one side.
+    pub fn revision(&self, side: Side) -> &str {
+        match side {
+            Side::Old => &self.base,
+            Side::New => &self.head,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

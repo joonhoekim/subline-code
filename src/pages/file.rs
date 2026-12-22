@@ -2,7 +2,7 @@
 use super::{Page, Saved, saved::relative};
 use crate::{
     Action, App, Worktree,
-    app::{FileAction, ReviewAction, command},
+    app::{BlameAction, FileAction, ReviewAction, command},
     files::Preview,
     find::{Control, Text},
     live,
@@ -106,6 +106,12 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
                 );
             }
         }
+    }
+    // Last, so that a narrow pane keeps the controls of the text.
+    if end >= 32 {
+        end -= 7;
+        let blame = Action::Blame(BlameAction::Tab(index));
+        layout.button(f, cut(crumb, end, 7), "Blame", false, blame);
     }
     cut(crumb, 0, end)
 }

@@ -1,6 +1,7 @@
 //! The kinds of tabs. A new kind is a variant of `Page`, a file under `pages`
 //! and one line in each match here. The compiler names a match that misses it.
 //! Keys and buttons on a tab are commands and actions of its area.
+mod blame;
 mod commit;
 mod conversation;
 mod diff;
@@ -19,6 +20,7 @@ pub use saved::Saved;
 use crate::{
     Action, App, Worktree,
     app::ForgeAction,
+    blame::Subject,
     changes::{
         self,
         load::{Scope, Target},
@@ -53,6 +55,8 @@ pub enum Page {
     Search,
     /// The commits of a checkout, by its folder name like `Commit`.
     History(PathBuf),
+    /// A file with the commit of each line.
+    Blame(Subject),
 }
 
 impl Page {
@@ -69,7 +73,8 @@ impl Page {
             | Self::Issue(_)
             | Self::Pull
             | Self::Search
-            | Self::History(_) => None,
+            | Self::History(_)
+            | Self::Blame(_) => None,
         }
     }
 
@@ -87,6 +92,7 @@ impl Page {
             Self::Pull => "Pull request".into(),
             Self::Search => search::title(w),
             Self::History(dir) => history::title(dir),
+            Self::Blame(subject) => blame::title(subject),
         }
     }
 
@@ -104,6 +110,7 @@ impl Page {
             Self::Pull => "Pull request".into(),
             Self::Search => "Search in files".into(),
             Self::History(dir) => history::heading(w, dir),
+            Self::Blame(subject) => blame::heading(subject),
         }
     }
 
@@ -121,7 +128,11 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
-            Self::Conversation(_) | Self::Commit(_) | Self::Search | Self::History(_) => line,
+            Self::Conversation(_)
+            | Self::Commit(_)
+            | Self::Search
+            | Self::History(_)
+            | Self::Blame(_) => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -142,6 +153,7 @@ impl Page {
             Self::Pull => pull::draw(f, layout, app, index, area),
             Self::Search => search::draw(f, layout, app, index, area),
             Self::History(dir) => history::draw(f, layout, app, index, dir, area),
+            Self::Blame(subject) => blame::draw(f, layout, app, index, subject, area),
         }
     }
 
@@ -159,7 +171,7 @@ impl Page {
                 history::show(app, dir);
                 Ok(())
             }
-            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search | Self::Blame(_) => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull => Ok(()),
         }
     }
@@ -176,6 +188,7 @@ impl Page {
             | Self::Commit(_)
             | Self::Search
             | Self::History(_)
+            | Self::Blame(_)
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull => None,
@@ -192,6 +205,7 @@ impl Page {
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::History(_)
+            | Self::Blame(_)
             | Self::Search => None,
             Self::Issues | Self::Issue(_) | Self::Pull => None,
         }
@@ -210,6 +224,7 @@ impl Page {
             Self::Pull => pull::scroll(app, index, height, delta),
             Self::Search => search::scroll(app, delta),
             Self::History(dir) => history::scroll(app, dir, delta),
+            Self::Blame(subject) => blame::scroll(app, subject, delta),
         }
     }
 
@@ -221,7 +236,7 @@ impl Page {
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
-            Self::Conversation(_) | Self::Search => None,
+            Self::Conversation(_) | Self::Search | Self::Blame(_) => None,
             Self::History(dir) => history::save(dir),
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),

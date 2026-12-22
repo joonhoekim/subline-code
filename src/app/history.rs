@@ -84,6 +84,7 @@ fn subject(app: &App, tab: usize) -> Option<(PathBuf, PathBuf)> {
             let path = file.path.strip_prefix(&scope.dir).ok()?;
             Some((scope.dir.clone(), path.into()))
         }
+        Page::Blame(subject) => Some((subject.dir.clone(), subject.path.clone())),
         _ => None,
     }
 }
