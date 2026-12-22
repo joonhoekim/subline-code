@@ -117,7 +117,7 @@ impl To {
             ),
             Why::Waiting => format!("{name} is waiting for an answer. Give it first."),
             Why::Draft => format!(
-                "{name} has text you typed and did not submit. Submit or clear it, or send without Enter."
+                "{name} has text you did not submit. Submit or clear it, or send without Enter."
             ),
             Why::Held => format!("Something else is typing into {name}. Try again."),
             Why::Unreadable => format!("The screen of {name} cannot be read. Try again."),
