@@ -189,7 +189,8 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         }
     }
     // Last, so that a narrow pane keeps the controls of the text.
-    if end >= 32 {
+    let lines = app.file_preview(index);
+    if end >= 32 && lines.is_none_or(Preview::has_lines) {
         end -= 7;
         let blame = Action::Blame(BlameAction::Tab(index));
         layout.button(f, cut(crumb, end, 7), "Blame", false, blame);

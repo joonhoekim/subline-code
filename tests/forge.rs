@@ -285,7 +285,7 @@ fn a_repository_that_was_renamed_still_gives_its_pull_requests() {
 }
 
 #[test]
-fn project_settings_apply_but_a_fork_runs_no_setup_command() {
+fn project_settings_apply_but_a_fork_gets_no_files_and_runs_no_setup_command() {
     let world = World::new();
     let work = world.path("work");
     fs::write(work.join(".git/info/exclude"), ".env\n").unwrap();
@@ -306,14 +306,39 @@ fn project_settings_apply_but_a_fork_runs_no_setup_command() {
     world.git(&work, &["reset", "-q", "--hard", "origin/main"]);
     set(&["setup", "touch ran"]);
     world.pull(8, "fix", &theirs, "fork/r");
-    let output = world.slc(&["worktree", "add", "--from", "8"]);
+    let output = world.slc(&["worktree", "add", "--from", "8", "--copy-all"]);
     let said = text(&output.stderr);
     assert!(output.status.success(), "{said}");
     assert!(said.contains("Setup command not run"), "{said}");
+    assert!(
+        said.contains("1 ignored file, 5 B not copied") && said.contains("from a fork"),
+        "{said}"
+    );
     assert!(!said.contains("session #"), "{said}");
     let path = PathBuf::from(text(&output.stdout));
     assert_eq!(world.git(&path, &["rev-parse", "HEAD"]), theirs);
-    assert!(!path.join("ran").exists());
+    assert!(!path.join("ran").exists() && !path.join(".env").exists());
+
+    // Later it takes a decision. Nobody can be asked here.
+    let setup = |folder: &Path, args: &[&str]| {
+        let folder = folder.to_str().unwrap();
+        let output = world.slc(&[&["worktree", "setup", folder], args].concat());
+        (output.status.success(), text(&output.stderr))
+    };
+    let (done, said) = setup(&path, &[]);
+    assert!(!done && said.contains("--no-copy"), "{said}");
+    assert!(said.contains("    .env\n"), "{said}");
+    assert!(!path.join(".env").exists());
+    // Without a setup command the files are all there is.
+    world.done(&["project", "settings", "unset", "setup"]);
+    let (done, said) = setup(&path, &["--no-copy"]);
+    assert!(!done && said.contains("no setup command"), "{said}");
+    let (done, said) = setup(&path, &["--copy"]);
+    assert!(done, "{said}");
+    assert_eq!(fs::read_to_string(path.join(".env")).unwrap(), "KEY=1");
+    // Once is enough.
+    let (done, said) = setup(&path, &[]);
+    assert!(!done && said.contains("no setup command"), "{said}");
 }
 
 /// A request has a time limit only as long as somebody measures it.

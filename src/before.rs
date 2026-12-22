@@ -7,7 +7,12 @@ pub mod job;
 mod store;
 
 use crate::{
-    agents::{catalog::Agent, launcher, options::Launch, resume},
+    agents::{
+        catalog::Agent,
+        launcher,
+        options::{Launch, NEVER},
+        resume,
+    },
     layout_store::Place,
     project_settings::Stores,
     projects::Tree,
@@ -60,6 +65,14 @@ pub struct Entry {
     /// before the daemon, so it is kept for a moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<u64>,
+}
+
+/// The warning comes first, because a long command is cut.
+fn warned(skips: bool, note: String) -> String {
+    match skips {
+        true => format!("{NEVER} · {note}"),
+        false => note,
+    }
 }
 
 impl Entry {
@@ -126,16 +139,18 @@ impl Entry {
                 return Err(OPEN.into());
             }
             let (agent, command) = resume::command(agents, &wanted)?;
-            let launch = settings.agent(&agent.id).resume(agent, command)?;
+            let options = settings.agent(&agent.id);
+            let launch = options.resume(agent, command)?;
             let note = launcher::shown(&launch.command);
-            (agent, launch, note)
+            (agent, launch, warned(options.resume_skips(agent), note))
         } else {
             let agent = resume::agent(agents, program)
                 .ok_or_else(|| format!("No agent named {program} in slc agent list"))?;
-            let launch = settings.agent(&agent.id).launch(agent, "")?;
+            let options = settings.agent(&agent.id);
+            let launch = options.launch(agent, "")?;
             let shown = launcher::shown(&launch.command);
             let note = format!("{shown} (a new conversation)");
-            (agent, launch, note)
+            (agent, launch, warned(options.skips(agent), note))
         };
         if !agent.installed() {
             return Err(agent.missing());

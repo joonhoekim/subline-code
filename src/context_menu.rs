@@ -259,7 +259,7 @@ impl App {
                         command::explorer::COPY_RELATIVE.name,
                         Explore(Verb::CopyRelative, path.clone(), false),
                     );
-                    if self.file_preview(i).is_none_or(Preview::shows_text) {
+                    if self.file_preview(i).is_none_or(Preview::has_lines) {
                         add(
                             command::files::COPY_PLACE.name,
                             Run(Action::Files(FileAction::CopyPlace(i))),
@@ -330,9 +330,12 @@ impl App {
                             Run(Action::Read(ReadAction::HandOffRow(i))),
                         );
                     }
-                    if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
+                    if let Some(Page::Conversation(record)) = w.agent_page(i) {
                         add(
-                            command::agents::RESUME.name,
+                            match self.resumes_unasked(&record) {
+                                true => "Resume · NEVER ASKS PERMISSION",
+                                false => command::agents::RESUME.name,
+                            },
                             Run(Action::Agents(AgentAction::ResumeRow(i))),
                         );
                     }
@@ -519,7 +522,7 @@ impl App {
                     command::files::EDIT.name,
                     Run(Action::Files(FileAction::Edit(tab))),
                 );
-                if self.file_preview(tab).is_some_and(Preview::shows_text) {
+                if self.file_preview(tab).is_some_and(Preview::has_lines) {
                     let place = Action::Files(FileAction::CopyPlace(tab));
                     add(command::files::COPY_PLACE.name, Run(place));
                 }

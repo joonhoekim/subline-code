@@ -182,7 +182,7 @@ fn a_copy_that_leaves_out_many_files_names_only_some() {
     git(&repo, &commit);
     fs::write(repo.join(".git/info/exclude"), "links/\n").unwrap();
     fs::create_dir(repo.join("links")).unwrap();
-    for i in 0..add::MOST_NOTES + 5 {
+    for i in 0..crate::include::MOST_NOTES + 5 {
         std::os::unix::fs::symlink("/outside", repo.join(format!("links/{i}"))).unwrap();
     }
     let stores = crate::project_settings::Stores::at(&base);
@@ -191,6 +191,6 @@ fn a_copy_that_leaves_out_many_files_names_only_some() {
     let mut request = add::Request::new(tree, stores);
     request.branch = "topic".into();
     let created = request.prepare().unwrap().run(&Default::default()).unwrap();
-    assert_eq!(created.notes.len(), add::MOST_NOTES + 1);
+    assert_eq!(created.notes.len(), crate::include::MOST_NOTES + 1);
     assert_eq!(created.notes.last().unwrap(), "Not copied: 5 more");
 }

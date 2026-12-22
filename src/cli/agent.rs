@@ -17,7 +17,7 @@ pub(super) const COMMAND: Command = Command {
     usage: "slc agent list [--json]
 slc agent start NAME [--prompt TEXT] [OPTIONS] [FOLDER]
 slc agent models NAME [--json]
-slc agent defaults [NAME] [--repo FOLDER] [--json]
+slc agent defaults [NAME] [--repo FOLDER] [--show-values] [--json]
 slc agent set NAME OPTION VALUE... [--project | --shared] [--repo FOLDER]
 slc agent unset NAME OPTION [--project | --shared] [--repo FOLDER]",
     notes: "agent list shows the coding agents on PATH and those in slc/agents.json in the
@@ -26,6 +26,7 @@ the session number. The folder defaults to the current one.
 OPTIONS are --model MODEL, --effort LEVEL, --permissions MODE, and as often as
 needed --arg ARGUMENT and --env NAME=VALUE.
 agent models asks the agent's own program which models it has.
+agent defaults names the variables and hides their values unless --show-values is there.
 agent set keeps a default for every project, --project one for this project,
 and --shared one in its .slc.toml. OPTION is model, effort, permissions, args or
 env.NAME. The nearest file wins, and options of agent start win over all.
@@ -192,14 +193,22 @@ fn source(settings: &Settings, id: &str, option: &str) -> &'static str {
     }
 }
 
+/// A variable often holds a key or a token.
+fn variable(option: &str) -> bool {
+    option.starts_with("env.")
+}
+
 fn defaults(args: &[OsString]) -> Result<()> {
-    let (mut repo, mut name, mut as_json) = (Path::new("."), None, false);
+    let (mut repo, mut name) = (Path::new("."), None);
+    let (mut as_json, mut values) = (false, false);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--repo" {
             repo = Path::new(args.next().context("--repo needs a folder")?);
         } else if arg == "--json" {
             as_json = true;
+        } else if arg == "--show-values" {
+            values = true;
         } else if name.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
             name = Some(arg);
         } else {
@@ -233,7 +242,11 @@ fn defaults(args: &[OsString]) -> Result<()> {
             let values: serde_json::Map<_, _> = set
                 .iter()
                 .map(|(value, source, name)| {
-                    (name.clone(), json!({"value": value, "source": source}))
+                    let row = match values || !variable(name) {
+                        true => json!({"value": value, "source": source}),
+                        false => json!({"value": null, "hidden": true, "source": source}),
+                    };
+                    (name.clone(), row)
                 })
                 .collect();
             let row = json!({
@@ -251,6 +264,7 @@ fn defaults(args: &[OsString]) -> Result<()> {
         println!("{}  ·  {}", agent.id, options.summary(agent));
         for (value, source, name) in set {
             let value = match value.as_str() {
+                _ if !values && variable(&name) => "(hidden)".into(),
                 "" => "the agent's own default".into(),
                 text => clean(text),
             };

@@ -6,7 +6,7 @@ use crate::{
         ResourceAction,
         resources::{Item, Row, Sort},
     },
-    resources::{MEMORY, alert::KINDS, size},
+    resources::{MEMORY, size},
     sessions::clean,
     theme,
     ui::{Layout, cut, document::beginning, paint, row, strip},
@@ -78,10 +78,7 @@ fn percent(cpu: f32) -> String {
 fn head(f: &mut Frame, layout: &mut Layout, app: &App, area: Rect) -> u16 {
     let p = theme::get();
     let mut y = 0;
-    for kind in KINDS {
-        let Some(short) = app.resources.alerts.get(kind) else {
-            continue;
-        };
+    for (kind, short) in app.resources.alerts.all() {
         let line = strip(area, y);
         let place = short.place.as_ref().map_or(String::new(), |path| {
             format!(" for {}", clean(&path.to_string_lossy()))

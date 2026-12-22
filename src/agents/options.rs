@@ -452,11 +452,20 @@ impl Options {
     /// Whether the agent will ask nobody, by its mode, by an argument or by
     /// the command the user wrote for it.
     pub fn skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.command)
+    }
+
+    fn skips_with(&self, agent: &Agent, command: &[String]) -> bool {
         let known = abilities(agent);
         let written = |words: &[String]| !known.skipped(words).is_empty();
         self.permissions.as_deref() == Some(SKIP)
-            || written(&agent.command)
+            || written(command)
             || self.args.as_deref().is_some_and(written)
+    }
+
+    /// The same for a conversation that goes on, with the command for that.
+    pub fn resume_skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.resume)
     }
 
     /// The same without what skips the questions.
@@ -481,24 +490,30 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     settings.agent(&agent.id).launch(&agent, prompt)
 }
 
-/// The same for a brief with text of others in it. The agent asks before it
-/// acts, whatever the user chose for other starts.
+/// The same for a start whose words are not the user's own in full: a brief
+/// with text of others in it, or a message from a phone, which is a weaker
+/// proof of the user than the keyboard. The agent asks before it acts,
+/// whatever the user chose for other starts.
 pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, String> {
     let agent = super::catalog::find(name)?;
     if !agent.installed() {
         return Err(agent.missing());
     }
     settings.readable()?;
-    begin_asking(&agent, prompt, settings)
+    let options = settings.agent(&agent.id).asking(&agent);
+    asks(&agent)?;
+    options.launch(&agent, prompt)
 }
 
-fn begin_asking(agent: &Agent, prompt: &str, settings: &Settings) -> Result<Launch, String> {
-    let options = settings.agent(&agent.id).asking(agent);
-    if options.skips(agent) {
-        let name = &agent.name;
-        return Err(format!("The command for {name} never asks permission"));
+/// Refuse an agent whose own command skips the questions.
+pub fn asks(agent: &Agent) -> Result<(), String> {
+    match Options::default().skips(agent) {
+        true => Err(format!(
+            "The command for {} never asks permission",
+            agent.name
+        )),
+        false => Ok(()),
     }
-    options.launch(agent, prompt)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -609,10 +624,11 @@ mod tests {
         let usual = settings.agent("claude").launch(&claude, "fix").unwrap();
         let permission = |l: &Launch| l.command.iter().any(|w| w.contains("permission"));
         assert!(permission(&usual));
-        let asking = begin_asking(&claude, "fix", &settings).unwrap();
+        let asking = settings.agent("claude").asking(&claude);
+        let asking = asking.launch(&claude, "fix").unwrap();
         assert!(!permission(&asking));
         claude.command.push("--dangerously-skip-permissions".into());
-        assert!(begin_asking(&claude, "fix", &settings).is_err());
+        assert!(asks(&claude).is_err());
     }
 
     #[test]

@@ -883,3 +883,42 @@ fn a_draft_fills_title_and_description_and_can_be_taken_back() {
         "{text}"
     );
 }
+
+#[test]
+fn a_line_that_acts_on_gitlab_is_named_before_it_is_sent() {
+    use crate::widgets::Ask;
+    let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let state = tempfile::tempdir().unwrap();
+    let mut app = window(temp.path(), fake.path());
+    app.forge.requests.drafts.dir = Some(state.path().join("forge"));
+    let place = || Place::New(temp.path().into());
+    let mut client = address().client(&app.forge.requests.programs);
+    client.repo.kind = subline_forge::Kind::GitLab;
+    // No program is there to send anything.
+    client.programs.glab = temp.path().join("none");
+    let to = (client, Subject::default());
+    let form = Composer::new(&app, What::Comment, place(), to, "New".into(), vec![]);
+    app.overlay.open(form);
+    app.handle(Event::Paste("Good.\n/merge\n```\n/close\n```".into()))
+        .unwrap();
+    ctrl_s(&mut app);
+    let ask = app.overlay.get::<Ask>().unwrap();
+    assert_eq!(ask.text, ["/merge"]);
+    // It is kept in case the window ends here.
+    let name = crate::forge::drafts::name(&place(), "comment");
+    let kept = app.forge.requests.drafts.get(&name).unwrap();
+    assert!(kept.text.body.starts_with("Good.") && !kept.sent);
+    // Going back keeps the text.
+    key(&mut app, Key::Esc);
+    let text = screen(&mut app, 80, 20);
+    assert!(text.contains("Good.") && text.contains("/close"), "{text}");
+    assert!(app.overlay.is::<Composer>());
+    ctrl_s(&mut app);
+    screen(&mut app, 44, 10);
+    key(&mut app, Key::Char('s'));
+    assert!(!app.overlay.is_open());
+    assert!(
+        app.forge.requests.free(&place()).is_err(),
+        "it is on its way"
+    );
+}

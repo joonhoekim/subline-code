@@ -1,5 +1,6 @@
 //! Console messages and network requests, kept from the first one a page makes
 //! until newer ones need the room.
+use super::secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::VecDeque, time::Instant};
@@ -150,7 +151,7 @@ fn place(url: &Value, line: &Value, column: &Value) -> String {
     let Some(url) = url.as_str().filter(|s| !s.is_empty()) else {
         return String::new();
     };
-    let mut place = cut(url, 200);
+    let mut place = cut(&secrets::address(url), 200);
     if let Some(n) = line.as_u64() {
         place += &format!(":{}", n + 1);
         if let Some(n) = column.as_u64() {
@@ -158,64 +159,6 @@ fn place(url: &Value, line: &Value, column: &Value) -> String {
         }
     }
     place
-}
-
-const HIDDEN: &[&str] = &[
-    "auth",
-    "cookie",
-    "token",
-    "secret",
-    "password",
-    "credential",
-    "api-key",
-    "apikey",
-    "access-key",
-    "session",
-    "signature",
-    "csrf",
-    "xsrf",
-    "jwt",
-];
-
-/// Keep what helps to debug, such as the scheme and the cookie names.
-fn mask(name: &str, value: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    // These only name the server and what it wants.
-    let known = lower == ":authority" || lower.ends_with("-authenticate");
-    let hides = lower.ends_with("-key") || HIDDEN.iter().any(|word| lower.contains(word));
-    if known || !hides {
-        return value.to_owned();
-    }
-    let hidden = |s: &str| format!("[hidden, {} characters]", s.chars().count());
-    if lower.contains("cookie") {
-        let set = lower.starts_with("set-");
-        return value
-            .split(if set { '\n' } else { ';' })
-            .map(|cookie| {
-                // Only the first pair of Set-Cookie is a value. The rest says how it is kept.
-                let (pair, rest) = match cookie.split_once(';') {
-                    Some((pair, rest)) => (pair, format!(";{rest}")),
-                    None => (cookie, String::new()),
-                };
-                match pair.trim().split_once('=') {
-                    Some((name, value)) => format!("{name}={}{rest}", hidden(value)),
-                    None => hidden(pair),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    match value.split_once(' ') {
-        Some((scheme, rest))
-            if lower.ends_with("authorization")
-                && scheme
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-') =>
-        {
-            format!("{scheme} {}", hidden(rest))
-        }
-        _ => hidden(value),
-    }
 }
 
 fn headers(value: &Value) -> Map<String, Value> {
@@ -292,7 +235,7 @@ impl Request {
             self.number,
             self.outcome(),
             self.method,
-            line(&cut(&self.url, 300)),
+            line(&cut(&secrets::address(&self.url), 300)),
         );
         let mut notes = vec![self.kind.to_ascii_lowercase()];
         if self.cached {
@@ -316,21 +259,28 @@ impl Request {
                     let value = if credentials {
                         value.to_owned()
                     } else {
-                        mask(name, value)
+                        secrets::header(name, value)
                     };
                     format!("  {}: {}\n", line(name), line(&value))
                 })
                 .collect::<String>()
         };
         let mut out = format!("{}\n", self.line());
-        if self.url.chars().count() > 300 {
-            out += &format!("Address  {}\n", line(&self.url));
+        let hidden = secrets::address(&self.url);
+        let address = if credentials { &self.url } else { &hidden };
+        if address.chars().count() > 300 || *address != hidden {
+            out += &format!("Address  {}\n", line(address));
         }
         if !self.mime.is_empty() {
             out += &format!("Type  {}\n", line(&self.mime));
         }
         out += &format!("Request headers\n{}", list(&self.sent));
         if let Some(post) = &self.post {
+            let post = if credentials {
+                post.clone()
+            } else {
+                secrets::body(post)
+            };
             out += &format!("Request body\n{post}\n");
         } else if self.post_missing {
             out += "Request body  not kept, too large or not text\n";
@@ -374,7 +324,7 @@ impl Logs {
     }
 
     pub(super) fn navigated(&mut self, tab: &str, url: &str) {
-        self.say(tab, "page", url, String::new());
+        self.say(tab, "page", &secrets::address(url), String::new());
     }
 
     pub(super) fn note(&mut self, tab: &str, text: &str) {
@@ -637,30 +587,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn credentials_leave_only_what_helps() {
-        assert_eq!(mask("accept", "text/html"), "text/html");
-        assert_eq!(
-            mask("Authorization", "Bearer abc.def"),
-            "Bearer [hidden, 7 characters]"
-        );
-        assert_eq!(mask("authorization", "abcdef"), "[hidden, 6 characters]");
-        assert_eq!(
-            mask("Cookie", "sid=abc; theme=dark"),
-            "sid=[hidden, 3 characters]; theme=[hidden, 4 characters]"
-        );
-        assert_eq!(
-            mask("set-cookie", "sid=abc; Path=/; HttpOnly"),
-            "sid=[hidden, 3 characters]; Path=/; HttpOnly"
-        );
-        assert_eq!(mask("WWW-Authenticate", "Bearer realm=a"), "Bearer realm=a");
-        for name in [
-            "X-Api-Key",
-            "x-csrf-token",
-            "X-Amz-Security-Token",
-            "Ocp-Apim-Subscription-Key",
-        ] {
-            assert!(!mask(name, "s3cret").contains("s3cret"), "{name}");
-        }
+    fn secrets_of_an_address_and_a_body_are_shown_only_when_asked_for() {
+        let mut logs = Logs::new();
+        let mut request = sent("1", "http://a/?q=x&token=t0p");
+        request["request"]["postData"] = json!(r#"{"password":"hush","user":"ann"}"#);
+        logs.event("t", "s", "Network.requestWillBeSent", &request);
+        let list = &logs.network("t", false, 0, 10).lines[0].text;
+        assert!(list.contains("q=x") && !list.contains("t0p"), "{list}");
+        let request = logs.request(1).unwrap();
+        let shown = request.details(false);
+        assert!(!shown.contains("t0p") && !shown.contains("hush"), "{shown}");
+        assert!(shown.contains(r#""user":"ann""#), "{shown}");
+        let all = request.details(true);
+        assert!(all.contains("token=t0p") && all.contains("hush"), "{all}");
     }
 
     fn sent(id: &str, url: &str) -> Value {

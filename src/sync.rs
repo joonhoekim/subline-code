@@ -2,6 +2,7 @@
 use crate::{
     App, Page, Panel,
     app::{
+        agents::ModeJob,
         branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
@@ -23,7 +24,7 @@ use crate::{
     history::HistoryJob,
     notes::state::NotesJob,
     panes::Passive,
-    resources::alert::AlertJob,
+    resources::alert::{DiskJob, MemoryJob},
     sessions::clean,
 };
 use std::{path::PathBuf, time::Duration};
@@ -60,8 +61,10 @@ impl Updates {
             Reader::<SlowJob>::start(),
             Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
-            Reader::<AlertJob>::start(),
+            Reader::<MemoryJob>::start(),
+            Reader::<DiskJob>::start(),
             Reader::<RoomJob>::start(),
+            Reader::<ModeJob>::start(),
         ])
     }
 

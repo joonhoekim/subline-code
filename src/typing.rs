@@ -56,6 +56,9 @@ pub enum Why {
     NotNeeded,
     NotShown,
     Slow,
+    AtRest,
+    OtherTurn,
+    NoStop,
 }
 
 impl Why {
@@ -79,6 +82,9 @@ impl Why {
             Self::NotNeeded => "the line is no longer needed",
             Self::NotShown => "its session did not show the line, so it was not sent",
             Self::Slow => "its session was slow, so the line was not sent",
+            Self::AtRest => "the agent does not work any more",
+            Self::OtherTurn => "the agent was given something else since then",
+            Self::NoStop => "slc does not know the key that stops this agent",
         }
     }
 }
@@ -198,6 +204,85 @@ pub fn line(
         },
         claim,
     )
+}
+
+/// The keys with which a person stops the turn of an agent. A second Esc is
+/// what opencode asks for.
+fn stop_keys(program: &str) -> Option<&'static [u8]> {
+    match program {
+        "claude" | "codex" | "gemini" => Some(b"\x1b"),
+        "opencode" => Some(b"\x1b\x1b"),
+        _ => None,
+    }
+}
+
+/// Whether slc knows how to stop a turn of this agent.
+pub fn stops(program: &str) -> bool {
+    stop_keys(program).is_some()
+}
+
+/// Press the key that stops the agent's turn, only while it is at work. `same`
+/// says whether that turn is still the one that is meant.
+pub fn stop(
+    stream: &mut Stream,
+    place: &Place,
+    same: impl Fn(&SessionInfo) -> bool,
+) -> Result<Typed> {
+    let look = |stream: &mut Stream| {
+        let list = sessions::list(stream)?;
+        let Some(s) = place::session(&list, place) else {
+            return Ok(Err(Why::Gone));
+        };
+        // At a question the key would be an answer to it.
+        if let Err(why) = ready(s, Who::User) {
+            return Ok(Err(why));
+        }
+        let program = s.program.as_deref().unwrap_or_default();
+        let program = program.rsplit('/').next().unwrap_or_default();
+        if observe::doing(s, program, observe::now_ms()).0 != Doing::Busy {
+            return Ok(Err(Why::AtRest));
+        }
+        if !same(s) {
+            return Ok(Err(Why::OtherTurn));
+        }
+        Ok::<_, anyhow::Error>(stop_keys(program).ok_or(Why::NoStop))
+    };
+    if let Err(why) = look(stream)? {
+        return Ok(Typed::Refused(why));
+    }
+    let typing = Typing {
+        id: SessionId(place.session),
+        text: "",
+        enter: false,
+        take_back: false,
+        shell: false,
+        from: None,
+    };
+    if !typing.hold(stream)?.0 {
+        return Ok(Typed::Refused(Why::Held));
+    }
+    let pressed = (|| {
+        // It may have come to rest before the hold.
+        let keys = match look(stream)? {
+            Ok(keys) => keys,
+            Err(why) => return Ok(Typed::Refused(why)),
+        };
+        let kitty = observe::peek(stream, typing.id, 1).is_some_and(|s| s.modes.kitty != 0);
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                thread::sleep(KEYS_APART);
+            }
+            let bytes = match kitty {
+                true => b"\x1b[27u".to_vec(),
+                false => vec![*key],
+            };
+            typing.send(stream, bytes, None)?;
+        }
+        Ok(Typed::Sent)
+    })();
+    let _ = wire::write(stream, &Request::numbered(typing.id, Act::Release));
+    let _ = sessions::list(stream);
+    pressed
 }
 
 /// `text` as a terminal pastes it. Nothing in it can end the paste.
