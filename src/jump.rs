@@ -2,7 +2,7 @@
 //! do. It opens with the places they were at, the previous one first.
 use crate::{
     Action, App, Page,
-    app::{Command, HelpRow, SessionAction, command, commands},
+    app::{Command, HelpRow, SessionAction, ViewAction, command, commands},
     overlay::{Flow, Overlay},
     quick_open,
     sessions::{Session, clean},
@@ -34,17 +34,24 @@ const RECENT: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum JumpAction {
     Open,
+    /// Go back or forward among the places the user was at.
+    Step(isize),
     Row(usize),
     Close,
 }
 
 impl JumpAction {
-    pub fn run(self, app: &mut App) {
-        // The dialog itself takes the others.
-        if self == Self::Open {
-            let dialog = Dialog::open(app);
-            app.overlay.open(dialog);
+    pub fn run(self, app: &mut App) -> Result<(), String> {
+        match self {
+            Self::Open => {
+                let dialog = Dialog::open(app);
+                app.overlay.open(dialog);
+            }
+            Self::Step(delta) => app.step_place(delta)?,
+            // The dialog itself takes the others.
+            Self::Row(_) | Self::Close => {}
         }
+        Ok(())
     }
 }
 
@@ -59,7 +66,29 @@ struct Place {
 #[derive(Default)]
 pub struct History {
     places: Vec<Place>,
+    /// The same places as the user went through them, the oldest first, to go
+    /// back and forward.
+    trail: Vec<Place>,
+    /// Where on the trail the user is.
+    at: usize,
     commands: Vec<&'static str>,
+}
+
+impl History {
+    /// Go on from here. What was ahead is dropped, as in a browser.
+    fn walk(&mut self, place: &Place) {
+        if self.trail.get(self.at) == Some(place) {
+            return;
+        }
+        if !self.trail.is_empty() {
+            self.trail.truncate(self.at + 1);
+        }
+        self.trail.push(place.clone());
+        if self.trail.len() > PLACES {
+            self.trail.remove(0);
+        }
+        self.at = self.trail.len() - 1;
+    }
 }
 
 fn latest<T: PartialEq>(list: &mut Vec<T>, item: T) {
@@ -149,8 +178,44 @@ impl App {
                 root: w.tree.root.clone(),
                 page: w.page().cloned(),
             };
+            self.jump.walk(&place);
             latest(&mut self.jump.places, place);
         }
+    }
+
+    /// The next place back or forward that is still there.
+    fn next_place(&self, delta: isize) -> Option<usize> {
+        let there = |at: &usize| {
+            let place = &self.jump.trail[*at];
+            let w = self.trees.iter().find(|w| w.tree.root == place.root);
+            w.is_some_and(|w| match &place.page {
+                Some(Page::Terminal(id)) => w.session(*id).is_some(),
+                _ => true,
+            })
+        };
+        let steps = std::iter::successors(self.jump.at.checked_add_signed(delta), |at| {
+            at.checked_add_signed(delta)
+        });
+        let count = self.jump.trail.len();
+        steps.take_while(|at| *at < count).find(there)
+    }
+
+    pub fn can_step(&self, delta: isize) -> bool {
+        self.next_place(delta).is_some()
+    }
+
+    fn step_place(&mut self, delta: isize) -> Result<(), String> {
+        let Some(at) = self.next_place(delta) else {
+            return Ok(());
+        };
+        // Places that are gone lie between, or the user would meet them again.
+        self.jump.at = at;
+        let Place { root, page } = self.jump.trail[at].clone();
+        if page.is_none() {
+            self.show_page(&root, None)?;
+            return self.act(Action::View(ViewAction::Home)).map(|_| ());
+        }
+        self.show_page(&root, page)
     }
 
     fn jump_to(&mut self, goal: Goal, query: &str) -> Result<bool, String> {
@@ -439,6 +504,31 @@ pub const OPEN: Command = Command {
     help: HelpRow::Row(&["jump.open"], "Jump to a place, session, tab or command"),
     action: |app| (!app.trees.is_empty()).then_some(Action::Jump(JumpAction::Open)),
     available: |app| !app.trees.is_empty(),
+};
+
+pub const BACK: Command = Command {
+    id: "jump.back",
+    name: "Back to the previous place",
+    place: crate::keys::Place::Window,
+    bindings: &[crate::keys::alt_key(Key::Left, KeyModifiers::ALT)],
+    help: HelpRow::Row(
+        &["jump.back", "jump.forward"],
+        "Back / forward among the places you were at",
+    ),
+    action: |app| {
+        app.can_step(-1)
+            .then_some(Action::Jump(JumpAction::Step(-1)))
+    },
+    available: |app| app.can_step(-1),
+};
+pub const FORWARD: Command = Command {
+    id: "jump.forward",
+    name: "Forward to the next place",
+    place: crate::keys::Place::Window,
+    bindings: &[crate::keys::alt_key(Key::Right, KeyModifiers::ALT)],
+    help: HelpRow::Shared,
+    action: |app| app.can_step(1).then_some(Action::Jump(JumpAction::Step(1))),
+    available: |app| app.can_step(1),
 };
 
 impl Dialog {

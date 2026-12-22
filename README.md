@@ -45,6 +45,8 @@ These choices last as long as the window. **Settings** has the defaults. Rows ne
 
 A **•** marks a worktree whose agent finished while you were elsewhere. Opening its terminal clears the mark. **Mark as unread** in the menu sets it by hand until you come back, and **Mark as read** clears it. The heading of a folded project shows the mark and how many worktrees wait for you.
 
+**←** and **→** above the list, or Alt+Left and Alt+Right, go back and forward among the worktrees and tabs you were at.
+
 ### Several worktrees at once
 
 Ctrl-click worktrees to select them, or press `K` on the current one. Shift-click selects a range where the terminal passes Shift on. Right-click one of them to remove all or to end their sessions. Esc clears the selection.
@@ -776,6 +778,7 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | w or + | Add a worktree |
 | G / V | Filter worktrees / order, groups and details of the list |
 | K | Select several worktrees |
+| Alt+Left / Alt+Right | Back / forward among the places you were at |
 | D | Remove the selected worktree, after a question |
 | P | Open the settings of the current project |
 | Tab | Switch sidebar |

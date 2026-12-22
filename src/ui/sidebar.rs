@@ -262,6 +262,20 @@ fn head(f: &mut Frame, layout: &mut Layout, app: &App, a: Rect) -> Rect {
     end -= 3;
     let arrange = Action::Listing(ListingAction::Menu);
     layout.button(f, cut(line, end, 3), "≡", false, arrange);
+    // Only when there is a way back, so that the line stays quiet.
+    let ways = [app.can_step(-1), app.can_step(1)];
+    if a.width >= 24 && ways.contains(&true) {
+        end -= 6;
+        for (n, (mark, delta)) in [("←", -1), ("→", 1)].into_iter().enumerate() {
+            let area = cut(line, end + 3 * n as u16, 3);
+            if ways[n] {
+                let step = Action::Jump(crate::jump::JumpAction::Step(delta));
+                layout.button(f, area, mark, false, step);
+            } else {
+                row(f, area, 0, format!(" {mark}").fg(palette.rule));
+            }
+        }
+    }
     let ink = if app.focus_right {
         palette.muted
     } else {

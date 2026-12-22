@@ -387,7 +387,7 @@ impl App {
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
             Action::Incoming(a) => a.run(self)?,
-            Action::Jump(a) => a.run(self),
+            Action::Jump(a) => a.run(self)?,
             Action::Forge(a) => a.run(self)?,
             Action::Decisions(a) => a.run(self),
             Action::Resources(a) => a.run(self)?,
