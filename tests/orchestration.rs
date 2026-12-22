@@ -35,6 +35,64 @@ fn worker_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
         .collect()
 }
 
+/// Gives the browser started from the home `root` the list of the machine's fonts.
+/// In an empty home it reads every font first, which can take longer than the
+/// workbench waits for a browser. A browser of the test's own makes the list, and
+/// is quick when an earlier run has.
+fn browser_fonts(root: &Path) {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("browser-fonts");
+    fs::create_dir_all(cache.join(".cache/fontconfig")).unwrap();
+    let lock = fs::File::create(cache.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let browser = std::env::var_os("SUBLINE_CODE_BROWSER").map_or_else(
+        || {
+            let names = [
+                "google-chrome",
+                "chromium",
+                "google-chrome-stable",
+                "chromium-browser",
+            ];
+            let find = |name| {
+                std::env::split_paths(&path)
+                    .map(|dir| dir.join(name))
+                    .find(|p| p.is_file())
+            };
+            names.iter().find_map(find).expect("Chrome or Chromium")
+        },
+        Into::into,
+    );
+    let profile = tempfile::tempdir().unwrap();
+    let mut child = isolated(&cache, browser.to_str().unwrap())
+        .env_remove("XDG_CACHE_HOME")
+        .arg(format!("--user-data-dir={}", profile.path().display()))
+        .args(["--headless", "--no-first-run", "--dump-dom"])
+        .arg("data:text/html,a")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(90);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the browser did not list the fonts");
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    fs::create_dir_all(root.join(".cache")).unwrap();
+    std::os::unix::fs::symlink(
+        cache.join(".cache/fontconfig"),
+        root.join(".cache/fontconfig"),
+    )
+    .unwrap();
+}
+
 #[test]
 #[ignore = "requires subline-terminald and Chrome or Chromium with sandbox support"]
 fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
@@ -44,6 +102,7 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    browser_fonts(root);
     let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
     until(|| root.join("daemon.sock").exists());
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
