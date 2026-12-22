@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     cleanup,
     listing::{self, FILTER as LIMIT, SETTINGS},
+    overlay::Flow,
     remove,
     widgets::{self, Edit},
 };
@@ -230,30 +231,41 @@ impl App {
         if sessions.is_empty() {
             return;
         }
-        let (title, note) = match sessions.len() {
-            1 => (
-                format!("End session {}?", clean(&sessions[0].1)),
-                "Its programs stop. The worktree stays as it is.",
-            ),
-            n => (
-                format!("End {n} sessions?"),
-                "Their programs stop. The worktrees stay as they are.",
-            ),
-        };
+        // One is asked about as on the page Resources.
+        if let [(_, name, _)] = &sessions[..] {
+            let title = format!("End session {}?", clean(name));
+            self.overlay.open(widgets::Confirm {
+                title,
+                note: "Its programs stop. The worktree stays as it is.".into(),
+                items: names,
+                button: "End",
+                run: Box::new(move |app| {
+                    app.end_now(sessions.clone());
+                    Ok(Flow::Close)
+                }),
+            });
+            return;
+        }
+        let title = format!("End {} sessions?", sessions.len());
+        let note = "Their programs stop. The worktrees stay as they are.";
         // It scrolls and takes no answer before every name was on screen.
         let ask = widgets::Ask::new(title, note, names, vec![('e', "End")], |app, choice| {
             if choice.is_some() {
-                let (send, receive) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let ended = remove::end_named(&sessions);
-                    let _ = send.send(ended.map_err(|e| e.to_string()));
-                });
-                app.sending = Some(receive);
-                app.listing.clear_marks();
+                app.end_now(sessions);
             }
             Ok(true)
         });
         self.overlay.open(ask);
+    }
+
+    fn end_now(&mut self, sessions: Vec<remove::Seen>) {
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let ended = remove::end_named(&sessions);
+            let _ = send.send(ended.map_err(|e| e.to_string()));
+        });
+        self.sending = Some(receive);
+        self.listing.clear_marks();
     }
 
     /// Keys for the filter of the list while it is typed. None leaves an event
