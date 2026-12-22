@@ -3,6 +3,7 @@
 pub mod catalog;
 pub mod handoff;
 pub mod launcher;
+pub mod options;
 pub mod resume;
 
 use crate::{

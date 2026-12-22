@@ -66,9 +66,10 @@ impl Dialog {
         let look = entries.clone();
         std::thread::spawn(move || {
             let (agents, _) = catalog::all();
+            let stores = crate::project_settings::Stores::user();
             let plans = look
                 .iter()
-                .map(|e| e.plan(&agents, &running).map(|p| p.note));
+                .map(|e| e.plan(&agents, &running, &stores).map(|p| p.note));
             let _ = tx.send(plans.collect());
         });
         let mut dialog = Self::with(root, entries);

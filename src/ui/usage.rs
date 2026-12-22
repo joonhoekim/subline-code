@@ -83,7 +83,7 @@ pub(super) fn badges(f: &mut Frame, layout: &mut Layout, bar: Rect, usage: Usage
     width
 }
 
-fn local_reset(seconds: u64) -> Option<String> {
+pub(crate) fn local_time(seconds: u64) -> Option<String> {
     let timestamp = libc::time_t::try_from(seconds).ok()?;
     let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers remain valid throughout the call. localtime_r
@@ -193,7 +193,7 @@ pub(crate) fn details(f: &mut Frame, layout: &mut Layout, usage: Usage) -> Rect 
                     field(f, y, 17, "━".repeat(n).fg(color));
                 }
                 field(f, y, used, format!("{:>3}%", value.used).fg(color).bold());
-                if let Some(date) = local_reset(value.reset) {
+                if let Some(date) = local_time(value.reset) {
                     field(f, y, reset, date.fg(p.text));
                     if countdown {
                         field(
@@ -297,7 +297,7 @@ mod tests {
             ] {
                 assert!(text.contains(label), "{label} not found");
             }
-            let date = local_reset(RESET).unwrap();
+            let date = local_time(RESET).unwrap();
             assert_eq!(date.len(), 16);
             assert_eq!(text.matches(&date).count(), 3);
             assert_eq!(layout.hit((0, 0).into()), None);
@@ -315,6 +315,6 @@ mod tests {
         assert_eq!(remaining(1), "1m");
         assert_eq!(remaining(3_601), "1h 01m");
         assert_eq!(remaining(90_000), "1d 01h");
-        assert!(local_reset(u64::MAX).is_none());
+        assert!(local_time(u64::MAX).is_none());
     }
 }

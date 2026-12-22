@@ -5,6 +5,7 @@ use crate::{
         branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
+        room::RoomJob,
     },
     background::{Job, Pace, Reader, Source},
     blame::BlameJob,
@@ -60,6 +61,7 @@ impl Updates {
             Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
+            Reader::<RoomJob>::start(),
         ])
     }
 

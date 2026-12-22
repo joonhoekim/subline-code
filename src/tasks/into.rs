@@ -14,9 +14,19 @@ pub(crate) fn type_line(
     line: &str,
     claim: impl FnOnce() -> Result<bool>,
 ) -> Result<bool> {
-    let mut stream = place::connect(&to.daemon)?;
-    let typed = typing::line(&mut stream, to, Who::Lead(program), line, claim)?;
+    let typed = offer(to, program, line, claim)?;
     Ok(!matches!(typed, Typed::Refused(_)))
+}
+
+/// The same for one that tells the user why nothing was sent.
+pub(crate) fn offer(
+    to: &Place,
+    program: &str,
+    line: &str,
+    claim: impl FnOnce() -> Result<bool>,
+) -> Result<Typed> {
+    let mut stream = place::connect(&to.daemon)?;
+    typing::line(&mut stream, to, Who::Lead(program), line, claim)
 }
 
 /// Type one line and Enter for the agent of a session on behalf of the user,

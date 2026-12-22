@@ -1,6 +1,9 @@
 //! The form for a new or existing worktree.
 use super::{projects::tail, *};
-use crate::add::{Field, Form};
+use crate::{
+    add::{Field, Form},
+    agents::options::NEVER,
+};
 
 pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     let a = f.area();
@@ -221,4 +224,15 @@ fn agent(f: &mut Frame, layout: &mut Layout, form: &Form, area: Rect, focus: boo
         Line::from(name.fg(palette.text)).centered(),
     );
     layout.button(f, cut(area, 17, 3), "›", false, Action::Choice(1));
+    let chosen = form.agent.map(|i| &form.agents[i]);
+    let skips = chosen.zip(form.settings.as_ref());
+    if skips.is_some_and(|(a, s)| s.agent(&a.id).skips(a)) {
+        let rest = cut(area, 21, area.width.saturating_sub(21));
+        row(
+            f,
+            rest,
+            0,
+            crate::tree::fit(NEVER, rest.width).fg(palette.red),
+        );
+    }
 }

@@ -444,10 +444,16 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.wait_for("/new NUMBER TEXT starts");
     telegram.write(CHAT, "/new 1 late", json!({"date": 1}));
     telegram.wait_for("did not listen");
+    // Its model counts there too, and a mode that asks nothing does not.
+    let defaults = root.join("config/slc/defaults.toml");
+    fs::create_dir_all(defaults.parent().unwrap()).unwrap();
+    let text = "[agents.claude]\nmodel = \"m1\"\npermissions = \"skip\"\n";
+    fs::write(defaults, text).unwrap();
     telegram.write(CHAT, "/new 1 fix it", json!({}));
     telegram.wait_for("claude started in");
     until(|| {
-        fs::read_to_string(root.join("started")).is_ok_and(|s| s == "--\nfix it\nno service\n")
+        let started = fs::read_to_string(root.join("started"));
+        started.is_ok_and(|s| s == "--model=m1\n--\nfix it\nno service\n")
     });
     fs::write(root.join("done-lead"), "").unwrap();
     fs::write(root.join("end"), "").unwrap();
