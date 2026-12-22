@@ -58,7 +58,8 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/logs.rs` | Failures and the place of a panic, in the log format of the protocol crate. A message about the user's own input may quote it and is not logged. |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/service.rs`, `src/notify.rs` | Commands that the user's service manager runs, and messages to the user through the terminal's `push` |
-| `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
+| `src/phone.rs` | What may be started from a phone, and the start, for the Telegram bot and for the page of `subline-terminal serve`, which runs `slc phone`. |
+| `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. `turns.rs` keeps the message about an agent's work, `files.rs` moves files. The crate speaks a service's interface through `curl`. |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests, and the changes a user sends to them. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 

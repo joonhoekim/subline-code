@@ -45,6 +45,7 @@ mod overlay;
 mod pages;
 mod panes;
 mod past;
+mod phone;
 mod picker;
 mod pictures;
 mod pointer;

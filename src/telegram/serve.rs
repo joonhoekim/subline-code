@@ -112,5 +112,6 @@ fn look(desk: &Desk) -> Result<()> {
         desk.announce(&account, &Item::Request(request.clone()))?;
         desk.told(&request);
     }
-    Ok(())
+    // Last, as what waits for the user matters more.
+    desk.follow(&account)
 }
