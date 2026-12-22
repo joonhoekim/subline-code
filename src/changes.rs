@@ -2,6 +2,7 @@ mod committed;
 pub mod follow;
 pub mod load;
 pub mod patch;
+pub mod path;
 pub mod view;
 pub mod words;
 

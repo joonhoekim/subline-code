@@ -99,6 +99,13 @@ fn the_file_is_private_and_every_change_starts_from_what_is_saved() {
     let viewed = |hash| run(Op::Viewed(scope.clone(), "a".into(), hash)).unwrap().0;
     assert_eq!(viewed(Some(3)).viewed(&scope, "a".as_ref()), Some(3));
     assert_eq!(viewed(None).viewed.len(), 0);
+    let scope = Scope {
+        dir: OsStr::from_bytes(b"sub\xff").into(),
+        set: Set::Changes,
+    };
+    run(Op::Viewed(scope.clone(), "a".into(), Some(4))).unwrap();
+    let book = read(&p.state, &p.root).unwrap();
+    assert_eq!(book.viewed(&scope, "a".as_ref()), Some(4));
     fs::write(&file, "{").unwrap();
     assert!(run(Op::Remove(vec![5])).is_err());
     assert_eq!(

@@ -31,6 +31,7 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     /// The checkout in a folder of several. Empty for the worktree itself.
+    #[serde(with = "super::path")]
     pub dir: PathBuf,
     pub set: Set,
 }

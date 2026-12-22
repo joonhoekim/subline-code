@@ -11,6 +11,7 @@ use crate::changes::{
     follow::{self, CONTEXT},
     load::Scope,
     patch::{Change, Line},
+    path,
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::PathBuf};
@@ -82,7 +83,7 @@ pub struct Sent {
 pub struct Note {
     pub id: u64,
     /// Relative to the worktree.
-    #[serde(with = "store::path")]
+    #[serde(with = "path")]
     pub path: PathBuf,
     pub side: Side,
     /// The number of the first line, as last seen.
@@ -160,7 +161,7 @@ impl Note {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewed {
     pub scope: Scope,
-    #[serde(with = "store::path")]
+    #[serde(with = "path")]
     pub path: PathBuf,
     pub hash: u64,
 }
@@ -169,7 +170,7 @@ pub struct Viewed {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Book {
     /// The worktree, because the folder has only a hash of it.
-    #[serde(with = "store::path")]
+    #[serde(with = "path")]
     pub root: PathBuf,
     pub last: u64,
     pub notes: Vec<Note>,
