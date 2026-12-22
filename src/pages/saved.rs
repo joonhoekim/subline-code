@@ -1,4 +1,5 @@
 //! A tab in the layout file.
+use crate::changes::load::Scope;
 use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +11,7 @@ pub enum Saved {
         path: PathBuf,
         section: String,
     },
+    Review(Scope),
     Terminal {
         id: u64,
         identity: String,
@@ -27,10 +29,11 @@ pub enum Saved {
 enum Known {
     File(PathBuf),
     Diff { path: PathBuf, section: String },
+    Review(Scope),
     Terminal { id: u64, identity: String },
 }
 
-const KNOWN: [&str; 3] = ["File", "Diff", "Terminal"];
+const KNOWN: [&str; 4] = ["File", "Diff", "Review", "Terminal"];
 
 impl<'de> Deserialize<'de> for Saved {
     fn deserialize<D: de::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
@@ -47,6 +50,7 @@ impl<'de> Deserialize<'de> for Saved {
             match Known::deserialize(value).map_err(de::Error::custom)? {
                 Known::File(path) => Self::File(path),
                 Known::Diff { path, section } => Self::Diff { path, section },
+                Known::Review(scope) => Self::Review(scope),
                 Known::Terminal { id, identity } => Self::Terminal { id, identity },
             },
         )
@@ -67,6 +71,8 @@ mod tests {
         for text in [
             r#"{"File":"src/a.rs"}"#,
             r#"{"Diff":{"path":"a","section":"Staged"}}"#,
+            r#"{"Review":{"dir":"","set":"Branch"}}"#,
+            r#"{"Review":{"dir":"a","set":{"Commit":"0123abcd"}}}"#,
             r#"{"Terminal":{"id":7,"identity":"birth"}}"#,
         ] {
             let saved: Saved = serde_json::from_str(text).unwrap();
@@ -80,6 +86,7 @@ mod tests {
         }
         for text in [
             r#"{"File":3}"#,
+            r#"{"Review":{"dir":"","set":"Other"}}"#,
             r#"{"Terminal":{"id":7}}"#,
             r#"{"Diff":{"path":"a","section":"Staged","more":1}}"#,
             r#"{"Task":1,"File":"a"}"#,

@@ -18,13 +18,16 @@ const MAX_LINES: usize = 8192;
 const MAX_TOKENS: usize = 32768;
 
 #[derive(Debug, Default)]
-pub(super) struct Highlight {
+pub(crate) struct Highlight {
+    /// False when the language has no grammar here.
+    known: bool,
     starts: Vec<u32>,
     tokens: Vec<Token>,
 }
 
 impl Highlight {
-    pub(super) fn new(path: &Path, lines: &[String]) -> Self {
+    /// Classify the lines up to a limit. `covered` tells how many that were.
+    pub(crate) fn new<S: AsRef<str>>(path: &Path, lines: impl IntoIterator<Item = S>) -> Self {
         let name = match path.file_name().and_then(|s| s.to_str()) {
             Some("Cargo.lock") => "toml",
             Some(".bashrc" | ".zshrc") => "bash",
@@ -43,7 +46,8 @@ impl Highlight {
         // multiline token keeps its style even when its start is off screen.
         let mut source = String::new();
         let mut starts = Vec::new();
-        for line in lines.iter().take(MAX_LINES) {
+        for line in lines.into_iter().take(MAX_LINES) {
+            let line = line.as_ref();
             if line.len() > MAX_LINE || source.len() + line.len() + 1 > MAX_BYTES {
                 break;
             }
@@ -61,12 +65,24 @@ impl Highlight {
             }
             tokens.len() < MAX_TOKENS
         });
-        Self { starts, tokens }
+        Self {
+            known: true,
+            starts,
+            tokens,
+        }
+    }
+
+    pub(crate) fn known(&self) -> bool {
+        self.known
+    }
+
+    pub(crate) fn covered(&self) -> usize {
+        self.starts.len()
     }
 
     // Recolour only the graphemes that fit. Splitting text into spans before
     // clipping could let the next span appear in place of a clipped wide glyph.
-    pub(super) fn paint(
+    pub(crate) fn paint(
         &self,
         buffer: &mut Buffer,
         row: Rect,

@@ -1,7 +1,6 @@
 //! Type to narrow a list of rows by fuzzy matching. The dialog supplies the
 //! text of each row and gets back its position. Only rows on screen are drawn,
 //! and a longer query searches only what the shorter one found.
-#![allow(dead_code)] // No dialog searches rows of its own yet.
 use super::{Edit, List, TextField};
 use crate::{Action, theme, ui::Layout};
 use crossterm::event::{Event, KeyModifiers, MouseEventKind};
@@ -59,6 +58,7 @@ impl Finder {
         self.list.reset(index.unwrap_or(0));
     }
 
+    #[allow(dead_code)] // For a list whose rows depend on the query.
     pub fn query(&self) -> &str {
         &self.query
     }

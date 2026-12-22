@@ -5,6 +5,7 @@ mod commands;
 pub mod files;
 mod input;
 pub mod projects;
+pub mod review;
 mod run;
 pub mod sessions;
 pub mod tabs;
@@ -16,6 +17,7 @@ pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
 pub use projects::ProjectAction;
+pub use review::ReviewAction;
 pub use run::run;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
@@ -26,13 +28,13 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{files, projects, review, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
-    add, catalog, context_menu, dock, editor,
+    add, catalog, context_menu, diff, dock, editor,
     live::{self, Live},
-    overlay, panes, picker, pointer, registry, saved,
+    notes, overlay, panes, picker, pointer, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -56,6 +58,7 @@ pub enum Action {
     Sessions(SessionAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Review(ReviewAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -84,6 +87,7 @@ impl Action {
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
+            Action::Review(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
@@ -126,7 +130,8 @@ pub struct App {
     pub pending: Option<(u64, Instant)>,
     pub starting: Option<Receiver<io::Result<u64>>>,
     pub preview_at: Instant,
-    pub diff: Vec<String>,
+    pub diffs: diff::Diffs,
+    pub notes: notes::state::Notes,
     pub layout: ui::Layout,
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
@@ -186,7 +191,8 @@ impl App {
             pending: None,
             starting: None,
             preview_at: Instant::now(),
-            diff: vec![],
+            diffs: Default::default(),
+            notes: Default::default(),
             layout: ui::Layout::default(),
             feedback: Default::default(),
             drag: None,
@@ -223,6 +229,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Review(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -249,6 +256,7 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         self.poll_tools()
+            || self.poll_notes()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

@@ -3,7 +3,7 @@ use super::*;
 use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind};
 use std::time::{Duration, Instant};
 
-fn tint(base: Color, ink: Color, percent: u16) -> Option<Color> {
+pub(crate) fn tint(base: Color, ink: Color, percent: u16) -> Option<Color> {
     let (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) = (base, ink) else {
         return None;
     };

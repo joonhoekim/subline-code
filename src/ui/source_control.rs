@@ -4,7 +4,8 @@ use crate::{changes::view::Node, tree};
 pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
     let bar = strip(layout.right, 1);
     let tree = app.current().change_tree;
-    let width = (bar.width.saturating_sub(5) / 2).min(9);
+    let review = if bar.width >= 32 { 10 } else { 8 };
+    let width = (bar.width.saturating_sub(review + 4) / 2).min(9);
     for (i, name) in ["List", "Tree"].into_iter().enumerate() {
         let mode = i == 1;
         layout.button(
@@ -15,6 +16,9 @@ pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
             Action::Changes(ChangeAction::Tree(mode)),
         );
     }
+    let slot = cut(bar, bar.width.saturating_sub(review + 3), review);
+    let all = Action::Review(crate::app::ReviewAction::Choose);
+    layout.button(f, slot, "Review", false, all);
 }
 
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
@@ -91,7 +95,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) {
                     Action::Changes(ChangeAction::Fold(line))
                 };
                 layout.add(area, action);
-                path_row(f, w, area, line, marked);
+                path_row(f, app, area, line, marked);
             }
         }
     }
@@ -167,7 +171,8 @@ fn heading(
     }
 }
 
-fn path_row(f: &mut Frame, w: &Worktree, area: Rect, line: usize, marked: bool) {
+fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
+    let w = app.current();
     let p = theme::get();
     let rows = w.change_rows();
     let entry = &rows.lines[line];
@@ -180,6 +185,7 @@ fn path_row(f: &mut Frame, w: &Worktree, area: Rect, line: usize, marked: bool) 
     } else {
         "  ".into()
     };
+    let mut marks = String::new();
     let (name, glyph) = if let Node::Directory(dir) = &entry.node {
         (label(dir), if entry.folded { "▸ " } else { "▾ " })
     } else {
@@ -204,11 +210,15 @@ fn path_row(f: &mut Frame, w: &Worktree, area: Rect, line: usize, marked: bool) 
             0,
             Line::from(format!("{} ", item.status).fg(ink)).right_aligned(),
         );
+        let notes = app.book().open().filter(|n| n.path == *path).count();
+        if notes > 0 {
+            marks = format!(" ●{notes}");
+        }
         (name, if w.change_tree { "─ " } else { "" })
     };
     let width = area
         .width
-        .saturating_sub((glyph.width() + guide.width() + 4) as u16);
+        .saturating_sub((glyph.width() + guide.width() + marks.width() + 4) as u16);
     row(
         f,
         area,
@@ -221,6 +231,7 @@ fn path_row(f: &mut Frame, w: &Worktree, area: Rect, line: usize, marked: bool) 
                 p.muted
             }),
             tree::fit(&name, width).fg(color),
+            marks.fg(p.gold),
         ]),
     );
 }

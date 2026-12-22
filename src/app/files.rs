@@ -23,7 +23,7 @@ pub const WRAP: Command = Command {
     key: "Ctrl+Shift+G",
     // Legacy terminals encode Ctrl+Shift+G as Ctrl+G.
     bindings: &[ctrl('g').once(), ctrl('G').once()],
-    help: HelpRow::Group(|_| ("Ctrl+Shift+G", "Toggle word wrap in a file")),
+    help: HelpRow::Group(|_| ("Ctrl+Shift+G", "Toggle word wrap in a file or diff")),
     action: |app| open_file(app).map(|i| Action::Files(FileAction::Wrap(i))),
     available: |app| open_file(app).is_some(),
 };
@@ -31,7 +31,7 @@ pub const PAN_LEFT: Command = Command {
     name: "Pan file left",
     key: "Ctrl+←",
     bindings: &[alt_key(Key::Left, KeyModifiers::CONTROL)],
-    help: HelpRow::Group(|_| ("Ctrl+←→", "Pan file horizontally · Shift+wheel")),
+    help: HelpRow::Group(|_| ("Ctrl+←→", "Pan file or diff · Shift+wheel")),
     action: |app| open_file(app).map(|i| Action::Files(FileAction::Pan(i, -8))),
     available: |app| open_file(app).is_some(),
 };

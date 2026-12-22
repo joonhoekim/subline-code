@@ -1,17 +1,20 @@
 mod committed;
+pub mod follow;
+pub mod load;
+pub mod patch;
 pub mod view;
+pub mod words;
 
 use std::{
     ffi::OsStr,
-    io::Read,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
 };
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum Kind {
     Conflicts,
@@ -32,7 +35,7 @@ impl Kind {
 }
 
 // A path can have a different patch in each section of one checkout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub path: PathBuf,
     pub kind: Kind,
@@ -164,43 +167,6 @@ impl Report {
             Some(start..range.start)
         })
     }
-
-    pub fn diff(&self, root: &Path, key: &Key) -> Result<Vec<String>, String> {
-        const MISSING: &str = "No remaining changes";
-        if let Some(error) = &self.error {
-            return Err(error.clone());
-        }
-        if self.groups.is_empty() {
-            let item = self
-                .items
-                .iter()
-                .find(|item| &item.key == key)
-                .ok_or(MISSING)?;
-            return diff(root, item);
-        }
-        let group = self
-            .groups
-            .iter()
-            .find(|g| key.path.starts_with(&g.dir))
-            .ok_or(MISSING)?;
-        if let Some(error) = &group.error {
-            return Err(error.clone());
-        }
-        let item = self.items[group.range.clone()]
-            .iter()
-            .find(|item| &item.key == key)
-            .ok_or(MISSING)?;
-        if Some(checkout(root, &group.dir)?) != group.checkout {
-            return Err("Git checkout changed".into());
-        }
-        let mut change = item.clone();
-        change.key.path = key
-            .path
-            .strip_prefix(&group.dir)
-            .map_err(|_| MISSING)?
-            .to_owned();
-        diff(&root.join(&group.dir), &change)
-    }
 }
 
 fn git(root: &Path) -> Command {
@@ -292,110 +258,6 @@ fn list_with_prefix(root: &Path, prefix: &[u8]) -> Result<Vec<Change>, String> {
     changes.sort_by_key(|c| c.key.kind);
     changes.extend(committed::list(root, prefix));
     Ok(changes)
-}
-
-fn diff(root: &Path, change: &Change) -> Result<Vec<String>, String> {
-    let path = &change.key.path;
-    if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err("Expected a relative file path".into());
-    }
-    let mut parent = root.to_owned();
-    for component in path.parent().unwrap().components() {
-        parent.push(component);
-        if parent.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-            return Err("Expected a directory in the project".into());
-        }
-    }
-    let mut lines = Vec::new();
-    if change.status == "??" {
-        // --no-index accepts filesystem paths and can recurse into directories.
-        let file = root.join(path);
-        let kind = file
-            .symlink_metadata()
-            .map_err(|e| e.to_string())?
-            .file_type();
-        if !(kind.is_file() || kind.is_symlink())
-            || !file
-                .parent()
-                .unwrap()
-                .canonicalize()
-                .map_err(|e| e.to_string())?
-                .starts_with(root.canonicalize().map_err(|e| e.to_string())?)
-        {
-            return Err("Expected a file in the project".into());
-        }
-        let name = if path == Path::new("-") {
-            Path::new("./-")
-        } else {
-            path
-        };
-        patch(root, name, &["--no-index", "--", "/dev/null"], &mut lines)?;
-    } else {
-        match change.key.kind {
-            Kind::Committed => {
-                let comparison = change.comparison.as_ref().ok_or("Comparison unavailable")?;
-                patch(
-                    root,
-                    path,
-                    &[&comparison.base, &comparison.head, "--"],
-                    &mut lines,
-                )?;
-            }
-            Kind::Staged => patch(root, path, &["--cached", "--"], &mut lines)?,
-            Kind::Changes | Kind::Conflicts => patch(root, path, &["--"], &mut lines)?,
-        }
-    }
-    Ok(lines)
-}
-
-fn patch(root: &Path, path: &Path, args: &[&str], lines: &mut Vec<String>) -> Result<(), String> {
-    const LIMIT: usize = 256 * 1024;
-    let mut cmd = git(root);
-    cmd.args([
-        "diff",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-        "--patch",
-    ]);
-    let mut child = cmd
-        .args(args)
-        .arg(path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut bytes);
-    let truncated = bytes.len() > LIMIT;
-    if truncated || read.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    read.map_err(|e| e.to_string())?;
-    let different = args.contains(&"--no-index") && status.code() == Some(1);
-    if !truncated && !status.success() && !different {
-        return Err(format!("git diff failed ({status})"));
-    }
-    bytes.truncate(LIMIT);
-    let text = String::from_utf8_lossy(&bytes);
-    let mut rows = text.lines();
-    lines.extend(
-        rows.by_ref()
-            .take(8192)
-            .map(|s| s.replace('\t', "    ").replace(char::is_control, "�")),
-    );
-    if truncated || rows.next().is_some() {
-        lines.push("… Diff truncated".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -525,7 +387,8 @@ mod tests {
         assert!(!patch.iter().any(|s| s.contains("unrelated")));
         assert_eq!(changes[1].status, "D");
         assert!(
-            diff(&root, &changes[1])
+            report
+                .diff(&root, &changes[1].key)
                 .unwrap()
                 .iter()
                 .any(|s| s == "-unrelated")
@@ -544,16 +407,20 @@ mod tests {
         let path = Path::new(OsStr::from_bytes(b"dir/a b\n\xff"));
         fs::write(
             root.join(path),
-            format!("hello\x1b[31m\n{}", "x".repeat(600_000)),
+            format!("hello\x1b[31m\n{}", "x\n".repeat(210_000)),
         )
         .unwrap();
         let changes = list(root).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].key.path, path);
         assert_eq!(changes[0].status, "??");
-        let patch = diff(root, &changes[0]).unwrap();
-        assert!(patch.iter().any(|s| s.starts_with("+hello")));
-        assert!(patch.iter().all(|s| !s.contains(char::is_control)));
-        assert_eq!(patch.last().unwrap(), "… Diff truncated");
+        let report = scan(root, None);
+        let target = load::Target::File(changes[0].key.clone());
+        let patch = report.load(root, &target, None).unwrap().unwrap().patch;
+        let text = patch.text();
+        assert!(text[0].starts_with("+hello"));
+        assert!(text.iter().all(|s| !s.contains(char::is_control)));
+        assert!(patch.truncated);
+        assert_eq!(text.len(), 200_000);
     }
 }

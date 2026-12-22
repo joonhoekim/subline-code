@@ -83,7 +83,11 @@ pub fn run(
         if !app.trees.is_empty() {
             previews.schedule(&mut app);
         }
-        let wait = if app.attached { 25 } else { 160 };
+        let wait = if app.attached || app.is_waiting() {
+            25
+        } else {
+            160
+        };
         let mut timeout = app.feedback.timeout(Duration::from_millis(wait));
         if let Some(deadline) = app.layout.next_frame {
             timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
@@ -97,6 +101,7 @@ pub fn run(
                     if let Some(layout) = &mut store {
                         layout.save(&mut app)?;
                     }
+                    app.notes.finish();
                     return Ok(());
                 }
                 Err(err) => {

@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction, ViewAction,
-    WorktreeAction, command,
+    ChangeAction, FileAction, ProjectAction, ReviewAction, SessionAction, TabAction, ToolAction,
+    ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -200,6 +200,10 @@ impl App {
                         command::files::EDIT.name,
                         Run(Action::Files(FileAction::Edit(i))),
                     );
+                    add(
+                        command::review::NOTE.name,
+                        Run(Action::Review(ReviewAction::Note(i))),
+                    );
                     add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
                 }
@@ -246,8 +250,25 @@ impl App {
                     );
                 }
             },
+            Some(Action::Review(action)) => {
+                let (tab, row) = match action {
+                    ReviewAction::Point(tab, row, _) => (tab, Some(row)),
+                    ReviewAction::Menu(tab) => (tab, None),
+                    _ => return None,
+                };
+                pages.push(w.tabs.get(tab)?.page.clone());
+                for (label, action) in self.diff_menu(tab, row) {
+                    add(label, Run(action));
+                }
+            }
             Some(Action::Changes(ChangeAction::Fold(line))) => {
                 let row = w.change_rows().lines.get(line)?;
+                if self.section(line).is_some() {
+                    add(
+                        "Review all",
+                        Run(Action::Review(ReviewAction::Section(line))),
+                    );
+                }
                 pages.push(Page::Diff(w.changes.items.get(row.index)?.key.clone()));
                 add(
                     if row.folded { "Expand" } else { "Collapse" },

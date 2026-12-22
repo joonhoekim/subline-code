@@ -2,7 +2,7 @@
 use super::{Page, Saved, saved::relative};
 use crate::{
     Action, App, Worktree,
-    app::{FileAction, command},
+    app::{FileAction, ReviewAction, command},
     files::Preview,
     panes::Passive,
     sessions::clean,
@@ -50,6 +50,10 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         control(5, "Edit", true, Action::Files(FileAction::Edit(index)));
     } else {
         control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
+    }
+    if !compact {
+        let note = Action::Review(ReviewAction::Note(index));
+        control(6, "Note", false, note);
     }
     if let Some(file) = app.file_preview(index) {
         let wrap = file.view().wrap;

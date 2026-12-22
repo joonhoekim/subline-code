@@ -1,7 +1,8 @@
 mod highlight;
 mod text;
 
-pub use text::TextView;
+pub(crate) use highlight::Highlight;
+pub use text::{TextView, breaks};
 
 use std::{
     cell::Cell,
@@ -28,7 +29,7 @@ use unicode_width::UnicodeWidthStr;
 pub const WRAP: Setting = Setting {
     key: "wrap_files",
     name: "Word wrap",
-    description: "Wrap long lines in newly opened files. Existing tabs keep their view.",
+    description: "Wrap long lines in newly opened files and diffs. Existing tabs keep their view.",
     kind: Kind::Switch,
     default: 0,
 };

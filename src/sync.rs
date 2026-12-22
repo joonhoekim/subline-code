@@ -2,10 +2,11 @@
 use crate::{
     App, Page, Panel,
     background::{Job, Pace, Reader, Source},
-    changes,
+    changes::{self, load::Target},
+    diff::{Document, scope::Scopes},
     files::{FileStamp, Listing, Preview, TreeWatch},
+    notes::state::NotesJob,
     panes::Passive,
-    sessions::clean,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -15,7 +16,11 @@ pub struct Updates(Vec<Box<dyn Source>>);
 
 impl Updates {
     pub fn start() -> Self {
-        Self(vec![Reader::<FileJob>::start(), Reader::<GitJob>::start()])
+        Self(vec![
+            Reader::<FileJob>::start(),
+            Reader::<GitJob>::start(),
+            Reader::<NotesJob>::start(),
+        ])
     }
 
     pub fn tick(&mut self, app: &mut App) -> bool {
@@ -140,14 +145,40 @@ struct GitJob {
     generation: u64,
     root: PathBuf,
     children: Option<Vec<PathBuf>>,
-    diffs: Vec<(usize, changes::Key)>,
+    /// Each with what it showed last.
+    diffs: Vec<(Target, Option<u64>)>,
+    asked: u64,
 }
 
 struct GitUpdate {
     generation: u64,
+    root: PathBuf,
     children: Option<Vec<PathBuf>>,
     changes: changes::Report,
-    diffs: Vec<(usize, changes::Key, Vec<String>)>,
+    diffs: Vec<(Target, Result<Option<Document>, String>)>,
+    asked: u64,
+}
+
+/// The diffs on screen that can change or are not there yet.
+fn diffs(app: &App) -> impl Iterator<Item = (Target, Option<u64>)> {
+    let root = &app.current().tree.root;
+    panes(app).filter_map(move |(_, page)| {
+        let target = page.target()?;
+        let old = app.diffs.get(root, &target).and_then(|view| view.raw());
+        (old.is_none() || !target.fixed()).then_some((target, old))
+    })
+}
+
+impl App {
+    /// Whether something the user asked for is about to arrive.
+    pub fn is_waiting(&self) -> bool {
+        self.notes.saving()
+            || !self.trees.is_empty()
+                && diffs(self).any(|(target, _)| {
+                    let root = &self.current().tree.root;
+                    self.diffs.get(root, &target).is_none()
+                })
+    }
 }
 
 impl Job for GitJob {
@@ -155,24 +186,24 @@ impl Job for GitJob {
     const PACE: Pace = Pace::fixed(Duration::from_secs(3));
 
     fn urgent(app: &App) -> bool {
-        app.trees
-            .get(app.selected)
-            .is_some_and(|w| w.changes_requested)
+        let Some(w) = app.trees.get(app.selected) else {
+            return false;
+        };
+        let new = |t: &Target| app.diffs.get(&w.tree.root, t).is_none();
+        w.changes_requested
+            || diffs(app).any(|(target, _)| app.diffs.is_requested() || new(&target))
     }
 
     fn visible(app: &App) -> Option<Self> {
         let w = app.trees.get(app.selected)?;
-        let diffs: Vec<_> = panes(app)
-            .filter_map(|(i, page)| match page {
-                Page::Diff(path) => Some((i, path.clone())),
-                _ => None,
-            })
-            .collect();
-        (visible(app, Panel::Changes) || !diffs.is_empty()).then(|| Self {
+        let diffs: Vec<_> = diffs(app).collect();
+        let choosing = app.overlay.is::<Scopes>();
+        (visible(app, Panel::Changes) || choosing || !diffs.is_empty()).then(|| Self {
             generation: w.files.generation(),
             root: w.tree.root.clone(),
             children: w.git_children(&app.trees),
             diffs,
+            asked: app.diffs.asked(),
         })
     }
 
@@ -181,18 +212,18 @@ impl Job for GitJob {
         let diffs = self
             .diffs
             .into_iter()
-            .map(|(i, path)| {
-                let lines = changes
-                    .diff(&self.root, &path)
-                    .unwrap_or_else(|e| vec![clean(&e)]);
-                (i, path, lines)
+            .map(|(target, old)| {
+                let found = changes.load(&self.root, &target, old);
+                (target, found.map(|new| new.map(Document::new)))
             })
             .collect();
         GitUpdate {
             generation: self.generation,
+            root: self.root,
             children: self.children,
             changes,
             diffs,
+            asked: self.asked,
         }
     }
 
@@ -203,30 +234,39 @@ impl Job for GitJob {
 
 impl GitUpdate {
     fn apply(self, app: &mut App) -> bool {
-        if app.current().files.generation() != self.generation
-            || !GitJob::visible(app).is_some_and(|job| job.children == self.children)
-        {
+        if app.current().tree.root != self.root {
             return false;
         }
-        let mut changed = app.current_mut().set_changes(self.changes);
-        for (index, path, lines) in self.diffs {
-            if !panes(app)
-                .any(|(i, page)| i == index && matches!(page, Page::Diff(p) if p == &path))
-            {
+        app.diffs.answered(self.asked);
+        let mut changed = false;
+        // A diff has its own identity. A folder toggled meanwhile does not
+        // make it wrong.
+        for (target, found) in self.diffs {
+            let mut tabs = app.current().tabs.iter();
+            let tab = tabs.find(|t| t.page.target().as_ref() == Some(&target));
+            let Some(top) = tab.map(|t| t.top) else {
                 continue;
-            }
-            if app.current().active == Some(index) {
-                if app.diff != lines {
-                    app.diff = lines;
-                    changed = true;
-                }
-            } else if !matches!(app.passive.get(&index), Some(Passive::Diff(d)) if d == &lines) {
-                app.passive.insert(index, Passive::Diff(lines));
-                changed = true;
-            }
+            };
+            let book = app.book().clone();
+            let new = app.diffs.install(&self.root, &target, found, top, &book);
+            changed |= new && panes(app).any(|(_, page)| page.target().as_ref() == Some(&target));
+        }
+        if changed {
+            app.apply_viewed();
+        }
+        if app.current().files.generation() == self.generation
+            && app.current().git_children(&app.trees) == self.children
+        {
+            changed |= app.current_mut().set_changes(self.changes);
         }
         changed
     }
+}
+
+/// Run the Git reader once and wait for it.
+#[cfg(test)]
+pub fn read_git(app: &mut App) -> bool {
+    GitJob::visible(app).is_some_and(|job| job.read().apply(app))
 }
 
 #[cfg(test)]
@@ -318,10 +358,8 @@ mod tests {
         fs::write(root.join("beta/file"), "updated").unwrap();
         assert!(read(&app).apply(&mut app));
         assert_eq!(app.current().change, 2);
-        assert!(
-            matches!(app.passive.get(&0),Some(Passive::Diff(d)) if d.iter().any(|s| s == "+first"))
-        );
-        assert!(app.diff.iter().any(|s| s == "+updated"));
+        assert!(app.shown_patch(0).iter().any(|s| s == "+first"));
+        assert!(app.shown_patch(1).iter().any(|s| s == "+updated"));
         let stale = read(&app);
         init("gamma");
         app.rediscover().unwrap();
@@ -329,7 +367,7 @@ mod tests {
         fs::remove_file(root.join("beta/file")).unwrap();
         assert!(read(&app).apply(&mut app));
         assert_eq!(app.current().changes.groups.len(), 3);
-        assert_eq!(app.diff, ["No remaining changes"]);
+        assert_eq!(app.shown_patch(1), ["No remaining changes"]);
     }
 
     #[test]
@@ -356,10 +394,10 @@ mod tests {
         fs::write(root.join("z"), "next").unwrap();
         assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
         assert_eq!(app.current().change, 1);
-        assert!(app.diff.iter().any(|line| line == "+next"));
+        assert!(app.shown_patch(0).iter().any(|line| line == "+next"));
         fs::remove_file(root.join("z")).unwrap();
         assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
-        assert_eq!(app.diff, ["No remaining changes"]);
+        assert_eq!(app.shown_patch(0), ["No remaining changes"]);
         let stale = GitJob::visible(&app).unwrap().read();
         app.layout.geometry.panes.clear();
         assert!(!stale.apply(&mut app));

@@ -30,11 +30,11 @@ fn changes_staged_and_committed_open_three_different_patches_for_one_file() {
     {
         click(&mut app, Action::View(ViewAction::Open(i)));
         assert_eq!(app.current().tabs.len(), i + 1);
-        assert!(app.diff.contains(&format!("-{old}")));
-        assert!(app.diff.contains(&format!("+{new}")));
+        assert!(app.patch().contains(&format!("-{old}")));
+        assert!(app.patch().contains(&format!("+{new}")));
     }
     click(&mut app, Action::Tabs(TabAction::Select(0)));
-    assert!(app.diff.contains(&"+working".to_string()));
+    assert!(app.patch().contains(&"+working".to_string()));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
         app.current().page(),
         Some(&Page::Diff("omega/shared.rs".into()))
     );
-    assert!(app.diff.iter().any(|s| s == "+last"));
+    assert!(app.patch().iter().any(|s| s == "+last"));
     click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(
         app.current().page(),
@@ -108,7 +108,7 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
             kind: crate::changes::Kind::Staged
         }))
     );
-    assert!(app.diff.iter().any(|s| s == "+first"));
+    assert!(app.patch().iter().any(|s| s == "+first"));
     assert_eq!(app.current().tabs.len(), 2);
     assert_eq!(app.selected, 0);
 }
@@ -181,7 +181,7 @@ fn changes_tree_preserves_diff_selection_and_separate_section_folds() {
     click(&mut app, Action::Changes(ChangeAction::Tree(true)));
     let panel = app.layout.right;
     click(&mut app, Action::View(ViewAction::Open(0)));
-    assert!(app.diff.iter().any(|line| line == "-index"));
+    assert!(app.patch().iter().any(|line| line == "-index"));
     // Collapse src/ui for the deletion. Staged and committed use the same path.
     key(&mut app, Key::Backspace);
     draw(&mut app, 120, 24);
@@ -189,8 +189,8 @@ fn changes_tree_preserves_diff_selection_and_separate_section_folds() {
     assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(visible(&app, panel, Action::View(ViewAction::Open(2))));
     click(&mut app, Action::View(ViewAction::Open(2)));
-    assert!(app.diff.iter().any(|line| line == "+branch"));
-    let patch = app.diff.clone();
+    assert!(app.patch().iter().any(|line| line == "+branch"));
+    let patch = app.patch();
     let diff = app.current().page().cloned();
     click(&mut app, Action::Changes(ChangeAction::Fold(0)));
     click(&mut app, Action::Changes(ChangeAction::Tree(false)));
@@ -206,7 +206,7 @@ fn changes_tree_preserves_diff_selection_and_separate_section_folds() {
     assert!(!visible(&app, panel, Action::View(ViewAction::Open(0))));
     assert!(visible(&app, panel, Action::View(ViewAction::Open(2))));
     assert_eq!(app.current().page(), diff.as_ref());
-    assert_eq!(app.diff, patch);
+    assert_eq!(app.patch(), patch);
     fs::write(root.join("another"), "new").unwrap();
     app.current_mut().refresh_changes();
     let w = app.current();
@@ -247,7 +247,7 @@ fn changes_tree_uses_checkout_relative_folders_and_keeps_terminal_focus() {
     assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.attached);
     click(&mut app, Action::View(ViewAction::Open(1)));
-    assert!(app.diff.iter().any(|line| line == "+beta"));
+    assert!(app.patch().iter().any(|line| line == "+beta"));
     assert_eq!(
         app.current().page(),
         Some(&Page::Diff("beta/src/file.rs".into()))

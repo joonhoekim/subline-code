@@ -55,7 +55,7 @@ fn display_name(s: &wire::SessionInfo) -> String {
 
 // Conversation records survive respawns. A foreground program or a current
 // report identifies a live agent even when there is no transcript.
-fn agent_program(s: &wire::SessionInfo) -> Option<String> {
+pub(crate) fn agent_program(s: &wire::SessionInfo) -> Option<String> {
     if let Some(program) = s.program.as_deref().and_then(|p| p.rsplit('/').next())
         && activity::agent(program)
     {

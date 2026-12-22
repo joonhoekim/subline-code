@@ -21,17 +21,17 @@ fn switching_trees_restores_tabs_and_inspectors_by_root() {
     click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
     click(&mut app, Action::View(ViewAction::Open(0)));
     assert_eq!(app.current().tabs.len(), 2);
-    assert!(app.diff.iter().any(|s| s == "+topic only"));
+    assert!(app.patch().iter().any(|s| s == "+topic only"));
     click(&mut app, Action::Worktrees(WorktreeAction::Switch(0)));
     assert!(app.current().tabs.is_empty());
     assert_eq!(app.current().panel, Panel::Files);
-    assert!(app.diff.is_empty());
+    assert!(app.patch().is_empty());
     click(&mut app, Action::View(ViewAction::Open(0)));
     click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
     click(&mut app, Action::Worktrees(WorktreeAction::Switch(1)));
     assert_eq!(app.current().panel, Panel::Changes);
     assert_eq!(app.current().active, Some(1));
-    assert!(app.diff.iter().any(|s| s == "+topic only"));
+    assert!(app.patch().iter().any(|s| s == "+topic only"));
     click(&mut app, Action::Tabs(TabAction::Select(0)));
     assert_eq!(
         app.current().files.path(),
@@ -53,5 +53,5 @@ fn switching_trees_restores_tabs_and_inspectors_by_root() {
     );
     key(&mut app, Key::Char('3'));
     key(&mut app, Key::Enter);
-    assert!(app.diff.iter().any(|s| s == "+main only"));
+    assert!(app.patch().iter().any(|s| s == "+main only"));
 }
