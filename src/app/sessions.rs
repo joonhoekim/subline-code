@@ -41,8 +41,8 @@ pub const TEAMS: Command = Command {
 };
 pub const NEW: Command = Command {
     name: "New shell",
-    key: "N",
-    bindings: &[char('N')],
+    key: "T",
+    bindings: &[char('T')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Sessions(SessionAction::New)),
     available: |_| true,

@@ -24,8 +24,8 @@ pub enum QuickAction {
 
 pub const QUICK: Command = Command {
     name: "Quick commands",
-    key: "C",
-    bindings: &[char('C')],
+    key: "E",
+    bindings: &[char('E')],
     help: HelpRow::Own,
     action: |_| Some(Action::Quick(QuickAction::Open)),
     available: |_| true,

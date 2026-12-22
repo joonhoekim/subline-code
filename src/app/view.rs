@@ -193,6 +193,7 @@ impl ViewAction {
                 app.remember();
                 app.wide = false;
                 app.focus_right = false;
+                app.diffs.focus = false;
                 app.current_mut().clear_marks();
                 app.current_mut().active = None;
                 app.load()?;
@@ -211,10 +212,21 @@ impl App {
         Ok(())
     }
 
+    /// Open a page, or go to its tab. A new tab starts with the preferences.
+    pub fn open_page(&mut self, page: Page) {
+        let mut view = crate::files::TextView::default();
+        if let Page::File(path) = &page {
+            view = crate::files::first_view(&self.preferences, path);
+        } else if page.target().is_some() {
+            view.wrap = self.preferences.on(&crate::files::WRAP);
+            view.split = self.preferences.on(&crate::diff::SPLIT);
+        }
+        self.current_mut().open_as(page, view);
+    }
+
     pub fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
-        let preferences = self.preferences;
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
@@ -252,22 +264,17 @@ impl App {
                 Page::Diff(c.key.clone())
             }
         };
-        let view = match &page {
-            Page::File(path) => crate::files::first_view(&preferences, path),
-            _ => Default::default(),
-        };
-        w.open_as(page, view);
+        self.open_page(page);
         self.load()
     }
 
     /// Scroll the active tab by keyboard. A terminal has the wheel for that.
     pub fn scroll(&mut self, delta: i32) {
-        let height = self.layout.body.height;
         if let Some(i) = self.current().active
             && self.terminal().is_none()
         {
             let page = self.current().tabs[i].page.clone();
-            page.scroll(self, i, height, delta);
+            page.scroll(self, i, self.layout.body.height, delta);
         }
     }
 }

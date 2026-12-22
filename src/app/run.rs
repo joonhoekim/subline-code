@@ -104,6 +104,7 @@ pub fn run(
                     if let Some(layout) = &mut store {
                         layout.save(&mut app)?;
                     }
+                    app.notes.finish();
                     return Ok(());
                 }
                 Err(err) => {

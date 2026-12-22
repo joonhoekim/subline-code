@@ -22,7 +22,7 @@ Run `slc --layout review` to save a window's tabs, split positions and sidebars.
 
 Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project.
 
-In **Overview**, click **New shell**, **Browse files** or **Saved**, or select a session to resume it. For a folder, the **Repositories** list below the sessions opens each child repository's main checkout when there is room to display it.
+In **Overview**, click **New session**, **Browse files** or **Saved**, or select a session to resume it. For a folder, the **Repositories** list below the sessions opens each child repository's main checkout when there is room to display it.
 
 Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
 
@@ -177,7 +177,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 ### Starting an agent
 
-Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `N` or choose **New shell** in a context menu to open a shell directly.
+Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `T` or choose **New shell** in a context menu to open a shell directly.
 
 The workbench knows Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor Agent, Amp, Aider, Goose, Qwen Code, Crush and Droid. The first prompt is an argument of the program, so nothing is typed into the session. Copilot CLI, Amp, Aider, Goose and Crush take their first prompt after they start. If a program ends within ten seconds, the status line shows its command so that you can run it in a shell and read the error.
 
@@ -205,7 +205,7 @@ An entry with the `id` of a known agent changes only the fields it names. `promp
 
 ### Quick commands
 
-A quick command is a named text, such as a build, a test or a prompt. Press `C`, click **Quick** in the status bar or choose **Quick commands** in a context menu. Type to search and press Enter to run one. **New**, **Edit**, **Delete** and the arrows change the list. Each command belongs to all projects or to one, and goes to one of three places:
+A quick command is a named text, such as a build, a test or a prompt. Press `E`, click **Quick** in the status bar or choose **Quick commands** in a context menu. Type to search and press Enter to run one. **New**, **Edit**, **Delete** and the arrows change the list. Each command belongs to all projects or to one, and goes to one of three places:
 
 - **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
 - **Insert** puts it into the open session without Enter.
@@ -240,7 +240,7 @@ Workers can use [local and remote web tools](docs/orchestration.md#browser-previ
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
-Open a past conversation and click **Resume** or press `A` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
 #### After a reboot
 
@@ -319,9 +319,41 @@ Each checkout shows only non-empty sections. A file can occur in several section
 | Staged | HEAD to index |
 | Committed | Merge base of the comparison branch and HEAD to HEAD |
 
-The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. Each patch is limited to 256 KiB and 8,192 lines.
+The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. The diff of a whole section recognises renames.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
+
+### Reading diffs
+
+A diff shows the old and new line numbers, the changed words within a line and the colours of the file's language. It names renames, changed modes, binary files, submodules and a missing newline at the end. Conflicts show the marks of both sides. Up to 16 MiB or 200,000 lines are read at a time. A line at the end says when there is more.
+
+Click **Review** in **Changes** or press `A` to read all files of a section, of the branch or of a recent commit in one tab. **Review all** in the menu of a section heading and **All** above the diff of one file do the same. In this tab:
+
+- Click the name of a file or press `z` to fold it. `{` and `}` go to the previous and next file, `<` and `>` to the previous and next change. **Files** or `y` lists the files to jump to.
+- **Viewed** or `m` marks a file as read and folds it. When its changes differ later, it opens again and says **Changed**.
+- A refresh keeps the text you are reading in place while files change around it.
+
+**Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window.
+
+Click a line or press Enter to move through a diff with ↑ and ↓. Side by side, ← and → choose the text. Drag, Shift-click or Shift+↑↓ selects lines. Esc drops the selection and then returns the keys to the workbench.
+
+### Review notes
+
+Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.
+
+A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
+
+Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text you typed there is not submitted.
+
+An agent can read the notes itself:
+
+```bash
+slc notes list --json        # open notes; --all adds the resolved ones
+slc notes send --print       # the exact text; without --print it is sent
+slc notes send 3 5 --to lead --no-enter
+slc notes resolve 3
+slc notes clear --resolved   # or --sent, --all or IDs
+```
 
 ### Staging and discarding
 
@@ -519,10 +551,17 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
-| Ctrl+Left / Right | Scroll a file horizontally |
+| Home / End | Go to the start / end of a diff |
+| A | Review a section, the branch or a commit |
+| { } / < > | Previous, next file / change in a diff |
+| y / z / m | List the files of a diff / fold / mark as viewed |
+| d | Show a diff side by side or unified |
+| Shift+↑ / Shift+↓ | Select lines in a diff |
+| C / N | Add a review note / open all notes |
+| Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |
 | Shift+L | List the links of a Markdown file |
-| Ctrl+Shift+G | Toggle word wrap in a file preview |
+| Ctrl+Shift+G | Toggle word wrap in a file or diff |
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
 | Space | Toggle full width |

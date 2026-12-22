@@ -22,11 +22,11 @@ pub const LAUNCH: Command = Command {
     help: HelpRow::Group(|app| {
         if (tools::FIRST.available)(app) {
             (
-                "n / N / r / b",
+                "n / T / r / b",
                 "New agent or shell / shell / refresh / tool",
             )
         } else {
-            ("n / N / r", "New agent or shell / shell / refresh")
+            ("n / T / r", "New agent or shell / shell / refresh")
         }
     }),
     action: |_| Some(Action::Agents(AgentAction::Launch)),
@@ -35,8 +35,8 @@ pub const LAUNCH: Command = Command {
 
 pub const RESUME: Command = Command {
     name: "Resume conversation",
-    key: "A",
-    bindings: &[char('A')],
+    key: "O",
+    bindings: &[char('O')],
     help: HelpRow::Own,
     action: |app| {
         let index = app.current().active?;

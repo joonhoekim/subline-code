@@ -16,8 +16,17 @@ pub use conversation::Record;
 pub use saved::Saved;
 
 use crate::{
-    Action, App, Worktree, app::ForgeAction, changes, find::Text, panes::Passive,
-    sessions::Session, ui::Layout, workspace::Tab,
+    Action, App, Worktree,
+    app::ForgeAction,
+    changes::{
+        self,
+        load::{Scope, Target},
+    },
+    find::Text,
+    panes::Passive,
+    sessions::Session,
+    ui::Layout,
+    workspace::Tab,
 };
 use ratatui::{Frame, layout::Rect};
 use std::path::PathBuf;
@@ -29,6 +38,8 @@ pub enum Page {
     File(PathBuf),
     Terminal(u64),
     Diff(changes::Key),
+    /// All changed files of a section.
+    Review(Scope),
     Conversation(Record),
     /// The issues of the project.
     Issues,
@@ -42,12 +53,29 @@ pub enum Page {
 }
 
 impl Page {
+    /// What the Git reader loads for a diff.
+    pub fn target(&self) -> Option<Target> {
+        match self {
+            Self::Diff(key) => Some(Target::File(key.clone())),
+            Self::Review(scope) => Some(Target::All(scope.clone())),
+            Self::File(_)
+            | Self::Terminal(_)
+            | Self::Conversation(_)
+            | Self::Commit(_)
+            | Self::Issues
+            | Self::Issue(_)
+            | Self::Pull
+            | Self::Search => None,
+        }
+    }
+
     /// The label of the tab.
     pub fn title(&self, w: &Worktree) -> String {
         match self {
             Self::File(path) => file::title(path),
             Self::Terminal(id) => terminal::title(w, *id),
             Self::Diff(key) => diff::title(w, key),
+            Self::Review(scope) => diff::review_title(scope),
             Self::Commit(dir) => commit::title(dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
@@ -63,6 +91,7 @@ impl Page {
             Self::File(path) => file::heading(w, path),
             Self::Terminal(id) => terminal::heading(w, *id),
             Self::Diff(key) => diff::heading(key),
+            Self::Review(scope) => diff::review_heading(w, scope),
             Self::Commit(dir) => commit::heading(w, dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
@@ -86,7 +115,8 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
-            Self::Diff(_) | Self::Commit(_) | Self::Search => line,
+            Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
+            Self::Commit(_) | Self::Search => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -99,7 +129,7 @@ impl Page {
         match self {
             Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
-            Self::Diff(_) => diff::draw(f, app, index, area),
+            Self::Diff(_) | Self::Review(_) => diff::draw(f, layout, app, index, area),
             Self::Conversation(record) => conversation::draw(f, layout, app, index, record, area),
             Self::Commit(dir) => commit::draw(f, layout, app, index, dir, area),
             Self::Issues => issues::draw(f, layout, app, area),
@@ -114,7 +144,7 @@ impl Page {
     pub fn show(&self, app: &mut App, index: usize) -> Result<(), String> {
         match self {
             Self::File(path) => file::show(app, index, path),
-            Self::Diff(key) => diff::show(app, key),
+            Self::Diff(_) | Self::Review(_) => diff::show(app),
             Self::Commit(dir) => {
                 app.show_commit(dir);
                 Ok(())
@@ -126,12 +156,13 @@ impl Page {
 
     /// The contents for a visible pane that is not the active one. None when
     /// drawing needs nothing but the page itself.
-    pub fn beside(&self, w: &Worktree, tab: &Tab) -> Option<Result<Passive, String>> {
+    pub fn beside(&self, tab: &Tab) -> Option<Result<Passive, String>> {
         match self {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
-            Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_)
+            Self::Diff(_)
+            | Self::Review(_)
+            | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search
             | Self::Issues
@@ -146,6 +177,7 @@ impl Page {
             Self::File(_) => file::text(app, index),
             Self::Terminal(_)
             | Self::Diff(_)
+            | Self::Review(_)
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search => None,
@@ -158,7 +190,7 @@ impl Page {
         match self {
             Self::File(_) => file::scroll(app, index, delta),
             Self::Terminal(_) => terminal::scroll(app, index, delta),
-            Self::Diff(_) => diff::scroll(app, index, height, delta),
+            Self::Diff(_) | Self::Review(_) => diff::scroll(app, index, delta),
             Self::Conversation(record) => conversation::scroll(app, record, delta),
             Self::Commit(dir) => commit::scroll(app, dir, delta),
             Self::Issues => issues::scroll(app, delta),
@@ -174,6 +206,7 @@ impl Page {
             Self::File(path) => file::save(w, path),
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
+            Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
             Self::Conversation(_) | Self::Search => None,
             Self::Issues => Some(Saved::Issues {}),
@@ -203,6 +236,7 @@ impl Saved {
             Self::File(path) => file::restore(w, path),
             Self::Terminal { id, identity } => terminal::restore(w, sessions, *id, identity),
             Self::Diff { path, section } => diff::restore(path, section),
+            Self::Review(scope) => diff::restore_review(scope),
             Self::Issues {} => w.tree.git.then_some(Page::Issues),
             Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
             Self::Pull {} => w.tree.git.then_some(Page::Pull),

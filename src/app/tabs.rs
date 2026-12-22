@@ -223,7 +223,6 @@ impl App {
     pub fn load(&mut self) -> Result<(), String> {
         self.drag = None;
         self.detach();
-        self.diff.clear();
         self.prepare_panes();
         let w = self.current_mut();
         let page = w.page().cloned();

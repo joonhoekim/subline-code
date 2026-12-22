@@ -47,14 +47,21 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
         let mut app = App::new(vec![]).unwrap();
         app.open_settings();
         draw(&mut app, width, height);
-        if height == 10 {
-            click(
-                &mut app,
-                Action::Preference(Control::Jump(Field::Declared(&crate::files::WRAP))),
-            );
-            draw(&mut app, width, height);
-        }
+        // A small window has them on different pages.
+        let show = |app: &mut App, field| {
+            let focus = |app: &App| app.overlay.get::<settings::Dialog>().unwrap().focus;
+            let count = Field::visible(&app.preferences).count();
+            for _ in 0..count {
+                if focus(app) == field {
+                    break;
+                }
+                key(app, Key::Tab);
+            }
+            assert_eq!(focus(app), field);
+            draw(app, width, height);
+        };
         for field in [Field::TextEffect, Field::WaitingEffect] {
+            show(&mut app, field);
             click(&mut app, Action::Preference(Control::Effects(field)));
             for effect in TextEffect::ALL {
                 draw(&mut app, width, height);
@@ -87,10 +94,12 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
                 assert_eq!(app.preferences.waiting_effect, TextEffect::Breathe);
             }
         }
+        show(&mut app, Field::Motion);
         click(
             &mut app,
             Action::Preference(Control::Choose(Field::Motion, 0)),
         );
+        show(&mut app, Field::WaitingEffect);
         click(
             &mut app,
             Action::Preference(Control::Effects(Field::WaitingEffect)),
@@ -156,7 +165,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             key(&mut app, Key::Char(','));
             key(&mut app, Key::Up);
             key(&mut app, Key::Right);
-            assert!(app.preferences.on(&crate::files::WRAP));
+            assert!(app.preferences.on(&crate::diff::SPLIT));
             key(&mut app, Key::Esc);
             assert_eq!(app.preferences, settings::Preferences::default());
         }

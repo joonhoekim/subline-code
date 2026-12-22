@@ -107,10 +107,10 @@ impl ReadAction {
             }
             Self::Copy => app.copy_turn(app.current().active, None)?,
             Self::CopyTurn(i, key) => app.copy_turn(Some(i), Some(key))?,
-            Self::User(back) => app.view(None, |view| view.user(back)),
-            Self::FoldAll => app.view(None, View::fold_all),
-            Self::Fold(i, key) => app.view(Some(i), |view| view.fold(key)),
-            Self::Latest(i) => app.view(Some(i), View::latest),
+            Self::User(back) => app.with_view(None, |view| view.user(back)),
+            Self::FoldAll => app.with_view(None, View::fold_all),
+            Self::Fold(i, key) => app.with_view(Some(i), |view| view.fold(key)),
+            Self::Latest(i) => app.with_view(Some(i), View::latest),
             // The search line handles its buttons.
             Self::Find(_) => {}
         }
@@ -147,7 +147,7 @@ impl App {
         self.record_at(self.trees.get(self.selected)?.active?)
     }
 
-    fn view(&mut self, index: Option<usize>, act: impl FnOnce(&mut View)) {
+    fn with_view(&mut self, index: Option<usize>, act: impl FnOnce(&mut View)) {
         let path = index.map_or_else(|| self.record(), |i| self.record_at(i));
         if let Some(view) = path.and_then(|path| self.transcripts.get_mut(&path)) {
             act(view);

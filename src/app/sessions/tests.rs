@@ -308,7 +308,7 @@ fn resuming_goes_to_the_session_that_runs_the_conversation() {
     click(&mut app, Action::View(ViewAction::Select(Panel::Agents)));
     click(&mut app, Action::View(ViewAction::Open(row)));
     rendered_point(&mut app, "Go to session", 120, 24);
-    key(&mut app, Key::Char('A'));
+    key(&mut app, Key::Char('O'));
     assert_eq!(app.terminal(), Some(9));
     assert!(app.starting.is_none());
 }
@@ -332,6 +332,6 @@ fn a_conversation_that_cannot_resume_says_why() {
     unknown.resume = None;
     app.current_mut().open(Page::Conversation(unknown));
     draw(&mut app, 80, 24);
-    let error = app.handle(Event::Key(Key::Char('A').into())).unwrap_err();
+    let error = app.handle(Event::Key(Key::Char('O').into())).unwrap_err();
     assert!(error.contains("which conversation"));
 }

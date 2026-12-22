@@ -13,6 +13,9 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct TextView {
     pub left: usize,
     pub wrap: bool,
+    /// Old and new text of a diff side by side, where the pane has room.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub split: bool,
     /// An anchor inside the first visible source line. Never used directly as a slice index.
     pub byte: usize,
     /// Show Markdown for reading instead of its source.
@@ -83,6 +86,36 @@ impl Columns {
     }
 }
 
+/// The bytes at which a line continues on another row of `width` cells.
+pub fn breaks(text: &str, width: usize, mut each: impl FnMut(usize)) {
+    if text.len() <= width {
+        return;
+    }
+    let mut used = 0;
+    let mut word = None;
+    let mut has_text = false;
+    for (byte, glyph) in text.grapheme_indices(true) {
+        let size = usize::from(glyph.cell_width());
+        let space = glyph.trim().is_empty();
+        // A separator after an exactly full row belongs to that row.
+        // Keep indentation and split overlong words only between graphemes.
+        if used > 0 && used + size > width && !(space && has_text && used == width) {
+            let (start, advance) = word.take().filter(|_| !space).unwrap_or((byte, used));
+            each(start);
+            used -= advance;
+            has_text = false;
+        }
+        if space {
+            if has_text {
+                word = Some((byte + glyph.len(), used + size));
+            }
+        } else {
+            has_text = true;
+        }
+        used += size;
+    }
+}
+
 #[derive(Debug, Default)]
 struct Rows {
     width: usize,
@@ -106,36 +139,6 @@ impl Rows {
         self.starts
             .partition_point(|&p| p <= (line, byte))
             .saturating_sub(1)
-    }
-}
-
-/// Call `row` with the byte at which each row after the first begins.
-pub(super) fn breaks(text: &str, width: usize, mut row: impl FnMut(usize)) {
-    if text.len() <= width {
-        return;
-    }
-    let mut used = 0;
-    let mut word = None;
-    let mut has_text = false;
-    for (byte, glyph) in text.grapheme_indices(true) {
-        let size = usize::from(glyph.cell_width());
-        let space = glyph.trim().is_empty();
-        // A separator after an exactly full row belongs to that row.
-        // Keep indentation and split overlong words only between graphemes.
-        if used > 0 && used + size > width && !(space && has_text && used == width) {
-            let (start, advance) = word.take().filter(|_| !space).unwrap_or((byte, used));
-            row(start);
-            used -= advance;
-            has_text = false;
-        }
-        if space {
-            if has_text {
-                word = Some((byte + glyph.len(), used + size));
-            }
-        } else {
-            has_text = true;
-        }
-        used += size;
     }
 }
 
@@ -478,6 +481,7 @@ mod tests {
         p.toggle_wrap();
         assert_eq!(p.view().left, before);
         p.set_view(TextView {
+            split: false,
             wrap: true,
             left: usize::MAX,
             byte: usize::MAX,
