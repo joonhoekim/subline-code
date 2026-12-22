@@ -166,7 +166,7 @@ pub struct Layout {
     pub body: Rect,
     pub left: Rect,
     pub right: Rect,
-    targets: Vec<(Rect, Action)>,
+    pub targets: Vec<(Rect, Action)>,
 }
 
 impl Layout {

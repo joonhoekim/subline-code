@@ -2153,7 +2153,10 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
         app.open_settings();
         draw(&mut app, width, height);
         if height == 10 {
-            click(&mut app, Action::Preference(Control::Jump(Field::Wrap)));
+            click(
+                &mut app,
+                Action::Preference(Control::Jump(Field::Declared(&crate::files::WRAP))),
+            );
             draw(&mut app, width, height);
         }
         for field in [Field::TextEffect, Field::WaitingEffect] {
@@ -2255,7 +2258,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             key(&mut app, Key::Char(','));
             key(&mut app, Key::Up);
             key(&mut app, Key::Right);
-            assert!(app.preferences.wrap_files);
+            assert!(app.preferences.on(&crate::files::WRAP));
             key(&mut app, Key::Esc);
             assert_eq!(app.preferences, settings::Preferences::default());
         }
@@ -2284,7 +2287,7 @@ fn new_file_wrap_default_never_overwrites_a_tab_choice() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("a.md"), "line ".repeat(120)).unwrap();
     let mut app = App::new(vec![root.path().into()]).unwrap();
-    app.preferences.wrap_files = true;
+    app.preferences.choose(&crate::files::WRAP, 1);
     app.open_right(Some(0)).unwrap();
     assert!(app.current().tabs[0].text_view.wrap);
     app.act(Action::Wrap(0)).unwrap();

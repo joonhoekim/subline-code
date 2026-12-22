@@ -36,10 +36,7 @@ fn description(field: Field) -> (&'static str, &'static str) {
             "Waiting text",
             "A steady ? and warm colours signal a request for input.",
         ),
-        Field::Wrap => (
-            "Word wrap",
-            "Wrap long lines in newly opened files. Existing tabs keep their view.",
-        ),
+        Field::Declared(setting) => (setting.name, setting.description),
     }
 }
 
@@ -379,6 +376,20 @@ fn activity_style(
     );
 }
 
+/// The first row to draw, and the row its More button leads to. The last page
+/// is always full, so the button before it goes to the last row.
+fn page(focus: u16, scrolled: bool, count: u16, capacity: u16) -> (u16, Option<u16>) {
+    let last = count.saturating_sub(capacity);
+    let first = if scrolled && focus >= last {
+        last
+    } else {
+        last.min(focus / capacity * capacity)
+    };
+    let next = first + capacity;
+    let more = if next >= last { count - 1 } else { next };
+    (first, (first < last).then_some(more))
+}
+
 pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialog) {
     let p = theme::get();
     let a = f.area();
@@ -423,11 +434,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
     let focus = Field::visible(&app.preferences)
         .position(|field| field == dialog.focus)
         .unwrap_or_default() as u16;
-    let first = if focus >= capacity || (dialog.scrolled && focus >= overflow) {
-        overflow
-    } else {
-        0
-    };
+    let (first, next) = page(focus, dialog.scrolled, fields, capacity);
     let heading = cut(header, 0, inner.width - if overflow > 0 { 14 } else { 4 });
     let notice = if let Some(err) = &dialog.error {
         Some(Line::from(err.clone().fg(p.red)))
@@ -455,10 +462,14 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         );
     }
     if overflow > 0 {
-        let (label, target) = if first == 0 {
-            ("More ↓", Field::Wrap)
-        } else {
-            ("Top ↑", Field::Theme)
+        let (label, target) = match next {
+            Some(next) => (
+                "More ↓",
+                Field::visible(&app.preferences)
+                    .nth(next.into())
+                    .unwrap_or_else(Field::last),
+            ),
+            None => ("Top ↑", Field::Theme),
         };
         let button = cut(header, inner.width - 13, 9);
         layout.button(
@@ -513,7 +524,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
                 .bold()
                 .fg(if focus { p.mint } else { p.text }),
         );
-        if detailed {
+        if detailed && step > 1 {
             row(f, cut(inner, 2, inner.width), y + 1, hint.fg(p.muted));
         }
         if field == Field::ActivityStyle || field.effect_state().is_some() {
@@ -576,7 +587,12 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
             f,
             inner,
             bottom - 2,
-            "─".repeat(inner.width as usize).fg(p.rule),
+            if step > 1 {
+                "─".repeat(inner.width as usize).fg(p.rule)
+            } else {
+                // No room for a line under each setting.
+                description(dialog.focus).1.fg(p.muted)
+            },
         );
     }
     let bar = strip(inner, bottom);
@@ -626,6 +642,18 @@ mod tests {
             column: area.x,
             modifiers: KeyModifiers::NONE,
         }));
+    }
+
+    #[test]
+    fn more_reaches_every_page_of_a_long_list() {
+        assert_eq!(page(0, false, 8, 8), (0, None));
+        assert_eq!(page(0, false, 11, 8), (0, Some(10)));
+        assert_eq!(page(10, true, 11, 8), (3, None));
+        assert_eq!(page(3, true, 11, 8), (3, None));
+        assert_eq!(page(0, false, 30, 8), (0, Some(8)));
+        assert_eq!(page(8, false, 30, 8), (8, Some(16)));
+        assert_eq!(page(16, false, 30, 8), (16, Some(29)));
+        assert_eq!(page(29, true, 30, 8), (22, None));
     }
 
     #[test]
@@ -810,10 +838,16 @@ mod tests {
         draw(&mut app);
         click(&mut app, Control::Choose(Field::TerminalColors, 2));
         draw(&mut app);
-        click(&mut app, Control::Jump(Field::Wrap));
+        click(
+            &mut app,
+            Control::Jump(Field::Declared(&crate::files::WRAP)),
+        );
         draw(&mut app);
-        click(&mut app, Control::Choose(Field::Wrap, 1));
-        assert!(app.preferences.wrap_files);
+        click(
+            &mut app,
+            Control::Choose(Field::Declared(&crate::files::WRAP), 1),
+        );
+        assert!(app.preferences.on(&crate::files::WRAP));
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
         app.settings_event(Event::Mouse(MouseEvent {
@@ -823,15 +857,21 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         }));
         draw(&mut app);
-        click(&mut app, Control::Choose(Field::Wrap, 0));
-        assert!(!app.preferences.wrap_files);
+        click(
+            &mut app,
+            Control::Choose(Field::Declared(&crate::files::WRAP), 0),
+        );
+        assert!(!app.preferences.on(&crate::files::WRAP));
         app.settings_event(Event::Key(KeyCode::Home.into()));
         draw(&mut app);
         click(&mut app, Control::Themes);
         app.settings_event(Event::Key(KeyCode::Esc.into()));
         app.settings_event(Event::Key(KeyCode::End.into()));
         draw(&mut app);
-        click(&mut app, Control::Choose(Field::Wrap, 1));
+        click(
+            &mut app,
+            Control::Choose(Field::Declared(&crate::files::WRAP), 1),
+        );
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
         click(&mut app, Control::TerminalThemes);

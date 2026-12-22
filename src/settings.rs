@@ -3,11 +3,16 @@ use crate::{
     Action, App, clean, config_dir, setting,
     state_file::{Directory, StateFile},
     theme,
+    ui::Layout,
 };
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 use subline_terminal_proto::activity::{MotionStyle, State, TextEffect};
+
+mod declared;
+
+pub use declared::{DECLARED, Kind, Setting};
 
 const FILE: StateFile = StateFile {
     name: "settings.json",
@@ -87,7 +92,9 @@ pub struct Preferences {
     pub activity_style: MotionStyle,
     pub text_effect: TextEffect,
     pub waiting_effect: TextEffect,
-    pub wrap_files: bool,
+    /// Settings the areas declare, stored under their own keys.
+    #[serde(skip)]
+    pub declared: declared::Choices,
 }
 
 impl Default for Preferences {
@@ -103,7 +110,7 @@ impl Default for Preferences {
             activity_style: MotionStyle::default(),
             text_effect: TextEffect::Highlight,
             waiting_effect: TextEffect::Breathe,
-            wrap_files: false,
+            declared: Default::default(),
         }
     }
 }
@@ -114,7 +121,7 @@ impl Preferences {
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|e| format!("slc/{} · {e}", FILE.name))
+        Self::from_json(text).map_err(|e| format!("slc/{} · {e}", FILE.name))
     }
 
     fn save(self, dir: &Path, original: Self) -> Result<(), String> {
@@ -130,9 +137,8 @@ impl Preferences {
         if on_disk != original && on_disk != self {
             return Err("Settings changed in another window. Reopen slc to reload.".into());
         }
-        let mut bytes = serde_json::to_vec_pretty(&self).map_err(|e| failed(e.into()))?;
-        bytes.push(b'\n');
-        FILE.write(&dir, &bytes).map_err(failed)
+        let text = self.to_json().map_err(|e| failed(e.into()))?;
+        FILE.write(&dir, text.as_bytes()).map_err(failed)
     }
 }
 
@@ -148,11 +154,11 @@ pub enum Field {
     ActivityStyle,
     TextEffect,
     WaitingEffect,
-    Wrap,
+    Declared(&'static Setting),
 }
 
 impl Field {
-    pub const ALL: [Self; 11] = [
+    const GENERAL: [Self; 10] = [
         Self::Theme,
         Self::TerminalColors,
         Self::TerminalTheme,
@@ -163,13 +169,19 @@ impl Field {
         Self::ActivityStyle,
         Self::TextEffect,
         Self::WaitingEffect,
-        Self::Wrap,
     ];
+
+    pub fn last() -> Self {
+        DECLARED
+            .last()
+            .map_or(Self::WaitingEffect, |s| Self::Declared(s))
+    }
 
     pub fn visible(p: &Preferences) -> impl Iterator<Item = Self> {
         let custom = p.terminal_colors == TerminalColors::Custom;
-        Self::ALL
+        Self::GENERAL
             .into_iter()
+            .chain(DECLARED.iter().map(|s| Self::Declared(s)))
             .filter(move |f| *f != Self::TerminalTheme || custom)
     }
 
@@ -189,7 +201,8 @@ impl Field {
             ],
             Self::TerminalColors => &["Follow workspace", "Original", "Custom"],
             Self::ActivityStyle | Self::TextEffect | Self::WaitingEffect => &["‹", "›"],
-            Self::Motion | Self::Wrap => &["Off", "On"],
+            Self::Declared(s) => s.options(),
+            Self::Motion => &["Off", "On"],
             _ => &["Hide", "Show"],
         }
     }
@@ -206,7 +219,7 @@ impl Field {
             Self::ActivityStyle => p.activity_style as usize,
             Self::TextEffect => p.text_effect as usize,
             Self::WaitingEffect => p.waiting_effect as usize,
-            Self::Wrap => p.wrap_files as usize,
+            Self::Declared(s) => p.choice(s),
         }
     }
 
@@ -231,7 +244,7 @@ impl Field {
             }
             Self::TextEffect => p.text_effect = TextEffect::ALL[cycle(TextEffect::ALL.len())],
             Self::WaitingEffect => p.waiting_effect = TextEffect::ALL[cycle(TextEffect::ALL.len())],
-            Self::Wrap => p.wrap_files = index != 0,
+            Self::Declared(s) => p.choose(s, index),
         }
     }
 }
@@ -265,10 +278,10 @@ pub struct Dialog {
 impl Dialog {
     fn focus(&mut self, field: Field) {
         self.focus = field;
-        match field {
-            Field::Theme => self.scrolled = false,
-            Field::Wrap => self.scrolled = true,
-            _ => {}
+        if field == Field::Theme {
+            self.scrolled = false;
+        } else if field == Field::last() {
+            self.scrolled = true;
         }
     }
 }
@@ -308,6 +321,19 @@ impl ThemePicker {
             }
         }
         None
+    }
+}
+
+impl Layout {
+    /// Where the More button of the page leads, or the last setting.
+    fn next_settings(&self) -> Field {
+        self.targets
+            .iter()
+            .find_map(|&(_, action)| match action {
+                Action::Preference(Control::Jump(field)) if field != Field::Theme => Some(field),
+                _ => None,
+            })
+            .unwrap_or_else(Field::last)
     }
 }
 
@@ -357,7 +383,7 @@ impl App {
             {
                 match m.kind {
                     MouseEventKind::ScrollUp => Jump(Field::Theme),
-                    MouseEventKind::ScrollDown => Jump(Field::Wrap),
+                    MouseEventKind::ScrollDown => Jump(self.layout.next_settings()),
                     _ => return,
                 }
             }
@@ -402,7 +428,8 @@ impl App {
                 Key::Char(' ') if field == Field::Theme => Themes,
                 Key::Char(' ') if field == Field::TerminalTheme => TerminalThemes,
                 Key::Home | Key::PageUp => Jump(Field::Theme),
-                Key::End | Key::PageDown => Jump(Field::Wrap),
+                Key::PageDown => Jump(self.layout.next_settings()),
+                Key::End => Jump(Field::last()),
                 Key::Esc => Cancel,
                 Key::Enter => Apply,
                 Key::Char('r') => Defaults,
@@ -531,7 +558,7 @@ mod tests {
         let dir = temp.path().join("slc");
         let path = dir.join(FILE.name);
         let initial = Preferences::default();
-        let prefs = Preferences {
+        let mut prefs = Preferences {
             theme: Theme::Terminal,
             terminal_colors: TerminalColors::Custom,
             terminal_theme: Theme::Glacier,
@@ -540,9 +567,9 @@ mod tests {
             activity_style: MotionStyle::ALL[1],
             text_effect: TextEffect::Aurora,
             waiting_effect: TextEffect::Off,
-            wrap_files: true,
             ..initial
         };
+        prefs.choose(&crate::files::WRAP, 1);
         prefs.save(&dir, initial).unwrap();
         let read = || fs::read_to_string(&path).unwrap();
         assert_eq!(Preferences::parse(&read()).unwrap(), prefs);

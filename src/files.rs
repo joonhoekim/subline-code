@@ -13,7 +13,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{theme, tree};
+use crate::{
+    settings::{Kind, Setting},
+    theme, tree,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -21,6 +24,14 @@ use ratatui::{
     text::{Line, Span},
 };
 use unicode_width::UnicodeWidthStr;
+
+pub const WRAP: Setting = Setting {
+    key: "wrap_files",
+    name: "Word wrap",
+    description: "Wrap long lines in newly opened files. Existing tabs keep their view.",
+    kind: Kind::Switch,
+    default: 0,
+};
 
 const PREVIEW_LIMIT: usize = 512 * 1024;
 

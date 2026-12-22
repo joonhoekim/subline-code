@@ -534,7 +534,7 @@ impl App {
     fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
-        let wrap = self.preferences.wrap_files;
+        let wrap = self.preferences.on(&files::WRAP);
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
