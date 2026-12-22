@@ -212,7 +212,7 @@ fn worktrees_are_measured_when_asked_and_only_the_page_is_sampled() {
 
 #[test]
 fn a_shortage_marks_the_status_bar_until_it_is_dismissed() {
-    use crate::resources::alert::{AlertJob, Short};
+    use crate::resources::alert::{MemoryJob, Short};
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(vec![dir.path().into()]).unwrap();
     let low = |free| {
@@ -220,10 +220,10 @@ fn a_shortage_marks_the_status_bar_until_it_is_dismissed() {
             free,
             total: 100 << 30,
         };
-        [Some(Short::memory(space)), None]
+        vec![(Kind::Memory, Short { space, place: None })]
     };
-    assert!(!AlertJob::apply(low(50 << 30), &mut app));
-    assert!(AlertJob::apply(low(1 << 30), &mut app));
+    assert!(!MemoryJob::apply(low(50 << 30), &mut app));
+    assert!(MemoryJob::apply(low(1 << 30), &mut app));
     for (width, height) in [(44, 10), (80, 12), (120, 24)] {
         let bar = screen(&mut app, width, height).pop().unwrap();
         // The smallest bar has room for the sign alone.
@@ -244,9 +244,9 @@ fn a_shortage_marks_the_status_bar_until_it_is_dismissed() {
     );
     click(
         &mut app,
-        Action::Resources(ResourceAction::Dismiss(Kinds::Memory)),
+        Action::Resources(ResourceAction::Dismiss(Kind::Memory)),
     );
     assert!(!screen(&mut app, 120, 24).join("\n").contains("! Memory"));
-    assert!(!AlertJob::apply(low(1 << 30), &mut app));
-    assert!(AlertJob::apply(low(1 << 28), &mut app));
+    assert!(!MemoryJob::apply(low(1 << 30), &mut app));
+    assert!(MemoryJob::apply(low(1 << 28), &mut app));
 }
