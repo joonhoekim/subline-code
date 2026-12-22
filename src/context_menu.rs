@@ -1,8 +1,9 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, ReviewAction, SearchAction,
-    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    AgentAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, QuickAction,
+    ReadAction, ReviewAction, SearchAction, SessionAction, TabAction, ToolAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -38,6 +39,7 @@ enum Item {
     Range(usize),
     EditFile(usize),
     Shell(usize),
+    Launch(usize),
     SearchBelow(PathBuf),
     Copy(PathBuf),
     Save(PathBuf),
@@ -250,6 +252,19 @@ impl App {
                 Panel::Agents => {
                     pages.push(w.agent_page(i)?);
                     add("Open conversation", Run(Action::View(ViewAction::Open(i))));
+                    let live = w.sessions.get(i).and_then(|s| s.record());
+                    if live.is_some_and(|r| r.readable().is_some()) {
+                        add(
+                            command::transcript::READ.name,
+                            Run(Action::Read(ReadAction::OpenRow(i))),
+                        );
+                    }
+                    if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
+                        add(
+                            command::agents::RESUME.name,
+                            Run(Action::Agents(AgentAction::ResumeRow(i))),
+                        );
+                    }
                     add(
                         command::sessions::NEW.name,
                         Run(Action::Sessions(SessionAction::New)),
@@ -337,6 +352,7 @@ impl App {
                     "Open worktree",
                     Run(Action::Worktrees(WorktreeAction::Switch(i))),
                 );
+                add("New session here", Launch(i));
                 add("New shell here", Shell(i));
                 if tree.git {
                     add(
@@ -373,10 +389,20 @@ impl App {
             _ => {
                 let pane = self.layout.tab_strip(at)?;
                 add(
+                    command::agents::LAUNCH.name,
+                    Run(pane.map_or(Action::Agents(AgentAction::Launch), |i| {
+                        Action::Agents(AgentAction::LaunchIn(i))
+                    })),
+                );
+                add(
                     command::sessions::NEW.name,
                     Run(pane.map_or(Action::Sessions(SessionAction::New), |i| {
                         Action::Sessions(SessionAction::NewIn(i))
                     })),
+                );
+                add(
+                    command::quick::QUICK.name,
+                    Run(Action::Quick(QuickAction::Open)),
                 );
                 add(
                     command::files::OPEN.name,
@@ -462,6 +488,10 @@ impl App {
             Item::Shell(i) => {
                 self.switch(i)?;
                 return self.act(Action::Sessions(SessionAction::New));
+            }
+            Item::Launch(i) => {
+                self.switch(i)?;
+                return self.act(Action::Agents(AgentAction::Launch));
             }
             Item::Save(path) => self.overlay.open(
                 crate::saved::Browser::capture(&self.current().tree, &path)

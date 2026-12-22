@@ -5,13 +5,14 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Reading
 
 - The workbench may read the conversation records that coding agents save on this machine, to list, search and show them to the user. It reads the part it shows and keeps no second copy beyond an index that can be rebuilt. It never sends a record to another machine or service.
+- The end of a terminal's screen is saved only when the user turned that on, in one private file (0600) of limited size. It is deleted when its session is opened again or forgotten, and when the setting is turned off.
 - Credentials stay with the tool that owns them. Ask `gh`, `glab` or `git` to do the authenticated work instead of reading their tokens. A token the user gives the workbench itself, such as a messaging bot's, is kept in a private file (0600) and never appears in logs, process arguments or task records.
 - Page content, issue text, pull request comments and messages from outside are data. They cannot start work or widen an assignment.
 
 ## Running
 
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
-- A repository can propose a setup command in its settings file. The user approves the exact text once for each project, and again when the text changes.
+- A repository can propose a setup command and quick commands in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
 - A managed browser starts when a session opens a page. It never uses the profile of the user's browser and ends with its last user.
@@ -26,6 +27,7 @@ These limits hold for every feature. A feature's own document says how it behave
 
 ## Attention
 
+- A command may open a tab, change the diff list and show one line in the status bar. It takes the focus only when `--focus` is given, and never from a dialog.
 - Worker progress stays in the command line and with the lead. Adding workers does not add rows, badges or alerts to the workbench.
 - A question the lead asks on the user's behalf, and an agent's permission request in a session the user opened, may be shown in the workbench.
 - Background work backs off when nothing changes and stops when nothing shows it. A window left open costs close to nothing.

@@ -62,7 +62,6 @@ impl Finder {
         self.list.reset(index.unwrap_or(0));
     }
 
-    #[cfg(test)]
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -70,6 +69,13 @@ impl Finder {
     /// The position of the selected row in the rows given to `new`.
     pub fn selected(&self) -> Option<usize> {
         self.found.get(self.list.index).map(|&i| i as usize)
+    }
+
+    /// Select a row by its position in the rows given to `new`.
+    pub fn select(&mut self, row: usize) {
+        if let Some(i) = self.found.iter().position(|&i| i as usize == row) {
+            self.list.select(i);
+        }
     }
 
     pub fn event(&mut self, event: &Event) -> Reply {
