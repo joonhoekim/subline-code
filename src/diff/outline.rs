@@ -111,6 +111,15 @@ pub enum Input {
 pub struct Files(Option<Box<Picker>>);
 
 impl Files {
+    /// A list of anything else about the diff.
+    pub fn choose(
+        title: &str,
+        rows: Vec<String>,
+        run: impl FnMut(&mut App, usize) -> Result<bool, String> + 'static,
+    ) -> Self {
+        Self(Some(Box::new(Picker::new(title, rows, run))))
+    }
+
     pub fn new(document: &Document, scope: Option<&Scope>, book: &Book) -> Self {
         let files = document.files();
         let rows = files

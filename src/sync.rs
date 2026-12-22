@@ -7,13 +7,15 @@ use crate::{
         resources::SampleJob,
     },
     background::{Job, Pace, Reader, Source},
+    blame::BlameJob,
     branch::fetch::FetchJob,
-    changes::{self, load::Target},
+    changes::{self, load::Target, patch::shape::Shape},
     decisions::QuestionJob,
-    diff::{Document, scope::Scopes},
+    diff::{Document, View, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
     forge::{issues::IssueJob, pulls::PullJob},
+    history::HistoryJob,
     notes::state::NotesJob,
     panes::Passive,
     resources::alert::AlertJob,
@@ -31,7 +33,10 @@ impl Updates {
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<CountJob>::start(),
             Reader::<NotesJob>::start(),
+            Reader::<HistoryJob>::start(),
+            Reader::<BlameJob>::start(),
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
             Reader::<BranchJob>::start(),
@@ -236,8 +241,8 @@ struct GitJob {
     generation: u64,
     root: PathBuf,
     children: Option<Vec<PathBuf>>,
-    /// Each with what it showed last.
-    diffs: Vec<(Target, Option<u64>)>,
+    /// Each with how to show it and what it showed last.
+    diffs: Vec<(Target, Shape, Option<u64>)>,
     asked: u64,
 }
 
@@ -251,12 +256,23 @@ struct GitUpdate {
 }
 
 /// The diffs on screen that can change or are not there yet.
-fn diffs(app: &App) -> impl Iterator<Item = (Target, Option<u64>)> {
-    let root = &app.current().tree.root;
-    panes(app).filter_map(move |(_, page)| {
+fn diffs(app: &App) -> impl Iterator<Item = (Target, Shape, Option<u64>)> {
+    let w = app.current();
+    let root = &w.tree.root;
+    panes(app).filter_map(move |(i, page)| {
         let target = page.target()?;
-        let old = app.diffs.get(root, &target).and_then(|view| view.raw());
-        (old.is_none() || !target.fixed()).then_some((target, old))
+        let view = app.diffs.get(root, &target);
+        let hide_space = w.tabs[i].text_view.hide_space;
+        let shape = match view {
+            Some(view) => view.shape(hide_space),
+            None => Shape {
+                hide_space,
+                ..Default::default()
+            },
+        };
+        let shown = view.filter(|v| v.document().is_some_and(|d| d.shape == shape));
+        let old = shown.and_then(View::raw);
+        (old.is_none() || !target.fixed()).then_some((target, shape, old))
     })
 }
 
@@ -265,9 +281,10 @@ impl App {
     pub fn is_waiting(&self) -> bool {
         self.notes.saving()
             || !self.trees.is_empty()
-                && diffs(self).any(|(target, _)| {
+                && diffs(self).any(|(target, shape, _)| {
                     let root = &self.current().tree.root;
-                    self.diffs.get(root, &target).is_none()
+                    let view = self.diffs.get(root, &target);
+                    view.is_none_or(|v| v.document().is_some_and(|d| d.shape != shape))
                 })
     }
 }
@@ -282,7 +299,7 @@ impl Job for GitJob {
         };
         let new = |t: &Target| app.diffs.get(&w.tree.root, t).is_none();
         w.changes_requested
-            || diffs(app).any(|(target, _)| app.diffs.is_requested() || new(&target))
+            || diffs(app).any(|(target, ..)| app.diffs.is_requested() || new(&target))
     }
 
     fn visible(app: &App) -> Option<Self> {
@@ -303,8 +320,8 @@ impl Job for GitJob {
         let diffs = self
             .diffs
             .into_iter()
-            .map(|(target, old)| {
-                let found = changes.load(&self.root, &target, old);
+            .map(|(target, shape, old)| {
+                let found = changes.load(&self.root, &target, &shape, old);
                 (target, found.map(|new| new.map(Document::new)))
             })
             .collect();
@@ -355,10 +372,53 @@ impl GitUpdate {
     }
 }
 
-/// Run the Git reader once and wait for it.
+/// Counts the lines of the files in the Changes panel. Git reads the changed
+/// files in full for that, which takes seconds when one is very large.
+struct CountJob {
+    root: PathBuf,
+    changes: changes::Report,
+}
+
+impl Job for CountJob {
+    type Reply = Self;
+    const PACE: Pace = Pace::fixed(Duration::from_secs(3));
+
+    fn urgent(app: &App) -> bool {
+        let tree = app.trees.get(app.selected);
+        tree.is_some_and(|w| w.counts_requested)
+    }
+
+    fn visible(app: &App) -> Option<Self> {
+        let w = app.trees.get(app.selected)?;
+        let shown = visible(app, Panel::Changes) && !w.changes.items.is_empty();
+        shown.then(|| Self {
+            root: w.tree.root.clone(),
+            changes: w.changes.clone(),
+        })
+    }
+
+    fn read(mut self) -> Self {
+        self.changes.measure(&self.root);
+        self
+    }
+
+    fn apply(reply: Self, app: &mut App) -> bool {
+        let mut trees = app.trees.iter_mut();
+        let Some(w) = trees.find(|w| w.tree.root == reply.root) else {
+            return false;
+        };
+        // A file that came meanwhile is counted next.
+        let counted = reply.changes.items.iter().map(|c| &c.key);
+        w.counts_requested = !w.changes.items.iter().map(|c| &c.key).eq(counted);
+        w.changes.take_counts(&reply.changes)
+    }
+}
+
+/// Run the Git readers once and wait for them.
 #[cfg(test)]
 pub fn read_git(app: &mut App) -> bool {
-    GitJob::visible(app).is_some_and(|job| job.read().apply(app))
+    let changed = GitJob::visible(app).is_some_and(|job| job.read().apply(app));
+    changed | CountJob::visible(app).is_some_and(|job| CountJob::apply(job.read(), app))
 }
 
 #[cfg(test)]
@@ -494,5 +554,39 @@ mod tests {
         app.layout.geometry.panes.clear();
         assert!(!stale.apply(&mut app));
         assert!(GitJob::visible(&app).is_none());
+    }
+
+    #[test]
+    fn the_list_and_the_diffs_do_not_wait_for_the_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        crate::testing::git(&root, &["init", "-q"]);
+        fs::write(root.join("a"), "one\n").unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        app.current_mut().panel = Panel::Changes;
+        app.layout.right = Rect::new(0, 0, 40, 12);
+        let lines = |app: &App| {
+            let items = app.current().changes.items.iter();
+            items.map(|c| c.lines).collect::<Vec<_>>()
+        };
+        assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert_eq!(lines(&app), [None]);
+        assert!(CountJob::urgent(&app));
+        let count = CountJob::visible(&app).unwrap();
+        // A file that comes meanwhile is counted at once, not at the next pace.
+        fs::write(root.join("b"), "one\ntwo\n").unwrap();
+        assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert!(CountJob::apply(count.read(), &mut app));
+        assert_eq!(lines(&app), [Some((1, 0)), None]);
+        assert!(CountJob::urgent(&app));
+        assert!(CountJob::apply(
+            CountJob::visible(&app).unwrap().read(),
+            &mut app
+        ));
+        assert_eq!(lines(&app), [Some((1, 0)), Some((2, 0))]);
+        assert!(!CountJob::urgent(&app));
+        // A list that is the same leaves the numbers and draws nothing.
+        assert!(!GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert_eq!(lines(&app), [Some((1, 0)), Some((2, 0))]);
     }
 }

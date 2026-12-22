@@ -17,6 +17,8 @@ fn side_panels_scroll_independently_and_click_the_displayed_item() {
                 kind: crate::changes::Kind::Changes,
             },
             status: "M".into(),
+            from: None,
+            lines: None,
             comparison: None,
         })
         .collect();
