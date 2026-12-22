@@ -5,9 +5,9 @@ use crate::automation::{Store, page};
 
 pub const OPEN: Command = Command {
     name: "Automations…",
-    key: "T",
-    bindings: &[char('T')],
-    help: HelpRow::Group(|_| ("T", "Agents and programs at set times")),
+    key: "J",
+    bindings: &[char('J')],
+    help: HelpRow::Group(|_| ("J", "Agents and programs at set times")),
     action: |_| Some(Action::Automations),
     available: |_| true,
 };
