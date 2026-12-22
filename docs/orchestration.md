@@ -56,6 +56,8 @@ slc task start T1 --agent codex --model MODEL --effort high --permissions plan
 
 `slc agent models NAME` lists models, and an option the agent does not have is refused. A repository's `.slc.toml` can suggest a model and an effort. It cannot choose a permission mode, so that nobody else's file makes a worker act without asking. With the mode `skip`, or an argument to the same effect in your defaults, `start` prints `NEVER ASKS PERMISSION`. A program after `--` runs exactly as written.
 
+Only you choose that a worker asks nobody. When an agent gives `--permissions skip`, `start` refuses and creates nothing, also when an automation started that agent. You can make the mode your default for the worker's agent, for this project or for every one, or give the command in a shell of your own. With such a default the worker starts without a further question and with the warning. The same holds for `slc agent start`, there also for an `--arg` to the same effect, and an agent cannot set such a default with `slc agent set`. This guards against mistakes and is no security boundary: an agent can start any program after `--`, with any argument, and can edit your files.
+
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
 ### Long texts

@@ -903,3 +903,35 @@ fn a_tick_of_the_service_starts_the_daemon_beside_it_and_two_ticks_start_one_run
     desk.ok(&["stop", "x"]);
     assert_eq!(desk.last("x")["result"], "stopped");
 }
+
+#[test]
+#[ignore = "needs a matching subline-terminald on PATH"]
+fn the_agent_of_an_automation_does_not_choose_that_a_worker_never_asks() {
+    let desk = Desk::with_daemon();
+    let slc = env!("CARGO_BIN_EXE_subline-code");
+    // Neither has a hook that would tell what runs there.
+    for name in ["claude", "codex"] {
+        let said = desk.base.join(format!("said-{name}"));
+        let said = said.display();
+        let start = "task start T1 --agent claude --permissions skip";
+        desk.program(
+            name,
+            &format!("'{slc}' {start} > '{said}.part' 2>&1; mv '{said}.part' '{said}'"),
+        );
+    }
+    let task = desk.command(slc).args(["task", "new", "one"]).output();
+    assert!(task.unwrap().status.success());
+    let add = |name, program: &[&str]| {
+        let base = ["add", name, "--every", "9h", "--folder", "repo"];
+        desk.ok(&[&base[..], program].concat());
+        desk.ok(&["run", name]);
+    };
+    add("one", &["--agent", "claude", "--prompt", "x"]);
+    add("two", &["--", "codex", "exec", "x"]);
+    for name in ["claude", "codex"] {
+        let said = desk.base.join(format!("said-{name}"));
+        until("the answer", || said.exists());
+        let said = fs::read_to_string(said).unwrap();
+        assert!(said.contains("only the user chooses that"), "{said}");
+    }
+}

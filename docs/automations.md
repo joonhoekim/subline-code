@@ -51,6 +51,8 @@ A run started by hand takes the same path as a run on the schedule. It only leav
 
 A program's run ends with the program: exit code 0 is a success. Its session closes, and up to 5,000 lines of its output stay in the run's log. An agent's run ends when the agent says that its turn is over. Its session stays open to be read. The next run closes it, unless you opened it after it ended. An agent that never says so runs until the limit, so use a form of the agent that ends by itself in that case, such as `-- codex exec 'Update the dependencies'`.
 
+The agent of a run cannot choose that a worker it starts never asks for permission. Only your own default can. [Orchestration](orchestration.md) has the rule. A script of yours after `--` counts as you.
+
 With `worktree = "new"` each run gets a branch `auto/NAME-DATE-TIME-RUN` and the project's own worktree settings. The setup command counts towards the limit. The check and the creation of the worktree come before it and have 10 minutes together. Then they are ended, with the hooks that Git started, and the run is `failed`. `slc auto stop` and the page also end a run that is still there. A setup command from `.slc.toml` that you have not approved makes the run fail, and variables that you have not approved are left out. Once the session is gone, the next run removes the worktree if it has no change, no new commit and no session. Everything else stays.
 
 | Result | Meaning |

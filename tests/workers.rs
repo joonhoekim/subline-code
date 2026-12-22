@@ -31,6 +31,29 @@ fn worker(root: &Path, run: i64) -> Value {
 
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
+fn a_private_daemon_is_awaited_until_it_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The file alone, as between the daemon's bind and its listen.
+    drop(std::os::unix::net::UnixListener::bind(root.join("daemon.sock")).unwrap());
+    let _daemon = daemon(root);
+    assert!(sessions(root).is_empty());
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_session_that_ends_at_once_stays_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    shell(root, "brief", &["true"]);
+    until(|| sessions(root).iter().any(|s| s.ended.is_some()));
+    let list = sessions(root);
+    assert_eq!((list.len(), list[0].name.as_str()), (1, "brief"));
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
 fn the_list_says_who_is_alive_what_they_do_and_who_needs_the_lead() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -1054,25 +1077,87 @@ fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
     fs::write(root.join("done-1"), "").unwrap();
 }
 
-#[test]
-#[ignore = "requires a matching subline-terminald on PATH"]
-fn a_private_daemon_is_awaited_until_it_answers() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    // The file alone, as between the daemon's bind and its listen.
-    drop(std::os::unix::net::UnixListener::bind(root.join("daemon.sock")).unwrap());
-    let _daemon = daemon(root);
-    assert!(sessions(root).is_empty());
+/// Agents under names whose options slc knows. Each writes its arguments.
+fn known_agents(root: &Path) {
+    let mut entries = vec![];
+    for name in ["claude", "codex"] {
+        let program = root.join(name);
+        let script = "#!/bin/sh\nprintf '%s ' \"$@\" > \"$HOME/got\"\nsleep 60\n";
+        fs::write(&program, script).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&program, mode).unwrap();
+        entries.push(serde_json::json!({"id": name, "command": [program], "prompt": "argument"}));
+    }
+    fs::create_dir_all(root.join("config/slc")).unwrap();
+    let agents = serde_json::json!({ "agents": entries });
+    fs::write(root.join("config/slc/agents.json"), agents.to_string()).unwrap();
 }
 
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
-fn a_session_that_ends_at_once_stays_in_the_list() {
+fn only_the_user_chooses_that_a_worker_never_asks() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &dir.path().canonicalize().unwrap();
     let _daemon = daemon(root);
-    shell(root, "brief", &["true"]);
-    until(|| sessions(root).iter().any(|s| s.ended.is_some()));
-    let list = sessions(root);
-    assert_eq!((list.len(), list[0].name.as_str()), (1, "brief"));
+    known_agents(root);
+    start_lead(root, "lead");
+    shell(root, "mine", &["sh", "-c", "sleep 60"]);
+    for goal in ["one", "two", "three", "four"] {
+        ok(root, &["task", "new", goal]);
+    }
+    let skip = |task, agent| {
+        let start = ["task", "start", task, "--agent", agent];
+        [&start[..], &["--permissions", "skip"]].concat()
+    };
+    let no = |args: &[&str]| {
+        let out = lead(root, "lead", args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        text(&out.stderr)
+    };
+
+    let error = no(&skip("T1", "claude"));
+    assert!(
+        error.contains("slc agent set claude permissions skip")
+            && error.contains("a shell of their own"),
+        "{error}"
+    );
+    // No other way through slc leads around it, and nothing was started.
+    no(&["agent", "set", "claude", "permissions", "skip"]);
+    no(&["agent", "set", "codex", "args", "--", "-a", "never"]);
+    no(&["agent", "start", "claude", "--permissions", "skip"]);
+    no(&["agent", "start", "codex", "--arg", "--yolo"]);
+    assert_eq!(sessions(root).len(), 2);
+    assert!(ok(root, &["task", "list"]).contains("T1  pending"));
+    // A value stays the value of its option.
+    let plan = ["--permissions", "plan", "--model", "--yolo"];
+    led(
+        root,
+        "lead",
+        &[&["task", "start", "T1", "--agent", "codex"][..], &plan].concat(),
+    );
+
+    // The user in a shell, and outside any session.
+    let out = lead(root, "mine", &skip("T2", "claude"));
+    assert!(out.status.success(), "{out:?}");
+    assert!(text(&out.stderr).contains("NEVER ASKS PERMISSION"));
+    ok(root, &["agent", "set", "claude", "permissions", "skip"]);
+
+    // Their default is their choice, with and without the option.
+    fs::remove_file(root.join("got")).unwrap();
+    for start in [&skip("T3", "claude")[..], &skip("T4", "claude")[..5]] {
+        let out = lead(root, "lead", start);
+        assert!(out.status.success(), "{out:?}");
+        assert!(text(&out.stderr).contains("NEVER ASKS PERMISSION"));
+    }
+    until(|| {
+        let got = fs::read_to_string(root.join("got")).unwrap_or_default();
+        got.contains("--permission-mode=bypassPermissions")
+    });
+    // It counts for that agent alone.
+    ok(root, &["task", "new", "five"]);
+    no(&skip("T5", "codex"));
+    for run in ["R1", "R2", "R3", "R4"] {
+        ok(root, &["task", "stop", run, "enough", "--end"]);
+    }
+    fs::write(root.join("done-lead"), "").unwrap();
 }
