@@ -1,9 +1,12 @@
 //! Issues and pull requests of the service that hosts a project. The crate
 //! `subline_forge` reads them with the user's `gh` and `glab`. Here is what
 //! the window and the commands keep about them.
+pub mod compose;
 pub mod issues;
 pub mod links;
+pub mod propose;
 pub mod pulls;
+pub mod requests;
 pub mod start;
 
 use crate::{add, overlay::Flow, settings, tasks};
@@ -26,6 +29,7 @@ pub const PULLS: settings::Setting = settings::Setting {
 pub struct Forge {
     pub pulls: pulls::Pulls,
     pub issues: issues::Issues,
+    pub requests: requests::Requests,
 }
 
 impl Forge {
@@ -33,6 +37,7 @@ impl Forge {
     pub fn refresh(&mut self) {
         self.pulls.refresh();
         self.issues.refresh();
+        self.requests.refresh();
     }
 }
 

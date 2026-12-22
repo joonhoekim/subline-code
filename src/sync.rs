@@ -13,7 +13,11 @@ use crate::{
     diff::{Document, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
-    forge::{issues::IssueJob, pulls::PullJob},
+    forge::{
+        issues::IssueJob,
+        pulls::PullJob,
+        requests::{self, RequestJob, SlowJob},
+    },
     notes::state::NotesJob,
     panes::Passive,
     resources::alert::AlertJob,
@@ -41,6 +45,8 @@ impl Updates {
             Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<RequestJob>::start(),
+            Reader::<SlowJob>::start(),
             Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
@@ -254,7 +260,7 @@ struct GitUpdate {
 fn diffs(app: &App) -> impl Iterator<Item = (Target, Option<u64>)> {
     let root = &app.current().tree.root;
     panes(app).filter_map(move |(_, page)| {
-        let target = page.target()?;
+        let target = page.target().filter(|t| !t.is_pull())?;
         let old = app.diffs.get(root, &target).and_then(|view| view.raw());
         (old.is_none() || !target.fixed()).then_some((target, old))
     })
@@ -264,6 +270,7 @@ impl App {
     /// Whether something the user asked for is about to arrive.
     pub fn is_waiting(&self) -> bool {
         self.notes.saving()
+            || !self.trees.is_empty() && requests::awaits_diff(self)
             || !self.trees.is_empty()
                 && diffs(self).any(|(target, _)| {
                     let root = &self.current().tree.root;

@@ -26,15 +26,31 @@ pub struct Schedule {
 
 impl Schedule {
     fn answered(&mut self, changed: bool, problem: Option<&Problem>, now: u64) {
+        self.answered_from(None, changed, problem, now);
+    }
+
+    /// `soon` is a shorter time to begin with, while news is on its way.
+    pub fn answered_from(
+        &mut self,
+        soon: Option<u64>,
+        changed: bool,
+        problem: Option<&Problem>,
+        now: u64,
+    ) {
+        let (least, most) = soon.map_or((LEAST, MOST), |soon| (soon, LEAST));
         self.idle = if changed {
-            LEAST
+            least
         } else {
-            (self.idle * 2).clamp(LEAST, MOST)
+            (self.idle * 2).clamp(least, most)
         };
         self.due = now + self.idle;
         if let Some(Problem::RateLimit { until, .. }) = problem {
             self.due = until.unwrap_or(now + MOST).max(self.due);
         }
+    }
+
+    pub fn is_due(&self, now: u64) -> bool {
+        self.due <= now
     }
 
     /// Something else is wanted, so the old answer says nothing.

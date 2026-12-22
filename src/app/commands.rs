@@ -227,6 +227,7 @@ pub const ALL: &[&Command] = &[
     &forge::PULL,
     &forge::ISSUES,
     &forge::SEARCH,
+    &requests::LIST,
     &crate::jump::OPEN,
     &files::OPEN,
     &incoming::SHOW,

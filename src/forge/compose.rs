@@ -1,0 +1,464 @@
+//! Write a comment, a reply or a new pull request. The dialog names where the
+//! text goes, and what stands in it is what is sent. Leaving keeps the text.
+use super::{
+    propose::{self, Hurdle, Proposal},
+    requests::{Place, Text},
+};
+use crate::{
+    Action, App,
+    app::{BranchAction, RequestAction},
+    overlay::{Flow, Overlay},
+    sessions::clean,
+    theme, tree,
+    ui::{self, ClearOverlay, Layout, cut, inset, row, strip},
+    widgets::TextField,
+};
+use crossterm::event::{Event, KeyCode as Key, KeyModifiers as Mod, MouseButton, MouseEventKind};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Style, Stylize},
+    widgets::Block,
+};
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+};
+use subline_forge::{Act, Client, Programs, Subject, act::Draft};
+
+pub enum What {
+    Comment,
+    Reply { thread: String },
+    Create(Box<Proposal>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Field {
+    Title,
+    Base,
+    Draft,
+    Body,
+}
+
+pub struct Composer {
+    what: What,
+    place: Place,
+    client: Client,
+    subject: Subject,
+    heading: String,
+    notes: Vec<String>,
+    /// The name of the kept text.
+    key: u64,
+    title: TextField,
+    base: TextField,
+    draft: bool,
+    body: TextArea<'static>,
+    focus: Field,
+    error: Option<String>,
+}
+
+impl Composer {
+    /// `context` is what a reply answers.
+    pub fn new(
+        app: &App,
+        what: What,
+        place: Place,
+        (client, subject): (Client, Subject),
+        heading: String,
+        context: Vec<String>,
+    ) -> Self {
+        let key = match &what {
+            What::Comment => 0,
+            What::Reply { thread } => super::requests::tag(thread),
+            What::Create(_) => 1,
+        };
+        let kept = app.forge.requests.drafts.get(&(place.clone(), key));
+        let text = kept.cloned().unwrap_or_else(|| match &what {
+            What::Create(proposal) => Text {
+                title: proposal.title.clone(),
+                base: proposal.base.clone(),
+                draft: false,
+                body: proposal.body.clone(),
+            },
+            _ => Text::default(),
+        });
+        let mut body = TextArea::from(text.body.lines());
+        if !matches!(what, What::Create(_)) {
+            body.move_cursor(CursorMove::Bottom);
+            body.move_cursor(CursorMove::End);
+        }
+        body.set_wrap_mode(WrapMode::WordOrGlyph);
+        body.set_cursor_line_style(Style::default());
+        body.set_placeholder_text("Markdown");
+        let creates = matches!(what, What::Create(_));
+        Self {
+            place,
+            client,
+            subject,
+            heading,
+            notes: context,
+            key,
+            title: clean(&text.title).as_str().into(),
+            base: clean(&text.base).as_str().into(),
+            draft: text.draft,
+            body,
+            focus: if creates { Field::Title } else { Field::Body },
+            error: None,
+            what,
+        }
+    }
+
+    fn creates(&self) -> bool {
+        matches!(self.what, What::Create(_))
+    }
+
+    fn text(&self) -> Text {
+        Text {
+            title: self.title.trim().to_owned(),
+            base: self.base.trim().to_owned(),
+            draft: self.draft,
+            body: self.body.lines().join("\n").trim_end().to_owned(),
+        }
+    }
+
+    fn keep(&self, app: &mut App) {
+        let text = self.text();
+        let key = (self.place.clone(), self.key);
+        if text.body.is_empty() && !self.creates() {
+            app.forge.requests.drafts.remove(&key);
+        } else {
+            app.forge.requests.drafts.insert(key, text);
+        }
+    }
+
+    fn act(&self) -> Result<Act, String> {
+        let text = self.text();
+        if let What::Create(proposal) = &self.what {
+            if text.title.is_empty() {
+                return Err("Enter a title".into());
+            }
+            if text.base.is_empty() {
+                return Err("Enter the branch to merge into".into());
+            }
+            return Ok(Act::Create(Draft {
+                title: text.title,
+                body: text.body,
+                base: text.base,
+                branch: proposal.branch.clone(),
+                source: proposal.source.clone(),
+                draft: text.draft,
+            }));
+        }
+        if text.body.is_empty() {
+            return Err("Write something first".into());
+        }
+        Ok(match &self.what {
+            What::Reply { thread } => Act::Reply {
+                thread: thread.clone(),
+                body: text.body,
+            },
+            _ => Act::Comment { body: text.body },
+        })
+    }
+
+    fn send(&mut self, app: &mut App) -> Flow {
+        let sent = self.act().and_then(|act| {
+            // It is forgotten once the service has it.
+            self.keep(app);
+            app.send_change(
+                self.place.clone(),
+                self.client.clone(),
+                self.subject.clone(),
+                act,
+                Some(self.key),
+            )
+        });
+        match sent {
+            Ok(()) => Flow::Close,
+            Err(error) => {
+                self.error = Some(error);
+                Flow::Stay
+            }
+        }
+    }
+
+    fn turn(&mut self, delta: usize) {
+        let all = [Field::Title, Field::Base, Field::Draft, Field::Body];
+        if self.creates() {
+            let at = all.iter().position(|f| *f == self.focus).unwrap_or(0);
+            self.focus = all[(at + delta) % all.len()];
+        }
+    }
+
+    fn key(&mut self, app: &mut App, key: crossterm::event::KeyEvent) -> Flow {
+        let ctrl = key.modifiers.contains(Mod::CONTROL);
+        self.error = None;
+        match (key.code, self.focus) {
+            (Key::Esc, _) => {
+                self.keep(app);
+                return Flow::Close;
+            }
+            (Key::Char('s'), _) if ctrl => return self.send(app),
+            (Key::Tab, _) => self.turn(1),
+            (Key::BackTab, _) => self.turn(3),
+            (Key::Enter, Field::Title | Field::Base) => self.turn(1),
+            (Key::Enter | Key::Char(' '), Field::Draft) => self.draft = !self.draft,
+            (_, Field::Draft) => {}
+            (_, Field::Title) => {
+                let _ = self.title.key(&key);
+            }
+            (_, Field::Base) => {
+                let _ = self.base.key(&key);
+            }
+            (Key::Enter, Field::Body) => self.body.insert_newline(),
+            // The widget would type the character itself.
+            (Key::Char(c), Field::Body) if c.is_control() => {}
+            (_, Field::Body) => {
+                self.body.input(key);
+            }
+        }
+        Flow::Stay
+    }
+
+    fn paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let line = || text.trim().replace(['\n', '\t'], " ");
+        match self.focus {
+            Field::Title => {
+                let _ = self.title.insert(&line());
+            }
+            Field::Base => {
+                let _ = self.base.insert(&line());
+            }
+            Field::Draft => {}
+            Field::Body => {
+                let allowed = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+                let text: String = text.chars().filter(allowed).collect();
+                self.body.insert_str(text);
+            }
+        }
+    }
+}
+
+const FIELD: fn(Field) -> Action = |f| Action::Request(RequestAction::Field(f));
+
+impl Overlay for Composer {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+        let p = theme::get();
+        let a = f.area();
+        layout.targets.clear();
+        let (width, height) = (a.width.min(90), a.height.min(24));
+        let outer = Rect::new(
+            a.x + (a.width - width) / 2,
+            a.y + (a.height - height) / 2,
+            width,
+            height,
+        );
+        f.render_widget(ClearOverlay, outer);
+        let border = Block::bordered().border_style(Style::new().fg(p.mint));
+        f.render_widget(border.bg(p.side), outer);
+        let area = inset(outer, 2, 1);
+        let heading = tree::fit(&self.heading, area.width);
+        row(f, area, 0, heading.fg(p.mint).bold());
+        let mut used = 1;
+        if let What::Create(proposal) = &self.what {
+            let line = strip(area, used);
+            row(f, line, 0, "Title ".fg(p.muted));
+            let field = cut(line, 6, line.width);
+            f.buffer_mut().set_style(field, Style::new().bg(p.selected));
+            layout.add(field, FIELD(Field::Title));
+            self.title
+                .draw(f, field, self.focus == Field::Title, p.text);
+            let line = strip(area, used + 1);
+            row(f, line, 0, "Into  ".fg(p.muted));
+            let wide = (line.width / 2).saturating_sub(6).max(8);
+            let field = cut(line, 6, wide);
+            f.buffer_mut().set_style(field, Style::new().bg(p.selected));
+            layout.add(field, FIELD(Field::Base));
+            self.base.draw(f, field, self.focus == Field::Base, p.text);
+            let label = if self.draft { "[x] Draft" } else { "[ ] Draft" };
+            let toggle = cut(line, 6 + wide + 1, 11);
+            let on = self.focus == Field::Draft;
+            layout.button(f, toggle, label, on, FIELD(Field::Draft));
+            let from = format!("from {}:{}", proposal.source, proposal.branch);
+            let rest = cut(line, 6 + wide + 13, line.width);
+            row(f, rest, 0, tree::fit(&from, rest.width).fg(p.muted));
+            used += 2;
+        }
+        // The text keeps at least two rows, also in the smallest window.
+        let room = area.height.saturating_sub(used + 4);
+        let ink = if self.creates() { p.gold } else { p.muted };
+        for note in self.notes.iter().take(usize::from(room.min(6))) {
+            row(f, area, used, tree::fit(note, area.width).fg(ink));
+            used += 1;
+        }
+        let body = Rect::new(
+            area.x,
+            area.y + used,
+            area.width,
+            (area.height - 2).saturating_sub(used).max(1),
+        );
+        f.buffer_mut()
+            .set_style(body, Style::new().bg(p.base).fg(p.text));
+        layout.add(body, FIELD(Field::Body));
+        f.render_widget(&self.body, body);
+        if self.focus == Field::Body {
+            // An input method shows its text at the terminal's own cursor.
+            let cursor = self.body.screen_cursor();
+            let (top, left) = self.body.scroll_offset();
+            let x = (cursor.col as u16).saturating_sub(left);
+            let y = (cursor.row as u16).saturating_sub(top);
+            f.set_cursor_position((
+                body.x + x.min(body.width - 1),
+                body.y + y.min(body.height - 1),
+            ));
+        }
+        let notice = strip(area, area.height - 2);
+        match &self.error {
+            Some(error) => row(f, notice, 0, clean(error).fg(p.red)),
+            None => row(f, notice, 0, "Esc keeps the text for later".fg(p.muted)),
+        }
+        let bar = strip(area, area.height - 1);
+        layout.shortcut(f, cut(bar, 0, 11), "Esc", "Back", false, Action::Cancel);
+        let label = if self.creates() { "Create" } else { "Send" };
+        let size = label.len() as u16 + 10;
+        let send = cut(bar, bar.width.saturating_sub(size), size);
+        layout.shortcut(f, send, "Ctrl+S", label, true, Action::Submit);
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        match event {
+            Event::Key(key) => return Ok(self.key(app, key)),
+            Event::Paste(text) => self.paste(&text),
+            Event::Mouse(m) => match m.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    match app.layout.hit((m.column, m.row).into()) {
+                        Some(Action::Cancel) => {
+                            self.keep(app);
+                            return Ok(Flow::Close);
+                        }
+                        Some(Action::Submit) => return Ok(self.send(app)),
+                        Some(Action::Request(RequestAction::Field(field))) => {
+                            self.focus = field;
+                            self.draft ^= field == Field::Draft;
+                        }
+                        _ => {}
+                    }
+                }
+                MouseEventKind::ScrollUp => self.body.scroll((-2, 0)),
+                MouseEventKind::ScrollDown => self.body.scroll((2, 0)),
+                _ => {}
+            },
+            _ => {}
+        }
+        Ok(Flow::Stay)
+    }
+
+    fn outlives_session(&self) -> bool {
+        true
+    }
+
+    fn holds_projects(&self) -> bool {
+        true
+    }
+}
+
+/// Reads the branch while the window goes on, then opens the dialog.
+pub struct Preparing {
+    root: PathBuf,
+    job: mpsc::Receiver<Result<Proposal, Hurdle>>,
+    failed: Option<Hurdle>,
+}
+
+impl Preparing {
+    pub fn new(root: &Path, programs: Programs) -> Self {
+        let (send, job) = mpsc::channel();
+        let from = root.to_owned();
+        thread::spawn(move || {
+            let _ = send.send(propose::propose(&from, None, &programs));
+        });
+        Self {
+            root: root.to_owned(),
+            job,
+            failed: None,
+        }
+    }
+}
+
+impl Overlay for Preparing {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+        let error = self.failed.as_ref().map(|h| match h {
+            Hurdle::Push(text) => format!("{text}. Enter opens the branch tab, where you can push"),
+            Hurdle::Other(text) => text.clone(),
+        });
+        let note = "Reading the branch…";
+        ui::prompt::notice(f, layout, "New pull request", note, error.as_deref());
+    }
+
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
+        let push = matches!(self.failed, Some(Hurdle::Push(_)));
+        Ok(match event {
+            Event::Key(k) => match k.code {
+                Key::Esc => Flow::Close,
+                Key::Char('c') if k.modifiers.contains(Mod::CONTROL) => Flow::Close,
+                Key::Enter if push => {
+                    Flow::then(|app| app.act(Action::Branch(BranchAction::Open(None))))
+                }
+                Key::Enter if self.failed.is_some() => Flow::Close,
+                _ => Flow::Stay,
+            },
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                match app.layout.hit((m.column, m.row).into()) {
+                    Some(Action::Cancel) => Flow::Close,
+                    _ => Flow::Stay,
+                }
+            }
+            _ => Flow::Stay,
+        })
+    }
+
+    fn poll(&mut self, _: &mut App) -> Option<Flow> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let answer = match self.job.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(_) => Err(Hurdle::Other("Reading stopped. Try again".into())),
+            Ok(answer) => answer,
+        };
+        match answer {
+            Ok(proposal) => {
+                let place = Place::New(self.root.clone());
+                Some(Flow::then(move |app| {
+                    let repo = &proposal.client.repo;
+                    let word = repo.kind.pull();
+                    let heading = format!("New {word} in {} on {}", repo.path, repo.host);
+                    let client = proposal.client.clone();
+                    let subject = Subject {
+                        number: 0,
+                        node: String::new(),
+                    };
+                    let notes = proposal.notes.clone();
+                    let what = What::Create(Box::new(proposal));
+                    let form = Composer::new(app, what, place, (client, subject), heading, notes);
+                    app.overlay.open(form);
+                    Ok(true)
+                }))
+            }
+            Err(hurdle) => {
+                self.failed = Some(hurdle);
+                Some(Flow::Stay)
+            }
+        }
+    }
+
+    fn waits(&self) -> bool {
+        self.failed.is_none()
+    }
+
+    fn holds_projects(&self) -> bool {
+        true
+    }
+}

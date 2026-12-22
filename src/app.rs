@@ -15,6 +15,7 @@ mod input;
 pub mod links;
 pub mod projects;
 pub mod quick;
+pub mod requests;
 pub mod resources;
 pub mod review;
 mod run;
@@ -41,6 +42,7 @@ pub use forge::ForgeAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
+pub use requests::RequestAction;
 pub use resources::ResourceAction;
 pub use review::ReviewAction;
 pub use run::run;
@@ -108,6 +110,7 @@ pub enum Action {
     Incoming(IncomingAction),
     Jump(JumpAction),
     Forge(ForgeAction),
+    Request(RequestAction),
     Decisions(DecisionAction),
     Resources(ResourceAction),
     Usage,
@@ -150,6 +153,7 @@ impl Action {
             // Esc returns to the terminal that had the keyboard.
             Action::Jump(_) => true,
             Action::Forge(a) => a.keeps_terminal(),
+            Action::Request(a) => a.keeps_terminal(),
             Action::Tools(_)
             | Action::Decisions(_)
             | Action::Quick(_)
@@ -353,6 +357,7 @@ impl App {
             Action::Incoming(a) => a.run(self)?,
             Action::Jump(a) => a.run(self),
             Action::Forge(a) => a.run(self)?,
+            Action::Request(a) => a.run(self)?,
             Action::Decisions(a) => a.run(self),
             Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
@@ -385,6 +390,7 @@ impl App {
             || self.staging.busy()
             || self.find_waits()
             || self.links.waiting()
+            || self.forge.requests.busy()
             || crate::sync::reads(self)
             || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
@@ -393,7 +399,7 @@ impl App {
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
         self.note_place();
-        let asked = self.poll_incoming() | self.poll_links();
+        let asked = self.poll_incoming() | self.poll_links() | self.poll_changes();
         self.poll_tools()
             || self.poll_requests()
             || self.poll_sending()

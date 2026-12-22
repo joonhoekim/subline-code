@@ -28,6 +28,7 @@ These limits hold for every feature. A feature's own document says how it behave
 - Waking a lead when a worker reports is off until the lead asks for it. It types one fixed line that names the inbox, never a worker's words, and only while the lead's agent rests at an empty input. [Waking the lead](orchestration.md#waking-the-lead) has the conditions.
 - An answer to a question of `slc ask` types one fixed line that names the command to read it, never the answer, into the session that asked. The conditions are those of waking a lead.
 - An answer to an agent's permission request goes through that agent's own reply channel. The workbench shows the request it answers and refuses when the request is no longer current. A worker's request goes to its lead, who can decide only for the runs it leads.
+- A pull request changes on its service only through a button or command of the user, after the target and the final text were shown. Each change is sent once. One without a known result is looked up and never repeated by itself. Without a terminal the command refuses unless `--yes` is given.
 - Messages to a phone or a chat service go only to destinations the user configured. They carry the project and branch, the task or session name, its agent and state, and the text the sender chose. A worker's go to its lead unless the lead let that worker reach the user. Terminal contents and file contents are not added. The text of a permission request is sent only to the user's own paired chat and only after the user turned that on.
 
 ## Attention

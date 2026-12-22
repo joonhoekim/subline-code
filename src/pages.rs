@@ -8,7 +8,9 @@ mod diff;
 mod file;
 mod issue;
 mod issues;
-mod pull;
+mod log;
+pub mod request;
+pub mod requests;
 mod resources;
 mod saved;
 mod search;
@@ -19,12 +21,13 @@ pub use saved::Saved;
 
 use crate::{
     Action, App, Worktree,
-    app::{ForgeAction, ResourceAction},
+    app::{ForgeAction, RequestAction, ResourceAction},
     changes::{
         self,
         load::{Scope, Target},
     },
     find::Text,
+    forge::requests::Address,
     panes::Passive,
     sessions::Session,
     ui::Layout,
@@ -48,6 +51,12 @@ pub enum Page {
     Issue(u64),
     /// The pull request of the worktree.
     Pull,
+    /// Any other pull request.
+    Request(Address),
+    /// The pull requests of the project, or of all projects.
+    Requests,
+    /// The log of a job, by the identity of the check.
+    Log(Address, String),
     /// The checkout by its folder name, or empty for the worktree itself.
     Commit(PathBuf),
     /// The branch of a checkout, named the same way.
@@ -72,6 +81,9 @@ impl Page {
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
+            | Self::Request(_)
+            | Self::Requests
+            | Self::Log(..)
             | Self::Resources
             | Self::Search => None,
         }
@@ -90,6 +102,9 @@ impl Page {
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
+            Self::Request(address) => address.short(),
+            Self::Requests => "Pull requests".into(),
+            Self::Log(address, _) => format!("Log {}", address.short()),
             Self::Search => search::title(w),
             Self::Resources => "Resources".into(),
         }
@@ -108,6 +123,9 @@ impl Page {
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
+            Self::Request(address) => address.full(),
+            Self::Requests => "Pull requests".into(),
+            Self::Log(address, id) => log::heading(address, id),
             Self::Search => "Search in files".into(),
             Self::Resources => "Resources of all projects".into(),
         }
@@ -131,7 +149,9 @@ impl Page {
             Self::Commit(_) | Self::Branch(_) | Self::Search => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
-            Self::Pull => pull::controls(f, layout, app, line),
+            Self::Pull | Self::Request(_) => request::controls(f, layout, app, index, line),
+            Self::Requests => requests::controls(f, layout, line),
+            Self::Log(address, id) => log::controls(f, layout, app, index, (address, id), line),
             Self::Resources => resources::controls(f, layout, app, line),
         }
     }
@@ -148,7 +168,9 @@ impl Page {
             Self::Branch(_) => branch::draw(f, layout, app, index, area),
             Self::Issues => issues::draw(f, layout, app, area),
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
-            Self::Pull => pull::draw(f, layout, app, index, area),
+            Self::Pull | Self::Request(_) => request::draw(f, layout, app, index, area),
+            Self::Requests => requests::draw(f, layout, app, area),
+            Self::Log(address, id) => log::draw(f, app, index, (address, id), area),
             Self::Search => search::draw(f, layout, app, index, area),
             Self::Resources => resources::draw(f, layout, app, area),
         }
@@ -170,6 +192,7 @@ impl Page {
             }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => Ok(()),
+            Self::Request(_) | Self::Requests | Self::Log(..) => Ok(()),
         }
     }
 
@@ -188,6 +211,9 @@ impl Page {
             | Self::Issues
             | Self::Issue(_)
             | Self::Resources
+            | Self::Request(_)
+            | Self::Requests
+            | Self::Log(..)
             | Self::Pull => None,
         }
     }
@@ -204,6 +230,7 @@ impl Page {
             | Self::Branch(_)
             | Self::Search => None,
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => None,
+            Self::Request(_) | Self::Requests | Self::Log(..) => None,
         }
     }
 
@@ -218,7 +245,9 @@ impl Page {
             Self::Branch(_) => branch::scroll(app, index, delta),
             Self::Issues => issues::scroll(app, delta),
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
-            Self::Pull => pull::scroll(app, index, height, delta),
+            Self::Pull | Self::Request(_) => request::scroll(app, index, height, delta),
+            Self::Requests => requests::scroll(app, delta),
+            Self::Log(address, id) => log::scroll(app, index, (address, id), delta),
             Self::Search => search::scroll(app, delta),
             Self::Resources => app.resources.list.scroll(delta),
         }
@@ -233,7 +262,9 @@ impl Page {
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
             Self::Branch(dir) => branch::save(dir),
-            Self::Conversation(_) | Self::Search | Self::Resources => None,
+            Self::Conversation(_) | Self::Search | Self::Resources | Self::Log(..) => None,
+            Self::Request(address) => Some(Saved::Request(address.clone())),
+            Self::Requests => Some(Saved::Requests {}),
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -245,6 +276,11 @@ impl Page {
         match self {
             Self::Issues => Some(Action::Forge(ForgeAction::Step(delta))),
             Self::Branch(_) => branch::step(app, delta),
+            Self::Requests => Some(Action::Request(RequestAction::Row(delta))),
+            Self::Pull | Self::Request(_) => {
+                let tab = app.current().active?;
+                Some(Action::Request(RequestAction::Step(tab, delta)))
+            }
             Self::Resources => Some(Action::Resources(ResourceAction::Step(delta))),
             _ => None,
         }
@@ -254,6 +290,11 @@ impl Page {
     pub fn enter(&self, app: &App) -> Option<Action> {
         match self {
             Self::Branch(_) => branch::enter(app),
+            Self::Pull | Self::Request(_) => request::enter(app),
+            Self::Requests => {
+                let name = requests::name(requests::selected(app)?);
+                Some(Action::Request(RequestAction::Open(name)))
+            }
             Self::Issues => issues::selected(app).map(|n| Action::Forge(ForgeAction::Issue(n))),
             Self::Resources => Some(Action::Resources(ResourceAction::Enter)),
             _ => None,
@@ -272,6 +313,8 @@ impl Saved {
             Self::Issues {} => w.tree.git.then_some(Page::Issues),
             Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
             Self::Pull {} => w.tree.git.then_some(Page::Pull),
+            Self::Requests {} => w.tree.git.then_some(Page::Requests),
+            Self::Request(address) => address.valid().then(|| Page::Request(address.clone())),
             Self::Commit(dir) => commit::restore(w, dir),
             Self::Branch(dir) => branch::restore(w, dir),
             Self::Unknown(_) => None,
