@@ -833,7 +833,11 @@ impl App {
 
     /// The cursor goes where a menu opens, unless that is inside a selection.
     pub fn point_for_menu(&mut self, at: ratatui::layout::Position) {
-        if let Some(Action::Review(ReviewAction::Point(tab, row, side))) = self.layout.hit(at) {
+        let action = self.layout.hit(at);
+        if let Some(row @ Action::History(HistoryAction::Row(_))) = action {
+            let _ = self.act(row);
+        }
+        if let Some(Action::Review(ReviewAction::Point(tab, row, side))) = action {
             self.look(Some(tab), |view| {
                 if !view.selects(row) {
                     view.point(row, Some(side), false);

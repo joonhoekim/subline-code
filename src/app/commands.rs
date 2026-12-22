@@ -78,7 +78,7 @@ pub const fn ctrl(c: char) -> Binding {
 }
 
 /// A line of the help page about the pointer or a key outside the table.
-const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
+pub const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
     Command {
         name: "",
         key: "",
@@ -227,6 +227,10 @@ pub const ALL: &[&Command] = &[
     &files::LINKS,
     &files::WRAP,
     &review::CHOOSE,
+    &history::SHOW,
+    &history::FILE,
+    &history::KEYS,
+    &history::MORE,
     &review::NEXT_FILE,
     &review::PREVIOUS_FILE,
     &review::NEXT_CHANGE,

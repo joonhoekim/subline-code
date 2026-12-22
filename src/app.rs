@@ -6,6 +6,7 @@ pub mod commands;
 pub mod commit;
 pub mod files;
 pub mod forge;
+pub mod history;
 pub mod incoming;
 mod input;
 pub mod links;
@@ -26,6 +27,7 @@ pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
+pub use history::HistoryAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use review::ReviewAction;
@@ -42,8 +44,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        automations, commit, files, forge, projects, review, search, sessions, tabs, tools, view,
-        worktrees,
+        automations, commit, files, forge, history, projects, review, search, sessions, tabs,
+        tools, view, worktrees,
     };
 }
 
@@ -80,6 +82,7 @@ pub enum Action {
     Staging(StagingAction),
     Commit(CommitAction),
     Search(SearchAction),
+    History(HistoryAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -287,6 +290,7 @@ impl App {
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
+            Action::History(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -326,10 +330,11 @@ impl App {
             || crate::sync::reads(self)
             || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+            || self.reads_past()
     }
 
     pub fn tick(&mut self) -> bool {
-        let searched = self.poll_search();
+        let searched = self.poll_search() | self.poll_histories();
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()

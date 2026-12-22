@@ -21,6 +21,7 @@ mod editor;
 mod files;
 mod find;
 mod forge;
+mod history;
 mod include;
 mod jump;
 mod launch;

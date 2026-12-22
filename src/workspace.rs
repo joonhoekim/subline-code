@@ -72,6 +72,8 @@ pub struct Worktree {
     /// Files shown in this window, the latest first.
     pub recent: Vec<PathBuf>,
     pub search: crate::search::Search,
+    /// By checkout, for the tabs that are open.
+    pub histories: std::collections::HashMap<PathBuf, crate::history::History>,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -110,6 +112,7 @@ impl Worktree {
             files: Files::new(&tree.root),
             recent: vec![],
             search: Default::default(),
+            histories: Default::default(),
             tree,
             tabs: vec![],
             active: None,

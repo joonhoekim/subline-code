@@ -9,6 +9,7 @@ mod output;
 pub mod patch;
 pub mod path;
 pub mod repo;
+pub mod stream;
 pub mod view;
 pub mod words;
 
@@ -197,7 +198,7 @@ impl Report {
     }
 }
 
-fn git(root: &Path) -> Command {
+pub fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     // An inherited index or checkout must not override the selected worktree.
     for key in [
@@ -221,7 +222,7 @@ fn git(root: &Path) -> Command {
     cmd
 }
 
-fn output(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub fn output(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = git(root).args(args).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr)

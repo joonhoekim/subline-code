@@ -301,6 +301,16 @@ Click **Review** in **Changes** or press `A` to read all files of a section, of 
 
 Click a line or press Enter to move through a diff with ↑ and ↓. Side by side, ← and → choose the text. Drag, Shift-click or Shift+↑↓ selects lines. Esc drops the selection and then returns the keys to the workbench.
 
+### History
+
+Press `H`, or choose **All commits…** under **Review**, for the commits of all branches and tags as a graph. **All branches** or `o` changes between them and what is checked out. The list reads further as you move down it, so it opens at once in a repository with hundreds of thousands of commits. It follows branches that move while it is open.
+
+- Enter shows the changes of the selected commit in one tab. **Message** above them leads back to it.
+- Space shows the whole message, `y` copies the ID and `W` starts a new worktree at this commit. The context menu has the same actions.
+- `/` searches. Words match the message, and `"quoted words"` match as they are. `author:NAME` and `path:NAME` narrow it, also together, and a commit ID starts the list there. Esc clears the search. A search reads the whole history, so it takes seconds in a very large one. Its results appear as they are found.
+
+**File history** in the context menu of a file lists the commits of that file, also under its former names. Rewriting history is left to Git.
+
 ### Review notes
 
 Click **+ Note** on a line, or select lines and press `C`, to write a note about them. In a file tab, `C` or **Note** asks for the lines. Enter saves the note, Shift+Enter or Alt+Enter starts a new line. The note appears below its code in every diff that has it, and Changes counts the notes of each file.

@@ -5,6 +5,7 @@ mod commit;
 mod conversation;
 mod diff;
 mod file;
+mod history;
 mod issue;
 mod issues;
 mod pull;
@@ -50,6 +51,8 @@ pub enum Page {
     Commit(PathBuf),
     /// The search of the worktree, which has one.
     Search,
+    /// The commits of a checkout, by its folder name like `Commit`.
+    History(PathBuf),
 }
 
 impl Page {
@@ -65,7 +68,8 @@ impl Page {
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
-            | Self::Search => None,
+            | Self::Search
+            | Self::History(_) => None,
         }
     }
 
@@ -82,6 +86,7 @@ impl Page {
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => search::title(w),
+            Self::History(dir) => history::title(dir),
         }
     }
 
@@ -98,6 +103,7 @@ impl Page {
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => "Search in files".into(),
+            Self::History(dir) => history::heading(w, dir),
         }
     }
 
@@ -115,7 +121,7 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
-            Self::Conversation(_) | Self::Commit(_) | Self::Search => line,
+            Self::Conversation(_) | Self::Commit(_) | Self::Search | Self::History(_) => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -135,6 +141,7 @@ impl Page {
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
             Self::Search => search::draw(f, layout, app, index, area),
+            Self::History(dir) => history::draw(f, layout, app, index, dir, area),
         }
     }
 
@@ -146,6 +153,10 @@ impl Page {
             Self::Diff(_) | Self::Review(_) => diff::show(app),
             Self::Commit(dir) => {
                 app.show_commit(dir);
+                Ok(())
+            }
+            Self::History(dir) => {
+                history::show(app, dir);
                 Ok(())
             }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
@@ -164,6 +175,7 @@ impl Page {
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search
+            | Self::History(_)
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull => None,
@@ -179,6 +191,7 @@ impl Page {
             | Self::Review(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::History(_)
             | Self::Search => None,
             Self::Issues | Self::Issue(_) | Self::Pull => None,
         }
@@ -196,6 +209,7 @@ impl Page {
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
             Self::Search => search::scroll(app, delta),
+            Self::History(dir) => history::scroll(app, dir, delta),
         }
     }
 
@@ -208,6 +222,7 @@ impl Page {
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
             Self::Conversation(_) | Self::Search => None,
+            Self::History(dir) => history::save(dir),
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -240,6 +255,7 @@ impl Saved {
             Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
             Self::Pull {} => w.tree.git.then_some(Page::Pull),
             Self::Commit(dir) => commit::restore(w, dir),
+            Self::History(dir) => history::restore(dir),
             Self::Unknown(_) => None,
         }
     }
