@@ -591,11 +591,14 @@ fn conflicts_are_handed_over_with_the_operation_and_the_files() {
     assert!(!w.text().contains("Hand to an agent"), "no agent is here");
     takes_work(&mut w);
     let text = brief(&mut w, HandAction::Conflicts(0));
-    for part in [
-        "A rebase has stopped",
-        "origin/main",
-        "- file · changed on both",
-    ] {
+    for part in ["A rebase has stopped", "> origin/main"] {
         assert!(text.contains(part), "{part}\n{text}");
     }
+    // The files stand further down.
+    for _ in 0..60 {
+        let down = crossterm::event::KeyCode::Down;
+        w.app.handle(Event::Key(down.into())).unwrap();
+    }
+    let text = screen(&mut w.app, 120, 70).join("\n");
+    assert!(text.contains("> file · changed on both"), "{text}");
 }
