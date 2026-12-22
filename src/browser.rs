@@ -7,7 +7,7 @@ mod users;
 use crate::sessions::clean;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub(crate) use driver::{Look, View};
+pub(crate) use driver::{Log, Look, View};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -91,6 +91,20 @@ pub(crate) enum Action {
         target: Option<String>,
         full: bool,
     },
+    Console {
+        errors: bool,
+        after: u64,
+        limit: usize,
+        clear: bool,
+    },
+    Network {
+        failed: bool,
+        after: u64,
+        limit: usize,
+        clear: bool,
+    },
+    Request(u64, bool),
+    Body(u64),
     Close {
         force: bool,
     },
@@ -115,12 +129,13 @@ struct Request {
     local_only: bool,
 }
 
-/// `said` is ours. `page` holds what the page wrote.
+/// `said` is ours. `page` and `log` hold what the page wrote.
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Answer {
     pub said: String,
     pub page: Option<String>,
-    /// A picture, in base64.
+    pub log: Option<Log>,
+    /// A picture or a body, in base64.
     data: Option<String>,
     /// Whether what `wait` asks for is there, or the browser ended.
     pub done: bool,

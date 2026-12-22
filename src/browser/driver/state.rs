@@ -1,7 +1,12 @@
 //! What the browser's events say about its tabs. Nothing here waits. Requests
 //! an event calls for go to the outbox.
+use super::logs::Logs;
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    time::Instant,
+};
 
 /// The page waits for an answer to a dialog and runs nothing until then.
 #[derive(Debug)]
@@ -32,9 +37,9 @@ pub(super) struct Tab {
     pub moves: u64,
     pub dialog: Option<Dialog>,
     pub crashed: bool,
-    /// With the session each began in. The IDs are unique in the browser. The request of a frame's document can
+    /// Their IDs are unique in the browser. The request of a frame's document can
     /// start in one session and finish in another.
-    requests: HashMap<String, String>,
+    requests: HashSet<String>,
     pub quiet: Instant,
 }
 
@@ -58,6 +63,7 @@ type Post = (Option<String>, &'static str, Value);
 pub(super) struct State {
     pub tabs: Vec<Tab>,
     pub sessions: HashMap<String, Session>,
+    pub logs: Logs,
     pub outbox: Vec<Post>,
     /// What a drag carries, once the page has started one.
     pub drag: Option<Value>,
@@ -75,6 +81,7 @@ impl State {
         Self {
             tabs: Vec::new(),
             sessions: HashMap::new(),
+            logs: Logs::new(),
             outbox: Vec::new(),
             drag: None,
             chooser: None,
@@ -109,6 +116,7 @@ impl State {
             "page" | "iframe" | "worker" | "shared_worker" | "service_worker"
         ) {
             post("Runtime.enable", json!({}));
+            post("Log.enable", json!({}));
             post(
                 "Network.enable",
                 json!({
@@ -132,7 +140,7 @@ impl State {
                 json!({"enabled": true}),
             );
         }
-        // The page starts only now, so nothing it loads is missed.
+        // The page starts only now, so nothing it logs is missed.
         post("Runtime.runIfWaitingForDebugger", json!({}));
         let tab = match (kind, parent.and_then(|p| self.sessions.get(p))) {
             ("page", _) => id.clone(),
@@ -152,7 +160,7 @@ impl State {
                 moves: 0,
                 dialog: None,
                 crashed: false,
-                requests: HashMap::new(),
+                requests: HashSet::new(),
                 quiet: Instant::now(),
             });
         }
@@ -160,7 +168,7 @@ impl State {
             session,
             Session {
                 tab,
-                // A worker has no frame. Its requests still count.
+                // A worker has no frame. Its console and requests still count.
                 frame: if matches!(kind, "page" | "iframe") {
                     id
                 } else {
@@ -182,7 +190,8 @@ impl State {
             self.sessions.retain(|_, s| s.tab != gone.tab);
         } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.target == gone.tab) {
             // What it was loading went with it.
-            tab.requests.retain(|_, from| from != session);
+            let open = self.logs.unfinished(session);
+            tab.requests.retain(|id| !open.contains(id));
         }
     }
 
@@ -207,6 +216,20 @@ impl State {
                 }
                 return;
             }
+            "Browser.downloadWillBegin" => {
+                let frame = &params["frameId"];
+                let file = super::snapshot::quote(&text(&params["suggestedFilename"]));
+                if let Some(tab) = self
+                    .sessions
+                    .values()
+                    .find(|s| *frame == s.frame.as_str())
+                    .map(|s| s.tab.clone())
+                    .or_else(|| Some(self.tabs.first()?.target.clone()))
+                {
+                    self.logs.note(&tab, &format!("download of {file} blocked"));
+                }
+                return;
+            }
             "Input.dragIntercepted" => return self.drag = Some(params["data"].clone()),
             "Page.fileChooserOpened" => {
                 return self.chooser = params["backendNodeId"].as_u64().map(|n| (session, n));
@@ -216,8 +239,9 @@ impl State {
         let Some(source) = self.sessions.get(&session) else {
             return;
         };
-        let main = source.frame.clone();
+        let (target, main) = (source.tab.clone(), source.frame.clone());
         let is_page = source.parent.is_none();
+        let logged = self.logs.event(&target, &session, &method, &params);
         let Some(tab) = self.tab_of(&session) else {
             return;
         };
@@ -230,15 +254,15 @@ impl State {
             }
             "Page.javascriptDialogClosed" => tab.dialog = None,
             "Inspector.targetCrashed" => tab.crashed = true,
-            "Network.requestWillBeSent" => {
+            "Network.requestWillBeSent" if logged => {
                 // These stay open for as long as the page likes.
                 if !matches!(params["type"].as_str(), Some("EventSource" | "Ping")) {
-                    tab.requests.insert(text(&params["requestId"]), session);
+                    tab.requests.insert(text(&params["requestId"]));
                 }
                 tab.quiet = Instant::now();
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {
-                if tab.requests.remove(&text(&params["requestId"])).is_some() {
+                if tab.requests.remove(&text(&params["requestId"])) {
                     tab.quiet = Instant::now();
                 }
             }
@@ -250,8 +274,10 @@ impl State {
                 tab.loader = text(&params["frame"]["loaderId"]);
                 tab.url = text(&params["frame"]["url"]);
                 // The old document takes its unfinished requests with it.
-                tab.requests.retain(|id, _| *id == tab.loader);
+                tab.requests.retain(|id| *id == tab.loader);
                 tab.quiet = Instant::now();
+                let url = tab.url.clone();
+                self.logs.navigated(&target, &url);
             }
             "Page.navigatedWithinDocument" if params["frameId"] == main.as_str() => {
                 tab.moves += 1;

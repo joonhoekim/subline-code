@@ -5,8 +5,8 @@ The owner process launches Chrome or Chromium with a fresh private profile. Set
 browser must support its normal sandbox and the DevTools pipe on file
 descriptors 3 and 4. It opens no debugging port.
 
-The driver attaches to every tab before its page runs, so nothing the page
-does at the start is missed. Commands act on the current tab. When
+The driver attaches to every tab before its page runs, so the console and the
+list of requests start at the beginning. Commands act on the current tab. When
 it closes, they fail until another one is chosen, because a different page must
 never receive input meant for this one. The owner closes the browser and removes
 the profile when it drops the driver.

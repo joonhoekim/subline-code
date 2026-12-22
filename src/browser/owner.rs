@@ -338,6 +338,26 @@ impl Owner {
             Action::Dialog(answer) => said(tab.dialog(answer)?),
             Action::Viewport(view) => said(tab.viewport(view)?),
             Action::Capture { target, full } => picture(tab.screenshot(target.as_deref(), full)?),
+            Action::Console {
+                errors,
+                after,
+                limit,
+                clear,
+            } => Answer {
+                log: Some(tab.console(errors, after, limit, clear)?),
+                ..Answer::default()
+            },
+            Action::Network {
+                failed,
+                after,
+                limit,
+                clear,
+            } => Answer {
+                log: Some(tab.network(failed, after, limit, clear)?),
+                ..Answer::default()
+            },
+            Action::Request(number, credentials) => report(tab.request(number, credentials)?),
+            Action::Body(number) => picture(tab.body(number)?),
             Action::Review { .. } | Action::Describe | Action::Show | Action::End { .. } => {
                 bail!("not an action on a page")
             }

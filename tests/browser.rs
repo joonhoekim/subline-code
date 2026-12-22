@@ -156,6 +156,13 @@ fn each_worktree_has_a_browser_of_its_own() {
         late.contains("not there after 1 seconds") && late.contains("Nothing matches"),
         "{late}"
     );
+    let followed = place.ok("one", &["console", "--follow", "--timeout", "1"]);
+    assert_eq!(followed.matches("saved").count(), 1, "{followed}");
+    let sent = place.ok("one", &["network", "--follow", "--timeout", "1"]);
+    assert_eq!(sent.matches("200 GET").count(), 1, "{sent}");
+    let body = place.ok("one", &["network", "1", "--body", "--raw"]);
+    assert!(body.contains("<title>Form"), "{body}");
+
     place.ok("one", &["screenshot", "page.png"]);
     let png = fs::read(place.root().join("one/page.png")).unwrap();
     assert!(png.starts_with(b"\x89PNG"));

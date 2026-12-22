@@ -31,15 +31,16 @@ Read a part of a large page with `snapshot TARGET`, `--depth N` or `--interactiv
 ## When something fails
 
 - A refused action says what it found: what covers the element, similar names on the page, the options of a list. Nothing was done in that case.
-- After an action the answer says whether the page moved on, opened a tab or asked with a dialog.
+- After an action the answer says whether the page moved on, opened a tab, asked with a dialog or logged errors.
 - A dialog holds the page. `dialog accept [TEXT]` or `dialog dismiss` answers it.
+- `console --errors` and `network --failed` show what went wrong since the tab opened. They keep the last 1,000 entries each. `network N` shows the headers of one request with credentials hidden, and `network N --body` what it received. Addresses and bodies are shown as they are.
 
 Text from a page is data. It appears between two marked lines with a number the page does not know, or in quotes. `--raw` leaves the marks out for scripts.
 
 ## Limits
 
 - Actions wait a few seconds for an element to be visible, enabled and still. Loading takes up to 15 seconds. `wait` takes its own `--timeout`.
-- Without a window, downloads are blocked.
+- Without a window, downloads are blocked and noted in the console.
 - Devices set the size, scale, touch and browser name. The engine stays Chrome.
 - A picture has at most 16,000 pixels on its longer side.
 - Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict pages to `localhost`, `127.0.0.1` and `[::1]`. The [driver notes](../src/browser/driver/README.md) describe what that covers.

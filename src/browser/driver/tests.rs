@@ -490,6 +490,12 @@ customElements.define('x-closed',class extends HTMLElement{constructor(){super()
     tab.fill("input[aria-label=Inside]", "in")?;
     assert!(tab.text("x-open").contains("Open root"));
 
+    let logged = tab.console(false, 0, 50, false)?;
+    let all: String = logged.lines.iter().map(|l| l.text.as_str()).collect();
+    assert!(
+        all.contains("from ?same") && all.contains("from ?other"),
+        "{all}"
+    );
     assert!(tab.screenshot(Some(&far), false)?.starts_with(b"\x89PNG"));
     assert!(
         tab.screenshot(Some("#other"), false)?
@@ -542,6 +548,81 @@ fn dialogs_and_tabs_wait_for_an_answer() -> Result<()> {
     assert!(tab.close_tab(None)?.contains("* 1"));
     assert!(tab.close_tab(None).is_err());
     assert!(tab.switch(2).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Chrome or Chromium with sandbox support"]
+fn the_console_and_requests_are_kept_from_the_start() -> Result<()> {
+    let site = Site::start(&[
+        (
+            "/",
+            r#"<script>console.log('first',{a:1,b:'x'},[1,2]);console.error('bad\n--- end');
+fetch('/data',{headers:{Authorization:'Bearer s3cret','X-Trace':'t1'},method:'POST',body:'{"q":1}'}).then(r=>r.json()).then(()=>fetch('/missing'));
+fetch('/hop');setTimeout(()=>{throw new TypeError('late')},10)</script><button onclick="console.error('clicked')">Go</button>"#,
+        ),
+        (
+            "/data",
+            "HTTP/1.1 200 OK\nContent-Type: application/json\nSet-Cookie: sid=abc123; Path=/\nConnection: close\n\n{\"answer\":42}",
+        ),
+        (
+            "/hop",
+            "HTTP/1.1 302 Found\nLocation: /data\nConnection: close\n\n",
+        ),
+        ("/two", "<p>two"),
+    ]);
+    let mut tab = site.open("/");
+    tab.until(Wait::Idle);
+    let lines = |page: Log| -> Vec<String> { page.lines.into_iter().map(|l| l.text).collect() };
+    let all = lines(tab.console(false, 0, 50, false)?).join("\n");
+    assert!(all.contains("first {a: 1, b: \"x\"} [1, 2]"), "{all}");
+    assert!(all.contains("bad⏎--- end"), "{all}");
+    let errors = lines(tab.console(true, 0, 50, false)?).join("\n");
+    assert!(
+        errors.contains("TypeError: late") && !errors.contains("first"),
+        "{errors}"
+    );
+    let page = tab.console(true, 0, 1, false)?;
+    assert!(page.lines.len() == 1 && page.earlier > 0);
+
+    let sent = lines(tab.network(false, 0, 50, false)?);
+    let find = |what: &str| {
+        let line = sent.iter().find(|l| l.contains(what));
+        let line = line.unwrap_or_else(|| panic!("no {what} in {sent:?}"));
+        line[1..].split(' ').next().unwrap().parse::<u64>().unwrap()
+    };
+    assert!(
+        sent[0].contains("200 GET") && sent[0].contains("document"),
+        "{sent:?}"
+    );
+    let failed = lines(tab.network(true, 0, 50, false)?);
+    assert!(
+        failed.len() == 1 && failed[0].contains("404 GET"),
+        "{failed:?}"
+    );
+    assert!(find("302 GET") < find("404 GET"));
+    let post = find("200 POST");
+    let details = tab.request(post, false)?.page.unwrap();
+    assert!(
+        !details.contains("s3cret") && !details.contains("abc123"),
+        "{details}"
+    );
+    for part in ["Bearer [hidden", "X-Trace: t1", "{\"q\":1}", "sid=[hidden"] {
+        assert!(details.contains(part), "{part} in {details}");
+    }
+    let open = tab.request(post, true)?.page.unwrap();
+    assert!(open.contains("s3cret") && open.contains("abc123"), "{open}");
+    assert_eq!(tab.body(post)?, b"{\"answer\":42}");
+    assert!(tab.request(999, false).is_err() && tab.body(999).is_err());
+
+    let said = tab.click("button", "left", 1)?;
+    assert!(said.contains("1 new console error"), "{said}");
+    tab.console(false, 0, 1, true)?;
+    tab.network(false, 0, 1, true)?;
+    assert!(tab.console(false, 0, 50, false)?.lines.is_empty());
+    tab.open(&site.url("/two"))?;
+    let sent = lines(tab.network(false, 0, 50, false)?);
+    assert!(sent.len() == 1 && sent[0].contains("/two"), "{sent:?}");
     Ok(())
 }
 
@@ -656,7 +737,7 @@ fn waits_and_failed_pages_explain_themselves() -> Result<()> {
     ]);
     let mut tab = site.open("/");
     let (done, state) = tab.reached(&Wait::Idle)?;
-    assert!(!done && state.contains("step=1"), "{state}");
+    assert!(!done && state.contains("/slow"), "{state}");
     tab.until(Wait::Text("ready now".into(), true));
     tab.until(Wait::Selector("#new".into(), true));
     tab.until(Wait::Selector("#old".into(), false));

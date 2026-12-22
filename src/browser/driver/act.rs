@@ -45,6 +45,7 @@ struct Before {
     url: String,
     loader: String,
     tabs: Vec<String>,
+    logged: u64,
 }
 
 fn element(v: &Value) -> String {
@@ -435,6 +436,7 @@ impl Browser {
             url,
             loader: tab.loader.clone(),
             tabs: self.state.tabs.iter().map(|t| t.target.clone()).collect(),
+            logged: self.state.logs.last(),
         })
     }
 
@@ -471,6 +473,7 @@ impl Browser {
             return Ok(said);
         }
         let new = tab.loader != before.loader;
+        let target = tab.target.clone();
         let place = self.document(Instant::now() + ACTION);
         if let Ok((url, _, title)) = place
             && (new || url != before.url)
@@ -482,6 +485,13 @@ impl Browser {
         }
         if !loaded {
             said += "\nThe next page is still loading. Use slc browser wait --idle.";
+        }
+        let errors = self.state.logs.errors(&target, before.logged);
+        if errors > 0 {
+            said += &format!(
+                "\n{errors} new console error{}. See slc browser console --errors.",
+                if errors == 1 { "" } else { "s" }
+            );
         }
         Ok(said)
     }
@@ -1234,10 +1244,16 @@ impl Browser {
             }
             Wait::Url(part) => (matches(part, &place.0), here),
             Wait::Idle => {
+                let target = self.target.clone();
                 let tab = self.tab()?;
                 let quiet =
                     tab.requests() == 0 && tab.quiet.elapsed() >= Duration::from_millis(500);
-                (quiet && place.1 == "complete", here)
+                let mut state = here;
+                let waiting = self.state.logs.waiting(&target);
+                if !waiting.is_empty() {
+                    state += &format!(". Unfinished requests:\n  {}", waiting.join("\n  "));
+                }
+                (quiet && place.1 == "complete", state)
             }
         })
     }
@@ -1402,6 +1418,7 @@ impl Browser {
             url: self.tab()?.url.clone(),
             loader: self.tab()?.loader.clone(),
             tabs: self.state.tabs.iter().map(|t| t.target.clone()).collect(),
+            logged: self.state.logs.last(),
         };
         let mut params = json!({"accept": accept});
         if let Some(text) = text {
@@ -1424,7 +1441,7 @@ impl Browser {
         )
     }
 
-    // ---- pictures ----
+    // ---- pictures and logs ----
 
     pub(in crate::browser) fn screenshot(
         &mut self,
@@ -1482,6 +1499,75 @@ impl Browser {
             "invalid PNG screenshot"
         );
         Ok(bytes)
+    }
+
+    pub(in crate::browser) fn console(
+        &mut self,
+        errors: bool,
+        after: u64,
+        limit: usize,
+        clear: bool,
+    ) -> Result<super::logs::Page> {
+        self.listen()?;
+        let page = self.state.logs.console(&self.target, errors, after, limit);
+        if clear {
+            self.state.logs.clear_console(&self.target);
+        }
+        Ok(page)
+    }
+
+    pub(in crate::browser) fn network(
+        &mut self,
+        failed: bool,
+        after: u64,
+        limit: usize,
+        clear: bool,
+    ) -> Result<super::logs::Page> {
+        self.listen()?;
+        let page = self.state.logs.network(&self.target, failed, after, limit);
+        if clear {
+            self.state.logs.clear_network(&self.target);
+        }
+        Ok(page)
+    }
+
+    pub(in crate::browser) fn request(&mut self, number: u64, credentials: bool) -> Result<Report> {
+        self.listen()?;
+        let request = self.state.logs.request(number).with_context(|| {
+            format!("no request #{number}. It may have made room for newer ones. See slc browser network")
+        })?;
+        Ok(Report {
+            said: String::new(),
+            page: Some(request.details(credentials)),
+        })
+    }
+
+    /// The bytes a request received.
+    pub(in crate::browser) fn body(&mut self, number: u64) -> Result<Vec<u8>> {
+        self.listen()?;
+        let request = self
+            .state
+            .logs
+            .request(number)
+            .with_context(|| format!("no request #{number}. See slc browser network"))?;
+        let (session, id) = (request.session.clone(), request.id.clone());
+        let deadline = Instant::now() + ACTION;
+        let body = self
+            .on(
+                &session,
+                "Network.getResponseBody",
+                json!({"requestId": id}),
+                deadline,
+            )
+            .with_context(|| {
+                format!("the body of #{number} is not there. The browser keeps bodies up to 8 MB until the page is left")
+            })?;
+        let text = body["body"].as_str().unwrap_or_default();
+        Ok(if body["base64Encoded"] == true {
+            STANDARD.decode(text)?
+        } else {
+            text.as_bytes().to_vec()
+        })
     }
 }
 

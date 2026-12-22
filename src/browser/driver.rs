@@ -2,6 +2,7 @@
 mod act;
 mod device;
 mod keys;
+mod logs;
 mod pipe;
 mod snapshot;
 mod state;
@@ -12,6 +13,7 @@ pub(crate) use act::Look;
 pub(super) use act::Report;
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use device::View;
+pub(crate) use logs::Page as Log;
 use pipe::Pipe;
 use serde_json::{Value, json};
 use snapshot::Refs;
@@ -170,7 +172,7 @@ impl Browser {
             headless,
         };
         let deadline = Instant::now() + START;
-        // Attach to each tab before it runs, so nothing it does is missed.
+        // Attach to each tab before it runs, so its log starts at the beginning.
         browser.whole(
             "Target.setAutoAttach",
             json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
