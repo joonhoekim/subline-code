@@ -90,6 +90,8 @@ mod tests {
                 kind,
             },
             status: status.into(),
+            from: None,
+            lines: None,
             comparison: None,
         };
         let marks = Marks::new(&[

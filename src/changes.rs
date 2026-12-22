@@ -3,17 +3,21 @@ pub mod base;
 pub mod child;
 pub mod commit;
 mod committed;
+pub mod filter;
 pub mod follow;
 pub mod load;
 pub mod marks;
+pub mod measure;
 pub mod output;
 pub mod patch;
 pub mod path;
 pub mod repo;
+pub mod stream;
 pub mod view;
 pub mod words;
 
 use crate::branch::status::{self, Status};
+use crate::notes::Side;
 use std::{
     ffi::OsStr,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -67,14 +71,44 @@ pub struct Comparison {
     head: String,
 }
 
+impl Comparison {
+    /// The commit on one side.
+    pub fn revision(&self, side: Side) -> &str {
+        match side {
+            Side::Old => &self.base,
+            Side::New => &self.head,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub key: Key,
     pub status: String,
+    /// The name before a rename.
+    pub from: Option<PathBuf>,
+    /// Added and removed lines. None until they are counted, and for a file
+    /// without lines.
+    pub lines: Option<(u32, u32)>,
     pub comparison: Option<Arc<Comparison>>,
 }
 
-#[derive(Debug, Default, PartialEq)]
+impl Change {
+    fn new(path: &[u8], kind: Kind, status: &[u8]) -> Self {
+        Self {
+            key: Key {
+                path: OsStr::from_bytes(path).into(),
+                kind,
+            },
+            status: String::from_utf8_lossy(status).into_owned(),
+            from: None,
+            lines: None,
+            comparison: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub items: Vec<Change>,
     pub groups: Vec<Group>,
@@ -83,7 +117,7 @@ pub struct Report {
     pub error: Option<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub dir: PathBuf,
     pub range: std::ops::Range<usize>,
@@ -147,6 +181,7 @@ pub fn scan(root: &Path, children: Option<&[PathBuf]>) -> Report {
         let result = checkout(root, dir).and_then(|id| {
             for mut item in list_with_prefix(&root.join(dir), b"")? {
                 item.key.path = dir.join(item.key.path);
+                item.from = item.from.map(|from| dir.join(from));
                 report.items.push(item);
             }
             Ok(id)
@@ -185,7 +220,7 @@ impl Report {
     }
 }
 
-fn git(root: &Path) -> Command {
+pub fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     // An inherited index or checkout must not override the selected worktree.
     for key in [
@@ -209,7 +244,7 @@ fn git(root: &Path) -> Command {
     cmd
 }
 
-fn output(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub fn output(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = git(root).args(args).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr)
@@ -234,7 +269,7 @@ fn list_with_prefix(root: &Path, prefix: &[u8]) -> Result<Vec<Change>, String> {
             "--porcelain=v1",
             "-z",
             "-uall",
-            "--no-renames",
+            "--find-renames",
             "--",
             ".",
         ],
@@ -246,14 +281,14 @@ fn list_with_prefix(root: &Path, prefix: &[u8]) -> Result<Vec<Change>, String> {
             return Err("Invalid git status record".into());
         };
         let path = path.strip_prefix(prefix).ok_or("Path outside project")?;
+        let renamed = [*x, *y].iter().any(|s| b"RC".contains(s));
+        let from = renamed.then(|| records.next()).flatten();
+        let from = from.and_then(|from| from.strip_prefix(prefix));
         let mut add = |kind, status: &[u8]| {
+            let from = from.filter(|_| status == b"R");
             changes.push(Change {
-                key: Key {
-                    path: OsStr::from_bytes(path).into(),
-                    kind,
-                },
-                status: String::from_utf8_lossy(status).into_owned(),
-                comparison: None,
+                from: from.map(|from| OsStr::from_bytes(from).into()),
+                ..Change::new(path, kind, status)
             });
         };
         match &record[..2] {
@@ -432,7 +467,11 @@ mod tests {
         assert_eq!(changes[0].status, "??");
         let report = scan(root, None);
         let target = load::Target::File(changes[0].key.clone());
-        let patch = report.load(root, &target, None).unwrap().unwrap().patch;
+        let patch = report
+            .load(root, &target, &Default::default(), None)
+            .unwrap()
+            .unwrap()
+            .patch;
         let text = patch.text();
         assert!(text[0].starts_with("+hello"));
         assert!(text.iter().all(|s| !s.contains(char::is_control)));

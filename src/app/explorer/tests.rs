@@ -316,3 +316,14 @@ fn a_name_that_was_not_changed_stays_as_it_is() {
     w.settle();
     assert!(w.root.join("a ").exists() && !w.app.overlay.is_open());
 }
+
+#[test]
+fn the_history_of_a_file_is_reached_from_its_row() {
+    let mut w = window(&["src/a", "z"]);
+    git(&w.root, &["add", "."]);
+    let commit = ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "first"];
+    git(&w.root, &commit);
+    w.explore(Verb::History, "src/a", false);
+    let page = &w.app.current().tabs.last().unwrap().page;
+    assert!(matches!(page, Page::History { .. }), "{page:?}");
+}

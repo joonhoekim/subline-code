@@ -16,6 +16,9 @@ pub struct TextView {
     /// Old and new text of a diff side by side, where the pane has room.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub split: bool,
+    /// Leave out changes of a diff that are only white space.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_space: bool,
     /// An anchor inside the first visible source line. Never used directly as a slice index.
     pub byte: usize,
     /// Show Markdown for reading instead of its source.

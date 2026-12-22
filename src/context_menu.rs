@@ -2,9 +2,9 @@
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
     AgentAction, BranchAction, ChangeAction, CommitAction, ExplorerAction, FileAction, ForgeAction,
-    ProjectAction, QuickAction, ReadAction, ResourceAction, ReviewAction, SearchAction,
-    SelectionAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
-    explorer::Verb,
+    HistoryAction, ProjectAction, QuickAction, ReadAction, ResourceAction, ReviewAction,
+    SearchAction, SelectionAction, SessionAction, TabAction, ToolAction, ViewAction,
+    WorktreeAction, command, explorer::Verb,
 };
 use crate::{Action, App, Page, Panel, Worktree, files::Preview, theme};
 use crate::{
@@ -290,6 +290,8 @@ impl App {
                     for (label, action) in self.staging_menu(line) {
                         add(&label, Run(action));
                     }
+                    let history = Action::History(HistoryAction::Changed(i));
+                    add(command::history::FILE.name, Run(history));
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -337,6 +339,16 @@ impl App {
                     add(label, Run(action));
                 }
             }
+            Some(Action::History(HistoryAction::Row(_))) => {
+                for (label, action) in [
+                    ("Show changes", HistoryAction::Open),
+                    ("Show message", HistoryAction::Message),
+                    ("Copy commit ID", HistoryAction::Copy),
+                    ("New worktree from here…", HistoryAction::Worktree),
+                ] {
+                    add(label, Run(Action::History(action)));
+                }
+            }
             Some(Action::Changes(ChangeAction::Fold(line))) => {
                 let row = w.change_rows().lines.get(line)?;
                 if self.section(line).is_some() {
@@ -353,6 +365,8 @@ impl App {
                 for (label, action) in self.staging_menu(line) {
                     add(&label, Run(action));
                 }
+                let filter = Action::Changes(ChangeAction::Filter);
+                add("Filter files…", Run(filter));
                 if let Some(group) = w.change_rows().repo(line) {
                     let open = CommitAction::Open(Some(group));
                     add("Write a commit", Run(Action::Commit(open)));

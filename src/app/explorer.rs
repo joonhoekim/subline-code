@@ -51,6 +51,8 @@ pub enum Verb {
     Shell,
     CopyPath,
     CopyRelative,
+    /// The commits of a file.
+    History,
     ShowHidden,
     ShowIgnored,
 }
@@ -348,6 +350,7 @@ impl App {
             } else {
                 add("Open file", Verb::Open);
                 add(super::files::EDIT.name, Verb::Edit);
+                add(super::history::FILE.name, Verb::History);
             }
             add(COPY_RELATIVE.name, Verb::CopyRelative);
             add("Copy path", Verb::CopyPath);
@@ -399,6 +402,12 @@ impl App {
                 let root = self.current().files.root();
                 let short = path.strip_prefix(root).unwrap_or(path);
                 return context_menu::copy_bytes(short.as_os_str().as_encoded_bytes());
+            }
+            Verb::History => {
+                let short = path.strip_prefix(self.current().files.root());
+                let short = short.map_err(|_| "This file is not in the worktree")?;
+                let (dir, file) = self.split_checkout(short);
+                return self.show_file_history(dir, &file);
             }
             Verb::Shell => {
                 self.shell_in(folder);
