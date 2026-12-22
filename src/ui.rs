@@ -784,6 +784,10 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     let mut x = mode.chars().count() as u16;
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
+    // Links are looked for in a focused terminal only.
+    if app.attached && !app.overlay.is_open() {
+        crate::live::take_paths(f, bottom);
+    }
     if let Some(notice) = &app.incoming.notice {
         let room = button_end.saturating_sub(x + 6).min(bottom.width / 2);
         let label = crate::tree::fit(&format!("↗ {}", notice.label), room.saturating_sub(5));

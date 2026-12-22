@@ -205,7 +205,7 @@ Names of all files are left to **Open file**, which reads them on a thread. The 
 
 ## Links in a live session
 
-What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. Addresses are opened by whichever sees the click first.
+What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. It does so only while a cell of the status bar carries the link `links::PATHS_TAKEN`, which is drawn while a terminal has the focus. A workbench from before this feature has no such mark, so the window still opens its paths. Addresses are opened by whichever sees the click first.
 
 Whether a name is a file has to be asked of the disk, so a thread looks and the event loop goes on. The press and the release are kept until the answer comes. They go to the program in their order when there is no link, when the disk takes longer than 700 ms, or when a key is pressed first. Underlining works the same way with one thread at a time, and a change of the screen removes it. At most four threads wait for a disk that hangs.
 

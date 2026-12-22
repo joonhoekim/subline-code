@@ -178,12 +178,28 @@ fn subline_host(program: &str) -> bool {
     matches!(program, "subline-terminal" | wire::env::TERM_PROGRAM)
 }
 
+fn in_slt() -> bool {
+    let program = std::env::var("TERM_PROGRAM");
+    io::stdout().is_terminal() && program.as_deref().is_ok_and(subline_host)
+}
+
 pub fn supports_web() -> bool {
-    io::stdout().is_terminal()
-        && std::env::var("TERM_PROGRAM")
-            .as_deref()
-            .is_ok_and(subline_host)
-        && wire::remote::host().is_none()
+    in_slt() && wire::remote::host().is_none()
+}
+
+/// Tell the terminal window that Ctrl+click on a file path is for the
+/// workbench. Without this mark the window opens the path by itself.
+pub fn take_paths(f: &mut Frame, at: Rect) {
+    if in_slt()
+        && let Some(cell) = f.buffer_mut().cell_mut(at.as_position())
+    {
+        paths_cell(cell);
+    }
+}
+
+fn paths_cell(cell: &mut ratatui::buffer::Cell) {
+    let symbol = cell.symbol().to_owned();
+    linked_cell(cell, &symbol, 1, wire::links::PATHS_TAKEN);
 }
 
 /// Saved buttons can only refer to the local web cache.
@@ -882,6 +898,14 @@ mod tests {
         let mut saved = ratatui::buffer::Cell::default();
         web_cell(&mut saved, "O", 1, &file);
         assert_eq!(saved.symbol(), " ");
+    }
+
+    #[test]
+    fn the_mark_that_takes_paths_keeps_what_its_cell_shows() {
+        let mut cell = ratatui::buffer::Cell::default();
+        cell.set_symbol("T");
+        paths_cell(&mut cell);
+        assert_eq!(cell.symbol(), "\x1b]8;;slt-paths:\x1b\\T\x1b]8;;\x1b\\");
     }
 
     #[test]
