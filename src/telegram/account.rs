@@ -55,6 +55,8 @@ pub struct Account {
     pub offset: i64,
     /// Whether a permission can be answered from the phone.
     pub permissions: bool,
+    /// When that was turned on last. Buttons from before are void.
+    pub permissions_ms: u64,
     pub projects: Vec<Project>,
     /// Questions asked until then were sent to the phone.
     pub told_ms: u64,
@@ -67,6 +69,13 @@ impl Account {
             token,
             ..Self::default()
         }
+    }
+
+    pub fn permit(&mut self, on: bool, now: u64) {
+        if on && !self.permissions {
+            self.permissions_ms = now;
+        }
+        self.permissions = on;
     }
 
     pub fn paired(&self, chat: i64) -> bool {
@@ -169,6 +178,18 @@ impl Accounts {
         })
     }
 
+    /// Note that this bot's updates before `next` were taken. False when
+    /// another bot was set up meanwhile, which counts its own.
+    pub fn took(&self, account: &Account, next: i64) -> Result<bool> {
+        self.edit(|a| {
+            let same = a.bot == account.bot;
+            if same {
+                a.offset = a.offset.max(next);
+            }
+            Ok(same)
+        })
+    }
+
     pub fn new_code(&self) -> Result<String> {
         self.edit(|account| account.code(crate::tasks::now_ms()))
     }
@@ -234,6 +255,19 @@ mod tests {
             .unwrap();
         let file = accounts.0.join(FILE.name).metadata().unwrap();
         assert_eq!(file.mode() & 0o777, 0o600);
+        let old = accounts.read().unwrap().unwrap();
+        assert!(accounts.took(&old, 900).unwrap());
+        assert!(accounts.took(&old, 3).unwrap());
+        assert_eq!(accounts.read().unwrap().unwrap().offset, 900);
+        accounts
+            .change(|a| {
+                *a = Account::fresh("2:y".into());
+                a.bot = "other".into();
+                Ok(())
+            })
+            .unwrap();
+        assert!(!accounts.took(&old, 901).unwrap());
+        assert_eq!(accounts.read().unwrap().unwrap().offset, 0);
         let held = accounts.serving().unwrap();
         assert!(held.is_some() && accounts.serving().unwrap().is_none());
     }

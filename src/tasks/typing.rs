@@ -81,6 +81,8 @@ pub(super) enum Who<'a> {
     Worker(&'a str),
     /// The agent that asked to be woken. Only between two of its turns.
     Lead(&'a str),
+    /// Of the user, who sends a line from elsewhere. It may be at work.
+    User,
 }
 
 /// A person who used the session this recently may be about to type.
@@ -89,7 +91,28 @@ const JUST_USED_MS: u64 = 3_000;
 /// Whether a line may be typed now, or why not.
 fn ready(s: &SessionInfo, who: Who<'_>) -> std::result::Result<(), &'static str> {
     let now = observe::now_ms();
+    if !s.permissions.is_empty() {
+        return Err("its session waits for a permission or an answer");
+    }
     match who {
+        Who::User => {
+            // What a session reported outlives its agent, and then a shell
+            // would run the line.
+            let program = s.program.as_deref().unwrap_or_default();
+            let program = program.rsplit('/').next().unwrap_or_default();
+            if !activity::agent(program) {
+                return Err("no agent is in front in that session");
+            }
+            if !observe::hooked(s) {
+                return Err(
+                    "its agent does not report what it does, so a permission prompt would look like rest. Set up its hook on the computer (subline-terminal hook)",
+                );
+            }
+            match observe::doing(s, program, now).0 {
+                Doing::Waiting => Err("its session waits for a permission or an answer"),
+                _ => Ok(()),
+            }
+        }
         Who::Worker(program) => {
             if !activity::agent(program) && !observe::hooked(s) {
                 return Err("no known agent runs in its session");

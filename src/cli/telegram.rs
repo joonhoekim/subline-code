@@ -88,7 +88,7 @@ fn run(args: &[OsString]) -> Result<()> {
                 by_the_user()?;
             }
             accounts.edit(|a| {
-                a.permissions = on;
+                a.permit(on, now_ms());
                 Ok(())
             })?;
             println!(

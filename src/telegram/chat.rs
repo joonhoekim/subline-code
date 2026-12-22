@@ -1,28 +1,27 @@
 //! What a paired chat can ask for, and what comes of it.
 use super::{
-    account::{Account, Accounts},
+    account::{Account, Accounts, Project},
     journal::{self, Entry},
 };
 use crate::{
     agents::{catalog, launcher},
-    decisions::{Item, Question, Questions, Reply, Request, Verdict, requests::Watch},
+    decisions::{
+        Item, Question, Questions, Reply, Request, Verdict, body,
+        requests::{self, Watch},
+    },
     notify::place,
     projects,
     sessions::{self, agent_program, clean, display_name, is_workbench},
     tasks::{Whose, local_daemon, now_ms, place_at, short, tell_agent, whose},
 };
 use anyhow::{Context, Result, ensure};
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Mutex,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 use subline_connectors::{
     Failure,
     telegram::{Button, MESSAGE, Message, Press, pieces},
 };
-use subline_core::Store;
-use subline_terminal_proto::{Activity, SessionInfo};
+use subline_core::{Place, Store};
+use subline_terminal_proto::{Activity, Pending, SessionInfo};
 
 /// How long the buttons of a message work.
 const OFFER_MS: u64 = 30 * 60 * 1000;
@@ -44,9 +43,12 @@ Reply to a question to answer it in your own words.";
 
 /// A message with buttons that still counts.
 struct Offer {
+    /// Another bot numbers its messages anew.
+    bot: String,
     chat: i64,
     message: i64,
     item: Item,
+    made_ms: u64,
     until_ms: u64,
 }
 
@@ -54,11 +56,15 @@ struct Offer {
 struct Seen {
     questions: Vec<Question>,
     requests: Vec<Request>,
-    told: HashSet<(u64, u64)>,
+    told: Vec<Pending>,
 }
 
-fn key(request: &Request) -> (u64, u64) {
-    (request.pending.id, request.pending.since_ms)
+/// What a chat was shown last. Numbers can mean something else by the time
+/// they come back.
+#[derive(Default)]
+struct Listed {
+    sessions: HashMap<u64, Place>,
+    projects: Vec<Project>,
 }
 
 pub struct Desk {
@@ -68,6 +74,8 @@ pub struct Desk {
     seen: Mutex<Seen>,
     /// By the word in the data of the buttons.
     offers: Mutex<HashMap<String, Offer>>,
+    /// By chat.
+    listed: Mutex<HashMap<i64, Listed>>,
 }
 
 impl Desk {
@@ -78,6 +86,7 @@ impl Desk {
             watch: Watch::start(),
             seen: Default::default(),
             offers: Default::default(),
+            listed: Default::default(),
         }
     }
 
@@ -98,15 +107,16 @@ impl Desk {
     pub fn new_requests(&self) -> Vec<Request> {
         let mut seen = self.seen.lock().unwrap();
         let requests = seen.requests.clone();
-        seen.told.retain(|k| requests.iter().any(|r| key(r) == *k));
-        let new = requests
-            .into_iter()
-            .filter(|r| !seen.told.contains(&key(r)));
-        new.collect()
+        let is = |r: &Request, told: &Pending| requests::same(&r.pending, told);
+        seen.told.retain(|t| requests.iter().any(|r| is(r, t)));
+        let new = requests.into_iter();
+        new.filter(|r| !seen.told.iter().any(|t| is(r, t)))
+            .collect()
     }
 
     pub fn told(&self, request: &Request) {
-        self.seen.lock().unwrap().told.insert(key(request));
+        let told = request.pending.clone();
+        self.seen.lock().unwrap().told.push(told);
     }
 
     fn say(&self, account: &Account, chat: i64, text: &str) -> Result<()> {
@@ -116,18 +126,21 @@ impl Desk {
         Ok(())
     }
 
+    /// An error means that nobody got it, so that another try makes sense.
     pub fn announce(&self, account: &Account, item: &Item) -> Result<()> {
+        let mut reached = false;
         for chat in &account.chats {
             let Err(e) = self.show(account, chat.id, item) else {
+                reached = true;
                 continue;
             };
-            // A chat that blocked the bot must not keep it from the others.
-            match e.downcast_ref::<Failure>() {
-                Some(Failure::Refused(..)) => {
-                    eprintln!("slc telegram: chat {}: {}", chat.id, clean(&e.to_string()));
-                }
-                _ => return Err(e),
+            // A chat that blocked the bot must not keep it from the others,
+            // and one that got it must not get it again for another's sake.
+            let refused = matches!(e.downcast_ref(), Some(Failure::Refused(..)));
+            if !refused && !reached {
+                return Err(e);
             }
+            eprintln!("slc telegram: chat {}: {}", chat.id, clean(&e.to_string()));
         }
         Ok(())
     }
@@ -151,7 +164,7 @@ impl Desk {
         let nonce: String = subline_core::random_key()?.chars().take(32).collect();
         let mut buttons = vec![];
         for (i, option) in question.options.iter().enumerate() {
-            let option = crate::decisions::body::visible(option);
+            let option = body::visible(option);
             let mark = match question.recommended == Some(i) {
                 true => " (recommended)",
                 false => "",
@@ -183,8 +196,8 @@ impl Desk {
         for part in &parts {
             text += &format!("\n{}\n", part.text.join("\n"));
             for (i, (label, detail)) in part.options.iter().enumerate() {
-                let label = crate::decisions::body::visible(label);
-                let detail = crate::decisions::body::visible(&detail.replace('\n', " "));
+                let label = body::visible(label);
+                let detail = body::visible(&detail.replace('\n', " "));
                 text += &format!("\n{}. {label}  {detail}", i + 1);
             }
         }
@@ -213,7 +226,8 @@ impl Desk {
         let options = part.options.iter().enumerate();
         let mut buttons: Vec<_> = options
             .map(|(i, (label, _))| Button {
-                label: short(&crate::decisions::body::visible(label), 50),
+                // The number tells apart what is cut to the same words.
+                label: format!("{}. {}", i + 1, short(&body::visible(label), 50)),
                 data: format!("{nonce}:{i}"),
             })
             .collect();
@@ -248,9 +262,11 @@ impl Desk {
         let mut offers = self.offers.lock().unwrap();
         offers.retain(|_, o| o.until_ms > now);
         let offer = Offer {
+            bot: account.bot.clone(),
             chat,
             message,
             item: item.clone(),
+            made_ms: now,
             until_ms: until_ms.min(now + OFFER_MS),
         };
         offers.insert(nonce, offer);
@@ -275,7 +291,8 @@ impl Desk {
         // The phone shows a wait until it hears back. That may fail alone.
         let _ = account.api().pressed(&press.id);
         let (nonce, choice) = press.data.split_once(':').unwrap_or_default();
-        let offer = self.take(|key, o| key == nonce && o.chat == press.chat);
+        let offer =
+            self.take(|key, o| key == nonce && (&o.bot, o.chat) == (&account.bot, press.chat));
         let _ = account.api().strip(press.chat, press.message);
         let Some(offer) = offer else {
             let text = "These buttons are no longer valid. Send /waiting for what waits now.";
@@ -289,10 +306,16 @@ impl Desk {
     }
 
     fn settle(&self, account: &Account, offer: Offer, verdict: Verdict) -> Result<()> {
-        let Offer { chat, item, .. } = offer;
+        let Offer {
+            chat,
+            item,
+            made_ms,
+            ..
+        } = offer;
         // The user may have turned it off after the buttons were sent.
-        if matches!(item, Item::Request(_)) && !account.permissions {
-            let text = "Permissions are not answered from here. The computer has the request.";
+        let on = account.permissions && account.permissions_ms <= made_ms;
+        if matches!(item, Item::Request(_)) && !on {
+            let text = "Answering permissions from here was turned off after this message. The computer has the request.";
             return self.say(account, chat, text);
         }
         let said = match &verdict {
@@ -351,7 +374,10 @@ impl Desk {
         let (command, rest) = command(&m.text);
         if !account.paired(m.chat) {
             // Everything else from a stranger is ignored without an answer.
+            // Telegram sends /start alone when somebody opens the bot.
             if matches!(command, "/pair" | "/start")
+                && !rest.is_empty()
+                && !m.forwarded
                 && account.pairing(now_ms())
                 && self.accounts.pair(m.chat, &m.name, rest)?
             {
@@ -365,6 +391,10 @@ impl Desk {
     }
 
     fn answer(&self, account: &Account, m: &Message, command: &str, rest: &str) -> Result<()> {
+        if m.forwarded {
+            let text = "Forwarded messages are not read, as somebody else may have written them.";
+            return self.say(account, m.chat, text);
+        }
         let late = now_ms() / 1000 > m.date.max(0) as u64 + LATE_S;
         match command {
             "/send" | "/new" if late => {
@@ -374,18 +404,31 @@ impl Desk {
             }
             "/waiting" => self.waiting(account, m.chat),
             "/sessions" => {
-                let text = sessions_text().unwrap_or_else(|e| clean(&format!("{e:#}")));
+                let text = self.sessions(m.chat);
+                let text = text.unwrap_or_else(|e| clean(&format!("{e:#}")));
                 self.say(account, m.chat, &text)
             }
-            "/projects" => self.say(account, m.chat, &allowed(account)),
-            "/send" => self.act(account, m.chat, "send", rest, || send(rest)),
-            "/new" => self.act(account, m.chat, "start", rest, || start(account, rest)),
-            _ if command.starts_with('/') => self.say(account, m.chat, HELP),
+            "/projects" => {
+                let mut listed = self.listed.lock().unwrap();
+                listed.entry(m.chat).or_default().projects = account.projects.clone();
+                drop(listed);
+                self.say(account, m.chat, &allowed(account))
+            }
+            "/send" => self.act(account, m.chat, "send", rest, || self.send(m.chat, rest)),
+            "/new" => self.act(account, m.chat, "start", rest, || {
+                self.start(account, m.chat, rest)
+            }),
+            // An answer can be a path.
+            _ if command.starts_with('/') && m.reply_to.is_none() => {
+                self.say(account, m.chat, HELP)
+            }
             _ => {
                 let text = m.text.trim();
                 let (first, why) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
                 let deny = first.eq_ignore_ascii_case("deny");
-                let meant = |o: &Offer| o.chat == m.chat && Some(o.message) == m.reply_to;
+                let meant = |o: &Offer| {
+                    (&o.bot, o.chat) == (&account.bot, m.chat) && Some(o.message) == m.reply_to
+                };
                 // Any other word is no decision, and the buttons stay good.
                 let offers = self.offers.lock().unwrap();
                 let unclear = offers
@@ -398,7 +441,12 @@ impl Desk {
                 }
                 let offer = self.take(|_, o| meant(o));
                 let Some(offer) = offer else {
-                    let text = "Reply to a question to answer it. /help lists what you can send.";
+                    let text = match m.reply_to {
+                        Some(_) => {
+                            "That message takes no answer any more. Send /waiting for what waits now."
+                        }
+                        None => "Reply to a question to answer it. /help lists what you can send.",
+                    };
                     return self.say(account, m.chat, text);
                 };
                 let _ = account.api().strip(m.chat, offer.message);
@@ -423,6 +471,51 @@ impl Desk {
             return self.say(account, chat, "Nothing waits for you.");
         }
         items.iter().try_for_each(|i| self.show(account, chat, i))
+    }
+
+    fn sessions(&self, chat: i64) -> Result<String> {
+        let list = open_sessions()?;
+        let daemon = local_daemon()?;
+        let places = list
+            .iter()
+            .filter_map(|s| Some((s.id.0, place_at(&daemon, s)?)));
+        let mut listed = self.listed.lock().unwrap();
+        listed.entry(chat).or_default().sessions = places.collect();
+        Ok(sessions_text(&list))
+    }
+
+    fn send(&self, chat: i64, rest: &str) -> Result<String> {
+        let (id, text) = numbered(rest, "/send NUMBER TEXT")?;
+        let list = open_sessions()?;
+        let found = list.iter().find(|s| s.id.0 == id);
+        let session = found.with_context(|| format!("no session {id}, see /sessions"))?;
+        let place = place_at(&local_daemon()?, session).context("its program cannot be told")?;
+        // After a restart of the computer the numbers start over.
+        let listed = self.listed.lock().unwrap();
+        let shown = listed.get(&chat).and_then(|l| l.sessions.get(&id));
+        ensure!(
+            shown == Some(&place),
+            "send /sessions first, to see which session {id} is now"
+        );
+        drop(listed);
+        tell_agent(&place, &text)?;
+        Ok(format!("Typed into {}.", display_name(session)))
+    }
+
+    fn start(&self, account: &Account, chat: i64, rest: &str) -> Result<String> {
+        let (number, text) = numbered(rest, "/new NUMBER TEXT")?;
+        let at = |list: &[Project]| {
+            let i = (number as usize).checked_sub(1)?;
+            list.get(i).cloned()
+        };
+        let project = at(&account.projects).context("no such project, see /projects")?;
+        let listed = self.listed.lock().unwrap();
+        ensure!(
+            listed.get(&chat).and_then(|l| at(&l.projects)).as_ref() == Some(&project),
+            "send /projects first, to see which project {number} is now"
+        );
+        drop(listed);
+        start(&project, &text)
     }
 }
 
@@ -459,10 +552,9 @@ fn open_sessions() -> Result<Vec<SessionInfo>> {
     Ok(own)
 }
 
-fn sessions_text() -> Result<String> {
-    let list = open_sessions()?;
+fn sessions_text(list: &[SessionInfo]) -> String {
     if list.is_empty() {
-        return Ok("No sessions are open.".into());
+        return "No sessions are open.".into();
     }
     let mut text = String::new();
     for s in list {
@@ -473,16 +565,16 @@ fn sessions_text() -> Result<String> {
             Activity::Done => "is done",
             Activity::Idle => "rests",
         });
-        let agent = agent_program(&s).unwrap_or_else(|| "shell".into());
+        let agent = agent_program(s).unwrap_or_else(|| "shell".into());
         let dir = s.dir.as_ref().or(s.cwd.as_ref()).map(PathBuf::from);
         let at = dir.map(|dir| place(&dir)).unwrap_or_default();
         text += &format!(
             "{}  {}  {agent} {state}\n    {at}\n",
             s.id.0,
-            display_name(&s)
+            display_name(s)
         );
     }
-    Ok(text + "\n/send NUMBER TEXT types a line into an agent's session.")
+    text + "\n/send NUMBER TEXT types a line into an agent's session."
 }
 
 fn numbered(rest: &str, usage: &str) -> Result<(u64, String)> {
@@ -490,23 +582,16 @@ fn numbered(rest: &str, usage: &str) -> Result<(u64, String)> {
     let number = number.trim_start_matches('#').parse();
     let number = number.ok().with_context(|| format!("use {usage}"))?;
     let text = clean(&text.replace(['\n', '\r', '\t'], " "));
-    let text = text.trim();
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || body::hidden(c));
+    let text = text.trim_end();
     ensure!(!text.is_empty(), "use {usage}");
+    // Agents run such a line in a shell, without asking for a permission.
+    ensure!(
+        !text.starts_with(['!', '！']),
+        "a line that starts with ! would run as a command"
+    );
     ensure!(text.chars().count() <= TEXT, "use up to {TEXT} characters");
     Ok((number, text.into()))
-}
-
-fn send(rest: &str) -> Result<String> {
-    let (id, text) = numbered(rest, "/send NUMBER TEXT")?;
-    let list = open_sessions()?;
-    let found = list.iter().find(|s| s.id.0 == id);
-    let session = found.with_context(|| format!("no session {id}, see /sessions"))?;
-    // A shell would run the line.
-    let program = agent_program(session);
-    let program = program.with_context(|| format!("no agent runs in session {id}"))?;
-    let place = place_at(&local_daemon()?, session).context("its program cannot be told")?;
-    tell_agent(&place, &program, &text)?;
-    Ok(format!("Typed into {}.", display_name(session)))
 }
 
 fn allowed(account: &Account) -> String {
@@ -520,16 +605,12 @@ fn allowed(account: &Account) -> String {
     text + "\n/new NUMBER TEXT starts the agent there."
 }
 
-fn start(account: &Account, rest: &str) -> Result<String> {
-    let (number, text) = numbered(rest, "/new NUMBER TEXT")?;
-    let project = (number as usize).checked_sub(1);
-    let project = project.and_then(|i| account.projects.get(i));
-    let project = project.context("no such project, see /projects")?;
+fn start(project: &Project, text: &str) -> Result<String> {
     ensure!(project.root.is_dir(), "the folder is gone");
     // A daemon started from here would end with the service.
     sessions::connect().context(NO_DAEMON)?;
     let agent = catalog::find(&project.agent).map_err(anyhow::Error::msg)?;
-    let command = agent.start(&text).map_err(anyhow::Error::msg)?;
+    let command = agent.start(text).map_err(anyhow::Error::msg)?;
     let trees = projects::direct(std::slice::from_ref(&project.root));
     let tree = trees.iter().find(|t| t.root == project.root);
     let main = tree.map_or(&project.root, |t| &t.project);
@@ -554,6 +635,9 @@ mod tests {
         assert_eq!(ok("#12 fix\n\x1b[2Jit").unwrap(), (12, "fix [2Jit".into()));
         for wrong in ["", "x y", "12", "12 \u{202e}", "-1 x"] {
             assert!(ok(wrong).unwrap_err().to_string().contains("/send"));
+        }
+        for command in ["1 !ls", "1  \n!ls", "1 \u{200b}\u{feff}!ls"] {
+            assert!(ok(command).unwrap_err().to_string().contains("a command"));
         }
         assert!(ok(&format!("1 {}", "x".repeat(TEXT + 1))).is_err());
     }

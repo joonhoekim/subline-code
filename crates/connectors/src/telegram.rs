@@ -46,6 +46,8 @@ pub struct Message {
     pub date: i64,
     /// The message it answers.
     pub reply_to: Option<i64>,
+    /// Somebody else may have written it.
+    pub forwarded: bool,
 }
 
 /// A button below a message of the bot.
@@ -109,6 +111,7 @@ fn message(value: &Value) -> Option<Message> {
         text: value["text"].as_str()?.into(),
         date: value["date"].as_i64()?,
         reply_to: value["reply_to_message"]["message_id"].as_i64(),
+        forwarded: !(value["forward_origin"].is_null() && value["forward_date"].is_null()),
     })
 }
 
@@ -311,7 +314,9 @@ mod tests {
         assert_eq!(served.join().unwrap().1["offset"], 1);
         let ids: Vec<_> = updates.iter().map(|u| u.id).collect();
         assert_eq!(ids, [1, 2, 3, 4, 5]);
-        assert!(matches!(&updates[0].what, What::Message(m) if m.reply_to == Some(3)));
+        assert!(
+            matches!(&updates[0].what, What::Message(m) if m.reply_to == Some(3) && !m.forwarded)
+        );
         assert!(matches!(&updates[2].what, What::Press(p) if p.data == "d"));
         for i in [1, 3, 4] {
             assert_eq!(updates[i].what, What::Other);

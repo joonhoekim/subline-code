@@ -4,14 +4,15 @@ use serde_json::Value;
 use subline_terminal_proto::Permission;
 
 /// Whether a terminal acts on it, hides it, or shows it as an empty cell.
-fn hidden(c: char) -> bool {
+pub fn hidden(c: char) -> bool {
     c.is_control()
         || crate::sessions::reorders(c)
         || matches!(c,
             '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}' | '\u{2029}'
             | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            | '\u{fe00}'..='\u{fe0f}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// The text with everything written out that would not show. A tab stays one,
@@ -115,6 +116,7 @@ mod tests {
         );
         assert_eq!(request(&asked("X", "not json\u{7}")), ["not json\\u{7}"]);
         assert_eq!(lines("a\n\tb"), ["a", "\tb"]);
+        assert_eq!(visible("rm a\u{fe01}b"), "rm a\\u{fe01}b");
         assert_eq!(visible("한글 é 👨‍👩‍👧"), "한글 é 👨\\u{200d}👩\\u{200d}👧");
     }
 }

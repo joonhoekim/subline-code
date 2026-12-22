@@ -41,7 +41,11 @@ pub fn run(dir: &Path) -> Result<()> {
             // Trouble with one look is told and the next one tries again.
             if let Err(e) = look(&watching) {
                 eprintln!("slc telegram: {}", clean(&format!("{e:#}")));
-                thread::sleep(Duration::from_secs(20));
+                let asked = match e.downcast_ref::<Failure>() {
+                    Some(Failure::Busy(seconds)) => *seconds,
+                    _ => 0,
+                };
+                thread::sleep(Duration::from_secs(asked.clamp(20, 600)));
             }
             thread::sleep(LOOK);
         }
@@ -54,10 +58,9 @@ pub fn run(dir: &Path) -> Result<()> {
                 pause = Duration::from_secs(1);
                 for update in updates {
                     // Before it is handled, so that nothing is done twice.
-                    accounts.edit(|a| {
-                        a.offset = a.offset.max(update.id + 1);
-                        Ok(())
-                    })?;
+                    if !accounts.took(&account, update.id + 1)? {
+                        break;
+                    }
                     let done = match update.what {
                         What::Message(message) => desk.message(message),
                         What::Press(press) => desk.press(press),

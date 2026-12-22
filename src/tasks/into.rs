@@ -22,10 +22,11 @@ pub(crate) fn type_line(
 }
 
 /// Type one line and Enter for the agent of a session on behalf of the user,
-/// also while it works. The error says why nothing was sent.
-pub(crate) fn tell_agent(to: &Place, program: &str, line: &str) -> Result<()> {
+/// also while it works. Only with the agent in front, and not while it asks
+/// something. The error says why nothing was sent.
+pub(crate) fn tell_agent(to: &Place, line: &str) -> Result<()> {
     let mut stream = place::connect(&to.daemon)?;
-    match typing::line(&mut stream, to, Who::Worker(program), line, || Ok(true))? {
+    match typing::line(&mut stream, to, Who::User, line, || Ok(true))? {
         Typed::Sent => Ok(()),
         Typed::Refused(why) | Typed::Unsent(why) => bail!("{why}"),
     }

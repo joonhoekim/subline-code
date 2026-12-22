@@ -87,6 +87,11 @@ impl Telegram {
             .collect()
     }
 
+    fn count(&self, text: &str) -> usize {
+        let has = |m: &Value| m["text"].as_str().unwrap().contains(text);
+        self.sent().iter().filter(|(_, m)| has(m)).count()
+    }
+
     fn wait_for(&self, text: &str) -> (i64, Value) {
         let mut found = None;
         until(|| {
@@ -231,6 +236,10 @@ fn paired(root: &Path, telegram: &Telegram) -> Server {
     // Strangers get no answer, not even with a guess.
     telegram.write(9, "/waiting", json!({}));
     telegram.write(9, "/pair GUESS", json!({}));
+    // Everybody who opens the bot sends this, which is no guess.
+    for _ in 0..5 {
+        telegram.write(9, "/start", json!({}));
+    }
     telegram.write(CHAT, &format!("/pair {code}"), json!({}));
     telegram.wait_for("This chat is paired");
     // The code was for one chat.
@@ -275,11 +284,15 @@ fn a_question_is_answered_once_from_the_paired_phone_only() {
     ok(root, &["ask", "And why?", "--later"]);
     let (number, _) = telegram.wait_for("And why?");
     let reply = json!({"reply_to_message": {"message_id": number}});
-    telegram.write(CHAT, "because", reply.clone());
-    telegram.wait_for("Sent: because");
+    let mut forwarded = reply.clone();
+    forwarded["forward_origin"] = json!({"type": "hidden_user"});
+    telegram.write(CHAT, "of somebody else", forwarded);
+    telegram.wait_for("Forwarded messages are not read");
+    telegram.write(CHAT, "/etc/because", reply.clone());
+    telegram.wait_for("Sent: /etc/because");
     telegram.write(CHAT, "again", reply);
-    telegram.wait_for("Reply to a question");
-    assert!(ok(root, &["ask", "wait", "D2"]).ends_with("because"));
+    telegram.wait_for("takes no answer any more");
+    assert!(ok(root, &["ask", "wait", "D2"]).ends_with("/etc/because"));
     assert!(telegram.sent().iter().all(|(_, m)| m["chat_id"] != 9));
     let log = done(root, &telegram, &["log"]);
     assert!(log.contains("answer") && log.contains("because"), "{log}");
@@ -364,14 +377,43 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
         "plain",
         &["sh", "-c", "until [ -e end ]; do sleep 0.05; done"],
     );
-    let plain = session(root, "plain").id;
-    telegram.write(CHAT, &format!("/send {plain} rm -rf x"), json!({}));
-    telegram.wait_for("no agent runs in session");
-    shell(root, "lead", &["sh", "-c", &agent("lead", false)]);
+    session(root, "plain");
+    // An agent that ended, whose report is still there, and a shell now.
+    let shell_now = format!(
+        "exec sh -c '{}'",
+        agent("left", false).replace('\'', "'\\''")
+    );
+    shell(root, "left", &["sh", "-c", &shell_now]);
+    until(|| root.join("up-left").exists());
+    tell(root, "left", subline_terminal_proto::Activity::Idle);
+    // One in front, under the name of an agent.
+    fs::create_dir(root.join("lead")).unwrap();
+    let named = root.join("lead/claude");
+    fs::write(&named, format!("#!/bin/sh\n{}\n", agent("lead", false))).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&named, mode).unwrap();
+    shell(root, "lead", &[named.to_str().unwrap()]);
     until(|| root.join("up-lead").exists());
-    tell(root, "lead", subline_terminal_proto::Activity::Idle);
+    let left = session(root, "left").id;
     let lead = session(root, "lead").id;
+    telegram.write(CHAT, &format!("/send {lead} blind"), json!({}));
+    telegram.wait_for("send /sessions first");
     telegram.write(CHAT, "/sessions", json!({}));
+    telegram.wait_for(&format!("{lead}  lead"));
+    telegram.write(CHAT, &format!("/send {left} rm -rf x"), json!({}));
+    telegram.wait_for("no agent is in front");
+    telegram.write(CHAT, &format!("/send {lead} early"), json!({}));
+    telegram.wait_for("does not report what it does");
+    telegram.write(CHAT, &format!("/send {lead} !rm -rf x"), json!({}));
+    telegram.wait_for("would run as a command");
+    tell(root, "lead", subline_terminal_proto::Activity::Idle);
+    let asks = hold(root, "lead", |_| {});
+    until(|| !session(root, "lead").permissions.is_empty());
+    telegram.write(CHAT, &format!("/send {lead} 1"), json!({}));
+    telegram.wait_for("Not done: its session waits for a permission");
+    drop(asks);
+    until(|| session(root, "lead").permissions.is_empty());
+    assert!(typed(root, "lead").is_empty() && typed(root, "left").is_empty());
     telegram.wait_for(&format!("{lead}  lead"));
     telegram.write(CHAT, &format!("/send {lead} go on\nplease"), json!({}));
     telegram.wait_for("Typed into lead");
@@ -390,6 +432,10 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
         &telegram,
         &["projects", "add", folder, "--agent", "claude"],
     );
+    telegram.write(CHAT, "/new 1 blind", json!({}));
+    telegram.wait_for("send /projects first");
+    telegram.write(CHAT, "/projects", json!({}));
+    telegram.wait_for("/new NUMBER TEXT starts");
     telegram.write(CHAT, "/new 1 late", json!({"date": 1}));
     telegram.wait_for("did not listen");
     telegram.write(CHAT, "/new 1 fix it", json!({}));
@@ -473,10 +519,25 @@ fn a_permission_is_answered_from_the_phone_only_where_the_user_turned_it_on() {
     let (number, message) = telegram.wait_for("fourth");
     done(root, &telegram, &["permissions", "off"]);
     telegram.press(CHAT, number, &button(&message, 0));
-    telegram.wait_for("not answered from here");
+    telegram.wait_for("was turned off after this message");
+    assert_eq!(session(root, "one").permissions.len(), 1);
+    done(root, &telegram, &["permissions", "on"]);
+
+    // Off and on again voids what was sent before.
+    telegram.write(CHAT, "/waiting", json!({}));
+    let fresh = |count| telegram.count("fourth") == count;
+    until(|| fresh(2));
+    let (number, message) = telegram
+        .sent()
+        .into_iter()
+        .rfind(|(_, m)| m["text"].as_str().unwrap().contains("fourth"))
+        .unwrap();
+    done(root, &telegram, &["permissions", "off"]);
+    done(root, &telegram, &["permissions", "on"]);
+    telegram.press(CHAT, number, &button(&message, 0));
+    until(|| telegram.count("was turned off after this message") == 2);
     assert_eq!(session(root, "one").permissions.len(), 1);
 
-    done(root, &telegram, &["permissions", "on"]);
     let long = format!(r#"{{"command":"{}"}}"#, "x".repeat(60_000));
     let _long = hold(root, "one", |asked| asked.input = long);
     telegram.wait_for("too long to judge here");
@@ -497,5 +558,42 @@ fn a_permission_is_answered_from_the_phone_only_where_the_user_turned_it_on() {
         log.contains("Bash: make clean") && log.contains("not done"),
         "{log}"
     );
+    fs::write(root.join("end"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_hot_restart_of_the_daemon_sends_nothing_twice_and_keeps_the_buttons() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let telegram = Telegram::start();
+    let _server = paired(root, &telegram);
+    done(root, &telegram, &["permissions", "on"]);
+    shell(
+        root,
+        "one",
+        &["sh", "-c", "until [ -e end ]; do sleep 0.05; done"],
+    );
+    let first = hold(root, "one", |_| {});
+    let (number, message) = telegram.wait_for("make clean");
+    let id = session(root, "one").permissions[0];
+    hot_restart(root);
+    drop(first);
+    let mut held = hold_again(root, "one", Some(id), |_| {});
+    // One that comes after shows that the server follows the daemon again.
+    shell(
+        root,
+        "two",
+        &["sh", "-c", "until [ -e end ]; do sleep 0.05; done"],
+    );
+    let _second = hold(root, "two", |asked| {
+        asked.input = r#"{"command":"second"}"#.into()
+    });
+    telegram.wait_for("second");
+    assert_eq!(telegram.count("make clean"), 1);
+    let data = &message["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
+    telegram.press(CHAT, number, data.as_str().unwrap());
+    assert_eq!(decided(&mut held), Decision::Allow);
     fs::write(root.join("end"), "").unwrap();
 }
