@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ForgeAction, ProjectAction, SessionAction, TabAction, ToolAction,
-    ViewAction, WorktreeAction, command,
+    ChangeAction, FileAction, ForgeAction, ProjectAction, SearchAction, SessionAction, TabAction,
+    ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -38,6 +38,7 @@ enum Item {
     Range(usize),
     EditFile(usize),
     Shell(usize),
+    SearchBelow(PathBuf),
     Copy(PathBuf),
     Save(PathBuf),
 }
@@ -216,6 +217,7 @@ impl App {
                             },
                             Run(Action::View(ViewAction::Open(i))),
                         );
+                        add("Search in folder", SearchBelow(path.into()));
                     } else {
                         add("Open file", Run(Action::View(ViewAction::Open(i))));
                         add(command::files::EDIT.name, EditFile(i));
@@ -343,6 +345,14 @@ impl App {
                         Action::Sessions(SessionAction::NewIn(i))
                     })),
                 );
+                add(
+                    command::files::OPEN.name,
+                    Run(Action::Files(FileAction::Open)),
+                );
+                add(
+                    command::search::SHOW.name,
+                    Run(Action::Search(SearchAction::Show)),
+                );
                 for (i, tool) in self.tools.list.iter().enumerate() {
                     add(
                         &format!("Open {}", tool.name),
@@ -424,6 +434,7 @@ impl App {
                 crate::saved::Browser::capture(&self.current().tree, &path)
                     .map_err(|e| crate::sessions::clean(&e.to_string()))?,
             ),
+            Item::SearchBelow(path) => self.search_below(&path)?,
             Item::Copy(path) => copy_path(&path)?,
         }
         Ok(true)

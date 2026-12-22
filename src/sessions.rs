@@ -93,7 +93,14 @@ fn work_title(s: &wire::SessionInfo) -> String {
 }
 
 pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    let harmful = |c: &char| c.is_control() || reorders(*c);
+    s.chars().filter(|c| !harmful(c)).collect()
+}
+
+/// Characters that make a terminal show what follows in another order, so that
+/// a name reads as another one. Right-to-left scripts do not need them.
+pub fn reorders(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(crate) fn connect() -> io::Result<Stream> {
@@ -677,6 +684,8 @@ mod tests {
             hook_ms: None,
             agents: vec![],
             locks: vec![],
+            permissions: vec![],
+            taken_ms: None,
         }
     }
 

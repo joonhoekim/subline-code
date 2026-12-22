@@ -7,6 +7,7 @@ pub mod forge;
 mod input;
 pub mod projects;
 mod run;
+pub mod search;
 pub mod sessions;
 pub mod tabs;
 pub mod tools;
@@ -19,6 +20,7 @@ pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use projects::ProjectAction;
 pub use run::run;
+pub use search::SearchAction;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
@@ -28,15 +30,15 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, forge, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{files, forge, projects, search, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
-    add, catalog, context_menu, dock, editor,
+    add, catalog, context_menu, dock, editor, find,
     live::{self, Live},
     overlay, panes, picker, pointer,
     project_settings::Stores,
-    registry, saved,
+    quick_open, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -60,6 +62,7 @@ pub enum Action {
     Sessions(SessionAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -74,6 +77,7 @@ pub enum Action {
     Preference(settings::Control),
     Browse(saved::Choice),
     Picker(picker::Command),
+    QuickOpen(quick_open::Choice),
     Input(add::Field),
     Existing(bool),
     /// One of the choices a dialog offers, by position.
@@ -110,6 +114,7 @@ pub struct App {
     pub preferences: settings::Preferences,
     pub usage: usage::Usage,
     pub edit: Option<editor::Request>,
+    pub find: Option<find::Find>,
     pub shared: bool,
     pub stores: Stores,
     pub interrupted: bool,
@@ -174,6 +179,7 @@ impl App {
             usage: usage::Usage::default(),
             preferences: Default::default(),
             edit: None,
+            find: None,
             shared,
             stores: Stores::user(),
             interrupted: false,
@@ -238,6 +244,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -255,6 +262,7 @@ impl App {
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
+            | Action::QuickOpen(_)
             | Action::Input(_)
             | Action::Existing(_)
             | Action::Choice(_)
@@ -264,10 +272,20 @@ impl App {
         Ok(true)
     }
 
+    /// Whether a thread is about to answer something the user asked for.
+    pub fn waits(&self) -> bool {
+        self.overlay.has(|o| o.waits())
+            || self.find_waits()
+            || crate::sync::reads(self)
+            || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+    }
+
     pub fn tick(&mut self) -> bool {
+        let searched = self.poll_search();
         self.poll_tools()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
+            || searched
     }
 }

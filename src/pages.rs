@@ -8,14 +8,15 @@ mod issue;
 mod issues;
 mod pull;
 mod saved;
+mod search;
 mod terminal;
 
 pub use conversation::Record;
 pub use saved::Saved;
 
 use crate::{
-    Action, App, Worktree, app::ForgeAction, changes, panes::Passive, sessions::Session,
-    ui::Layout, workspace::Tab,
+    Action, App, Worktree, app::ForgeAction, changes, find::Text, panes::Passive,
+    sessions::Session, ui::Layout, workspace::Tab,
 };
 use ratatui::{Frame, layout::Rect};
 use std::path::PathBuf;
@@ -33,6 +34,8 @@ pub enum Page {
     Issue(u64),
     /// The pull request of the worktree.
     Pull,
+    /// The search of the worktree, which has one.
+    Search,
 }
 
 impl Page {
@@ -46,6 +49,7 @@ impl Page {
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
+            Self::Search => search::title(w),
         }
     }
 
@@ -59,6 +63,7 @@ impl Page {
             Self::Issues => "Issues".into(),
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
+            Self::Search => "Search in files".into(),
         }
     }
 
@@ -75,7 +80,7 @@ impl Page {
         match self {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
-            Self::Diff(_) | Self::Conversation(_) => line,
+            Self::Diff(_) | Self::Conversation(_) | Self::Search => line,
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
@@ -86,13 +91,14 @@ impl Page {
     pub fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
         let area = layout.body;
         match self {
-            Self::File(_) => file::draw(f, app, index, area),
+            Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
             Self::Issues => issues::draw(f, layout, app, area),
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
+            Self::Search => search::draw(f, layout, app, index, area),
         }
     }
 
@@ -102,7 +108,7 @@ impl Page {
         match self {
             Self::File(path) => file::show(app, index, path),
             Self::Diff(key) => diff::show(app, key),
-            Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull => Ok(()),
         }
     }
@@ -114,7 +120,18 @@ impl Page {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_) | Self::Issues | Self::Issue(_) | Self::Pull => None,
+            Self::Conversation(_) | Self::Search | Self::Issues | Self::Issue(_) | Self::Pull => {
+                None
+            }
+        }
+    }
+
+    /// What a search in the page reads, when the page has text to search.
+    pub fn text<'a>(&self, app: &'a App, index: usize) -> Option<&'a dyn Text> {
+        match self {
+            Self::File(_) => file::text(app, index),
+            Self::Terminal(_) | Self::Diff(_) | Self::Conversation(_) | Self::Search => None,
+            Self::Issues | Self::Issue(_) | Self::Pull => None,
         }
     }
 
@@ -128,6 +145,7 @@ impl Page {
             Self::Issues => issues::scroll(app, delta),
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
+            Self::Search => search::scroll(app, delta),
         }
     }
 
@@ -137,7 +155,7 @@ impl Page {
             Self::File(path) => file::save(w, path),
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Search => None,
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),

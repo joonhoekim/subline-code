@@ -66,7 +66,7 @@ fn in_git(app: &App) -> bool {
     app.trees.get(app.selected).is_some_and(|w| w.tree.git)
 }
 
-fn in_issues(app: &App) -> bool {
+pub fn in_issues(app: &App) -> bool {
     let tree = app.trees.get(app.selected);
     tree.is_some_and(|w| w.page() == Some(&Page::Issues))
 }
@@ -107,7 +107,11 @@ impl ForgeAction {
             }
             Self::Open(target) => {
                 let address = app.address(target).ok_or("No page to open")?;
-                app.forge.browser.open(&address)?;
+                // The address comes from the service.
+                if subline_forge::text::address(&address).is_empty() {
+                    return Err("No web address to open".into());
+                }
+                app.browse(&address)?;
             }
             Self::AddLink => app.add_link(),
             Self::Unlink(i) => {
@@ -213,7 +217,7 @@ impl App {
 
     /// What a click on a stored link does. An issue of this project has a
     /// page here, and everything else opens in the browser.
-    pub fn follow_link(&self, i: usize, link: &Link) -> Action {
+    pub fn link_action(&self, i: usize, link: &Link) -> Action {
         let known = self.forge.pulls.projects.get(&self.current().tree.project);
         let here = known.and_then(|p| p.repo.as_ref()) == link.repo.as_ref();
         match link.number {

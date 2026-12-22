@@ -88,6 +88,8 @@ fn entry(id: u64, name: &str, pid: Option<u32>) -> SessionInfo {
         hook_ms: None,
         agents: vec![],
         locks: vec![],
+        permissions: vec![],
+        taken_ms: None,
     }
 }
 

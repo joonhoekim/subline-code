@@ -9,8 +9,7 @@ mod text;
 
 pub use ask::Ask;
 pub use confirm::Confirm;
-#[allow(unused_imports)] // No dialog searches rows of its own yet.
-pub use finder::{Finder, Reply};
+pub use finder::{Finder, Query, Reply, highlight};
 pub use list::List;
 pub use prompt::Prompt;
 pub use text::{Edit, Refused, TextField};

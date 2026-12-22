@@ -120,7 +120,7 @@ fn write(app: &App, width: u16) -> Document {
     let links = app.forge.pulls.links.get(&tree.root);
     for (i, link) in links.into_iter().flatten().enumerate() {
         let line = format!("{}  {}", link.label(), link.word());
-        text.link(&line, Ink::Link, app.follow_link(i, link));
+        text.link(&line, Ink::Link, app.link_action(i, link));
         text.remove(Action::Forge(ForgeAction::Unlink(i)));
     }
     let add = Action::Forge(ForgeAction::AddLink);
