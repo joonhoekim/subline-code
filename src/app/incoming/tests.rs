@@ -76,6 +76,14 @@ fn the_line_of_an_offered_file_is_shown_when_its_tab_is() {
     draw(&mut app, 120, 24);
     assert!((275..300).contains(&app.current().files.top()));
     assert!(app.current().tabs[1].goal.is_none());
+    app.poll_incoming();
+    assert!(app.incoming.notice.is_none(), "the user is there");
+    // The page in front does not move by itself, so the way there stays.
+    show(&mut app, &file(&root.join("long"), 20), false).unwrap();
+    app.poll_incoming();
+    assert!(app.incoming.notice.is_some());
+    click(&mut app, Action::Incoming(IncomingAction::Show));
+    assert!(app.current().files.top() < 20);
 }
 
 #[test]

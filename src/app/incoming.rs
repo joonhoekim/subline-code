@@ -50,6 +50,8 @@ pub struct Notice {
     pub label: String,
     root: PathBuf,
     item: Item,
+    /// The page was in front already, so only its place is new.
+    reading: bool,
 }
 
 #[derive(Clone)]
@@ -107,15 +109,23 @@ impl App {
 
     /// The notice has done its work once its page has the focus.
     fn forget_seen(&mut self) -> bool {
-        let seen = self.incoming.notice.as_ref().is_some_and(|n| {
+        let front = |n: &Notice| {
             let tree = self.trees.get(self.selected);
-            tree.is_some_and(|w| w.tree.root == n.root)
-                && match &n.item {
-                    Item::Page(page, None) => self.current().page() == Some(page),
-                    Item::Page(..) | Item::Artifact(_) => false,
-                    Item::Worktree => true,
-                }
-        });
+            let tree = tree.filter(|w| w.tree.root == n.root);
+            tree.is_some_and(|w| match &n.item {
+                Item::Page(page, _) => w.page() == Some(page),
+                Item::Artifact(_) => false,
+                Item::Worktree => true,
+            })
+        };
+        let front = self.incoming.notice.as_ref().is_some_and(front);
+        let seen = match &mut self.incoming.notice {
+            Some(notice) => {
+                notice.reading &= front;
+                front && !notice.reading
+            }
+            None => false,
+        };
         if seen {
             self.incoming.notice = None;
         }
@@ -245,7 +255,10 @@ impl App {
             self.incoming.guard = typing.then(|| Instant::now() + HANDS_OFF);
             return Step::Done(Answer::Shown(format!("Showing {label}")));
         }
+        let mut reading = false;
         if let Item::Page(page, at) = &item {
+            let w = &self.trees[index];
+            reading = index == self.selected && at.is_some() && w.page() == Some(page);
             let view = match page {
                 Page::File(path) => files::first_view(&self.preferences, path),
                 _ => Default::default(),
@@ -256,7 +269,12 @@ impl App {
         if focus {
             told = format!("Opened {label}. A dialog has the focus, so the user goes there later");
         }
-        self.incoming.notice = Some(Notice { label, root, item });
+        self.incoming.notice = Some(Notice {
+            label,
+            root,
+            item,
+            reading,
+        });
         Step::Done(Answer::Shown(told))
     }
 
