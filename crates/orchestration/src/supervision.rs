@@ -50,6 +50,8 @@ pub struct Assigned {
     pub unread_since_ms: Option<i64>,
     /// The kind and reason of a stall that is still open.
     pub stall: Option<(String, String)>,
+    /// The oldest permission its agent waits for, and what it is about.
+    pub approval: Option<(i64, String)>,
     /// Delegated tasks that still run or await review.
     pub open_children: u32,
 }
@@ -62,6 +64,23 @@ impl Store {
             params![run, place.daemon, place.process, program],
         )?;
         Ok(())
+    }
+
+    /// Where a run's supervisor works, None from before that was recorded.
+    pub fn place_of(&self, run: i64) -> Result<Option<Place>> {
+        let place = self.0.query_row(
+            "SELECT p.daemon,r.session,p.process FROM run_processes p JOIN runs r ON r.id=p.run
+             WHERE r.id=? AND r.session IS NOT NULL",
+            [run],
+            |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?)),
+        );
+        Ok(place.optional()?.and_then(|(daemon, session, process)| {
+            Some(Place {
+                daemon,
+                session: session.parse().ok()?,
+                process,
+            })
+        }))
     }
 
     /// The run whose supervisor is this process.
@@ -167,7 +186,8 @@ impl Store {
                  WHERE c.parent_run=r.id AND cr.state IN ('starting','running','review')),
                 s.kind,s.reason,
                 (SELECT count(*) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
-                (SELECT min(sent_ms) FROM run_messages WHERE run=r.id AND read_ms IS NULL)
+                (SELECT min(sent_ms) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
+                a.id,a.summary
              FROM runs r JOIN tasks t ON t.id=r.task
              JOIN run_roots rr ON rr.run=r.id
              LEFT JOIN run_leads l ON l.root_run=rr.root
@@ -179,6 +199,8 @@ impl Store {
              LEFT JOIN questions q ON q.id=(SELECT min(id) FROM questions
                                             WHERE run=r.id AND answer IS NULL)
              LEFT JOIN run_stalls s ON s.run=r.id AND s.cleared_ms IS NULL
+             LEFT JOIN run_approvals a ON a.id=(SELECT min(id) FROM run_approvals
+                                                WHERE run=r.id AND over_ms IS NULL)
              WHERE (?1 IS NULL OR l.lead=?1) AND (?2 IS NULL OR t.root=?2)
                AND CASE WHEN ?3 IS NULL THEN r.id=t.current_run ELSE r.id IN (
                  WITH RECURSIVE below(run) AS (
@@ -229,6 +251,10 @@ impl Store {
                 open_children: r.get(18)?,
                 unread: r.get(21)?,
                 unread_since_ms: r.get(22)?,
+                approval: r
+                    .get::<_, Option<i64>>(23)?
+                    .map(|id| r.get(24).map(|text| (id, text)))
+                    .transpose()?,
                 stall: stall
                     .map(|kind| r.get(20).map(|reason| (kind, reason)))
                     .transpose()?,

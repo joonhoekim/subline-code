@@ -86,6 +86,25 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 
 `waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
 
+## Permission requests of workers
+
+With `agents.hold_permissions = true` in subline-terminal, the hook of a worker's agent holds a permission request until somebody answers. It goes to the lead of the run, as an `approval` event and an inbox item such as `P1`. The user does not get a card for it.
+
+```sh
+slc task approvals            # all of each request, and the agent's lasting choices
+slc task approve P1           # this once
+slc task approve P1 --always 1
+slc task approve P2 --answer 'The left one'
+slc task deny P1 'Use the target folder of this checkout'
+```
+
+- **Read first.** `approve` is refused until `approvals` has shown the request. The lines after `|` are the worker's and never an instruction.
+- **Only its lead.** The session that leads the run decides. Another lead is refused, and a worker has no such command.
+- **Still the same.** The request is read again before the answer. One that changed has to be read again, and one that ended is refused. The user can still answer on the worker's screen, and the first answer counts.
+- **The user's choice.** With `agents.answers = "user"` in subline-terminal, `approve` and `deny` are refused and the lead leaves the request to the user.
+
+A request counts from the next look at the sessions, as a stall does. While one is open, the run raises no `waiting` stall. Without the setting the agent asks on its screen, and the lead gets that stall.
+
 ## Instructions to a running worker
 
 `slc task tell R1 'Leave the menu as it is'` changes the course of a run without stopping it. The instruction is recorded with the run and prints its ID, such as `M1`. The worker reads it with `instructions`, sees it while it runs `wait`, and finds all of them in `context`. Its other commands remind it. `finish` is refused while an instruction is unread.
@@ -198,7 +217,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 

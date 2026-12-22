@@ -1,5 +1,6 @@
 use super::{
-    Dependency, Message, Notice, Result, Stall, Store, Worker, dependencies, messages, notices,
+    Approval, Dependency, Message, Notice, Result, Stall, Store, Worker, approvals, dependencies,
+    messages, notices,
 };
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -35,6 +36,8 @@ pub enum InboxKind {
     },
     /// An instruction the worker has not read for a while.
     Unread(Message),
+    /// Its agent waits for a permission.
+    Approval(Approval),
     /// Something the worker told without needing an answer.
     Notice(Notice),
     /// No progress, and nothing of the above says why.
@@ -165,6 +168,14 @@ impl Store {
                 .unwrap_or(items.len());
             items.splice(at..at, stalled(&tx, roots.as_deref())?);
             items.extend(overdue(&tx, roots.as_deref())?);
+        }
+        if tx.table_exists(None, "run_approvals")? {
+            // Beside the questions: both hold a worker until they are answered.
+            let at = items
+                .iter()
+                .position(|i| !matches!(i.kind, InboxKind::Question { .. }))
+                .unwrap_or(items.len());
+            items.splice(at..at, approvals::open(&tx, roots.as_deref())?);
         }
         if tx.table_exists(None, "run_notices")? {
             items.extend(notices::unread(&tx, roots.as_deref())?);

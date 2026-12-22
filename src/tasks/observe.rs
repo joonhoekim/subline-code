@@ -1,6 +1,6 @@
 //! What each worker's session shows right now. Nothing in slc runs all the time,
 //! so the lead's commands look when they run and record the stalls they find.
-use super::{place, tell};
+use super::{approvals, place, tell};
 use crate::{ports::Process, sessions::clean};
 use anyhow::Result;
 use std::{
@@ -258,6 +258,14 @@ pub(super) fn pass(db: &mut Store, scope: &Scope) -> Result<(Vec<(Assigned, Seen
     let mut rows = Vec::new();
     for mut run in db.assigned(scope)? {
         let seen = observer.look(&run);
+        // The request says more than that the session waits for something.
+        if run.state == "running"
+            && seen.life == Life::Alive
+            && let Some(place) = &run.place
+        {
+            approvals::record(db, &mut observer, run.run, place)?;
+            run.approval = db.oldest_approval(run.run)?;
+        }
         let open = run.stall.as_ref().map(|(kind, _)| kind.as_str());
         match judge(&run, &seen, open, now, idle) {
             Verdict::Stalled(kind, reason) if open != Some(kind.word()) => {
@@ -380,6 +388,7 @@ pub(super) fn judge(
     // The lead already has the question, or the children it waits for.
     let excused = run.question.is_some() || run.open_children > 0;
     match doing {
+        Doing::Waiting if run.approval.is_some() => Verdict::Working,
         Doing::Waiting if lasted >= WAITING_MS => stalled(
             Stall::Waiting,
             "its session waits for a permission or an answer".into(),
@@ -430,6 +439,7 @@ mod tests {
             unconfirmed_reply: None,
             unread: 0,
             unread_since_ms: None,
+            approval: None,
             stall: None,
             open_children: 0,
         }
@@ -500,6 +510,9 @@ mod tests {
 
     #[test]
     fn resting_for_the_lead_or_for_children_is_no_stall() {
+        let mut held = run("running");
+        held.approval = Some((1, "Bash: make".into()));
+        assert_eq!(kind(&held, seen(Doing::Waiting, 20_000), None), None);
         let mut asked = run("running");
         asked.question = Some((1, "which".into()));
         let mut parent = run("running");

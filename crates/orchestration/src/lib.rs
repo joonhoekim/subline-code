@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+mod approvals;
 pub mod artifacts;
 mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
@@ -25,6 +26,7 @@ mod read;
 mod stalls;
 mod supervision;
 mod waking;
+pub use approvals::{Approval, Held};
 pub use dependencies::Dependency;
 pub use messages::{Message, UNREAD_MS};
 pub use notices::Notice;
@@ -60,6 +62,11 @@ pub fn random_key() -> Result<String> {
 
 fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
+}
+
+/// Tells whether a text is still the same without keeping it.
+pub fn fingerprint(text: &str) -> String {
+    hash(text)
 }
 fn required(s: &str) -> Result<()> {
     ensure!(
@@ -120,6 +127,9 @@ impl Store {
         events::install(&tx)?;
         if !tx.table_exists(None, "run_notices")? {
             tx.execute_batch(include_str!("notices.sql"))?;
+        }
+        if !tx.table_exists(None, "run_approvals")? {
+            tx.execute_batch(include_str!("approvals.sql"))?;
         }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (

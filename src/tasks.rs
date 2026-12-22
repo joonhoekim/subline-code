@@ -1,4 +1,5 @@
 //! Task commands for the lead and assigned workers.
+pub(crate) mod approvals;
 pub(crate) mod bridge;
 pub(crate) mod browser;
 pub(crate) mod end;
@@ -521,6 +522,10 @@ pub(crate) fn print_inbox(item: InboxItem) {
             observe::age((observe::now_ms() as i64 - message.sent_ms).max(0) as u64),
             line(&message.body)
         ),
+        InboxKind::Approval(a) => {
+            println!("  P{}  permission  {}", a.id, line(&a.summary));
+            println!("  slc task approvals P{}", a.id);
+        }
         InboxKind::Notice(notice) => println!(
             "  N{}  message {} ago  {}",
             notice.id,

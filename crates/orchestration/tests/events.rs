@@ -131,6 +131,7 @@ fn old_clients_record_only_commits_after_installation() {
             stall: None,
             message: None,
             notice: None,
+            approval: None,
         }]
     );
 }

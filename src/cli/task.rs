@@ -3,9 +3,11 @@ use super::{Command, worker};
 use crate::{
     sessions::clean,
     tasks::{
-        Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, end, id,
-        is_worker, observe, place, preview, print_card, print_inbox, roster, seen, state_dir, tell,
-        wake, watch, worktree,
+        Binding, Options,
+        approvals::{self, Choice},
+        bootstrap, bridge, browser, card, dependencies, dispatch, end, id, is_worker, observe,
+        place, preview, print_card, print_inbox, roster, seen, state_dir, tell, wake, watch,
+        worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -32,6 +34,9 @@ slc task start TASK [--max-workers N] [--notify] [--request KEY] -- PROGRAM [ARG
 slc task reply QUESTION ANSWER
 slc task tell RUN TEXT
 slc task notify RUN on|off
+slc task approvals [ID] [--json]
+slc task approve ID [--always N | --answer TEXT ...]
+slc task deny ID REASON
 slc task accept RUN NOTE
 slc task stop RUN REASON [--end]
 slc task wake on [--take R1,R2] | off | status
@@ -72,8 +77,11 @@ wait. Workers and show say whether it was read. Unread for 5 minutes is an event
 Wake on types one fixed line into this session when a question, report, stall or
 unread instruction arrives while its agent rests. --take makes this session the
 lead of runs started elsewhere.
---attention returns only questions, messages, reports, stalls, unread instructions
+--attention returns only questions, permissions, messages, reports, stalls, unread instructions
 and tasks that became ready.
+A permission a worker's agent asks for comes to its lead when subline-terminal
+holds it (agents.hold_permissions). Read all of it with approvals, then approve
+or deny it. Only the session that leads the run can.
 A worker's notify leaves a message in the inbox, which shows it once to its lead.
 With start --notify, or notify RUN on, the messages of that worker and of all it
 delegates to go to the user as those of slc notify do.
@@ -107,6 +115,9 @@ const LEAD: &[(&str, usize)] = &[
     ("reply", 2),
     ("tell", 2),
     ("notify", 2),
+    ("approvals", 0),
+    ("approve", 1),
+    ("deny", 2),
     ("wake", 1),
 ];
 
@@ -349,6 +360,37 @@ fn run(args: &[OsString]) -> Result<()> {
             let run = id(&pos[1], 'R')?;
             tell::run(&mut db, run, &pos[2], &key)?;
             wake::kick(&db, &dir, run);
+        }
+        "approvals" => {
+            let json = options.flag("--json");
+            let only = (!options.0.is_empty()).then(|| options.0.remove(0));
+            options.done()?;
+            let only = only.map(|s| id(&s, 'P')).transpose()?;
+            observe(&mut db, None)?;
+            approvals::list(&mut db, only, json)?;
+        }
+        "approve" => {
+            let always = options.take("--always")?;
+            let mut answers = vec![];
+            while let Some(answer) = options.take("--answer")? {
+                answers.push(answer);
+            }
+            options.done()?;
+            let choice = match (always, answers.is_empty()) {
+                (Some(_), false) => bail!("use --always or --answer"),
+                (Some(n), true) => Choice::Always(n.parse().context("expected a number")?),
+                (None, false) => Choice::Answers(answers),
+                (None, true) => Choice::Once,
+            };
+            let approval = id(&pos[1], 'P')?;
+            approvals::approve(&mut db, approval, choice)?;
+            println!("P{approval}  allowed");
+        }
+        "deny" => {
+            options.done()?;
+            let approval = id(&pos[1], 'P')?;
+            approvals::deny(&mut db, approval, &pos[2])?;
+            println!("P{approval}  denied");
         }
         "notify" => {
             options.done()?;

@@ -82,6 +82,11 @@ become the lead of those runs.
   parent. Inspect `slc task preview R1` before using `--open`. Plain links use
   the default browser. Save live tab evidence before accepting or stopping,
   which closes the private browser. `slc task accept R1 'NOTE'` closes the task.
+- **Permission** — `slc task approvals P1` shows all of what the worker's agent
+  wants to do. Judge it against the assignment, then `slc task approve P1` or
+  `slc task deny P1 'REASON'`. `--always 1` takes the agent's lasting choice,
+  and `--answer 'TEXT'` answers a question. Ask the user about anything you
+  would not do yourself without asking.
 - **Stalled: waiting** — Its session shows a permission prompt or a question.
   Read it with `subline-terminal capture SESSION -n 40`.
 - **Stalled: idle or error** — Read the last lines, then tell it how to go on.

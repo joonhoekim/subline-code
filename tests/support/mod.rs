@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subline_terminal_proto::{
-    self as wire, Act, Activity, Notice, Request, SessionInfo, Teller, Told,
+    self as wire, Act, Activity, Decision, Notice, Permission, Request, SessionInfo, Teller, Told,
 };
 
 pub struct Daemon(pub Child);
@@ -187,4 +187,35 @@ pub fn person(root: &Path, name: &str) -> wire::Stream {
     let name = name.to_owned();
     wire::write(&mut socket, &Request::Attach { name, size }).unwrap();
     socket
+}
+
+/// What an agent's hook does: it holds a request until somebody answers.
+pub fn hold(root: &Path, name: &str, change: impl FnOnce(&mut Permission)) -> wire::Stream {
+    let mut asked = Permission {
+        session: session(root, name).id,
+        agent: "claude".into(),
+        tool: "Bash".into(),
+        input: r#"{"command":"make clean\nmake \u202ehsup"}"#.into(),
+        always: vec!["Always allow make".into()],
+        questions: vec![],
+    };
+    change(&mut asked);
+    let mut socket = connect(root);
+    let request = Request::Permission {
+        asked,
+        for_ms: 600_000,
+        again: None,
+    };
+    wire::write(&mut socket, &request).unwrap();
+    socket
+}
+
+pub fn decided(socket: &mut wire::Stream) -> Decision {
+    loop {
+        match wire::read(socket).unwrap().unwrap() {
+            Notice::Decided(decision) => return decision.unwrap(),
+            Notice::Error(e) => panic!("{e}"),
+            _ => {}
+        }
+    }
 }

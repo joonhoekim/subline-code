@@ -74,6 +74,16 @@ pub(crate) fn own_lead(db: &Store) -> Result<Option<i64>> {
     own().map_or(Ok(None), |(place, _)| db.find_lead(&place))
 }
 
+/// Whether this command may decide for a run as its lead. A run started outside
+/// a session is led from outside one, and not by any session.
+pub(super) fn leads(db: &Store, run: i64) -> Result<bool> {
+    let lead = db.lead_of(run)?;
+    if !in_session() {
+        return Ok(lead.is_none());
+    }
+    Ok(lead.is_some() && lead == own_lead(db)?)
+}
+
 /// Record the session that starts a run as its lead. Without a session the run
 /// has no lead and appears in the lists of all runs only.
 pub(crate) fn lead(db: &mut Store, run: i64) -> Result<()> {
