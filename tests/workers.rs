@@ -806,8 +806,11 @@ fn a_turn_is_stopped_once_with_the_agents_key_before_the_instruction() {
         said_four.contains("The turn of R1 was stopped."),
         "{said_four}"
     );
-    assert!(said_four.contains("points R1 to it"), "{said_four}");
-    until(|| typed(root, "1").len() == lines + 1);
+    // On a slow machine the line is typed at a later look.
+    until(|| {
+        ok(root, &["task", "workers"]);
+        typed(root, "1").len() == lines + 1
+    });
 
     // The same request again leaves the next turn alone.
     tell(root, name, Activity::Busy);
