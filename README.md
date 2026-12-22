@@ -484,7 +484,7 @@ Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5
 
 The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
 
-A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
+A web address opens in the default browser, whole when it is wrapped over several rows. One whose end is below the visible rows does not open until you scroll to it. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
 
 ### Preparing a worktree
 

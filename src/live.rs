@@ -41,6 +41,8 @@ pub struct Live {
     pointer: mouse::Pointer,
     scroll_target: Option<usize>,
     web_buttons: bool,
+    /// slt is around the workbench, on this machine or on another.
+    in_slt: bool,
     relay: Option<wire::relay::Relay>,
     picture_child: Option<tempfile::NamedTempFile>,
 }
@@ -178,6 +180,9 @@ fn update(screen: &mut Option<Screen>, notice: Notice) -> Result<bool, String> {
 fn subline_host(program: &str) -> bool {
     matches!(program, "subline-terminal" | wire::env::TERM_PROGRAM)
 }
+
+/// The longest address, in bytes, that each of its cells carries.
+const LONG: usize = 2048;
 
 fn in_slt() -> bool {
     let program = std::env::var("TERM_PROGRAM");
@@ -321,6 +326,7 @@ impl Live {
         self.link = Some(Link::start(socket, size)?);
         // Kitty placeholders carry their image id in the foreground colour.
         self.web_buttons = supports_web();
+        self.in_slt = in_slt();
         if self.web_buttons
             && let Some(host) = wire::env::own_session()
             && host != SessionId(id)
@@ -568,6 +574,7 @@ impl Live {
                 }
             }
         }
+        self.mark_addresses(frame, area, top as usize);
         let c = s.cursor;
         if !obscured
             && self.link.is_some()
@@ -577,6 +584,35 @@ impl Live {
             && c.row - top < area.height
         {
             frame.set_cursor_position((area.x + c.col, area.y + (c.row - top)));
+        }
+    }
+}
+
+impl Live {
+    /// slt sees a Ctrl+click on an address first, and reads the rows of the workbench. One that
+    /// reaches the pane's edge would open with its end missing or with the border in it, so its
+    /// cells carry it whole. When its end is not on the screen, they say that it is no link.
+    fn mark_addresses(&self, frame: &mut Frame, area: Rect, top: usize) {
+        let Some(screen) = self.screen().filter(|_| self.in_slt) else {
+            return;
+        };
+        for found in wire::links::at_edge(screen, area.width as usize) {
+            // Every cell carries it, so a very long one is left to the workbench to open.
+            let address = found
+                .target
+                .filter(|a| a.len() <= LONG && !a.contains(char::is_control));
+            let link = address.as_deref().unwrap_or(wire::links::PATHS_TAKEN);
+            for (row, col) in found.cells {
+                let Some(row) = row.checked_sub(top) else {
+                    continue;
+                };
+                if row >= area.height as usize || col >= area.width as usize {
+                    continue;
+                }
+                let out = &mut frame.buffer_mut()[(area.x + col as u16, area.y + row as u16)];
+                let (symbol, width) = (out.symbol().to_owned(), out.symbol().width());
+                linked_cell(out, &symbol, width as u16, link);
+            }
         }
     }
 }
@@ -904,6 +940,58 @@ mod tests {
         let mut saved = ratatui::buffer::Cell::default();
         web_cell(&mut saved, "O", 1, &file);
         assert_eq!(saved.symbol(), " ");
+    }
+
+    #[test]
+    fn an_address_at_the_edge_of_a_pane_carries_itself_whole() {
+        let area = Rect::new(1, 0, 12, 2);
+        let mut s = screen(Rect::new(0, 0, 12, 3));
+        let cell = |c| wire::Cell {
+            c,
+            extra: None,
+            fg: wire::Color::Foreground,
+            bg: wire::Color::Background,
+            flags: 0,
+            underline: None,
+            link: None,
+        };
+        let set = |s: &mut Screen, rows: [&str; 3], wraps: usize| {
+            s.cells = rows.concat().chars().map(cell).collect();
+            for row in 0..wraps {
+                s.cells[row * 12 + 11].flags = flags::WRAPPED;
+            }
+        };
+        // The last three rows are shown in two, so the top one is out of sight.
+        set(&mut s, ["$ echo      ", "see http://a", ".org/b ok   "], 0);
+        s.cells[23].flags = flags::WRAPPED;
+        s.cursor.row = 2;
+        let mut live = Live {
+            screen: Some(s.clone()),
+            in_slt: true,
+            ..Live::default()
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(14, 2)).unwrap();
+        let mut draw = |live: &Live| {
+            let draw = |f: &mut Frame| live.draw(f, area, false, original());
+            terminal.draw(draw).unwrap().buffer.clone()
+        };
+        let linked = |c: char, to: &str| format!("\x1b]8;;{to}\x1b\\{c}\x1b]8;;\x1b\\");
+        assert_eq!(live.top(2), 1);
+        let shown = draw(&live);
+        for (x, y, c) in [(5, 0, 'h'), (12, 0, 'a'), (1, 1, '.'), (6, 1, 'b')] {
+            assert_eq!(shown[(x, y)].symbol(), linked(c, "http://a.org/b"));
+        }
+        assert_eq!((shown[(1, 0)].symbol(), shown[(8, 1)].symbol()), ("s", "o"));
+        // Its end is below the screen: slt opens nothing.
+        set(&mut s, ["            ", "see         ", "see http://a"], 3);
+        live.screen = Some(s);
+        assert_eq!(
+            draw(&live)[(5, 1)].symbol(),
+            linked('h', wire::links::PATHS_TAKEN)
+        );
+        live.in_slt = false;
+        assert_eq!(draw(&live)[(5, 1)].symbol(), "h");
     }
 
     #[test]
