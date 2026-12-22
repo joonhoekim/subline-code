@@ -349,7 +349,12 @@ impl App {
             return false;
         }
         match self.live.poll(area) {
-            Ok(changed) => changed,
+            Ok(changed) => {
+                if changed {
+                    self.links.forget();
+                }
+                changed
+            }
             Err(live::Failure::Exited) => {
                 self.live_ended(id);
                 true

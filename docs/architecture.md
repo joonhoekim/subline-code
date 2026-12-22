@@ -196,6 +196,32 @@ Preview loading classifies sanitised text with limn-hl once. Drawing resolves to
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
+## Jumping
+
+`src/jump.rs` builds its list from what the window already holds when it opens and asks no disk, service or daemon. Commands come from the table that keys and menus use, so a new command appears there without another line. A command is offered only where its key would work.
+
+Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
+
+Names of all files are left to **Open file**, which reads them on a thread. The last row hands the query over.
+
+## Links in a live session
+
+What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. It does so only while a cell of the status bar carries the link `links::PATHS_TAKEN`, which is drawn while a terminal has the focus. A workbench from before this feature has no such mark, so the window still opens its paths. Addresses are opened by whichever sees the click first.
+
+Whether a name is a file has to be asked of the disk, so a thread looks and the event loop goes on. The press and the release are kept until the answer comes. They go to the program in their order when there is no link, when the disk takes longer than 700 ms, or when a key is pressed first. Underlining works the same way with one thread at a time, and a change of the screen removes it. At most four threads wait for a disk that hangs.
+
+`Worktree::beside` chooses the pane. It never covers another terminal and never changes the active pane, so the attachment and the keyboard stay where they were. A place in a file that is not the active tab waits in `Tab::goal` and is applied each time the pane is read again, until the user scrolls it.
+
+## Commands to a running window
+
+An agent that has changed a file needs a way to put it in front of the user. Each window listens on a socket of its own, named after its process, in `$XDG_RUNTIME_DIR/subline-code`, or in `run` under the state directory where there is no runtime directory. The folder is private (0700) and the window compares the user of each peer with its own. A connection carries one question and one answer. Both are JSON behind a length of at most 64 KiB and name the version of the messages, so a window that runs an older build is told apart from a broken one. A window removes the sockets of windows that were killed when it starts. It serves eight commands at a time and the others wait in the socket's queue.
+
+Threads read the messages, scan a repository for `--diff` and look for new worktrees. The event loop only answers from what it holds. An external editor stops that loop, so a question expires after three seconds and the command says that the window does not answer. An expired question is never carried out later.
+
+The command asks every window at once, and gives up on one that is silent for five seconds, such as a stopped process. It asks how near its session is: focused, in a tab, or started from the window, for the session itself and then for its parents. Session numbers count only when both use the same daemon. Without a session the only window is taken, then the only one that knows the path. A tie is an error that lists the windows, because a file in the wrong window looks like a file that was never opened.
+
+A window shows only paths of its projects. Opening takes no focus because the user may be typing. The tab it adds is replaced by the next one until the user has seen it, and a page the user is reading keeps its place. `src/channel.rs` holds the messages, `src/app/incoming.rs` what the window does with them.
+
 ## Continuing development
 
 Use [the setup and verification commands](../README.md#development) and [task commands](orchestration.md). Reproduce workbench integration issues in a private session. Open two windows, select the same disposable terminal, then change the worktree in only one window. Check that the other window still receives input and that no keystroke reaches an unintended session.
