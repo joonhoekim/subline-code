@@ -1,4 +1,7 @@
 //! GitLab through `glab`.
+pub mod pull;
+pub mod write;
+
 use crate::{
     Answers, Client, Item, Problem, Reference, Want,
     change::{Change, Check, Checks, Outcome, Review, State},
@@ -22,8 +25,13 @@ fn encode(text: &str) -> String {
     out
 }
 
-fn rest(client: &Client, place: &str) -> Result<Value, Problem> {
-    let place = format!("projects/{}{place}", encode(&client.repo.path));
+/// The address of something in a project.
+pub fn place(path: &str, rest: &str) -> String {
+    format!("projects/{}{rest}", encode(path))
+}
+
+fn rest(client: &Client, rest: &str) -> Result<Value, Problem> {
+    let place = place(&client.repo.path, rest);
     client.ask(&client.api(&place), false)
 }
 
@@ -33,7 +41,7 @@ pub fn parent(client: &Client) -> Result<Option<String>, Problem> {
     Ok(Some(parent).filter(|p| !p.is_empty()))
 }
 
-const PULL: &str = "fragment P on MergeRequest{iid title webUrl state draft author{username} \
+pub const PULL: &str = "fragment P on MergeRequest{iid title webUrl state draft author{username} \
 sourceBranch targetBranch sourceProject{fullPath} project{fullPath} diffHeadSha conflicts \
 detailedMergeStatus approved approvedBy{nodes{username}} \
 reviewers{nodes{mergeRequestInteraction{reviewState}}} \
@@ -99,7 +107,7 @@ fn checks(value: &Value, host: &str) -> Checks {
     checks
 }
 
-fn pull(value: &Value, host: &str) -> Option<Change> {
+fn read_pull(value: &Value, host: &str) -> Option<Change> {
     let number = value.get("iid")?.as_str()?.parse().ok()?;
     let flag = |name: &str| value.get(name).and_then(Value::as_bool) == Some(true);
     let state = match value.get("state")?.as_str()? {
@@ -166,7 +174,7 @@ fn select(client: &Client, path: &str, filter: &str) -> Result<Vec<Change>, Prob
     }
     let nodes = list(&answer, "/data/project/mergeRequests/nodes");
     let host = &client.repo.host;
-    Ok(nodes.iter().filter_map(|n| pull(n, host)).collect())
+    Ok(nodes.iter().filter_map(|n| read_pull(n, host)).collect())
 }
 
 fn quoted(names: &[&str]) -> String {
@@ -363,7 +371,7 @@ pub fn conversation(client: &Client, number: u64, since: u64) -> Result<Snapshot
             .filter(|n| !n.is_null())
             .ok_or_else(missing)?;
         if first {
-            change = Some(pull(node, &client.repo.host).ok_or_else(missing)?);
+            change = Some(read_pull(node, &client.repo.host).ok_or_else(missing)?);
             viewer = string(&answer, "/data/currentUser/username");
         }
         let notes = list(node, "/notes/nodes");

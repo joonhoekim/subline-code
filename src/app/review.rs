@@ -903,7 +903,11 @@ impl App {
         if row.is_none() {
             add("Diff view…", Look(tab));
         }
-        if code {
+        let local = self.trees[self.selected].tabs[tab]
+            .page
+            .target()
+            .is_some_and(|t| !t.is_pull());
+        if code && local {
             let blame = Action::Blame(BlameAction::Tab(tab));
             items.push((command::blame::SHOW.name, blame));
         }

@@ -68,6 +68,10 @@ dialogs! {
     settings Settings {
         DEFAULTS "settings.defaults" "Defaults" [char('r')];
         KEYS "settings.keys" "Change keys…" [char('k')];
+        SETUP "settings.setup" "Setup" [char('s')];
+    }
+    setup Setup {
+        AGAIN "setup.again" "Check again" [char('r')];
     }
     choices Keys {
         ADD "keys.add" "Add another key" [alt('a')];
@@ -98,6 +102,9 @@ dialogs! {
     }
     note_form NoteForm {
         SAVE "note-form.save" "Save" [ctrl('s')];
+    }
+    compose Compose {
+        SEND "compose.send" "Send" [ctrl('s')];
     }
     send_notes SendNotes {
         ENTER "send-notes.enter" "Press Enter after the text or not" [char(' ')];

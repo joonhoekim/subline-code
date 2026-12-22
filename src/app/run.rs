@@ -17,6 +17,7 @@ pub fn run(
     app.staging.trash = crate::changes::act::Trash::find();
     app.commits.store = crate::tasks::state_dir().ok();
     app.labels.dir = crate::tasks::state_dir().ok();
+    app.forge.requests.drafts.dir = crate::forge::state().ok();
     app.board.watch = Some(crate::decisions::requests::Watch::start());
     let mut dirty = true;
     loop {

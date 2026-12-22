@@ -3,7 +3,7 @@
 use crate::Kind;
 use std::{
     ffi::OsString,
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -84,12 +84,22 @@ pub const REQUEST: Limits = Limits {
     bytes: 16 * 1024 * 1024,
 };
 
+/// What to give the program and what to keep of its output.
+#[derive(Clone, Copy, Default)]
+pub struct Shape<'a> {
+    pub input: Option<&'a [u8]>,
+    /// Keep the end of a longer output instead of giving up on it.
+    pub end: bool,
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub success: bool,
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: String,
+    /// Only the end of the output is here.
+    pub cut: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -109,9 +119,48 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// All of `stream` up to one byte more than `limit`, or its last `limit`
+/// bytes. True when something before them is missing.
+fn collect(mut stream: impl Read, limit: u64, end: bool) -> io::Result<(Vec<u8>, bool)> {
+    let mut bytes = vec![];
+    if !end {
+        stream.take(limit + 1).read_to_end(&mut bytes)?;
+        return Ok((bytes, false));
+    }
+    let limit = limit as usize;
+    let mut cut = false;
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        let n = match stream.read(&mut part) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        bytes.extend_from_slice(&part[..n]);
+        // Moving the rest is only worth it once in a while.
+        if bytes.len() > 2 * limit {
+            bytes.drain(..bytes.len() - limit);
+            cut = true;
+        }
+    }
+    if bytes.len() > limit {
+        bytes.drain(..bytes.len() - limit);
+        cut = true;
+    }
+    Ok((bytes, cut))
+}
+
 pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
+    run_with(command, limits, Shape::default())
+}
+
+pub fn run_with(command: &mut Command, limits: Limits, shape: Shape) -> Result<Output, Failure> {
     command
-        .stdin(Stdio::null())
+        .stdin(match shape.input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // SAFETY: setsid and prctl are async-signal-safe. Without a controlling terminal a
@@ -135,6 +184,11 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
         io::ErrorKind::NotFound => Failure::Missing,
         _ => Failure::Other(e.to_string()),
     })?;
+    if let (Some(input), Some(mut stdin)) = (shape.input, child.stdin.take()) {
+        let input = input.to_vec();
+        // A program that ends early closes the pipe and says why itself.
+        thread::spawn(move || stdin.write_all(&input));
+    }
     let (send, parts) = mpsc::channel();
     let streams: [Box<dyn Read + Send>; 2] = [
         Box::new(child.stdout.take().expect("piped")),
@@ -143,18 +197,19 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
     for (i, stream) in streams.into_iter().enumerate() {
         let send = send.clone();
         thread::spawn(move || {
-            let mut bytes = vec![];
-            let result = stream.take(limits.bytes + 1).read_to_end(&mut bytes);
-            let _ = send.send((i, result.map(|_| bytes)));
+            let end = shape.end && i == 0;
+            let _ = send.send((i, collect(stream, limits.bytes, end)));
         });
     }
     let mut read = [vec![], vec![]];
+    let mut cut = false;
     for _ in 0..2 {
         let left = deadline.saturating_duration_since(Instant::now());
         let failure = match parts.recv_timeout(left) {
-            Ok((_, Ok(bytes))) if bytes.len() as u64 > limits.bytes => Failure::TooLarge,
-            Ok((i, Ok(bytes))) => {
+            Ok((_, Ok((bytes, _)))) if bytes.len() as u64 > limits.bytes => Failure::TooLarge,
+            Ok((i, Ok((bytes, missing)))) => {
                 read[i] = bytes;
+                cut |= missing;
                 continue;
             }
             Ok((_, Err(e))) => Failure::Other(e.to_string()),
@@ -181,6 +236,7 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
         code: status.code(),
         stdout,
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        cut,
     })
 }
 
@@ -223,6 +279,20 @@ mod tests {
                 .unwrap()
                 .success
         );
+        let echo = |input: &[u8], end, bytes| {
+            let shape = Shape {
+                input: Some(input),
+                end,
+            };
+            let limits = Limits { bytes, ..REQUEST };
+            run_with(&mut Command::new("cat"), limits, shape).unwrap()
+        };
+        assert_eq!(echo(b"body", false, 100).stdout, b"body");
+        // Larger than a pipe holds, so both directions have to move.
+        let long: Vec<u8> = (0..300_000u32).map(|i| i as u8).collect();
+        let output = echo(&long, true, 1000);
+        assert_eq!(output.stdout, long[long.len() - 1000..]);
+        assert!(output.cut && !echo(b"body", true, 4).cut);
         let missing = run(&mut Command::new("/nonexistent/gh"), REQUEST);
         assert_eq!(missing.err(), Some(Failure::Missing));
     }

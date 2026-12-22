@@ -129,7 +129,7 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 ### Issues and pull requests
 
-The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token and changes nothing on the service. A GitLab merge request counts as a pull request below.
+The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token. It changes something on the service only when you say so in a dialog or with a command. A GitLab merge request counts as a pull request below.
 
 Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. A repository that was renamed is found under its old name too. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
 
@@ -149,7 +149,7 @@ slc issue list crash label:bug --state all --json
 slc issue show 12
 ```
 
-A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for the page with the failing checks, the review, open threads and links.
+A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for its page.
 
 | Mark | Pull request |
 | --- | --- |
@@ -167,6 +167,43 @@ One request covers all branches of a project. It repeats every 30 seconds while 
 ```sh
 slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
+```
+
+The page shows what the merge still waits for, each check with its steps and times, the review threads with their code, the comments and your links. Press ↑ and ↓ to go from button to button and Enter to press one. A click on a check shows all of its steps. A check of another service names the server that **Browser** leads to. **Log** opens the log of a job at the failure, and **Whole log** adds the rest, up to the last 4 MiB. **Files** shows the changes without a checkout, with the same view, notes and marks as your own changes. A note belongs to the worktree it was written in, so it can be called outdated there when that worktree has other files.
+
+These buttons change something on the service. Each names the repository and the number first, and appears only when the service allows it.
+
+| Button | What it does |
+| --- | --- |
+| **Create a pull request…** | For a branch without one. The title and the text come from its commits and the repository's template. The branch has to be pushed, which its [branch tab](#branches-and-remotes) does. |
+| **Comment…**, **Reply…** | Write with Enter for a new line and send with Ctrl+S. Esc keeps the text for the next time, also after the window closes. |
+| **Resolve**, **Open again** | Acts at once, since the other button takes it back |
+| **Run again…** | One failed job, or all failed jobs of a run |
+| **Merge…** | Shows the methods the repository allows, what is missing and what happens to the branch there. GitLab lets you choose about the branch for each merge. GitHub follows the repository's setting. It is refused if there are newer commits than you saw or if it now goes into another branch. |
+| **Merge when ready…** | The service merges it by itself once nothing is missing |
+| **Mark ready…**, **Close…**, **Reopen…** | Ask first |
+
+Every change is sent once. If the connection breaks after sending, the workbench asks the service whether it arrived and tells you. It never sends again by itself. The text is there when you open the dialog again, and the dialog says if it was sent without an answer. Only one change of a pull request goes out at a time.
+
+Once a pull request is merged with all commits of a linked worktree, its page offers to remove that worktree. The usual list of what would be lost comes first. When the commits were squashed or rebased, the list says that the main branch has their changes, as far as the last fetch shows.
+
+**All pull requests of the project** at the end of the page, or the menu of the worktree, opens a list with the state of each. **mine** and **to review** narrow it, and **all projects** adds the other projects of the sidebar. Every pull request opens in a tab, where **New worktree** checks it out.
+
+```sh
+slc pr view 41 --json
+slc pr checks
+slc pr log --job test
+slc pr diff 41
+slc pr list --to-review --everywhere
+```
+
+The same changes are commands too. They print what they send and wait for `yes`. Without a terminal they send nothing unless you add `--yes`.
+
+```sh
+slc pr create --draft
+slc pr comment 41 --body 'Fixed in the last commit'
+slc pr rerun 41 --job failed
+slc pr merge 41 --method squash --head COMMIT
 ```
 
 To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.
@@ -271,7 +308,50 @@ To add an agent, change a known one or hide it, create `~/.config/slc/agents.jso
 
 An entry with the `id` of a known agent changes only the fields it names. `prompt` is `"argument"`, `{"option": "--name"}` or `"none"`. `resume` is the command that continues a conversation, with `{id}` in place of its ID. A mistake in the file appears in the dialog and leaves the known agents available.
 
+#### Model, effort and permissions
+
+In the dialog, press Tab or click **Options** to choose how the agent starts: its model, effort and permissions, further arguments and variables. slc asks Codex, OpenCode and Cursor Agent for their models when you open the page. For the others, type a name as the agent knows it. The list of agents shows the command that each will run.
+
+**Keep for** decides what happens next. *This time only* changes one start. *This project* and *Every project* make it a default, which also applies to an agent started with a worktree, by an automation or from the command line. A conversation that is resumed keeps its own model and effort and gets the rest.
+
+| Permissions | Meaning |
+| --- | --- |
+| `plan` | Plans, changes nothing |
+| `ask` | Asks first |
+| `edits` | Edits files, asks for the rest |
+| `auto` | Decides itself what to ask |
+| `skip` | **Never asks permission.** Shown in red wherever it applies |
+
+An agent offers only the modes its own command line has. The warning also appears when an argument you wrote does the same, such as `--dangerously-skip-permissions`, as far as slc knows the arguments of that agent.
+
+An agent does not start while the file with your defaults has a mistake that makes it unreadable, because a mode such as `plan` would be lost. The message names the line.
+
+The same from a shell:
+
+```sh
+slc agent set claude model opus                    # a default for every project
+slc agent set claude permissions plan --project    # for this project
+slc agent set codex env.RUST_LOG debug
+slc agent unset claude model
+slc agent defaults claude                          # what applies here, and which file says so
+slc agent defaults claude --show-values            # with the values of variables
+slc agent models codex
+slc agent start claude --model sonnet --effort high ~/project
+```
+
+The defaults are the tables `[agents.NAME]` in `~/.config/slc/defaults.toml` and in the [project's settings](docs/projects.md). A repository's `.slc.toml` can suggest a model and an effort. It cannot set arguments, variables or permissions.
+
+#### From the command line
+
 `slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
+
+### Checking the setup
+
+`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem. A hook that you never set is a note, and does not count as one. One that lacks events, or that calls a program that is gone or from another version, is a problem.
+
+The same list opens with **Setup** in the settings, or `s` there. Where a program can make the change, such as putting in a hook or updating a skill, the page has a button. It first shows the exact change to each file. Only the change you saw is made, so if a file has changed meanwhile, the page shows it again. `r` checks again. Both keys can be changed like any other.
+
+The hook of an agent tells slc what the agent does. Without it, the state is guessed from the screen. `subline-terminal hook claude --install` puts it in from a shell and `--remove` takes it out. Both keep the rest of the file with its comments, and a copy of the file as it was.
 
 ### Quick commands
 
@@ -323,7 +403,7 @@ An agent can send you a message with `slc notify 'TEXT'` when nobody is at the w
 
 [A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
 
-To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
+To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. A file that you edited is kept beside the new one, as `SKILL.md.before-subline-code`, then `-2` and so on, and the command names it. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
@@ -331,7 +411,15 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
-Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. Both say **NEVER ASKS PERMISSION** when your defaults, or the agent's command for this, let it continue without asking. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+
+#### Context and usage limits
+
+The line above an open session of Claude Code or Codex shows how full its context is. The figure comes from the record that the agent writes, so it needs the agent's hook, and nothing is estimated. Codex also records how much fits. Claude Code tells that only to its status line, so without `slc usage claude` there (see [CLI usage](#cli-usage)) the line shows tokens and no percentage.
+
+When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`. `slc continue` lists the sessions it is on for.
+
+A helper in the background then waits for the reset and types this once: `The usage limit has reset. Continue where you stopped.` It does so only while the limit is still the last thing in the record, the agent is in front, and no question or unsent text of yours is there. It waits one minute after the reset, and five for Claude Code, which can continue by itself. When the line could not go in within 30 minutes after the reset, it gives up. The line above the session says so either way, and a click there turns it off.
 
 #### After a reboot
 
@@ -461,7 +549,7 @@ Click or tap the summary to see both periods, their reset dates and times in you
 The workbench checks local reports every 30 seconds. A percentage can lag behind the service until the CLI reports again. Each figure disappears after its reset time. Values are shared across projects and reflect the last local report, including after a change of account. The workbench never signs in or makes a usage request.
 
 - Codex usage comes from rate limit events near the end of recent session files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
-- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages and reset times in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
+- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages, reset times and how many tokens fit in the context of each conversation in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
 
   ```bash
   exec < <(tee >(slc usage claude))

@@ -7,8 +7,14 @@ pub mod job;
 mod store;
 
 use crate::{
-    agents::{catalog::Agent, launcher, resume},
+    agents::{
+        catalog::Agent,
+        launcher,
+        options::{Launch, NEVER},
+        resume,
+    },
     layout_store::Place,
+    project_settings::Stores,
     projects::Tree,
     sessions::{self, Session, Start},
     settings::{Kind, Setting},
@@ -61,6 +67,14 @@ pub struct Entry {
     pub gone: Option<u64>,
 }
 
+/// The warning comes first, because a long command is cut.
+fn warned(skips: bool, note: String) -> String {
+    match skips {
+        true => format!("{NEVER} · {note}"),
+        false => note,
+    }
+}
+
 impl Entry {
     pub fn of(session: &Session, tree: &Tree, daemon: &str, now: u64) -> Self {
         let conversation = session
@@ -98,44 +112,62 @@ impl Entry {
     }
 
     /// What opening it runs, or why it cannot open. Looks at the disk.
-    pub fn plan(&self, agents: &[Agent], running: &[Session]) -> Result<Plan, String> {
+    pub fn plan(
+        &self,
+        agents: &[Agent],
+        running: &[Session],
+        stores: &Stores,
+    ) -> Result<Plan, String> {
         let folder = self.folder();
         if !folder.is_dir() {
             return Err(format!("Folder is gone: {}", folder.display()));
         }
         let Some(program) = &self.agent else {
             return Ok(Plan {
-                command: vec![],
+                launch: Launch {
+                    command: vec![],
+                    vars: vec![],
+                },
                 note: "a shell".into(),
             });
         };
-        let (agent, command, note) = if let Some(wanted) = self.wanted() {
+        let settings = stores.load(&self.project);
+        settings.readable()?;
+        let (agent, launch, note) = if let Some(wanted) = self.wanted() {
             // Two agents on one conversation would overwrite each other.
             if resume::alive(running, &wanted).is_some() {
                 return Err(OPEN.into());
             }
             let (agent, command) = resume::command(agents, &wanted)?;
-            let note = launcher::shown(&command);
-            (agent, command, note)
+            let options = settings.agent(&agent.id);
+            let launch = options.resume(agent, command)?;
+            let note = launcher::shown(&launch.command);
+            (agent, launch, warned(options.resume_skips(agent), note))
         } else {
             let agent = resume::agent(agents, program)
                 .ok_or_else(|| format!("No agent named {program} in slc agent list"))?;
-            let command = agent.start("")?;
-            let note = format!("{} (a new conversation)", launcher::shown(&command));
-            (agent, command, note)
+            let options = settings.agent(&agent.id);
+            let launch = options.launch(agent, "")?;
+            let shown = launcher::shown(&launch.command);
+            let note = format!("{shown} (a new conversation)");
+            (agent, launch, warned(options.skips(agent), note))
         };
         if !agent.installed() {
             return Err(agent.missing());
         }
-        Ok(Plan { command, note })
+        Ok(Plan { launch, note })
     }
 
     /// Start it again under its old name. Its number is a new one.
     pub fn open(&self, agents: &[Agent], running: &[Session]) -> Result<u64, String> {
+        let stores = Stores::user();
+        let launch = self.plan(agents, running, &stores)?.launch;
+        let mut vars = stores.load(&self.project).environment();
+        vars.extend(launch.vars);
         let start = Start {
             name: Some(self.name.clone()).filter(|n| !n.is_empty()),
-            command: self.plan(agents, running)?.command,
-            vars: &crate::project_settings::environment(&self.project),
+            command: launch.command,
+            vars: &vars,
         };
         let start = || sessions::start(self.folder(), start).map_err(|e| e.to_string());
         if self.conversation.is_none() {
@@ -158,8 +190,8 @@ pub enum Once {
 
 #[derive(Debug)]
 pub struct Plan {
-    command: Vec<String>,
-    /// The same for the user to read.
+    launch: Launch,
+    /// The command for the user to read.
     pub note: String,
 }
 

@@ -1,10 +1,14 @@
 //! GitHub through `gh`.
+pub mod pull;
+pub mod write;
+
 use crate::{
     Answers, Client, Item, Kind, Problem, Reference, Want,
     change::{Change, Check, Checks, Outcome, Review, State},
     clock,
     issue::{Comment, Issue, Query, Which},
     link::What,
+    problem::Broken,
     run, text,
     watch::{Post, Snapshot},
 };
@@ -38,13 +42,8 @@ impl Client {
     /// printed before it failed, for answers that hold data beside errors.
     pub(crate) fn ask(&self, args: &[String], partial: bool) -> Result<Value, Problem> {
         let kind = self.repo.kind;
-        let mut command = self.programs.command(kind);
-        command.args(args);
-        if kind == Kind::GitLab {
-            command.env("GITLAB_HOST", &self.repo.host);
-        }
-        let output =
-            run::run(&mut command, run::REQUEST).map_err(|e| Problem::of_run(e, &self.repo))?;
+        let output = run::run(&mut self.command(args), run::REQUEST)
+            .map_err(|e| Problem::of_run(e, &self.repo))?;
         let parsed = serde_json::from_slice::<Value>(&output.stdout);
         if output.success || partial {
             match parsed {
@@ -68,6 +67,73 @@ impl Client {
         }
         let variable = self.programs.token_variable(kind, &self.repo.host);
         Err(Problem::of_output(&output, &self.repo, variable))
+    }
+
+    /// The output of a request whose answer is not JSON.
+    pub(crate) fn raw(
+        &self,
+        args: &[String],
+        limits: run::Limits,
+        end: bool,
+    ) -> Result<run::Output, Problem> {
+        let shape = run::Shape { input: None, end };
+        let output = run::run_with(&mut self.command(args), limits, shape)
+            .map_err(|e| Problem::of_run(e, &self.repo))?;
+        if output.success {
+            return Ok(output);
+        }
+        let variable = self
+            .programs
+            .token_variable(self.repo.kind, &self.repo.host);
+        Err(Problem::of_output(&output, &self.repo, variable))
+    }
+
+    fn command(&self, args: &[String]) -> std::process::Command {
+        let mut command = self.programs.command(self.repo.kind);
+        command.args(args);
+        if self.repo.kind == Kind::GitLab {
+            command.env("GITLAB_HOST", &self.repo.host);
+        }
+        command
+    }
+
+    /// Send a change once. The body goes through stdin, since a long comment
+    /// does not fit into an argument.
+    pub(crate) fn change(
+        &self,
+        method: &str,
+        place: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, Broken> {
+        let mut args = self.api(place);
+        args.extend(["--method".into(), method.into()]);
+        let body = body.map(Value::to_string);
+        if body.is_some() {
+            let kind = "Content-Type: application/json";
+            args.extend(["--header".into(), kind.into(), "--input".into(), "-".into()]);
+        }
+        let shape = run::Shape {
+            input: body.as_deref().map(str::as_bytes),
+            end: false,
+        };
+        let output = match run::run_with(&mut self.command(&args), run::REQUEST, shape) {
+            Ok(output) => output,
+            Err(failure @ (run::Failure::Missing | run::Failure::Other(_))) => {
+                return Err(Broken::Refused(Problem::of_run(failure, &self.repo)));
+            }
+            Err(failure) => return Err(Broken::Lost(Problem::of_run(failure, &self.repo))),
+        };
+        let answer = serde_json::from_slice::<Value>(&output.stdout);
+        // GraphQL reports a refusal inside a successful answer.
+        let refused = answer.as_ref().is_ok_and(|a| a.get("errors").is_some());
+        if output.success && !refused {
+            // A service may have nothing to say, as after a job was started.
+            return Ok(answer.unwrap_or_default());
+        }
+        let variable = self
+            .programs
+            .token_variable(self.repo.kind, &self.repo.host);
+        Err(Problem::of_change(&output, &self.repo, variable))
     }
 
     pub(crate) fn graphql(&self, query: String) -> Result<Value, Problem> {
@@ -111,6 +177,7 @@ impl Client {
             code: None,
             stdout: vec![],
             stderr: messages.join("\n"),
+            cut: false,
         };
         Problem::of_output(&output, &self.repo, None)
     }
@@ -135,7 +202,7 @@ pub fn parent(client: &Client) -> Result<Option<String>, Problem> {
 
 /// The fields of a pull request. The rollup lists every attempt of a check,
 /// so the workflow and event are needed to tell which are the same check.
-const PULL: &str = "fragment P on PullRequest{number title url state isDraft \
+pub const PULL: &str = "fragment P on PullRequest{number title url state isDraft \
 author{login} headRefName headRefOid baseRefName mergeable reviewDecision updatedAt \
 maintainerCanModify isCrossRepository headRepository{nameWithOwner} baseRepository{nameWithOwner} \
 reviewThreads(first:100){nodes{isResolved}} \
@@ -158,8 +225,8 @@ fn outcome(node: &Value) -> Outcome {
     }
 }
 
-fn checks(pull: &Value) -> Checks {
-    let nodes = list(pull, "/statusCheckRollup/contexts/nodes");
+/// The last attempt of each check.
+fn newest(nodes: &[Value]) -> Vec<&Value> {
     let mut newest: Vec<(String, u64, &Value)> = vec![];
     for node in nodes {
         let run = node.pointer("/__typename").and_then(Value::as_str) == Some("CheckRun");
@@ -179,11 +246,39 @@ fn checks(pull: &Value) -> Checks {
             None => newest.push((key, started, node)),
         }
     }
+    newest.into_iter().map(|(_, _, node)| node).collect()
+}
+
+/// The name of a check with its workflow in front.
+fn check_name(node: &Value) -> String {
+    let workflow = string(node, "/checkSuite/workflowRun/workflow/name");
+    let name = string(node, "/name");
+    if node.get("name").is_none() {
+        string(node, "/context")
+    } else if workflow.is_empty() {
+        name
+    } else {
+        format!("{workflow} / {name}")
+    }
+}
+
+/// What tells one attempt of a check from the next.
+fn check_id(node: &Value) -> String {
+    if node.get("name").is_some() {
+        return count(node, "/databaseId").to_string();
+    }
+    let context = string(node, "/context");
+    format!("{context} {}", string(node, "/createdAt"))
+}
+
+fn checks(pull: &Value) -> Checks {
+    let nodes = list(pull, "/statusCheckRollup/contexts/nodes");
+    let newest = newest(nodes);
     let mut checks = Checks {
         total: newest.len() as u32,
         ..Checks::default()
     };
-    for (_, _, node) in &newest {
+    for node in newest {
         let run = node.get("name").is_some();
         let ended = time(node, if run { "/completedAt" } else { "/createdAt" });
         match outcome(node) {
@@ -192,28 +287,14 @@ fn checks(pull: &Value) -> Checks {
                 continue;
             }
             Outcome::Passed => {}
-            Outcome::Failed if run => {
-                let workflow = string(node, "/checkSuite/workflowRun/workflow/name");
-                let name = string(node, "/name");
+            Outcome::Failed => {
+                let place = if run { "/detailsUrl" } else { "/targetUrl" };
                 checks.failing.push(Check {
-                    id: count(node, "/databaseId").to_string(),
-                    name: if workflow.is_empty() {
-                        name
-                    } else {
-                        format!("{workflow} / {name}")
-                    },
-                    url: text::address(&string(node, "/detailsUrl")),
+                    id: check_id(node),
+                    name: check_name(node),
+                    url: text::address(&string(node, place)),
                 });
             }
-            Outcome::Failed => checks.failing.push(Check {
-                id: format!(
-                    "{} {}",
-                    string(node, "/context"),
-                    string(node, "/createdAt")
-                ),
-                name: string(node, "/context"),
-                url: text::address(&string(node, "/targetUrl")),
-            }),
         }
         checks.ended = checks.ended.max(ended);
     }
@@ -240,7 +321,7 @@ fn checks(pull: &Value) -> Checks {
     checks
 }
 
-fn pull(value: &Value) -> Option<Change> {
+fn read_pull(value: &Value) -> Option<Change> {
     let number = value.get("number")?.as_u64()?;
     let draft = value.get("isDraft").and_then(Value::as_bool) == Some(true);
     let state = match value.get("state")?.as_str()? {
@@ -328,11 +409,11 @@ pub fn changes(client: &Client, wants: &[Want]) -> Result<Answers, Problem> {
         for (i, want) in wants.iter().enumerate() {
             let mut found = vec![];
             if let Want::Number { .. } = want {
-                found.extend(data.pointer(&format!("/w{i}/n")).and_then(pull));
+                found.extend(data.pointer(&format!("/w{i}/n")).and_then(read_pull));
             } else {
                 for place in ["", "/parent"] {
                     let path = format!("/repository{place}/w{i}/nodes");
-                    found.extend(list(&data, &path).iter().filter_map(pull));
+                    found.extend(list(&data, &path).iter().filter_map(read_pull));
                 }
                 found.sort_by_key(|c| std::cmp::Reverse(c.updated));
             }
@@ -446,7 +527,7 @@ pub fn item(client: &Client, reference: &Reference) -> Result<Item, Problem> {
     }
     let node = answer.pointer("/data/repository/n").ok_or_else(missing)?;
     if node.get("__typename").and_then(Value::as_str) == Some("PullRequest") {
-        let change = pull(node).ok_or_else(missing)?;
+        let change = read_pull(node).ok_or_else(missing)?;
         return Ok(Item::Pull(Box::new(change)));
     }
     let wants_pull = matches!(reference, Reference::Pull(_))
@@ -505,7 +586,7 @@ pub fn conversation(client: &Client, number: u64, since: u64) -> Result<Snapshot
             .filter(|n| !n.is_null())
             .ok_or_else(missing)?;
         if page == 0 {
-            change = Some(pull(node).ok_or_else(missing)?);
+            change = Some(read_pull(node).ok_or_else(missing)?);
             viewer = string(&answer, "/data/viewer/login");
         }
         for (i, (place, at)) in [("comments", "/createdAt"), ("reviews", "/submittedAt")]

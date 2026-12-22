@@ -10,6 +10,7 @@ use crate::{
         requests::{self, Watch},
     },
     notify::place,
+    project_settings::Stores,
     projects,
     sessions::{self, agent_program, clean, display_name, is_workbench},
     tasks::{Whose, local_daemon, now_ms, place_at, short, tell_agent, whose},
@@ -612,11 +613,16 @@ fn start(project: &Project, text: &str) -> Result<String> {
     // A daemon started from here would end with the service.
     sessions::connect().context(NO_DAEMON)?;
     let agent = catalog::find(&project.agent).map_err(anyhow::Error::msg)?;
-    let command = agent.start(text).map_err(anyhow::Error::msg)?;
     let trees = projects::direct(std::slice::from_ref(&project.root));
     let tree = trees.iter().find(|t| t.root == project.root);
     let main = tree.map_or(&project.root, |t| &t.project);
-    let id = launcher::start(&agent, main, &project.root, command).map_err(anyhow::Error::msg)?;
+    let settings = Stores::user().load(main);
+    settings.readable().map_err(anyhow::Error::msg)?;
+    // A message is a weaker proof of the user than the keyboard, so an agent
+    // started by one asks before it acts.
+    let options = settings.agent(&agent.id).asking(&agent);
+    let launch = options.launch(&agent, text).map_err(anyhow::Error::msg)?;
+    let id = launcher::start(&agent, main, &project.root, launch).map_err(anyhow::Error::msg)?;
     Ok(format!(
         "{} started in {} as session {id}.",
         project.agent,

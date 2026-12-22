@@ -61,12 +61,14 @@ places! {
     PastList "Past conversations, in the list",
     Lists "Lists of settings, automations and matches",
     Settings "Settings",
+    Setup "Setup",
     HandOff "Handing off a conversation",
     Keys "This page",
     ProjectSettings "Project settings",
     Automations "Automations",
     Notes "Review notes",
     NoteForm "Writing a note",
+    Compose "Writing for a pull request",
     SendNotes "Sending notes",
     SendText "Sending a selection",
     QuickCommands "Quick commands",
@@ -114,6 +116,7 @@ impl Place {
                 | Self::HandOff
                 | Self::Keys
                 | Self::NoteForm
+                | Self::Compose
                 | Self::QuickCommands
                 | Self::QuickForm
                 | Self::OpenFile

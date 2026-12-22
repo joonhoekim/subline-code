@@ -4,7 +4,12 @@ use super::{
     store::{Contents, Seen, change, claim_in, dismiss_in, screens},
     *,
 };
-use crate::{agents::catalog::Prompt, app::BeforeAction, testing::*};
+use crate::{
+    agents::{catalog::Prompt, options::Options},
+    app::BeforeAction,
+    project_settings::{Place as File, Stores},
+    testing::*,
+};
 use crossterm::event::KeyCode as Key;
 use std::collections::HashSet;
 
@@ -194,16 +199,32 @@ fn each_entry_says_what_it_runs_or_why_it_cannot() {
     let mut old = entry("a", 1);
     old.root = dir.path().into();
     let agents = [agent("claude", "/bin/sh"), agent("codex", "/not/there")];
-    let plan = |e: &Entry| e.plan(&agents, &[]).map(|p| p.note);
+    let stores = Stores::at(dir.path());
+    let plan = |e: &Entry| e.plan(&agents, &[], &stores).map(|p| p.note);
     assert_eq!(plan(&old).unwrap(), "a shell");
     old.agent = Some("claude".into());
     assert_eq!(plan(&old).unwrap(), "/bin/sh (a new conversation)");
     old.conversation = Some("c-1".into());
     assert_eq!(plan(&old).unwrap(), "/bin/sh --resume c-1");
+    let set = |o: &mut Options| {
+        o.set("model", Some(vec!["m".into()]))?;
+        o.set("permissions", Some(vec!["plan".into()]))
+    };
+    let place = File::Everywhere;
+    stores
+        .change_agent(&old.project, place, "claude", set)
+        .unwrap();
+    let kept = "/bin/sh --resume c-1 --permission-mode=plan";
+    assert_eq!(plan(&old).unwrap(), kept, "the conversation has its model");
+    let never = |o: &mut Options| o.set("permissions", Some(vec!["skip".into()]));
+    stores
+        .change_agent(&old.project, place, "claude", never)
+        .unwrap();
+    assert!(plan(&old).unwrap().starts_with("NEVER ASKS PERMISSION · "));
     let mut running = session_row(5, None, dir.path());
     running.agent_program = Some("claude".into());
     running.agents = vec![report("claude --resume c-1")];
-    let twice = old.plan(&agents, &[running]).unwrap_err();
+    let twice = old.plan(&agents, &[running], &stores).unwrap_err();
     assert!(twice.contains("open already"));
     old.agent = Some("codex".into());
     assert!(plan(&old).unwrap_err().contains("not installed"));

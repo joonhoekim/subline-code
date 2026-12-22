@@ -171,3 +171,23 @@ fn a_brief_holds_nothing_that_the_user_cannot_see() {
         ["\u{1f469}\u{200d}\u{1f4bb} 한국어"]
     );
 }
+
+#[test]
+fn the_other_agent_starts_as_the_user_set_it_and_says_when_it_asks_nothing() {
+    let (dir, mut app) = window("The brief");
+    let stores = crate::project_settings::Stores::at(dir.path());
+    let project = app.current().tree.project.clone();
+    let everywhere = crate::project_settings::Place::Everywhere;
+    let skip = |o: &mut Options| o.set("permissions", Some(vec!["skip".into()]));
+    stores
+        .change_agent(&project, everywhere, "codex", skip)
+        .unwrap();
+    app.overlay.get_mut::<Handoff>().unwrap().settings = Some(stores.load(&project));
+    for (width, height) in [(44, 10), (100, 30)] {
+        let text = screen(&mut app, width, height).join("\n");
+        assert!(text.contains(NEVER), "{text}");
+    }
+    key(&mut app, Key::Tab);
+    let text = screen(&mut app, 100, 30).join("\n");
+    assert!(!text.contains(NEVER), "{text}");
+}

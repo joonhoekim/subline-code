@@ -47,6 +47,14 @@ on review notes, run `slc notes list --json` in the worktree. Each note has its
 `outdated` means the code has changed since. Run `slc notes resolve ID` only
 after the change is made and checked. Leave deleting and sending to the user.
 
+## Pull requests
+
+Reading with `slc pr view`, `checks`, `log`, `diff` and `list` is free. The
+commands that change a pull request publish in the user's name. Use one, and
+`--yes`, only when the user told you to publish exactly that. A worker never
+does. It reports to the lead instead, unless the brief says that the user asked
+for it. Details are in [the lead guide](references/lead.md).
+
 ## Past conversations
 
 - `slc conversations search WORD...` finds messages of the user and of agents in
@@ -76,6 +84,13 @@ waits for a result or a problem stops you, not for progress. If it says that
   `--approve-env`, `--approve-archive` or `--text` on your own.
 - Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
   `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
+
+## Checking the setup
+
+`slc doctor` names what is missing on this machine, with a command for each
+problem. Show the user the commands. Run one that changes a hook, a skill or a
+setting only when they ask for it, and leave `slc continue on` and the
+permissions an agent starts with to them.
 
 ## Showing something to the user
 

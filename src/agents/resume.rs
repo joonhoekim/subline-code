@@ -1,9 +1,13 @@
 //! Which agent an earlier conversation belongs to, and the command that
 //! continues it. A report names a command line and a record's path. Neither
 //! runs: they only select a known agent and the number to give it.
-use super::catalog::{Agent, ID, conversation_id};
+use super::{
+    catalog::{Agent, ID, conversation_id},
+    options::NEVER,
+};
 use crate::{
     before::{self, Entry, Key, Once},
+    project_settings::Stores,
     projects::Tree,
     sessions::Session,
     workspace::Record,
@@ -137,9 +141,9 @@ impl Record {
 }
 
 /// Start the agent again in the conversation's folder, or find the session that
-/// has the conversation already. Reads the disk, so call it away from the input
-/// thread.
-pub fn start(record: &Record, tree: &Tree, rows: &[Session]) -> Result<u64, String> {
+/// has the conversation already. `told` says that the user saw it will ask
+/// nothing. Reads the disk, so call it away from the input thread.
+pub fn start(record: &Record, tree: &Tree, rows: &[Session], told: bool) -> Result<u64, String> {
     let wanted = record
         .conversation()
         .ok_or("The report does not say which conversation this was")?;
@@ -167,7 +171,17 @@ pub fn start(record: &Record, tree: &Tree, rows: &[Session]) -> Result<u64, Stri
         seen: before::now(),
         gone: None,
     };
-    let start = || super::launcher::start(agent, &tree.project, folder, command);
+    let settings = Stores::user().load(&tree.project);
+    settings.readable()?;
+    let options = settings.agent(&agent.id);
+    if !told && options.resume_skips(agent) {
+        return Err(format!(
+            "{} {NEVER} here. Resume again to agree",
+            agent.name
+        ));
+    }
+    let launch = options.resume(agent, command)?;
+    let start = || super::launcher::start(agent, &tree.project, folder, launch);
     match before::once(&entry, rows, start)? {
         Once::Started(id) | Once::Runs(id) => Ok(id),
     }

@@ -355,3 +355,39 @@ fn a_session_that_took_a_known_number_is_new() {
     now.sessions[0].pid = Some(11);
     assert!(now.beyond(&before).unwrap().contains("sessions"));
 }
+
+#[test]
+fn commits_that_were_squashed_into_the_main_branch_are_named_as_such() {
+    let f = Fixture::new();
+    fs::write(f.tree.join("one"), "1\n").unwrap();
+    git(&f.tree, &["add", "."]);
+    f.commit("part one");
+    fs::write(f.tree.join("one"), "2\n").unwrap();
+    git(&f.tree, &["add", "."]);
+    f.commit("part two");
+    let title = |f: &Fixture| f.look(&f.tree).unwrap().losses(true)[0].title.clone();
+    assert!(title(&f).contains("no remote and no other branch"));
+    fs::write(f.repo.join("one"), "2\n").unwrap();
+    fs::write(f.repo.join("later"), "x\n").unwrap();
+    git(&f.repo, &["add", "."]);
+    let commit = ["commit", "-q", "--no-gpg-sign", "-m", "squashed"];
+    git(&f.repo, &commit);
+    let objects = || git_count(&f.repo);
+    let before = objects();
+    assert!(
+        title(&f).contains("main has their changes"),
+        "{}",
+        title(&f)
+    );
+    // It is still listed, and a look writes nothing.
+    assert_eq!(kinds(&f.look(&f.tree).unwrap(), true), [Kind::Commits]);
+    assert_eq!(objects(), before);
+    // A revert takes the changes out again.
+    git(&f.repo, &["rm", "-q", "one"]);
+    git(&f.repo, &["commit", "-q", "--no-gpg-sign", "-m", "revert"]);
+    assert!(title(&f).contains("no remote and no other branch"));
+}
+
+fn git_count(repo: &Path) -> String {
+    create::run(create::git(repo).args(["count-objects"])).unwrap()
+}

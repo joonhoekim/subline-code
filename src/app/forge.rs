@@ -138,7 +138,7 @@ pub const MOST_ISSUES: u32 = 100;
 
 impl App {
     /// Show a page of the forge in front. It takes the keys.
-    fn show_forge(&mut self, page: Page) -> Result<(), String> {
+    pub fn show_forge(&mut self, page: Page) -> Result<(), String> {
         if !self.current().tree.git {
             return Err("Choose a Git project".into());
         }
@@ -222,14 +222,17 @@ impl App {
         })
     }
 
-    /// What a click on a stored link does. An issue of this project has a
-    /// page here, and everything else opens in the browser.
+    /// What a click on a stored link does. A pull request and an issue of this
+    /// project have a page here, and everything else opens in the browser.
     pub fn link_action(&self, i: usize, link: &Link) -> Action {
         let known = self.forge.pulls.projects.get(&self.current().tree.project);
         let here = known.and_then(|p| p.repo.as_ref()) == link.repo.as_ref();
         match link.number {
             Some(number) if here && link.what == What::Issue => {
                 Action::Forge(ForgeAction::Issue(number))
+            }
+            Some(_) if link.what == What::Pull && link.repo.is_some() => {
+                Action::Request(RequestAction::Link(i))
             }
             _ => Action::Forge(ForgeAction::Open(Target::Link(i))),
         }

@@ -2,9 +2,11 @@
 use crate::{
     App, Page, Panel,
     app::{
+        agents::ModeJob,
         branch::BranchJob,
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
+        room::RoomJob,
     },
     background::{Job, Pace, Reader, Source},
     blame::BlameJob,
@@ -14,7 +16,11 @@ use crate::{
     diff::{Document, View, scope::Scopes},
     files::{Known, Listing, Preview, Ready, Table, TreeWatch, Unread, Wanted},
     find,
-    forge::{issues::IssueJob, pulls::PullJob},
+    forge::{
+        issues::IssueJob,
+        pulls::PullJob,
+        requests::{self, RequestJob, SlowJob},
+    },
     history::HistoryJob,
     labels::LabelsJob,
     notes::state::NotesJob,
@@ -54,9 +60,13 @@ impl Updates {
             Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<RequestJob>::start(),
+            Reader::<SlowJob>::start(),
             Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
+            Reader::<RoomJob>::start(),
+            Reader::<ModeJob>::start(),
         ])
     }
 
@@ -304,7 +314,7 @@ fn diffs(app: &App) -> impl Iterator<Item = (Target, Shape, Option<u64>)> {
     let w = app.current();
     let root = &w.tree.root;
     panes(app).filter_map(move |(i, page)| {
-        let target = page.target()?;
+        let target = page.target().filter(|t| !t.is_pull())?;
         let view = app.diffs.get(root, &target);
         let hide_space = w.tabs[i].text_view.hide_space;
         let shape = match view {
@@ -324,6 +334,7 @@ impl App {
     /// Whether something the user asked for is about to arrive.
     pub fn is_waiting(&self) -> bool {
         self.notes.saving()
+            || !self.trees.is_empty() && requests::awaits_diff(self)
             || !self.trees.is_empty()
                 && diffs(self).any(|(target, shape, _)| {
                     let root = &self.current().tree.root;

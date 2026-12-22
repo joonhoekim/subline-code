@@ -3,8 +3,8 @@
 use crate::app::{
     AgentAction, BranchAction, ChangeAction, CommitAction, ExplorerAction, FileAction, ForgeAction,
     HistoryAction, ListingAction, ProjectAction, QuickAction, ReadAction, ResourceAction,
-    ReviewAction, SearchAction, SelectionAction, SessionAction, TabAction, ToolAction, ViewAction,
-    WorktreeAction, command, explorer::Verb,
+    ReviewAction, RoomAction, SearchAction, SelectionAction, SessionAction, TabAction, ToolAction,
+    ViewAction, WorktreeAction, command, explorer::Verb,
 };
 use crate::{Action, App, Page, Panel, Worktree, files::Preview, theme};
 use crate::{
@@ -257,6 +257,14 @@ impl App {
                     add("Select range to here", Range(i));
                 }
                 tabs = Some(scope);
+                if let Page::Terminal(id) = w.tabs[i].page
+                    && command::room::can(self, id)
+                {
+                    add(
+                        command::room::title(self, id),
+                        Run(Action::Room(RoomAction::Continue(id))),
+                    );
+                }
                 if let Page::File(path) = &w.tabs[i].page {
                     add(
                         command::files::EDIT.name,
@@ -346,9 +354,12 @@ impl App {
                             Run(Action::Read(ReadAction::HandOffRow(i))),
                         );
                     }
-                    if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
+                    if let Some(Page::Conversation(record)) = w.agent_page(i) {
                         add(
-                            command::agents::RESUME.name,
+                            match self.resumes_unasked(&record) {
+                                true => "Resume · NEVER ASKS PERMISSION",
+                                false => command::agents::RESUME.name,
+                            },
                             Run(Action::Agents(AgentAction::ResumeRow(i))),
                         );
                     }
@@ -502,6 +513,12 @@ impl App {
                         command::forge::PULL.name,
                         Run(Action::Forge(ForgeAction::PullOf(i))),
                     );
+                    if i == self.selected {
+                        add(
+                            crate::app::requests::LIST.name,
+                            Run(Action::Request(crate::app::RequestAction::List)),
+                        );
+                    }
                 }
                 if tree.git {
                     add(

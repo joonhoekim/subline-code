@@ -33,7 +33,7 @@ pub const SHOW: Command = Command {
     action: |app| {
         let tab = app.trees.get(app.selected)?.active?;
         let page = &app.current().tabs[tab].page;
-        let has = matches!(page, Page::File(_)) || page.target().is_some();
+        let has = matches!(page, Page::File(_)) || page.target().is_some_and(|t| !t.is_pull());
         has.then_some(Action::Blame(BlameAction::Tab(tab)))
     },
     available: |app| (SHOW.action)(app).is_some(),
@@ -166,6 +166,11 @@ impl App {
             (Set::Staged | Set::Conflicts, Side::Old) => head(),
             (Set::Commit(id), Side::New) => Version::Commit(id.clone()),
             (Set::Commit(id), Side::Old) => Version::Commit(format!("{id}^")),
+            (Set::Pull(_), _) => {
+                return Err(
+                    "Blame needs a worktree of the pull request, which its page can make".into(),
+                );
+            }
             (Set::Branch, side) => {
                 let key = Changed {
                     path: path.into(),

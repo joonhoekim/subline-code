@@ -3,7 +3,7 @@ use super::{Entry, Key, dismiss, now, screen};
 use crate::keys::before;
 use crate::{
     Action, App,
-    agents::catalog,
+    agents::{catalog, options::NEVER},
     app::BeforeAction,
     overlay::{Flow, Overlay},
     sessions::{Session, clean},
@@ -66,9 +66,10 @@ impl Dialog {
         let look = entries.clone();
         std::thread::spawn(move || {
             let (agents, _) = catalog::all();
+            let stores = crate::project_settings::Stores::user();
             let plans = look
                 .iter()
-                .map(|e| e.plan(&agents, &running).map(|p| p.note));
+                .map(|e| e.plan(&agents, &running, &stores).map(|p| p.note));
             let _ = tx.send(plans.collect());
         });
         let mut dialog = Self::with(root, entries);
@@ -208,6 +209,7 @@ impl Overlay for Dialog {
             }
             let (text, ink) = match &self.plans[i] {
                 None => ("…".to_owned(), p.muted),
+                Some(Ok(note)) if note.starts_with(NEVER) => (note.clone(), p.red),
                 Some(Ok(note)) => (note.clone(), p.muted),
                 Some(Err(why)) => (why.clone(), p.gold),
             };
