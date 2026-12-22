@@ -70,12 +70,13 @@ fn copy(folder: PathBuf) -> Option<Copy> {
             fs::read_to_string(folder.join(name)).is_ok_and(|there| there == text)
         };
         let differs = FILES.iter().filter(|(name, text)| !same(name, text));
-        // The skills folder can be the link as well.
-        let link = [Some(folder.as_path()), folder.parent()]
-            .into_iter()
-            .flatten()
-            .any(Path::is_symlink)
-            .then(|| folder.canonicalize().unwrap_or_default());
+        // The skills folder can be the link as well, or each file.
+        let files = FILES.iter().map(|(name, _)| folder.join(name));
+        let places = files.chain([folder.clone(), folder.join("references")]);
+        let link = places
+            .chain(folder.parent().map(Path::to_owned))
+            .find(|place| place.is_symlink())
+            .map(|place| place.canonicalize().unwrap_or(place));
         Copy {
             differs: differs.map(|(name, _)| *name).collect(),
             link,
@@ -88,10 +89,12 @@ fn copy(folder: PathBuf) -> Option<Copy> {
 pub fn install(skills: &Path) -> Result<PathBuf, String> {
     let folder = skills.join(NAME);
     let failed = |e: io::Error| format!("{} · {e}", folder.display());
-    if folder.is_symlink() {
+    let mut places = vec![folder.clone(), folder.join("references")];
+    places.extend(FILES.iter().map(|(name, _)| folder.join(name)));
+    if let Some(link) = places.iter().find(|place| place.is_symlink()) {
         return Err(format!(
-            "{} is a link. Update the folder it leads to",
-            folder.display()
+            "{} is a link. Update what it leads to",
+            link.display()
         ));
     }
     if folder.join("SKILL.md").exists() && !is_skill(&folder) {
@@ -260,10 +263,19 @@ mod tests {
         let of = |folder: &Path| copies.iter().find(|c| c.folder == folder).unwrap();
         assert_eq!(of(&claude).differs, ["SKILL.md", "references/lead.md"]);
         assert_eq!(of(&shared).link.as_deref(), Some(real.as_path()));
-        assert_eq!(home.update().unwrap(), [claude]);
+        assert_eq!(home.update().unwrap(), std::slice::from_ref(&claude));
         assert_eq!(fs::read_to_string(main).unwrap(), FILES[0].1);
         let linked = fs::read_to_string(real.join("SKILL.md")).unwrap();
         assert!(linked.ends_with("mine"));
+
+        // As tools that keep dotfiles do, each file is a link of its own.
+        fs::rename(claude.join("SKILL.md"), root.join("kept")).unwrap();
+        fs::write(root.join("kept"), format!("{}\nmine", FILES[0].1)).unwrap();
+        std::os::unix::fs::symlink(root.join("kept"), claude.join("SKILL.md")).unwrap();
+        assert!(home.update().unwrap().is_empty());
+        let skills = claude.parent().unwrap();
+        assert!(install(skills).unwrap_err().contains("is a link"));
+        assert!(claude.join("SKILL.md").is_symlink());
     }
 
     #[test]

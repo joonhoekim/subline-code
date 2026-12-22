@@ -77,7 +77,7 @@ fn check(home: &Home) -> Result<()> {
         differ = true;
         match &copy.link {
             Some(link) => println!(
-                "{folder} · differs, and is a link to {}. Update that folder yourself",
+                "{folder} · differs, and is a link to {}. Update that yourself",
                 clean(&link.to_string_lossy())
             ),
             None => println!("{folder} · differs. slc skill update replaces it"),
