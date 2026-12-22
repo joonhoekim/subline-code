@@ -113,6 +113,15 @@ pub const SETTINGS: Command = Command {
     action: |_| Some(Action::Settings),
     available: |_| true,
 };
+/// Reached from the settings and by name.
+pub const SETUP: Command = Command {
+    name: "Check the setup",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |_| Some(Action::Setup),
+    available: |_| true,
+};
 pub const THEME: Command = Command {
     name: "Switch colours",
     key: "t",
@@ -242,6 +251,7 @@ pub const ALL: &[&Command] = &[
     &review::NOTE,
     &review::NOTES,
     &SETTINGS,
+    &SETUP,
     &THEME,
     &USAGE,
     &view::PAGE_UP,

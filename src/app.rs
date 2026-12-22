@@ -100,6 +100,7 @@ pub enum Action {
     Forge(ForgeAction),
     Usage,
     Settings,
+    Setup,
     Automations,
     Saved,
     Help,
@@ -141,6 +142,7 @@ impl Action {
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
+            | Action::Setup
             | Action::Automations
             | Action::Saved
             | Action::Theme
@@ -330,6 +332,7 @@ impl App {
             Action::Forge(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
+            Action::Setup => self.overlay.open(crate::doctor::page::Page::open()),
             Action::Automations => self.open_automations()?,
             Action::Saved => {
                 let project = &self.current().tree.project;

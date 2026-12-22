@@ -5,6 +5,7 @@ pub(crate) mod artifact;
 mod auto;
 mod browser;
 mod context;
+mod doctor;
 mod forge;
 mod issue;
 mod notes;
@@ -14,6 +15,7 @@ mod project;
 mod pull;
 mod quick;
 mod show;
+mod skill;
 mod task;
 mod terminal;
 mod usage;
@@ -55,6 +57,8 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     notes::COMMAND,
     usage::COMMAND,
+    skill::COMMAND,
+    doctor::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
     pull::COMMAND,

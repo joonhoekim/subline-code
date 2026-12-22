@@ -166,6 +166,7 @@ fn hints(wide: bool, field: Field) -> Line<'static> {
             spans.extend([keycap("Space"), " Themes  ".fg(p.muted)]);
         }
         spans.extend([keycap("R"), " Defaults  ".fg(p.muted)]);
+        spans.extend([keycap("S"), " Setup  ".fg(p.muted)]);
     }
     spans.extend([
         keycap("Esc"),
@@ -435,7 +436,8 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
         .position(|field| field == dialog.focus)
         .unwrap_or_default() as u16;
     let (first, next) = page(focus, dialog.scrolled, fields, capacity);
-    let heading = cut(header, 0, inner.width - if overflow > 0 { 14 } else { 4 });
+    let taken = if overflow > 0 { 14 } else { 4 };
+    let heading = cut(header, 0, inner.width - taken - 8);
     let notice = if let Some(err) = &dialog.error {
         Some(Line::from(err.clone().fg(p.red)))
     } else if std::env::var("SLC_THEME").is_ok() {
@@ -461,6 +463,13 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, dialog: &Dialo
             notice.unwrap_or_else(|| hints(wide, dialog.focus)),
         );
     }
+    layout.button(
+        f,
+        cut(header, inner.width - taken - 7, 7),
+        "Setup",
+        false,
+        Action::Preference(Control::Setup),
+    );
     if overflow > 0 {
         let (label, target) = match next {
             Some(next) => (

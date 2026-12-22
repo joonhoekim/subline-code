@@ -264,6 +264,7 @@ pub enum Control {
     Effect(TextEffect),
     Back,
     Defaults,
+    Setup,
     Cancel,
     Apply,
 }
@@ -428,6 +429,7 @@ impl Dialog {
                 Key::Esc => Cancel,
                 Key::Enter => Apply,
                 Key::Char('r') => Defaults,
+                Key::Char('s') => Setup,
                 Key::Up | Key::Down | Key::Tab | Key::BackTab => {
                     let fields: Vec<_> = Field::visible(&app.preferences).collect();
                     let len = fields.len();
@@ -508,6 +510,13 @@ impl Dialog {
             Cancel => {
                 self.dismissed(app);
                 return Flow::Close;
+            }
+            Setup => {
+                self.dismissed(app);
+                return Flow::then(|app| {
+                    app.overlay.open(crate::doctor::page::Page::open());
+                    Ok(true)
+                });
             }
             Apply => {
                 let saved = config_dir()

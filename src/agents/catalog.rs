@@ -234,6 +234,13 @@ impl Agent {
         self.command.first().map_or("", String::as_str)
     }
 
+    /// Whether it is one of the list here and not the user's own command, of
+    /// which nothing is known.
+    pub fn known(&self) -> bool {
+        let program = |k: &&Known| k.id == self.id && k.command[0] == self.program();
+        KNOWN.iter().any(|k| program(&k))
+    }
+
     pub fn installed(&self) -> bool {
         let program = Path::new(self.program());
         if program.is_absolute() {
