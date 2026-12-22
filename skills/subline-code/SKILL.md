@@ -1,6 +1,6 @@
 ---
 name: subline-code
-description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, retries and handoffs.
+description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, retries and handoffs. Also use to open, read, test or photograph a web page with slc browser from any session.
 ---
 
 # Coordinate tasks with slc
@@ -13,6 +13,7 @@ is a run (`R1`) in a fresh session. Switching windows leaves the assignment inta
 - **Worker** — If the brief assigns a task and run, use the steps below, even
   when the shell omits `SUBLINE_CODE_RUN`. A terminal session ID alone does
   not identify an slc assignment. Delegating a subtask keeps you a worker.
+- **Web page** — In any session, read [the browser guide](references/browser.md).
 
 ## Assigned run
 
@@ -32,4 +33,4 @@ and reuse it only to retry identical input after an uncertain response.
 4. Acknowledge all replies before submitting
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
-   `--tab` to hand off the original live tab from `browser open URL`.
+   `--tab` to hand off the current live tab from `browser open URL`.

@@ -1,16 +1,29 @@
 #![doc = include_str!("driver/README.md")]
+mod act;
+mod device;
+mod keys;
 mod pipe;
+mod snapshot;
+mod state;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use act::Look;
+pub(super) use act::Report;
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
+pub(crate) use device::View;
 use pipe::Pipe;
 use serde_json::{Value, json};
+use snapshot::Refs;
+pub(crate) use snapshot::quote;
+use state::{DialogOpen, State, Tab};
 use std::{
     env,
     fs::Permissions,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::fs::PermissionsExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -19,16 +32,43 @@ use std::{
 use subline_core::browser_origin;
 use tempfile::TempDir;
 
+/// For one action on a page that answers.
 const ACTION: Duration = Duration::from_secs(5);
+/// For a page to arrive. Below the time a command waits for its answer.
+const LOAD: Duration = Duration::from_secs(15);
+/// For the browser to answer at all.
+const START: Duration = Duration::from_secs(20);
+const SCRIPT: &str = include_str!("driver/page.js");
 
 pub(super) struct Browser {
     pipe: Pipe,
     child: Child,
     _profile: TempDir,
+    state: State,
+    /// The tab that commands act on.
     target: String,
-    session: String,
-    frame: String,
+    refs: Refs,
     local_only: bool,
+    headless: bool,
+}
+
+/// A frame of the current tab. The first one is the page itself.
+#[derive(Clone, Debug, Default)]
+struct Frame {
+    id: String,
+    loader: String,
+    url: String,
+    session: String,
+    parent: Option<usize>,
+    /// The frame's element in its parent.
+    owner: Option<u64>,
+}
+
+/// Drop what could move the cursor, hide text or reorder it.
+pub(super) fn shown(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 fn executable() -> Result<PathBuf> {
@@ -79,6 +119,8 @@ fn start(profile: &Path, headless: bool) -> Result<(Pipe, Child)> {
             "--disable-background-networking",
             "--disable-sync",
             "--disable-extensions",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
             "--password-store=basic",
             "--use-mock-keychain",
         ]);
@@ -104,22 +146,13 @@ fn start(profile: &Path, headless: bool) -> Result<(Pipe, Child)> {
     arg.push(profile);
     cmd.arg(arg);
     if headless {
-        cmd.arg("--headless");
+        cmd.args(["--headless", "--window-size=1280,800"]);
     }
     Pipe::spawn(&mut cmd).context("cannot launch Chrome or Chromium")
 }
 
 impl Browser {
-    pub(super) fn launch(url: &str, dir: &Path, local_only: bool) -> Result<Self> {
-        Self::open(
-            url,
-            env::var_os("SUBLINE_CODE_BROWSER_HEADLESS").is_some_and(|v| v == "1"),
-            dir,
-            local_only,
-        )
-    }
-
-    fn open(url: &str, headless: bool, dir: &Path, local_only: bool) -> Result<Self> {
+    pub(super) fn launch(url: &str, dir: &Path, headless: bool, local_only: bool) -> Result<Self> {
         browser_origin(url, local_only)?;
         let profile = tempfile::Builder::new()
             .prefix("slc-browser-")
@@ -130,207 +163,396 @@ impl Browser {
             pipe,
             child,
             _profile: profile,
+            state: State::new(),
             target: String::new(),
-            session: String::new(),
-            frame: String::new(),
+            refs: Refs::default(),
             local_only,
+            headless,
         };
-        let deadline = Instant::now() + Duration::from_secs(12);
-        let created = browser.pipe.call(
-            None,
+        let deadline = Instant::now() + START;
+        // Attach to each tab before it runs, so nothing it does is missed.
+        browser.whole(
+            "Target.setAutoAttach",
+            json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+                // Chrome's own extensions and panels are not pages.
+                "filter": [{"type": "page"}]}),
+            deadline,
+        )?;
+        browser.whole(
+            "Target.setDiscoverTargets",
+            json!({"discover": true}),
+            deadline,
+        )?;
+        if headless {
+            // Without a window nobody sees where a download went.
+            browser.whole(
+                "Browser.setDownloadBehavior",
+                json!({"behavior": "deny", "eventsEnabled": true}),
+                deadline,
+            )?;
+        }
+        browser.target = browser.create(deadline)?;
+        // A first start can be slow, for example to index fonts. The page has its own time.
+        browser.arrive(url, Instant::now() + LOAD)?;
+        browser.url()?;
+        Ok(browser)
+    }
+
+    pub(super) fn headless(&self) -> bool {
+        self.headless
+    }
+
+    /// A command may ask for the stricter rule. It lasts for that command.
+    pub(super) fn restrict(&mut self, local_only: bool) {
+        self.local_only = local_only;
+    }
+
+    /// Something to watch for events between commands.
+    pub(super) fn events(&self) -> RawFd {
+        self.pipe.as_raw_fd()
+    }
+
+    /// Take in what the browser has sent since the last command.
+    pub(super) fn listen(&mut self) -> Result<()> {
+        self.pipe.pump(Duration::ZERO, &mut self.state)
+    }
+
+    /// A request to the browser and not to one of its pages.
+    fn whole(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
+        self.pipe
+            .call(None, method, params, deadline, &mut self.state)
+    }
+
+    fn on(
+        &mut self,
+        session: &str,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+    ) -> Result<Value> {
+        self.pipe
+            .call(Some(session), method, params, deadline, &mut self.state)
+    }
+
+    fn page(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
+        let session = self.tab()?.session.clone();
+        self.on(&session, method, params, deadline)
+    }
+
+    fn pause(&mut self, time: Duration) -> Result<()> {
+        self.pipe.pump(time, &mut self.state)
+    }
+
+    fn create(&mut self, deadline: Instant) -> Result<String> {
+        let created = self.whole(
             "Target.createTarget",
             json!({"url": "about:blank"}),
             deadline,
         )?;
-        browser.target = created["targetId"]
+        let target = created["targetId"]
             .as_str()
             .context("missing browser target")?
             .to_owned();
-        let attached = browser.pipe.call(
-            None,
-            "Target.attachToTarget",
-            json!({"targetId": browser.target, "flatten": true}),
+        while self.state.tab(&target).is_none() {
+            ensure!(Instant::now() < deadline, "the new tab did not start");
+            self.pause(Duration::from_millis(25))?;
+        }
+        // A navigation that overtakes the setup of a new tab moves it to another
+        // process, where it waits for a debugger that has already answered.
+        let session = self.state.tab(&target).map(|t| t.session.clone());
+        self.on(
+            &session.context("the new tab closed")?,
+            "Runtime.evaluate",
+            json!({"expression": "0"}),
             deadline,
         )?;
-        browser.session = attached["sessionId"]
-            .as_str()
-            .context("missing browser session")?
-            .to_owned();
-        let page = browser.page("Page.navigate", json!({"url": url}), deadline)?;
-        ensure!(
-            page.get("errorText").is_none() && page["isDownload"] != true,
-            "browser navigation failed"
-        );
-        browser.frame = page["frameId"]
-            .as_str()
-            .context("missing browser frame")?
-            .to_owned();
-        // Navigation can replace the initial blank document between creating
-        // an isolated world and reading it. Retry only this read on the same tab.
-        loop {
-            match browser.document(deadline) {
-                Ok((_, current, ready)) if current != "about:blank" => {
-                    browser_origin(&current, local_only)?;
-                    if ready {
-                        return Ok(browser);
-                    }
-                }
-                Ok(_) => (),
-                Err(e) if Instant::now() >= deadline || !browser.alive() => return Err(e),
-                Err(_) => (),
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
+        Ok(target)
     }
 
-    fn page(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
-        self.pipe
-            .call(Some(&self.session), method, params, deadline)
+    fn tab(&self) -> Result<&Tab> {
+        self.state.tab(&self.target).with_context(|| {
+            if self.state.tabs.is_empty() {
+                "the browser has no open tab".to_owned()
+            } else {
+                format!(
+                    "the current tab has closed. Choose another with slc browser tab N\n{}",
+                    self.tabs()
+                )
+            }
+        })
+    }
+
+    /// The current tab, when its page can answer.
+    fn ready(&mut self) -> Result<&Tab> {
+        self.listen()?;
+        let tab = self.tab()?;
+        if let Some(dialog) = &tab.dialog {
+            bail!(
+                "a dialog holds the page: {} {}. Answer with slc browser dialog accept [TEXT] or slc browser dialog dismiss",
+                dialog.kind,
+                quote(&dialog.message)
+            );
+        }
+        ensure!(
+            !tab.crashed,
+            "the page crashed. Use slc browser reload or slc browser open URL"
+        );
+        Ok(tab)
     }
 
     // The page cannot override DOM accessors in our isolated world. Pass all
     // caller data as values. Never build executable source from selectors or text.
-    fn call(
+    fn script(
         &mut self,
-        context: u64,
-        function: &'static str,
-        args: Value,
+        session: &str,
+        place: (&str, Value),
+        by_value: bool,
+        op: &str,
+        args: &[Value],
         deadline: Instant,
     ) -> Result<Value> {
-        let mut result = self.page(
-            "Runtime.callFunctionOn",
-            json!({
-                "executionContextId": context,
-                "functionDeclaration": function,
-                "arguments": args,
-                "returnByValue": true,
-            }),
-            deadline,
-        )?;
+        let mut all = vec![json!({"value": op})];
+        all.extend(args.iter().map(|v| json!({"value": v})));
+        let mut params = json!({
+            "functionDeclaration": SCRIPT,
+            "arguments": all,
+            "returnByValue": by_value,
+        });
+        params[place.0] = place.1;
+        let mut result = self.on(session, "Runtime.callFunctionOn", params, deadline)?;
         ensure!(
             result.get("exceptionDetails").is_none(),
             "browser page operation failed"
         );
-        Ok(result["result"]["value"].take())
+        Ok(result["result"].take())
     }
 
-    fn document(&mut self, deadline: Instant) -> Result<(u64, String, bool)> {
-        let world = self.page(
+    fn world(&mut self, frame: &Frame, deadline: Instant) -> Result<u64> {
+        let world = self.on(
+            &frame.session,
             "Page.createIsolatedWorld",
-            json!({
-                "frameId": self.frame, "worldName": "slc"
-            }),
+            json!({"frameId": frame.id, "worldName": "slc"}),
             deadline,
         )?;
-        let context = world["executionContextId"]
+        world["executionContextId"]
             .as_u64()
-            .context("missing page context")?;
-        let info = self.call(
-            context,
-            "function() { return [location.href, document.readyState !== 'loading'] }",
-            json!([]),
-            deadline,
-        )?;
-        let url = info[0].as_str().context("missing page URL")?;
-        Ok((context, url.to_owned(), info[1] == true))
+            .context("missing page context")
     }
 
-    fn current(&mut self, deadline: Instant) -> Result<(u64, String)> {
-        let (context, url, _) = self.document(deadline)?;
+    /// Run one of the page operations in a frame.
+    fn ask(&mut self, frame: &Frame, op: &str, args: &[Value], deadline: Instant) -> Result<Value> {
+        let context = self.world(frame, deadline)?;
+        let place = ("executionContextId", json!(context));
+        Ok(self.script(&frame.session, place, true, op, args, deadline)?["value"].take())
+    }
+
+    fn main(&self) -> Result<Frame> {
+        let tab = self.tab()?;
+        Ok(Frame {
+            id: tab.target.clone(),
+            loader: tab.loader.clone(),
+            url: tab.url.clone(),
+            session: tab.session.clone(),
+            ..Frame::default()
+        })
+    }
+
+    /// Address, whether it is ready for use or complete, and title.
+    fn document(&mut self, deadline: Instant) -> Result<(String, String, String)> {
+        let main = self.main()?;
+        let info = self.ask(&main, "document", &[], deadline)?;
+        let part = |i: usize| info[i].as_str().map(str::to_owned);
+        Ok((
+            part(0).context("missing page URL")?,
+            part(1).unwrap_or_default(),
+            part(2).unwrap_or_default(),
+        ))
+    }
+
+    fn current(&mut self, deadline: Instant) -> Result<(String, String)> {
+        self.ready()?;
+        let (url, _, title) = self.document(deadline)?;
+        ensure!(
+            !url.starts_with("chrome-error:"),
+            "the page did not load. Use slc browser reload or slc browser open URL"
+        );
         browser_origin(&url, self.local_only)?;
-        Ok((context, url))
+        Ok((url, title))
     }
 
     pub(super) fn url(&mut self) -> Result<String> {
-        Ok(self.current(Instant::now() + ACTION)?.1)
+        Ok(self.current(Instant::now() + ACTION)?.0)
     }
 
-    fn interact(&mut self, selector: &str, value: Option<&str>) -> Result<()> {
-        ensure!(
-            selector.len() <= 8192 && value.is_none_or(|s| s.len() <= 128 * 1024),
-            "browser input too long"
-        );
-        let deadline = Instant::now() + ACTION;
-        let (context, url) = self.current(deadline)?;
-        let result = self.call(
-            context,
-            r#"
-            function(expected, selector, value) {
-                if (location.href !== expected) return false;
-                const node = document.querySelector(selector);
-                if (!(node instanceof HTMLElement) || node.matches(':disabled')) return false;
-                if (value === null) {
-                    node.click();
-                } else {
-                    if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)
-                        || node.readOnly || node.type === 'file') return false;
-                    node.value = value;
-                    node.dispatchEvent(new Event('input', {bubbles: true}));
-                    node.dispatchEvent(new Event('change', {bubbles: true}));
+    pub(super) fn address(&mut self) -> Result<(String, String)> {
+        self.current(Instant::now() + ACTION)
+    }
+
+    /// What is known without asking the page, for a list.
+    pub(super) fn summary(&self) -> (String, String, usize) {
+        let (url, title) = self
+            .tab()
+            .map(|t| (t.url.clone(), t.title.clone()))
+            .unwrap_or_default();
+        (url, title, self.state.tabs.len())
+    }
+
+    /// Every frame of the current tab, parents first.
+    fn frames(&mut self, deadline: Instant) -> Result<Vec<Frame>> {
+        let main = self.main()?;
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut sessions = vec![(main.session, None)];
+        let mut next = 0;
+        while let Some((session, above)) = sessions.get(next).cloned() {
+            next += 1;
+            let tree = match self.on(&session, "Page.getFrameTree", json!({}), deadline) {
+                Ok(tree) => tree,
+                // A frame in another process can go away at any time.
+                Err(e) if above.is_some() && !e.is::<DialogOpen>() => continue,
+                Err(e) => return Err(e),
+            };
+            let mut stack = vec![(&tree["frameTree"], None::<usize>)];
+            while let Some((branch, parent)) = stack.pop() {
+                let own = &branch["frame"];
+                let text = |name: &str| own[name].as_str().unwrap_or_default().to_owned();
+                let parent = parent.or_else(|| {
+                    let above: &String = above.as_ref()?;
+                    let id = text("parentId");
+                    frames
+                        .iter()
+                        .position(|f| f.id == id)
+                        .or_else(|| frames.iter().position(|f| f.session == *above))
+                });
+                frames.push(Frame {
+                    id: text("id"),
+                    loader: text("loaderId"),
+                    url: text("url"),
+                    session: session.clone(),
+                    parent,
+                    owner: None,
+                });
+                let at = frames.len() - 1;
+                for child in branch["childFrames"].as_array().into_iter().flatten().rev() {
+                    stack.push((child, Some(at)));
                 }
-                return true;
             }
-        "#,
-            json!([{"value":url}, {"value":selector}, {"value":value}]),
-            deadline,
-        )?;
+            for (id, s) in &self.state.sessions {
+                if s.parent.as_ref() == Some(&session) && !s.frame.is_empty() {
+                    sessions.push((id.clone(), Some(session.clone())));
+                }
+            }
+            ensure!(frames.len() <= 500, "the page has too many frames");
+        }
+        for i in 0..frames.len() {
+            if let Some(parent) = frames[i].parent {
+                let session = frames[parent].session.clone();
+                let owner = self.on(
+                    &session,
+                    "DOM.getFrameOwner",
+                    json!({"frameId": frames[i].id}),
+                    deadline,
+                );
+                match owner {
+                    Ok(owner) => frames[i].owner = owner["backendNodeId"].as_u64(),
+                    Err(e) if e.is::<DialogOpen>() => return Err(e),
+                    Err(_) => (),
+                }
+            }
+        }
+        Ok(frames)
+    }
+
+    /// Wait until a started navigation has its document and it can be used.
+    /// False when that takes longer.
+    fn settle(&mut self, deadline: Instant) -> Result<bool> {
+        let mut usable = None::<Instant>;
+        loop {
+            if self.tab()?.dialog.is_some() {
+                return Ok(true);
+            }
+            if !self.tab()?.pending {
+                let soon = deadline.min(Instant::now() + Duration::from_secs(1));
+                // The document can be replaced between creating a world and reading it.
+                if let Ok((_, state, _)) = self.document(soon) {
+                    // Scripts often draw the page after it is first usable.
+                    // Give them a moment, not the whole time.
+                    let since = *usable.get_or_insert_with(Instant::now);
+                    if state == "complete"
+                        || state != "loading" && since.elapsed() > Duration::from_secs(3)
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(usable.is_some());
+            }
+            ensure!(
+                matches!(self.child.try_wait(), Ok(None)),
+                "the browser has ended"
+            );
+            self.pause(Duration::from_millis(25))?;
+        }
+    }
+
+    /// Load an address in the current tab.
+    fn arrive(&mut self, url: &str, deadline: Instant) -> Result<bool> {
+        let shown = quote(url);
+        let page = match self.page("Page.navigate", json!({"url": url}), deadline) {
+            Ok(page) => page,
+            Err(e) if e.is::<DialogOpen>() => {
+                self.ready()?;
+                return Err(e);
+            }
+            Err(_) if Instant::now() >= deadline => {
+                bail!("{shown} did not answer within {} seconds", LOAD.as_secs())
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(reason) = page["errorText"].as_str() {
+            // The network's own constants. Anything else stays out.
+            let known = reason.starts_with("net::")
+                && reason[5..]
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit());
+            bail!(
+                "could not open {shown}: {}",
+                if known {
+                    reason
+                } else {
+                    "browser navigation failed"
+                }
+            );
+        }
         ensure!(
-            result == true,
-            "no matching enabled element for browser action"
+            page["isDownload"] != true,
+            "{shown} is a download, not a page"
         );
-        Ok(())
-    }
-
-    pub(super) fn fill(&mut self, selector: &str, value: &str) -> Result<()> {
-        self.interact(selector, Some(value))
-    }
-
-    pub(super) fn click(&mut self, selector: &str) -> Result<()> {
-        self.interact(selector, None)
+        self.settle(deadline)
     }
 
     pub(super) fn show(&mut self) -> Result<()> {
         let deadline = Instant::now() + ACTION;
         self.current(deadline)?;
-        self.pipe.call(
-            None,
+        let target = self.target.clone();
+        self.whole(
             "Target.activateTarget",
-            json!({"targetId":self.target}),
+            json!({"targetId": target}),
             deadline,
         )?;
         Ok(())
     }
 
-    pub(super) fn screenshot(&mut self) -> Result<Vec<u8>> {
-        let deadline = Instant::now() + ACTION;
-        let before = self.current(deadline)?;
-        let image = self.page("Page.captureScreenshot", json!({"format":"png"}), deadline)?;
-        ensure!(
-            before == self.current(deadline)?,
-            "page changed during screenshot"
-        );
-        let data = image["data"].as_str().context("missing screenshot")?;
-        let bytes = STANDARD
-            .decode(data)
-            .map_err(|_| anyhow::anyhow!("invalid screenshot"))?;
-        ensure!(
-            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "invalid PNG screenshot"
-        );
-        Ok(bytes)
-    }
-
+    /// Whether the browser runs and has a tab.
     pub(super) fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
-            && self
-                .pipe
-                .call(
-                    None,
-                    "Target.getTargetInfo",
-                    json!({"targetId":self.target}),
-                    Instant::now() + Duration::from_secs(1),
-                )
-                .is_ok_and(|v| v["targetInfo"]["targetId"] == self.target)
+            && self.listen().is_ok()
+            && !self.state.tabs.is_empty()
+    }
+
+    /// Whether the tab that commands act on is still there.
+    pub(super) fn tab_open(&mut self) -> bool {
+        self.alive() && self.tab().is_ok()
     }
 }
 
@@ -340,7 +562,7 @@ impl Drop for Browser {
             return;
         }
         let deadline = Instant::now() + Duration::from_millis(750);
-        let _ = self.pipe.call(None, "Browser.close", json!({}), deadline);
+        let _ = self.whole("Browser.close", json!({}), deadline);
         while Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
                 return;

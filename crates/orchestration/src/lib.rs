@@ -48,6 +48,11 @@ pub fn random_key() -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
+/// A name for some bytes that fits a file name.
+pub fn fingerprint(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
 fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }

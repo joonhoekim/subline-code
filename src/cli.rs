@@ -1,6 +1,7 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
+mod browser;
 mod context;
 mod open;
 mod ports;
@@ -31,6 +32,7 @@ pub struct Command {
 
 const COMMANDS: &[Command] = &[
     artifact::COMMAND,
+    browser::COMMAND,
     ports::COMMAND,
     project::COMMAND,
     context::COMMAND,

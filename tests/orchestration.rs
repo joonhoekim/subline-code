@@ -133,6 +133,8 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     ok(root, &["task", "new", "Handoff"]);
     let start = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
         .env("SUBLINE_CODE_BROWSER_HEADLESS", "1")
+        // Chrome finds its index of fonts there. Making one takes seconds.
+        .env("HOME", std::env::var_os("HOME").unwrap())
         .args([
             "task",
             "start",

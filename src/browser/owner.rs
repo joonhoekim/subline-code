@@ -1,11 +1,16 @@
-use super::{Action, DEADLINE, Reply, Start, driver::Browser, receive, reply, send, socket_dir};
+use super::{
+    About, Action, Answer, DEADLINE, Owned, Reply, Request, Start, Wait,
+    driver::{Browser, Report, quote},
+    receive, reply, send, socket_dir,
+    users::Users,
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     env, fs,
     io::{self, Read},
     os::{
-        fd::OwnedFd,
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt},
             net::{UnixListener, UnixStream},
@@ -14,27 +19,24 @@ use std::{
     },
     path::PathBuf,
     process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 use subline_core::{Run, Store, random_key, tab_origin};
 
-pub(super) fn start(start: &Start) -> Result<String> {
+pub(super) fn start(start: &Start) -> Result<Answer> {
     let (parent, child) = UnixStream::pair()?;
     parent.set_read_timeout(Some(DEADLINE))?;
     parent.set_write_timeout(Some(DEADLINE))?;
     child.set_read_timeout(Some(DEADLINE))?;
     let mut cmd = Command::new(env::current_exe()?);
     cmd.arg("__tab_owner")
-        .current_dir(&start.dir)
+        // Outlives the caller, so it must not hold on to a folder of theirs.
+        .current_dir("/")
         .stdin(Stdio::from(OwnedFd::from(child.try_clone()?)))
         .stdout(Stdio::from(OwnedFd::from(child)))
         .stderr(Stdio::null());
     for (name, _) in env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"SUBLINE_")
-            && name != "SUBLINE_CODE_BROWSER"
-            && name != "SUBLINE_CODE_BROWSER_HEADLESS"
-        {
+        if name.as_encoded_bytes().starts_with(b"SUBLINE_") && name != "SUBLINE_CODE_BROWSER" {
             cmd.env_remove(name);
         }
     }
@@ -56,6 +58,13 @@ pub(super) fn start(start: &Start) -> Result<String> {
     Ok(result)
 }
 
+const TAKEN: &str = "this browser is already running";
+
+/// Whether another owner holds the place, perhaps only until it has ended.
+pub(super) fn is_taken(e: &anyhow::Error) -> bool {
+    e.chain().any(|e| e.to_string().contains(TAKEN))
+}
+
 struct SocketDir(PathBuf, fs::File);
 
 impl SocketDir {
@@ -69,8 +78,7 @@ impl SocketDir {
             .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
             .open(&path)?;
         super::private(lock.metadata()?)?;
-        lock.try_lock()
-            .context("a tab already exists for this run")?;
+        lock.try_lock().context(TAKEN)?;
         // Only an interrupted owner can leave these behind without holding the lock.
         for entry in fs::read_dir(&path)? {
             let entry = entry?;
@@ -98,136 +106,322 @@ struct Owner {
     start: Start,
     instance: String,
     tab: Browser,
+    users: Users,
+    used: Instant,
     socket: UnixListener,
     _dir: SocketDir,
 }
 
 impl Start {
-    fn current(&self) -> Result<Run> {
+    fn run(&self, id: i64) -> Result<Run> {
         let db = Store::reader(&self.dir)?.context("task database missing")?;
-        let task = db.task_for_run(self.run)?;
+        let task = db.task_for_run(id)?;
         task.runs
             .into_iter()
             .next()
-            .filter(|r| r.id == self.run && r.observation_key.as_ref() == Some(&self.registration))
+            .filter(|r| r.id == id && r.observation_key.as_ref() == Some(&self.key))
             .context("worker replaced")
     }
+
+    fn wanted(&self) -> Result<()> {
+        if let Owned::Run { id } = self.owned {
+            ensure!(self.run(id)?.state == "running", "worker no longer active");
+        }
+        Ok(())
+    }
+}
+
+fn said(text: String) -> Answer {
+    Answer {
+        said: text,
+        ..Answer::default()
+    }
+}
+
+fn picture(bytes: Vec<u8>) -> Answer {
+    Answer {
+        data: Some(STANDARD.encode(bytes)),
+        ..Answer::default()
+    }
+}
+
+fn report(report: Report) -> Answer {
+    Answer {
+        said: report.said,
+        page: report.page,
+        ..Answer::default()
+    }
+}
+
+/// Follows a run through review, for the browser of a worker.
+struct Watch {
+    last_read: Instant,
+    supervisor_seen: bool,
 }
 
 impl Owner {
     fn launch(start: Start) -> Result<Self> {
-        ensure!(
-            start.current()?.state == "running",
-            "worker no longer active"
-        );
-        let dir = SocketDir::claim(socket_dir(&start.registration)?)?;
+        start.wanted()?;
+        let dir = SocketDir::claim(socket_dir(&start.key)?)?;
         let socket = UnixListener::bind(dir.0.join("control"))?;
         socket.set_nonblocking(true)?;
         let instance = random_key()?;
-        let tab = Browser::launch(&start.url, &dir.0, start.local_only)?;
-        ensure!(
-            start.current()?.state == "running",
-            "worker no longer active"
-        );
+        let tab = Browser::launch(&start.url, &dir.0, start.headless, start.local_only)?;
+        start.wanted()?;
+        let mut users = Users::default();
+        users.add(start.user.clone());
         Ok(Self {
             start,
             instance,
             tab,
+            users,
+            used: Instant::now(),
             socket,
             _dir: dir,
         })
     }
 
-    fn handle(&mut self, action: Action) -> Result<String> {
-        let run = self.start.current()?;
-        if let Action::Review { instance, capture } = action {
-            ensure!(
-                run.state == "review"
-                    && instance == self.instance
-                    && run.tab.as_ref() == Some(&instance),
-                "review no longer current"
-            );
-            let url = self.tab.url()?;
-            ensure!(
-                run.preview.as_deref() == Some(tab_origin(&url)?.as_str()),
-                "the original tab has left the submitted origin"
-            );
-            if capture {
-                let image = self.tab.screenshot()?;
-                ensure!(
-                    tab_origin(&self.tab.url()?)? == tab_origin(&url)?,
-                    "tab changed servers"
-                );
-                return Ok(STANDARD.encode(image));
-            }
-            self.tab.show()?;
-            return Ok(String::new());
+    fn about(&mut self) -> About {
+        self.users.any();
+        let (url, title, tabs) = self.tab.summary();
+        About {
+            dir: self.start.dir.clone(),
+            owned: self.start.owned.clone(),
+            url,
+            title,
+            tabs,
+            headless: self.tab.headless(),
+            users: self.users.names(),
+            unused: self.used.elapsed(),
         }
-        ensure!(run.state == "running", "browser input ends at submission");
+    }
+
+    fn review(&mut self, run: &Run, instance: &str, capture: bool) -> Result<Answer> {
+        ensure!(
+            run.state == "review"
+                && instance == self.instance
+                && run.tab.as_deref() == Some(instance),
+            "review no longer current"
+        );
+        let url = self.tab.url()?;
+        ensure!(
+            run.preview.as_deref() == Some(tab_origin(&url)?.as_str()),
+            "the original tab has left the submitted origin"
+        );
+        if capture {
+            let image = self.tab.screenshot(None, false)?;
+            ensure!(
+                tab_origin(&self.tab.url()?)? == tab_origin(&url)?,
+                "tab changed servers"
+            );
+            return Ok(picture(image));
+        }
+        self.tab.show()?;
+        Ok(Answer::default())
+    }
+
+    fn handle(&mut self, request: Request) -> Result<Answer> {
+        let Request {
+            action,
+            user,
+            local_only,
+        } = request;
+        self.tab.restrict(self.start.local_only || local_only);
+        // Looking changes nothing, neither the page nor how long it stays.
         match action {
-            Action::Submit => {
-                let url = self.tab.url()?;
-                return Ok(serde_json::to_string(&(tab_origin(&url)?, &self.instance))?);
+            Action::Describe => {
+                return Ok(Answer {
+                    about: Some(self.about()),
+                    ..Answer::default()
+                });
             }
-            Action::Url => return self.tab.url(),
-            Action::Fill(selector, value) => self.tab.fill(&selector, &value)?,
-            Action::Click(selector) => self.tab.click(&selector)?,
-            Action::Capture => return Ok(STANDARD.encode(self.tab.screenshot()?)),
-            Action::Close => (),
-            Action::Review { .. } => unreachable!(),
+            Action::Show if self.tab.headless() => {
+                return Ok(picture(self.tab.screenshot(None, false)?));
+            }
+            Action::Show => {
+                self.tab.show()?;
+                return Ok(said("The browser window is in front".into()));
+            }
+            _ => (),
         }
-        Ok(String::new())
+        match self.start.owned {
+            Owned::Run { id } => {
+                let run = self.start.run(id)?;
+                if let Action::Review { instance, capture } = action {
+                    return self.review(&run, &instance, capture);
+                }
+                ensure!(
+                    !matches!(action, Action::End { .. }),
+                    "this browser belongs to worker R{id}. It ends when the run is accepted or stopped"
+                );
+                ensure!(run.state == "running", "browser input ends at submission");
+            }
+            Owned::Worktree { .. } => {
+                ensure!(
+                    !matches!(action, Action::Submit | Action::Review { .. }),
+                    "only a worker hands off its tab"
+                );
+                if let Action::Close { force } | Action::End { force } = action {
+                    self.users.remove(user.as_ref());
+                    let rest = self.users.any();
+                    return Ok(Answer {
+                        done: force || !rest,
+                        said: if rest && !force {
+                            format!(
+                                "The browser stays open for {}. End it for everyone with slc browser close --force",
+                                self.users.names().join(", ")
+                            )
+                        } else {
+                            "The browser has ended and its profile is gone".into()
+                        },
+                        ..Answer::default()
+                    });
+                }
+                self.users.add(user);
+            }
+        }
+        self.used = Instant::now();
+        self.perform(action)
+    }
+
+    fn perform(&mut self, action: Action) -> Result<Answer> {
+        let tab = &mut self.tab;
+        Ok(match action {
+            Action::Submit => {
+                let url = tab.url()?;
+                said(serde_json::to_string(&(tab_origin(&url)?, &self.instance))?)
+            }
+            // A worker's own browser ends at its word.
+            Action::Close { .. } => Answer {
+                done: true,
+                ..Answer::default()
+            },
+            Action::Open(url) => said(tab.open(&url)?),
+            Action::Url => said(tab.url()?),
+            Action::Snapshot {
+                part,
+                interactive,
+                depth,
+                addresses,
+            } => report(tab.snapshot(part.as_deref(), interactive, depth, addresses)?),
+            Action::Look(look) => report(tab.look(&look)?),
+            Action::Click {
+                target,
+                button,
+                times,
+            } => said(tab.click(&target, &button, times)?),
+            Action::Hover(target) => said(tab.hover(&target)?),
+            Action::Fill(target, text) => said(tab.fill(&target, &text)?),
+            Action::Type(target, text) => said(tab.type_text(target.as_deref(), &text)?),
+            Action::Press(key, target) => said(tab.press(&key, target.as_deref())?),
+            Action::Select(target, options) => said(tab.select(&target, &options)?),
+            Action::Check(target, on) => said(tab.check(&target, on)?),
+            Action::Upload(target, files) => said(tab.upload(&target, &files)?),
+            Action::Drag(from, to) => said(tab.drag(&from, &to)?),
+            Action::Scroll(target, by) => said(tab.scroll(target.as_deref(), by)?),
+            Action::Wait(wait) => {
+                let (done, state) = self.wait(&wait)?;
+                Answer {
+                    done,
+                    said: state,
+                    ..Answer::default()
+                }
+            }
+            Action::Travel(by) => said(tab.travel(by)?),
+            Action::Tabs => {
+                tab.listen()?;
+                said(tab.tabs())
+            }
+            Action::Tab(number) => said(tab.switch(number)?),
+            Action::NewTab(url) => said(tab.new_tab(&url)?),
+            Action::CloseTab(number) => said(tab.close_tab(number)?),
+            Action::Dialog(answer) => said(tab.dialog(answer)?),
+            Action::Viewport(view) => said(tab.viewport(view)?),
+            Action::Capture { target, full } => picture(tab.screenshot(target.as_deref(), full)?),
+            Action::Review { .. } | Action::Describe | Action::Show | Action::End { .. } => {
+                bail!("not an action on a page")
+            }
+        })
+    }
+
+    fn wait(&mut self, wait: &Wait) -> Result<(bool, String)> {
+        self.tab.reached(wait)
     }
 
     fn accept(&mut self, mut stream: UnixStream) -> Result<bool> {
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let action: Action = receive(&stream, 1 << 20)?;
-        let submit = matches!(action, Action::Submit);
-        let close = matches!(action, Action::Close);
-        let result = self.handle(action).map_err(|e| format!("{e:#}"));
+        let request: Request = receive(&stream, 1 << 20)?;
+        let submit = matches!(request.action, Action::Submit);
+        let close = matches!(request.action, Action::Close { .. } | Action::End { .. });
+        let result = self.handle(request).map_err(|e| format!("{e:#}"));
         send(&stream, &result)?;
         if submit && result.is_ok() {
             // Hold this place in the queue until the submitter commits or disconnects.
             stream.set_read_timeout(Some(DEADLINE))?;
             let _ = stream.read(&mut [0]);
         }
-        Ok(close && result.is_ok())
+        Ok(close && result.is_ok_and(|a| a.done))
+    }
+
+    /// Whether the browser still has someone to work for.
+    fn needed(&mut self, watch: &mut Watch) -> bool {
+        use crate::tasks::process::{self, Status};
+        let id = match &self.start.owned {
+            Owned::Run { id } => *id,
+            Owned::Worktree { root, idle } => {
+                return self.tab.alive()
+                    && self.users.any()
+                    && self.used.elapsed() < *idle
+                    && root.is_dir();
+            }
+        };
+        let supervisor = process::status(&self.start.dir, &self.start.key);
+        watch.supervisor_seen |= supervisor == Status::Observing;
+        match self.start.run(id) {
+            Ok(r)
+                if r.state == "running"
+                    && watch.supervisor_seen
+                    && supervisor != Status::Observing =>
+            {
+                false
+            }
+            Ok(r) if r.state == "running" => {
+                watch.last_read = Instant::now();
+                self.tab.alive()
+            }
+            // The lead was promised this tab and no other.
+            Ok(r) if r.state == "review" && r.tab.as_ref() == Some(&self.instance) => {
+                watch.last_read = Instant::now();
+                self.tab.tab_open()
+            }
+            Ok(_) => false,
+            Err(_) => watch.last_read.elapsed() < Duration::from_secs(5) && self.tab.alive(),
+        }
     }
 
     fn run(&mut self) -> Result<()> {
         let mut next_check = Instant::now();
-        let mut last_read = Instant::now();
-        let mut missed = 0;
-        let mut supervisor_seen = false;
+        let mut watch = Watch {
+            last_read: Instant::now(),
+            supervisor_seen: false,
+        };
+        let pace = Duration::from_millis(match self.start.owned {
+            Owned::Run { .. } => 500,
+            Owned::Worktree { .. } => 2000,
+        });
         loop {
             if Instant::now() >= next_check {
-                use crate::tasks::process::{self, Status};
-                let supervisor = process::status(&self.start.dir, &self.start.registration);
-                supervisor_seen |= supervisor == Status::Observing;
-                match self.start.current() {
-                    Ok(r)
-                        if r.state == "running"
-                            && supervisor_seen
-                            && supervisor != Status::Observing =>
-                    {
-                        break;
-                    }
-                    Ok(r)
-                        if r.state == "running"
-                            || (r.state == "review" && r.tab.as_ref() == Some(&self.instance)) =>
-                    {
-                        last_read = Instant::now()
-                    }
-                    Ok(_) => break,
-                    Err(_) if last_read.elapsed() < Duration::from_secs(5) => (),
-                    Err(_) => break,
-                }
-                missed = if self.tab.alive() { 0 } else { missed + 1 };
-                if missed >= 3 {
+                if !self.needed(&mut watch) {
                     break;
                 }
-                next_check = Instant::now() + Duration::from_millis(500);
+                next_check = Instant::now() + pace;
+            }
+            let left = next_check.saturating_duration_since(Instant::now());
+            // Events must leave the pipe, or a busy page fills it and stops.
+            if self.sleep(left)? && self.tab.listen().is_err() {
+                break;
             }
             match self.socket.accept() {
                 Ok((stream, _)) => {
@@ -235,13 +429,30 @@ impl Owner {
                         break;
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(50))
-                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
                 Err(e) => return Err(e.into()),
             }
         }
+        // Nobody should queue here while the browser shuts down.
+        let _ = fs::remove_file(self._dir.0.join("control"));
         Ok(())
+    }
+
+    /// Until a command or an event arrives. True for an event.
+    fn sleep(&self, time: Duration) -> Result<bool> {
+        let wait = |fd| nix::libc::pollfd {
+            fd,
+            events: nix::libc::POLLIN,
+            revents: 0,
+        };
+        let mut fds = [wait(self.socket.as_raw_fd()), wait(self.tab.events())];
+        // SAFETY: both descriptors stay open and the array has two entries.
+        let ready = unsafe { nix::libc::poll(fds.as_mut_ptr(), 2, time.as_millis() as i32 + 1) };
+        if ready < 0 {
+            let e = io::Error::last_os_error();
+            ensure!(e.kind() == io::ErrorKind::Interrupted, e);
+        }
+        Ok(ready > 0 && fds[1].revents != 0)
     }
 }
 
@@ -255,8 +466,12 @@ pub(crate) fn serve() -> Result<()> {
         }
     };
     // A redirect can change the origin before the first worker action.
-    let origin = tab_origin(&owner.tab.url()?)?;
-    send(io::stdout().lock(), &Reply::Ok(origin))?;
+    let (url, title) = owner.tab.address()?;
+    let place = match owner.start.owned {
+        Owned::Run { .. } => tab_origin(&url)?,
+        Owned::Worktree { .. } => format!("{} {}", quote(&url), quote(&title)),
+    };
+    send(io::stdout().lock(), &Reply::Ok(said(place)))?;
     ensure!(receive::<bool>(io::stdin().lock(), 16)?, "launch cancelled");
     owner.run()
 }
