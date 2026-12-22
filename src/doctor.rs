@@ -198,10 +198,20 @@ fn service() -> Vec<Check> {
                 State::Good,
                 &format!("Answers with protocol {}", wire::VERSION),
             ),
-            Err(e) => check(State::Bad, &e.to_string()).with("subline-terminal daemon restart"),
+            Err(e) => {
+                let error = e.to_string();
+                let check = check(State::Bad, &error);
+                match error.contains(RESTART) {
+                    true => check.with(RESTART),
+                    false => check,
+                }
+            }
         },
     }]
 }
+
+/// Only an older service can be updated so. A newer one refuses.
+const RESTART: &str = "subline-terminal daemon restart";
 
 /// Agents that have a hook, by the name `subline-terminal hook` takes.
 const HOOKED: [&str; 4] = ["claude", "codex", "gemini", "opencode"];

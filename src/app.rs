@@ -220,6 +220,8 @@ pub struct App {
     pub reply: sessions::Reply,
     pub error: Option<String>,
     pub offline: bool,
+    /// Why, when the service runs and speaks another protocol.
+    pub wrong_version: Option<Vec<String>>,
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
@@ -314,6 +316,7 @@ impl App {
             reply: Default::default(),
             error: None,
             offline: true,
+            wrong_version: None,
             live: Live::default(),
             attached: false,
             pending: None,
