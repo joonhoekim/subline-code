@@ -135,15 +135,8 @@ impl WorktreeAction {
                 if !linked(tree) {
                     return Err("The main checkout cannot be removed".into());
                 }
-                if app
-                    .commits
-                    .desk(&tree.root)
-                    .is_some_and(|d| d.run.is_some())
-                {
-                    return Err("A commit runs in this worktree. Wait for it or cancel it".into());
-                }
-                if app.branches.runs(&tree.root) {
-                    return Err("Git is running in this worktree. Wait for it or cancel it".into());
+                if let Some(why) = app.works_in(&tree.root) {
+                    return Err(format!("{why}. Wait for it or cancel it"));
                 }
                 let dialog = remove::dialog::Dialog::new(tree, app.stores.clone());
                 app.overlay.open(dialog);
@@ -176,6 +169,16 @@ impl WorktreeAction {
 }
 
 impl App {
+    /// What this window runs in a worktree that a removal would cut off.
+    pub fn works_in(&self, root: &std::path::Path) -> Option<&'static str> {
+        let desk = self.commits.desk(root);
+        if desk.is_some_and(|d| d.run.is_some()) {
+            return Some("A commit runs in this worktree");
+        }
+        let runs = self.branches.runs(root);
+        runs.then_some("Git is running in this worktree")
+    }
+
     pub fn switch(&mut self, index: usize) -> Result<(), String> {
         self.starting = None;
         self.remember();

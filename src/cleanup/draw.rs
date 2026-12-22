@@ -45,7 +45,10 @@ fn entry(f: &mut Frame, area: Rect, item: &Row, on: bool) {
     }
     let state = match &item.found {
         Found::Looking => "looking…".fg(p.muted),
-        Found::Clear(_) => "nothing is lost".fg(p.mint),
+        Found::Clear(looked) => match looked.report.strays() {
+            Some(names) => format!("ignored files go: {names}").fg(p.gold),
+            None => "nothing is lost".fg(p.mint),
+        },
         Found::Kept(why) => why.clone().fg(p.gold),
     };
     if !spans.is_empty() && left > 3 {
@@ -82,7 +85,13 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, dialog: &Dialog) {
         (0, 0) => "Nothing is merged, gone or long unused.".to_owned(),
         (0, _) if dialog.chosen => "Those with something to lose go one by one.".to_owned(),
         (0, n) => format!("{n} of {total} are merged, gone or long unused."),
-        (waiting, _) => format!("Looking at {} of {total}…", total - waiting + 1),
+        (waiting, _) => {
+            let asked = dialog.asked;
+            format!(
+                "Looking at {} of {asked}…",
+                (asked + 1 - waiting.min(asked)).min(asked)
+            )
+        }
     };
     row(f, r, 1, beginning(&note, r.width).fg(p.muted));
 

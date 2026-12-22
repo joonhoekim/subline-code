@@ -127,7 +127,7 @@ A finished session counts as a new result until its terminal was in front in thi
 
 Names, notes, the order within a project and the time of the last use live in `worktrees.json` in the state directory, by path. Windows send changes rather than the file, so two of them do not undo each other. A visit counts after five seconds, or walking through the list would change the order by last use.
 
-Cleaning up uses the look of a single removal for each worktree and keeps its report. `remove::run` compares it again right before the removal, so work that appears after the question stays. What would lose something needs its own question, with the losses named.
+Cleaning up uses the look of a single removal for each worktree and keeps its report. `remove::run` compares it again right before the removal, so work that appears after the question stays. What would lose something needs its own question, with the losses named. The list of a window has no worktrees without a folder, so the page asks Git for those. An empty or missing parent folder can be the place of a disk that is not mounted, so such a worktree is shown and left for the user to select.
 
 ## Agent coordination and visibility
 

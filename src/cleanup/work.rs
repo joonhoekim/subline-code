@@ -31,9 +31,33 @@ fn spare(looked: &Looked) -> bool {
 }
 
 pub fn ask(app: &mut App, looked: Vec<(String, Looked)>) {
-    let mut text: Vec<_> = looked.iter().map(|(name, _)| name.clone()).collect();
+    let mut text = vec![];
+    for (name, looked) in &looked {
+        let report = &looked.report;
+        text.push(name.clone());
+        if report.missing {
+            text.push("  Its folder is not there. Git forgets the worktree.".into());
+        }
+        if let Some(names) = report.strays() {
+            text.push(format!("  Ignored files go too: {names}"));
+        }
+        if report.stashes() > 0 {
+            let n = report.stashes();
+            let stashes = if n == 1 {
+                "stash stays"
+            } else {
+                "stashes stay"
+            };
+            text.push(format!("  {n} {stashes} in the repository"));
+        }
+    }
     text.push(String::new());
-    text.push("Nothing is lost.".into());
+    let strays = looked.iter().any(|(_, l)| !l.report.stray.is_empty());
+    text.push(if strays {
+        "Nothing else is lost.".into()
+    } else {
+        "Nothing is lost.".into()
+    });
     let mut choices = vec![('r', "Remove")];
     let spares = looked.iter().filter(|(_, l)| spare(l)).count();
     if spares > 0 {
@@ -50,7 +74,7 @@ pub fn ask(app: &mut App, looked: Vec<(String, Looked)>) {
     app.overlay
         .open(Ask::new(title, note, text, choices, move |app, choice| {
             if let Some(choice) = choice {
-                work(app, looked, choice == 1);
+                return work(app, looked, choice == 1);
             }
             Ok(true)
         }));
@@ -67,20 +91,30 @@ struct Working {
     progress: Arc<Progress>,
     total: usize,
     at: usize,
+    /// How many are gone or could not go.
+    handled: usize,
     name: String,
     gone: Vec<PathBuf>,
     notes: Vec<String>,
     stays: Vec<(PathBuf, String)>,
 }
 
-fn work(app: &mut App, looked: Vec<(String, Looked)>, branches: bool) {
+fn work(app: &mut App, mut looked: Vec<(String, Looked)>, branches: bool) -> Result<bool, String> {
+    let state = app.stores.state_dir().ok_or("No state directory")?;
+    // The look was a while ago, and something may run there since.
+    let mut stays = vec![];
+    looked.retain(|(name, looked)| {
+        let root = &looked.report.tree.root;
+        let why = app.works_in(root);
+        stays.extend(why.map(|why| (root.clone(), format!("{name} · {why}"))));
+        why.is_none()
+    });
+    app.listing.clear_marks();
     let progress = Arc::new(Progress::default());
     let (send, news) = mpsc::channel();
     let total = looked.len();
     let shared = progress.clone();
-    let state = app.stores.state_dir();
     thread::spawn(move || {
-        let Some(state) = state else { return };
         for (i, (name, looked)) in looked.into_iter().enumerate() {
             if shared.cancel.load(Relaxed) {
                 return;
@@ -118,18 +152,21 @@ fn work(app: &mut App, looked: Vec<(String, Looked)>, branches: bool) {
         progress,
         total,
         at: 0,
+        handled: 0,
         name: String::new(),
         gone: vec![],
         notes: vec![],
-        stays: vec![],
+        stays,
     });
+    Ok(true)
 }
 
 fn done(
     app: &mut App,
     gone: Vec<PathBuf>,
-    notes: Vec<String>,
+    mut notes: Vec<String>,
     stays: Vec<(PathBuf, String)>,
+    skipped: usize,
 ) -> Result<bool, String> {
     for root in &gone {
         app.labels.edit(root, Edit::Forget);
@@ -142,6 +179,9 @@ fn done(
         app.switch(main)?;
     }
     app.rediscover()?;
+    if skipped > 0 {
+        notes.insert(0, format!("Stopped. {} left as they were", count(skipped)));
+    }
     if !notes.is_empty() {
         app.error = Some(clean(&notes.join("  ·  ")));
     }
@@ -201,16 +241,22 @@ impl Overlay for Working {
             match self.news.try_recv() {
                 Ok(News::Starts(at, name)) => (self.at, self.name) = (at, name),
                 Ok(News::Gone(root, notes)) => {
+                    self.handled += 1;
                     self.gone.push(root);
                     self.notes.extend(notes);
                 }
-                Ok(News::Stays(root, why)) => self.stays.push((root, why)),
+                Ok(News::Stays(root, why)) => {
+                    self.handled += 1;
+                    self.stays.push((root, why));
+                }
                 Err(mpsc::TryRecvError::Empty) => return changed.then_some(Flow::Stay),
                 Err(_) => {
                     let gone = std::mem::take(&mut self.gone);
                     let notes = std::mem::take(&mut self.notes);
                     let stays = std::mem::take(&mut self.stays);
-                    return Some(Flow::then(move |app| done(app, gone, notes, stays)));
+                    let skipped = self.total - self.handled;
+                    let flow = move |app: &mut App| done(app, gone, notes, stays, skipped);
+                    return Some(Flow::then(flow));
                 }
             }
             changed = true;

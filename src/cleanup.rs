@@ -7,6 +7,8 @@ mod work;
 use crate::{
     Action, App,
     app::{WorktreeAction, worktrees::linked},
+    branch::operation,
+    changes::repo,
     facts,
     keys::cleanup,
     labels,
@@ -21,6 +23,7 @@ use crate::{
 use crossterm::event::{Event, KeyCode as Key, MouseButton, MouseEventKind};
 use ratatui::Frame;
 use std::{
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -64,11 +67,27 @@ struct Row {
     picked: bool,
 }
 
+/// Why a worktree can go.
+#[derive(Debug, PartialEq)]
+struct Reason {
+    text: String,
+    /// Work there is certainly over. Otherwise the user has to say so.
+    over: bool,
+}
+
 struct Reply {
     index: usize,
     /// None when there is no reason to propose it.
-    reason: Option<String>,
+    reason: Option<Reason>,
     found: Found,
+}
+
+enum News {
+    Looked(Reply),
+    /// A worktree whose folder is not there, which the list leaves out.
+    Absent(Tree, Reason, Found),
+    /// The projects were asked for those.
+    Listed,
 }
 
 pub struct Dialog {
@@ -78,9 +97,11 @@ pub struct Dialog {
     /// moves once it is there.
     shown: Vec<usize>,
     waiting: usize,
+    /// How many worktrees there were to look at.
+    asked: usize,
     /// The user chose the worktrees, so they need no reason.
     chosen: bool,
-    replies: mpsc::Receiver<Reply>,
+    replies: mpsc::Receiver<News>,
     stop: Arc<AtomicBool>,
     list: List,
 }
@@ -119,31 +140,57 @@ fn last_use(root: &Path, facts: &facts::Facts, used: u64) -> u64 {
     git.into_iter().fold(facts.commit.max(used), u64::max)
 }
 
-fn reason(question: &Question, now: u64) -> Option<String> {
-    let root = &question.tree.root;
-    if root.symlink_metadata().is_err() {
-        return Some("The folder is gone".into());
+/// The reason for a folder that is not there. The place of a disk that is not
+/// mounted now is empty or missing too, and its worktrees are not gone.
+fn absent(root: &Path) -> Reason {
+    let beside = root.parent().and_then(|parent| parent.read_dir().ok());
+    let over = beside.is_some_and(|mut entries| entries.next().is_some());
+    let text = if over {
+        "The folder is gone"
+    } else {
+        "The folder is not there. Is its disk mounted?"
+    };
+    Reason {
+        text: text.into(),
+        over,
     }
+}
+
+fn reason(question: &Question, now: u64) -> Option<Reason> {
+    let root = &question.tree.root;
+    if let Err(e) = root.symlink_metadata() {
+        return (e.kind() == ErrorKind::NotFound).then(|| absent(root));
+    }
+    let over = |text| Some(Reason { text, over: true });
     if let Some(merged) = &question.merged {
-        return Some(merged.clone());
+        return over(merged.clone());
     }
     let facts = facts::read(root)?;
     if let Some(target) = &facts.merged {
-        return Some(format!("Merged into {target}"));
+        return over(format!("Merged into {target}"));
     }
     if let Some(target) = remove::squashed(root, &question.tree.project) {
-        return Some(format!("{target} has its changes"));
+        return over(format!("{target} has its changes"));
     }
     let days = now.saturating_sub(last_use(root, &facts, question.used)) / DAY;
-    (days >= LONG).then(|| format!("Unused for {days} days"))
+    (days >= LONG).then(|| Reason {
+        text: format!("Unused for {days} days"),
+        over: false,
+    })
 }
 
-fn look(question: &Question, stores: &Stores) -> Found {
+fn look(tree: &Tree, stores: &Stores) -> Found {
     let found = || -> Result<Found, String> {
         let state = stores.state_dir().ok_or("No state directory")?;
-        let project = &question.tree.project;
+        let project = &tree.project;
         let settings = stores.load(project);
-        let report = remove::look(&question.tree.root, Some(project), &settings, &state)?;
+        let report = remove::look(&tree.root, Some(project), &settings, &state)?;
+        if !report.missing
+            && let Some(kind) = unfinished(&tree.root)
+        {
+            let text = format!("A {} is not finished", kind.name());
+            return Ok(Found::Kept(text));
+        }
         if report.own {
             return Ok(Found::Kept("This window runs there".into()));
         }
@@ -157,6 +204,30 @@ fn look(question: &Question, stores: &Stores) -> Found {
         Ok(Found::Clear(Box::new(Looked { settings, report })))
     };
     found().unwrap_or_else(|e| Found::Kept(clean(&e.replace('\n', " "))))
+}
+
+/// A merge or rebase that waits for the user. Git forgets it with the folder.
+fn unfinished(root: &Path) -> Option<operation::Kind> {
+    operation::kind(&repo::git_path(root, "").ok()?)
+}
+
+/// Worktrees that Git lists for a project and nobody sees any more.
+fn unseen(project: &Path, known: &[PathBuf], stores: &Stores) -> Vec<News> {
+    let absent_ones = remove::absent(project).into_iter();
+    let unknown = absent_ones.filter(|(root, _)| !known.contains(root));
+    let news = |(root, branch): (PathBuf, String)| {
+        let reason = absent(&root);
+        let tree = Tree {
+            folder: None,
+            project: project.to_owned(),
+            root,
+            git: true,
+            branch,
+        };
+        let found = look(&tree, stores);
+        News::Absent(tree, reason, found)
+    };
+    unknown.map(news).collect()
 }
 
 impl Dialog {
@@ -178,9 +249,11 @@ impl Dialog {
         let mut questions = vec![];
         for (index, i) in trees.into_iter().enumerate() {
             let tree = app.trees[i].tree.clone();
-            let change = app.forge.pulls.change(&tree.project, &tree.root);
+            let pulls = &app.forge.pulls;
+            let change = pulls.change(&tree.project, &tree.root);
+            // Commits may have come after the merge.
             let merged = change
-                .filter(|c| c.state == subline_forge::change::State::Merged)
+                .filter(|_| pulls.is_done(&tree.project, &tree.root))
                 .map(|c| format!("#{} is merged", c.number));
             questions.push(Question {
                 index,
@@ -197,12 +270,31 @@ impl Dialog {
                 tree,
             });
         }
-        let waiting = rows.len();
+        let asked = rows.len();
+        let mut projects: Vec<PathBuf> = vec![];
+        if !chosen {
+            let git = app.trees.iter().filter(|w| w.tree.git);
+            projects.extend(git.map(|w| w.tree.project.clone()));
+            projects.sort();
+            projects.dedup();
+        }
+        let waiting = asked + usize::from(!projects.is_empty());
         let (send, replies) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         questions.reverse();
         let questions = Arc::new(Mutex::new(questions));
-        for _ in 0..READERS.min(waiting) {
+        if !projects.is_empty() {
+            let (send, stop, stores) = (send.clone(), stop.clone(), app.stores.clone());
+            let known = app.roots.clone();
+            thread::spawn(move || {
+                let going = projects.iter().take_while(|_| !stop.load(Relaxed));
+                for news in going.flat_map(|project| unseen(project, &known, &stores)) {
+                    let _ = send.send(news);
+                }
+                let _ = send.send(News::Listed);
+            });
+        }
+        for _ in 0..READERS.min(asked) {
             let (questions, send) = (questions.clone(), send.clone());
             let (stop, stores) = (stop.clone(), app.stores.clone());
             thread::spawn(move || {
@@ -210,7 +302,7 @@ impl Dialog {
                 while let Some(question) = next().filter(|_| !stop.load(Relaxed)) {
                     let reason = reason(&question, labels::now());
                     let found = if reason.is_some() || question.chosen {
-                        look(&question, &stores)
+                        look(&question.tree, &stores)
                     } else {
                         Found::Looking
                     };
@@ -220,20 +312,17 @@ impl Dialog {
                         reason,
                         found,
                     };
-                    if send.send(reply).is_err() {
+                    if send.send(News::Looked(reply)).is_err() {
                         break;
                     }
                 }
             });
         }
         Self {
-            shown: if chosen {
-                (0..waiting).collect()
-            } else {
-                vec![]
-            },
+            shown: if chosen { (0..asked).collect() } else { vec![] },
             rows,
             waiting,
+            asked,
             chosen,
             replies,
             stop,
@@ -269,9 +358,9 @@ impl Dialog {
     }
 
     /// The removal of one worktree, which can also give something up.
-    fn alone(&self) -> Option<PathBuf> {
+    fn alone(&self) -> Option<&Tree> {
         let row = &self.rows[*self.shown.get(self.list.index)?];
-        (!matches!(row.found, Found::Looking)).then(|| row.tree.root.clone())
+        (!matches!(row.found, Found::Looking)).then_some(&row.tree)
     }
 
     fn submit(&mut self) -> Flow {
@@ -336,11 +425,18 @@ impl Overlay for Dialog {
             Some(Action::Submit) => return Ok(self.submit()),
             Some(Action::Choice(ALL)) => self.toggle_all(),
             Some(Action::Choice(0)) => {
-                if let Some(root) = self.alone() {
+                if let Some(tree) = self.alone() {
+                    let tree = tree.clone();
                     return Ok(Flow::then(move |app| {
-                        let index = app.roots.iter().position(|r| *r == root);
-                        let index = index.ok_or("The worktree is gone")?;
-                        app.act(Action::Worktrees(WorktreeAction::Remove(index)))
+                        match app.roots.iter().position(|r| *r == tree.root) {
+                            Some(i) => app.act(Action::Worktrees(WorktreeAction::Remove(i))),
+                            // The list leaves out one whose folder is gone.
+                            None => {
+                                let stores = app.stores.clone();
+                                app.overlay.open(remove::dialog::Dialog::new(&tree, stores));
+                                Ok(true)
+                            }
+                        }
                     }));
                 }
             }
@@ -353,21 +449,49 @@ impl Overlay for Dialog {
         Ok(Flow::Stay)
     }
 
-    fn poll(&mut self, _: &mut App) -> Option<Flow> {
+    fn poll(&mut self, app: &mut App) -> Option<Flow> {
         let mut changed = false;
-        while let Ok(reply) = self.replies.try_recv() {
+        while let Ok(news) = self.replies.try_recv() {
             changed = true;
+            let mut reply = match news {
+                News::Looked(reply) => reply,
+                News::Listed => {
+                    self.waiting -= 1;
+                    continue;
+                }
+                News::Absent(tree, reason, found) => {
+                    let own = app.labels.name(&tree.root);
+                    let mut row = Row {
+                        name: clean(own.unwrap_or(&tree.branch)),
+                        reason: reason.text,
+                        found,
+                        picked: false,
+                        tree,
+                    };
+                    row.picked = reason.over && Self::can_go(&row);
+                    self.shown.push(self.rows.len());
+                    self.rows.push(row);
+                    continue;
+                }
+            };
             self.waiting -= 1;
+            if let Some(why) = app.works_in(&self.rows[reply.index].tree.root) {
+                reply.found = Found::Kept(why.into());
+            }
             let row = &mut self.rows[reply.index];
             row.found = reply.found;
+            // Old work, and files no other place has, are for the user to
+            // choose.
+            let mut over = !matches!(&row.found, Found::Clear(l) if !l.report.stray.is_empty());
             match reply.reason {
-                Some(reason) => row.reason = reason,
+                Some(reason) => {
+                    over &= reason.over;
+                    row.reason = reason.text;
+                }
                 None if self.chosen => {}
                 None => continue,
             }
-            // Old work that is nowhere else is for the user to choose.
-            let finished = !row.reason.starts_with("Unused");
-            row.picked = Self::can_go(row) && (self.chosen || finished);
+            row.picked = Self::can_go(row) && (self.chosen || over);
             if !self.chosen {
                 self.shown.push(reply.index);
             }

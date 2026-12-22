@@ -6,7 +6,7 @@ mod look;
 mod mounts;
 mod record;
 
-pub use look::{Kind, Report, look, squashed};
+pub use look::{Kind, Report, absent, look, squashed};
 
 use crate::{
     create,
