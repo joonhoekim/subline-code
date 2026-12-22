@@ -21,7 +21,7 @@ pub struct Confirm {
     pub run: Run,
 }
 
-type Run = Box<dyn FnMut(&mut App) -> Result<Flow, String>>;
+pub type Run = Box<dyn FnMut(&mut App) -> Result<Flow, String>>;
 
 impl Overlay for Confirm {
     fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {

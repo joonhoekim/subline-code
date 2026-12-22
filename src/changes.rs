@@ -1,4 +1,8 @@
+pub mod act;
+pub mod commit;
 mod committed;
+mod output;
+pub mod repo;
 pub mod view;
 
 use std::{
@@ -11,7 +15,7 @@ use std::{
 };
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum Kind {
     Conflicts,
@@ -32,7 +36,7 @@ impl Kind {
 }
 
 // A path can have a different patch in each section of one checkout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub path: PathBuf,
     pub kind: Kind,
@@ -78,7 +82,7 @@ pub struct Group {
 }
 
 // A different repository can take the same name between status and diff.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Checkout {
     directory: (u64, u64),
     marker: (u64, u64),

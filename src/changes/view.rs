@@ -170,6 +170,7 @@ impl Rows {
         crate::tree::guides(&levels, width)
     }
 
+    /// The report's group a line belongs to.
     pub fn repo(&self, mut line: usize) -> Option<usize> {
         while let Some(parent) = self.lines[line].parent {
             line = parent;
