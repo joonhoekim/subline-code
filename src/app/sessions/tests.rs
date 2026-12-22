@@ -22,6 +22,7 @@ fn terminal_focus_and_reports_follow_their_own_worktree() {
         title: String::new(),
         dir: Some(a.clone()),
         agent_program: None,
+        away: false,
         agents: vec![agent(&a), agent(&b)],
         activity: subline_terminal_proto::activity::Display::direct(
             subline_terminal_proto::SessionId(7),

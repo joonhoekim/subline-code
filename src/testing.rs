@@ -146,6 +146,7 @@ pub fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
         parent,
         name: format!("job-{id}"),
         agent_program: None,
+        away: false,
         agents: vec![],
         title: String::new(),
         dir: Some(root.into()),

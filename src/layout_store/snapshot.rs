@@ -141,11 +141,9 @@ impl View {
                 visible[group] = Some(tabs.len());
             }
             tabs.push(Tab {
-                page,
                 top: tab.top,
                 text_view: tab.text_view.unwrap_or_default(),
-                group,
-                view: Default::default(),
+                ..Tab::new(page, group)
             });
         }
         for tab in &mut tabs {

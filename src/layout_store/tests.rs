@@ -49,6 +49,7 @@ fn row(root: &Path, id: u64, identity: Option<&str>) -> Session {
         dir: Some(root.into()),
         depth: 0,
         agent_program: None,
+        away: false,
         agents: vec![],
         windows: 0,
         activity: wire::activity::Display::direct(wire::SessionId(id), None),

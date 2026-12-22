@@ -112,10 +112,13 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
 
 pub fn show(app: &mut App, index: usize, path: &Path) -> Result<(), String> {
     let w = app.current_mut();
-    let tab = &w.tabs[index];
+    let tab = &mut w.tabs[index];
     w.files.show(Some(path), tab.top)?;
     if let Some(preview) = w.files.preview() {
         preview.set_view(tab.text_view);
+        if let Some(place) = tab.goal.take() {
+            preview.go(place);
+        }
     }
     Ok(())
 }
@@ -123,6 +126,9 @@ pub fn show(app: &mut App, index: usize, path: &Path) -> Result<(), String> {
 pub fn beside(path: &Path, tab: &Tab) -> Result<Passive, String> {
     let file = Preview::load(path, tab.top)?;
     file.set_view(tab.text_view);
+    if let Some(place) = tab.goal {
+        file.go(place);
+    }
     Ok(Passive::File(Box::new(file)))
 }
 
@@ -133,6 +139,7 @@ pub fn scroll(app: &mut App, index: usize, delta: i32) {
     let tab = &mut app.trees[app.selected].tabs[index];
     if let Some(Passive::File(file)) = app.passive.get(&index) {
         file.scroll(delta);
+        tab.goal = None;
         tab.top = file.top();
         tab.text_view = file.view();
     }
