@@ -81,6 +81,8 @@ struct Double {
 enum Next {
     Client(usize),
     Paste,
+    /// Never: the program shows nothing.
+    Stuck,
 }
 
 impl Double {
@@ -127,7 +129,9 @@ impl Double {
                                         self.list = list;
                                     }
                                     // The program shows what it got.
-                                    self.list.iter_mut().for_each(|s| s.active_ms += 1);
+                                    if !matches!(self.next, Some((Next::Stuck, _))) {
+                                        self.list.iter_mut().for_each(|s| s.active_ms += 1);
+                                    }
                                     continue;
                                 }
                                 _ => continue,
@@ -338,6 +342,11 @@ fn a_number_that_belongs_to_another_program_now_gets_nothing() {
         program.wait().unwrap();
     }
     assert!(said.contains("choose again") && sent.is_empty(), "{said}");
+    // A program that shows nothing may not have read the text yet.
+    let stuck = agent("lead", None);
+    let (said, sent) = send(stuck.clone(), Next::Stuck, stuck);
+    assert!(said.contains("did not show the text"), "{said}");
+    assert_eq!(sent.len(), 1);
     // The agent ends right after the paste. Enter would run it in the shell.
     let (said, sent) = send(
         agent("lead", None),

@@ -19,6 +19,9 @@ pub const LIMIT: usize = 128 * 1024;
 const APART: Duration = Duration::from_millis(50);
 /// How long to wait for the program to show the pasted text.
 const ECHO: Duration = Duration::from_secs(2);
+/// The daemon ends a hold after three seconds. Then keys of the user go in
+/// between, and an Enter would submit them.
+const HELD: Duration = Duration::from_millis(2500);
 
 /// The sessions that can get notes, the likely one first. `shown` are the
 /// open terminal tabs with the active one first.
@@ -167,6 +170,7 @@ pub fn deliver(to: &To, text: &str, enter: bool) -> Result<String, String> {
     }
     // Nothing the user types comes between the text and its Enter. The hold
     // ends with this connection, whatever happens below.
+    let since = Instant::now();
     let hold = act(Act::Hold {
         unless_draft: enter,
     });
@@ -202,10 +206,16 @@ pub fn deliver(to: &To, text: &str, enter: bool) -> Result<String, String> {
             sleep(Duration::from_millis(10));
             now = session(&mut socket, id).map_err(partly)?;
         }
+        if now.active_ms == before.active_ms {
+            return Err(partly(format!("{name} did not show the text.")));
+        }
         sleep(APART);
         // The agent may have ended meanwhile and left the text to a shell.
         if waits(&to.now(&mut socket, enter).map_err(partly)?) {
             return Err(partly(format!("{name} came to wait for an answer.")));
+        }
+        if since.elapsed() >= HELD {
+            return Err(partly(format!("{name} was too slow.")));
         }
         wire::write(&mut socket, &typed(b"\r".to_vec(), None)).map_err(|e| partly(error(e)))?;
         sleep(APART);
