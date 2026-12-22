@@ -14,6 +14,7 @@ use serde_json::json;
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Start agents, and choose their model, effort and permissions",
     usage: "slc agent list [--json]
 slc agent start NAME [--prompt TEXT] [OPTIONS] [FOLDER]
 slc agent models NAME [--json]
@@ -35,11 +36,9 @@ With skip it NEVER ASKS PERMISSION, so only the user chooses that or an argument
 to the same effect. An agent is refused, unless it is the user's default already.
 A shared file only sets model and effort.",
     own_help: false,
-    claims: |args| args[0] == "agent" && args.get(1).is_some_and(|a| OPS.iter().any(|op| a == op)),
+    claims: |args| args[0] == "agent",
     run: |args| run(&args[1..]),
 };
-
-const OPS: [&str; 6] = ["list", "start", "models", "defaults", "set", "unset"];
 
 fn run(args: &[OsString]) -> Result<()> {
     match args {

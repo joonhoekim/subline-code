@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use subline_core::{InboxKind, Scope, Store, random_key};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Hand tasks to workers and follow them",
     usage: "slc task --help",
     notes: "",
     own_help: true,

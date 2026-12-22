@@ -5,6 +5,7 @@ use anyhow::Result;
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Show this checkout, its worktrees and what can be done",
     usage: "slc context [FOLDER]",
     notes: "context prints the current checkout, related worktrees and available actions.",
     own_help: false,

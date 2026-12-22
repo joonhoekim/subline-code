@@ -39,16 +39,18 @@ use crate::{
     tasks::Options,
 };
 use anyhow::Result;
-use std::{ffi::OsString, io, path::Path};
+use std::{cell::Cell, ffi::OsString, io, path::Path};
 
 pub use open::Startup;
 
 pub struct Command {
-    /// Lines for the usage block at the top of `slc --help`.
+    /// What it is for, in the list of `slc --help`.
+    pub about: &'static str,
+    /// Every form it has. The second word is its name.
     pub usage: &'static str,
-    /// Lines for the notes below it. May be empty.
+    /// Lines below the forms on its own page. May be empty.
     pub notes: &'static str,
-    /// Prints its own page for `--help`. Otherwise the shared page appears.
+    /// Prints a longer page for `--help` itself.
     pub own_help: bool,
     /// Whether these arguments, starting with the first word, belong here.
     /// Anything unclaimed is a list of folders to open.
@@ -86,21 +88,78 @@ const COMMANDS: &[Command] = &[
     auto::COMMAND,
 ];
 
-fn help() -> String {
-    let mut lines = vec![open::USAGE];
-    lines.extend(COMMANDS.iter().map(|c| c.usage));
-    let mut notes = vec![open::NOTES];
-    notes.extend(COMMANDS.iter().map(|c| c.notes).filter(|s| !s.is_empty()));
-    format!(
-        "Usage: {}\n\n{}",
-        lines.join("\n").replace('\n', "\n       "),
-        notes.join("\n")
-    )
+/// The commands as `slc --help` lists them, by what a person is doing.
+const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Projects and worktrees",
+        &["project", "worktree", "context"],
+    ),
+    (
+        "Agents and their work",
+        &[
+            "agent",
+            "conversations",
+            "continue",
+            "notes",
+            "quick",
+            "auto",
+            "task",
+        ],
+    ),
+    ("Issues and pull requests", &["pr", "issue", "forge"]),
+    (
+        "In a session",
+        &["open", "ask", "notify", "browser", "artifact", "windows"],
+    ),
+    ("Phone", &["telegram", "phone"]),
+    (
+        "This computer",
+        &["doctor", "skill", "resources", "ports", "usage", "logs"],
+    ),
+];
+
+thread_local! {
+    /// The command at work, for what `invalid` says.
+    static RUNNING: Cell<Option<&'static Command>> = const { Cell::new(None) };
 }
 
-/// For arguments that match no form of a command without a page of its own.
+impl Command {
+    fn name(&self) -> &'static str {
+        self.usage.split([' ', '\n']).nth(1).unwrap_or_default()
+    }
+
+    /// Its forms and what they do.
+    fn page(&self) -> String {
+        let usage = self.usage.replace('\n', "\n       ");
+        match self.notes {
+            "" => format!("Usage: {usage}"),
+            notes => format!("Usage: {usage}\n\n{notes}"),
+        }
+    }
+}
+
+fn help() -> String {
+    let mut text = format!(
+        "Usage: {}\n       slc COMMAND --help\n\n{}",
+        open::USAGE.replace('\n', "\n       "),
+        open::NOTES
+    );
+    for (group, names) in GROUPS {
+        text += &format!("\n{group}\n");
+        for command in names
+            .iter()
+            .filter_map(|n| COMMANDS.iter().find(|c| c.name() == *n))
+        {
+            text += &format!("  {:<14} {}\n", command.name(), command.about);
+        }
+    }
+    text.truncate(text.trim_end().len());
+    text
+}
+
+/// For arguments that match no form of the command at work.
 fn invalid() -> anyhow::Error {
-    anyhow::Error::msg(help())
+    anyhow::Error::msg(RUNNING.get().map_or_else(help, Command::page))
 }
 
 /// The words of a command, which have to be text.
@@ -131,13 +190,19 @@ pub fn run(args: Vec<OsString>) -> io::Result<Option<Startup>> {
     let command = args
         .first()
         .and_then(|_| COMMANDS.iter().find(|c| (c.claims)(&args)));
-    if command.is_none_or(|c| !c.own_help) && args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", help());
+    let asks = |a: &OsString| a == "--help" || a == "-h";
+    if command.is_none_or(|c| !c.own_help) && args.iter().any(asks) {
+        println!("{}", command.map_or_else(help, Command::page));
+        return Ok(None);
+    }
+    if command.is_none() && args.first().is_some_and(|a| a == "--version") {
+        println!("slc {}", env!("CARGO_PKG_VERSION"));
         return Ok(None);
     }
     let Some(command) = command else {
         return open::run(&args).map(Some);
     };
+    RUNNING.set(Some(command));
     (command.run)(&args).map_err(|e| io::Error::other(format!("{e:#}")))?;
     Ok(None)
 }
@@ -160,11 +225,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn help_lists_every_command_and_each_first_word_reaches_one() {
+    fn help_lists_every_command_once_and_each_first_word_reaches_one() {
         let help = help();
+        assert!(help.lines().count() < 50 && help.lines().all(|l| l.len() <= 80));
+        let listed: Vec<_> = GROUPS.iter().flat_map(|(_, names)| *names).collect();
+        assert_eq!(listed.len(), COMMANDS.len());
         for command in COMMANDS {
+            let line = format!("  {:<14} {}", command.name(), command.about);
+            assert_eq!(help.matches(&line).count(), 1, "{line}");
             for line in command.usage.lines() {
-                assert!(help.contains(line), "{line}");
                 let words: Vec<_> = line.split(' ').skip(1).map(OsString::from).collect();
                 let claimed = COMMANDS.iter().filter(|c| (c.claims)(&words)).count();
                 assert_eq!(claimed, 1, "{line}");

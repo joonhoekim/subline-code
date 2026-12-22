@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Choose what a phone may start",
     usage: "slc phone projects [add FOLDER | remove FOLDER] [--agent NAME]",
     notes: "",
     own_help: true,

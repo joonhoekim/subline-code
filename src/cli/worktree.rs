@@ -11,6 +11,7 @@ use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
+    about: "Add, prepare, link and remove worktrees",
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
 slc worktree add BRANCH ... [--agent NAME [--prompt TEXT | --prompt-file FILE] | -- PROGRAM ARGS]
 slc worktree add --from NUMBER|URL [BRANCH] ...

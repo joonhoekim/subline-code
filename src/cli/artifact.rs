@@ -12,6 +12,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Save files and pages, and show them again",
     usage: "slc artifact --help",
     notes: "",
     own_help: true,

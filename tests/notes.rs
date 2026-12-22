@@ -228,7 +228,7 @@ fn an_agent_reads_resolves_and_clears_notes_by_itself() {
     assert!(!slc(&root, &["resolve"]).status.success());
     assert!(text(&slc(&root, &["clear", "--resolved"])).contains("Deleted 1 of 2"));
     assert_eq!(json(&["--json", "--all"])[0]["id"], 2);
-    assert!(text(&slc(&root, &["--help"])).contains("--no-enter"));
+    assert!(text(&slc(&root, &["notes", "--help"])).contains("--no-enter"));
 }
 
 #[test]

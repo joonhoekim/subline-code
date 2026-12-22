@@ -20,6 +20,7 @@ use subline_forge::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Read, create, answer and merge pull requests",
     usage: "slc pr status [--repo FOLDER] [--json]
 slc pr view|checks|diff [NUMBER|URL] [--repo FOLDER] [--json]
 slc pr log [NUMBER|URL] [--job NAME|ID] [--all] [--repo FOLDER] [--json]

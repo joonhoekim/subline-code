@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use std::ffi::OsString;
 
 pub(super) const COMMAND: Command = Command {
+    about: "List the open windows",
     usage: "slc windows [--json]",
     notes: "windows lists the open slc windows for --window.",
     own_help: false,

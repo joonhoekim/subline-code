@@ -21,6 +21,7 @@ use std::{
 use subline_connectors::telegram;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Reach slc from a phone",
     usage: "slc telegram setup | pair | status | serve | --help",
     notes: "",
     own_help: true,

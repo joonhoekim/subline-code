@@ -24,6 +24,7 @@ use toml_edit::{Array, Value};
 use unicode_width::UnicodeWidthStr;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Start agents and programs at set times",
     usage: "slc auto list [--json]
 slc auto add NAME SCHEDULE [OPTIONS] (--agent NAME --prompt TEXT | -- PROGRAM ARGS)
 slc auto edit NAME [SCHEDULE] [OPTIONS]
@@ -33,7 +34,7 @@ slc auto run|runs NAME [--json]
 slc auto logs|stop NAME [RUN]
 slc auto service install|uninstall|status
 slc auto tick|serve",
-    notes: "auto starts an agent or a program at set times. See auto --help.",
+    notes: "",
     own_help: true,
     claims: |args| args[0] == "auto" || args[0] == "__auto",
     run,

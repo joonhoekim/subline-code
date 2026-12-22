@@ -31,8 +31,9 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
+    about: "Search and read past conversations, count tokens and cost",
     usage: "slc conversations search [--all-projects] [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--all-projects] [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
-    notes: "conversations finds words in the conversations agents had on this machine and counts their tokens. See slc conversations --help.",
+    notes: "",
     own_help: true,
     claims: |args| args[0] == "conversations",
     run,

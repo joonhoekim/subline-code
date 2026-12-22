@@ -20,6 +20,7 @@ use std::{
 use subline_core::Store;
 
 pub(super) const COMMAND: Command = Command {
+    about: "Put a question to the user",
     usage: "slc ask QUESTION [--option TEXT]... [--recommend N] [--later]
 slc ask wait ID [--timeout SECONDS]
 slc ask list [--json]
