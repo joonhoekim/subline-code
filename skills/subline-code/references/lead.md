@@ -32,7 +32,12 @@ one step. Use it when edits would conflict in a shared checkout.
 
 `--model`, `--effort` and `--permissions` with `--agent` win over the user's
 defaults for this one worker. Leave the mode to the user's defaults unless they
-asked for another: with `skip` the worker never asks for permission.
+asked for another. Never try `--permissions skip`, or an argument to the same
+effect: the worker would never ask for permission, and slc refuses it from an
+agent. If the work needs it, ask the user. They can run
+`slc agent set NAME permissions skip`, with `--project` for this project alone,
+or start the task in a shell of their own. Do not go around the refusal with
+`-- PROGRAM`.
 
 Group the tasks of one piece of work with `slc task objective new 'TITLE'` and
 `--objective O1`, then pass `--objective O1` to `list`, `inbox`, `workers` or

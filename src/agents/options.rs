@@ -463,7 +463,13 @@ impl Options {
             || self.args.as_deref().is_some_and(written)
     }
 
-    /// The same for a conversation that goes on, with the command for that.
+    /// Whether these are what makes the agent ask nobody, and not `below` or
+    /// its command, which are the user's.
+    pub fn adds_skipping(&self, below: &Self, agent: &Agent) -> bool {
+        !below.skips(agent) && self.clone().over(below).skips(agent)
+    }
+
+    /// The same as `skips` for a conversation that goes on, with the command for that.
     pub fn resume_skips(&self, agent: &Agent) -> bool {
         self.skips_with(agent, &agent.resume)
     }
