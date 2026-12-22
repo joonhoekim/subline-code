@@ -94,7 +94,7 @@ pub fn alive(sessions: &[Session], wanted: &Conversation) -> Option<u64> {
 
 /// The agent whose own command this is. A user's entry can start the program
 /// of a known agent by another path or with other options.
-fn agent<'a>(agents: &'a [Agent], program: &str) -> Option<&'a Agent> {
+pub fn agent<'a>(agents: &'a [Agent], program: &str) -> Option<&'a Agent> {
     let runs = |a: &&Agent| a.program().rsplit('/').next() == Some(program);
     agents
         .iter()

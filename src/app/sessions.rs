@@ -213,6 +213,8 @@ impl App {
         self.reports = rows;
         if offline {
             self.workers.clear();
+            self.closed.clear();
+            self.before.noted.clear();
             self.interrupted_session = None;
             if changed {
                 self.pending = None;

@@ -218,6 +218,7 @@ pub const ALL: &[&Command] = &[
     &view::PAGE_DOWN,
     &agents::LAUNCH,
     &agents::RESUME,
+    &before::SHOW,
     &transcript::READ,
     &transcript::FIND,
     &transcript::PREVIOUS,

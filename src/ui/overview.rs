@@ -52,7 +52,17 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         pulls::summary(f, layout, app, strip(area, 4));
     }
 
-    let top = if roomy { 6 } else { 4 };
+    // A small window has the button in the status line only.
+    let before = app.before.of(&w.tree.root).count();
+    let shown = roomy && before > 0;
+    if shown {
+        let text = format!("{} from before", crate::before::dialog::count(before));
+        let button = cut(strip(area, 5), 0, text.width() as u16 + 2);
+        let show = Action::Before(crate::app::BeforeAction::Show);
+        layout.button(f, button, &text, true, show);
+    }
+
+    let top = if roomy { 6 } else { 4 } + u16::from(shown);
     let capacity = ((area.height - top) / 2) as usize;
     let count = w.sessions.len();
     let first = w.overview.layout(count, capacity, 0);

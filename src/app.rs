@@ -1,6 +1,7 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
 pub mod agents;
+pub mod before;
 mod changes;
 mod commands;
 pub mod commit;
@@ -20,6 +21,7 @@ pub mod view;
 pub mod worktrees;
 
 pub use agents::AgentAction;
+pub use before::BeforeAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
@@ -41,8 +43,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, commit, files, forge, projects, quick, search, sessions, tabs, tools, transcript,
-        view, worktrees,
+        agents, before, commit, files, forge, projects, quick, search, sessions, tabs, tools,
+        transcript, view, worktrees,
     };
 }
 
@@ -74,6 +76,7 @@ pub enum Action {
     Worktrees(WorktreeAction),
     Sessions(SessionAction),
     Agents(AgentAction),
+    Before(BeforeAction),
     Quick(QuickAction),
     Read(ReadAction),
     Files(FileAction),
@@ -161,6 +164,11 @@ pub struct App {
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
     pub launches: agents::Launches,
+    pub before: crate::before::Before,
+    pub before_failed: bool,
+    pub reopening: Option<before::Reopening>,
+    /// Sessions of this daemon that ended by themselves.
+    pub closed: HashSet<u64>,
     /// The loaded parts of the records in open tabs.
     pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
     /// Text on its way into a session.
@@ -233,6 +241,10 @@ impl App {
             attached: false,
             pending: None,
             launches: Default::default(),
+            before: Default::default(),
+            before_failed: false,
+            reopening: None,
+            closed: Default::default(),
             transcripts: Default::default(),
             sending: None,
             beside: None,
@@ -277,6 +289,7 @@ impl App {
             Action::Worktrees(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
             Action::Agents(a) => a.run(self)?,
+            Action::Before(a) => a.run(self)?,
             Action::Quick(a) => a.run(self)?,
             Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
@@ -324,6 +337,7 @@ impl App {
         let searched = self.poll_search();
         self.poll_tools()
             || self.poll_sending()
+            || self.poll_reopening()
             || self.poll_staging()
             || self.poll_commits()
             || self.poll_overlay()

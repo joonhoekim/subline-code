@@ -804,6 +804,9 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     if app.wide {
         offer(&command::view::WIDE, "Restore");
     }
+    let before = app.before.of(&w.tree.root).count();
+    let before = format!("{before} from before");
+    offer(&command::before::SHOW, &before);
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
     offer(&command::agents::LAUNCH, "New");

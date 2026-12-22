@@ -4,7 +4,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
     path::PathBuf,
 };
@@ -163,6 +163,39 @@ impl View {
         w.active = self
             .active
             .and_then(|i| visible[i].or_else(|| w.dock.as_ref().map(Dock::first)));
+    }
+}
+
+/// Where the tabs of one worktree are, to put new sessions there later.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Place(View);
+
+impl Place {
+    pub fn of(w: &Worktree) -> Self {
+        Self(View::capture(w))
+    }
+
+    /// Open the tabs again, with new sessions in place of the old numbers.
+    /// Sessions that did not start leave their place to the others.
+    pub fn restore(&self, w: &mut Worktree, rows: &[Session], numbers: &HashMap<u64, u64>) {
+        let mut view = self.0.clone();
+        if view.checked_groups().is_none() {
+            return;
+        }
+        for slot in &mut view.tabs {
+            if let Some(tab) = slot
+                && let Saved::Terminal { id, identity } = &mut tab.page
+            {
+                let new = numbers.get(id);
+                let row = new.and_then(|new| rows.iter().find(|s| s.id == *new));
+                match row.and_then(|row| Some((row.id, row.identity.clone()?))) {
+                    Some(now) => (*id, *identity) = now,
+                    None => *slot = None,
+                }
+            }
+        }
+        view.apply(w, rows);
     }
 }
 

@@ -242,6 +242,20 @@ The list includes live sessions and the conversation records reported by subline
 
 Open a past conversation and click **Resume** or press `A` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
+#### After a reboot
+
+A reboot ends every session. While slc runs, it notes which sessions are open in its worktrees: their names, folders, agents with their conversations, and the places of their tabs. When their daemon is gone, the Overview shows for example **3 sessions from before**. Click it or press `B` to choose which ones to open again. Each row says what it will run:
+
+- An agent whose conversation is known continues it.
+- Another agent starts with a new conversation.
+- Everything else opens a shell in the same folder. slc does not repeat commands.
+
+Nothing starts until you press Enter or click **Open**. Space or a click selects a row. A row whose folder or agent is gone, or whose conversation is open already, says so and cannot be selected. In a worktree without open tabs the sessions return to their tabs and splits. **Forget** removes the list after a question.
+
+Sessions that you closed are not offered. slc has to be running to see that, so a session closed while no slc was open can still be listed. The page shows about when each one was last seen. Sessions on another machine are not noted.
+
+**Keep last screens** in Settings also saves the last 200 rows of each session, so that **Screen** can show them. It is off by default because a screen can hold secrets. The rows stay in a private file on this computer. They are deleted when you open or forget the session, or when you turn the setting off.
+
 #### Reading a conversation
 
 For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
@@ -434,6 +448,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
+- **Keep last screens** saves the end of each session to read [after a reboot](#after-a-reboot).
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.

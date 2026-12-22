@@ -3,6 +3,7 @@ mod agents;
 mod app;
 mod artifacts;
 mod background;
+mod before;
 mod catalog;
 mod changes;
 mod cli;
