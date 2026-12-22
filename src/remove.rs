@@ -77,37 +77,40 @@ pub fn run(
 ) -> Result<Vec<String>, Failure> {
     let project = &report.tree.project;
     let root = &report.tree.root;
-    if report.leftover {
-        progress.say("Removing the leftover…");
-        record::leftover(state, root)?;
-        return finish(report, choice, state);
-    }
+    let check = || {
+        let now = look(root, Some(project), settings, state)?;
+        match now.beyond(report) {
+            Some(what) => Err(Failure::Changed(what)),
+            None => Ok(now),
+        }
+    };
     progress.say("Checking the worktree again…");
-    let now = look(root, Some(project), settings, state)?;
-    if let Some(what) = now.beyond(report) {
-        return Err(Failure::Changed(what));
-    }
+    let mut now = check()?;
     if !now.sessions.is_empty() {
         progress.say("Ending its sessions…");
         end(&now.sessions).map_err(|e| format!("Could not end the sessions · {e}"))?;
         // A program may save or commit something as it ends.
-        let now = look(root, Some(project), settings, state)?;
-        if let Some(what) = now.beyond(report) {
-            return Err(Failure::Changed(what));
-        }
+        now = check()?;
+    }
+    if report.leftover {
+        progress.say("Removing the leftover…");
+        record::leftover(state, root)?;
+        return finish(report, choice, state);
     }
     if let Some(text) = &choice.archive
         && !report.missing
     {
         progress.say("Running the archive command…");
         archive(report, settings, text, choice.inherit, progress)?;
+        // Git would not check what it is told to give up.
+        now = check()?;
     }
     progress.say("Removing the folder…");
     record::add(state, report, choice.delete_branch)?;
     let mut git = create::git(project);
     git.args(["worktree", "remove"]);
     // Git checks for changes again, except where the user gave them up.
-    if !report.status.is_empty() || report.submodules {
+    if !now.status.is_empty() || now.submodules {
         git.arg("--force");
     }
     if let Err(error) = create::run(git.arg("--").arg(root)) {
@@ -130,21 +133,13 @@ fn finish(report: &Report, choice: &Choice, state: &Path) -> Result<Vec<String>,
         && let Some(branch) = &report.branch
     {
         let project = &report.tree.project;
-        let tip = || {
-            create::run(create::git(project).args([
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ]))
-        };
-        match tip() {
+        match look::tip(project, branch) {
             // Someone else deleted it, or an earlier attempt did.
-            Err(_) => {}
-            Ok(tip) if tip != report.head => {
+            None => {}
+            Some(tip) if tip != report.head => {
                 notes.push(format!("Branch {branch} has moved since, so it was kept"))
             }
-            Ok(_) => drop(
+            Some(_) => drop(
                 create::run(create::git(project).args(["branch", "-D", "--quiet", "--", branch]))
                     .map_err(|e| format!("The worktree is gone, the branch is not · {e}"))?,
             ),
@@ -155,21 +150,29 @@ fn finish(report: &Report, choice: &Choice, state: &Path) -> Result<Vec<String>,
 }
 
 /// Ends the programs and waits until the daemon no longer lists them.
-fn end(ids: &[(u64, String)]) -> io::Result<()> {
+fn end(running: &[look::Running]) -> io::Result<()> {
     let mut socket = sessions::connect()?;
-    for (id, _) in ids {
-        wire::write(&mut socket, &Request::numbered(SessionId(*id), Act::Kill))?;
+    for session in running {
+        let id = SessionId(session.id);
+        wire::write(&mut socket, &Request::numbered(id, Act::Kill))?;
     }
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         // One that ended by itself is answered with an error. The list tells.
         let list = match sessions::list(&mut socket) {
             Ok(list) => list,
-            Err(_) if Instant::now() < deadline => continue,
+            Err(_) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(40));
+                // The daemon may have restarted in place.
+                if let Ok(new) = sessions::connect() {
+                    socket = new;
+                }
+                continue;
+            }
             Err(e) => return Err(e),
         };
         let left =
-            |s: &&wire::SessionInfo| s.ended.is_none() && ids.iter().any(|(id, _)| *id == s.id.0);
+            |s: &&wire::SessionInfo| s.ended.is_none() && running.iter().any(|r| r.id == s.id.0);
         let Some(session) = list.iter().find(left) else {
             return Ok(());
         };

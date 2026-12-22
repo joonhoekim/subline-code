@@ -8,7 +8,8 @@ use crate::{
 };
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Seek, Write},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
@@ -89,8 +90,11 @@ pub struct Report {
     pub head: String,
     /// Git lists it, but the folder is gone.
     pub missing: bool,
-    /// Git dropped it in an earlier removal, but the folder is still there.
+    /// An earlier removal stopped half way, and Git can no longer judge the
+    /// folder.
     pub leftover: bool,
+    /// What is still in such a folder.
+    left: Vec<String>,
     /// `git status` as Git printed it, to notice a change.
     pub status: Vec<u8>,
     pub submodules: bool,
@@ -98,13 +102,21 @@ pub struct Report {
     commits: Vec<String>,
     commit_count: usize,
     ignored: Vec<String>,
-    pub sessions: Vec<(u64, String)>,
+    pub sessions: Vec<Running>,
     tasks: Vec<String>,
     /// This process runs in one of the sessions there.
     pub own: bool,
     stashes: usize,
     /// The branch was to go too when an earlier removal stopped.
     pub resumed_branch: bool,
+}
+
+/// A session, with its process because a number can come back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Running {
+    pub id: u64,
+    pub pid: Option<u32>,
+    pub name: String,
 }
 
 /// `hint` is a checkout of the repository, for a folder that is gone.
@@ -145,6 +157,40 @@ pub fn look(
             .clone()
             .unwrap_or_else(|| head.chars().take(7).collect()),
     };
+    let leftover = |record: record::Record| -> Result<Report, String> {
+        let entry = Entry {
+            root: root.to_owned(),
+            head: record.head,
+            branch: record.branch,
+            locked: None,
+        };
+        // The branch may be gone already, or have moved on.
+        let (commits, commit_count) = match &entry.branch {
+            Some(branch) if tip(&project, branch).as_ref() == Some(&entry.head) => {
+                commits(&project, &entry)?
+            }
+            _ => (vec![], 0),
+        };
+        let (sessions, own) = running(root)?;
+        Ok(Report {
+            tree: tree(&entry.branch, &entry.head),
+            branch: entry.branch,
+            head: entry.head,
+            missing: !exists,
+            leftover: true,
+            left: if exists { names(root)? } else { vec![] },
+            status: vec![],
+            submodules: false,
+            commits,
+            commit_count,
+            ignored: vec![],
+            sessions,
+            tasks: vec![],
+            own,
+            stashes: 0,
+            resumed_branch: record.delete_branch,
+        })
+    };
     let Some(entry) = list.iter().find(|e| e.root == root) else {
         let record = started
             .ok_or_else(|| format!("{} is not a worktree of this repository", root.display()))?;
@@ -154,23 +200,7 @@ pub fn look(
                 root.display()
             ));
         }
-        return Ok(Report {
-            tree: tree(&record.branch, &record.head),
-            branch: record.branch,
-            head: record.head,
-            missing: !exists,
-            leftover: true,
-            status: vec![],
-            submodules: false,
-            commits: vec![],
-            commit_count: 0,
-            ignored: vec![],
-            sessions: vec![],
-            tasks: vec![],
-            own: false,
-            stashes: 0,
-            resumed_branch: record.delete_branch,
-        });
+        return leftover(record);
     };
     if let Some(reason) = &entry.locked {
         let reason = if reason.is_empty() {
@@ -192,6 +222,10 @@ pub fn look(
         ));
     }
     if exists && !linked {
+        // Git deletes in no order, so the .git file can go before the rest.
+        if let Some(record) = started.filter(|r| record::same(r, root)) {
+            return leftover(record);
+        }
         return Err(format!("{} has lost its .git file", root.display()));
     }
     let tree = tree(&entry.branch, &entry.head);
@@ -215,6 +249,7 @@ pub fn look(
         head: entry.head.clone(),
         missing: !exists,
         leftover: false,
+        left: vec![],
         resumed_branch: false,
         tree,
     })
@@ -244,13 +279,80 @@ fn direct(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The commit a branch is at.
+pub fn tip(project: &Path, branch: &str) -> Option<String> {
+    let name = format!("refs/heads/{branch}");
+    create::run(create::git(project).args(["rev-parse", "--verify", "--quiet", &name])).ok()
+}
+
+fn names(root: &Path) -> Result<Vec<String>, String> {
+    let read = || -> io::Result<Vec<String>> {
+        fs::read_dir(root)?
+            .map(|e| Ok(clean(&e?.file_name().to_string_lossy())))
+            .collect()
+    };
+    let mut names = read().map_err(|e| format!("{} · {e}", root.display()))?;
+    names.sort();
+    Ok(names)
+}
+
+/// Every new file by its own name, so that one written later is noticed.
 fn status(root: &Path) -> Result<Vec<u8>, String> {
+    let index = unhidden(root)?;
+    let mut git = create::git(root);
+    if let Some(index) = &index {
+        git.env("GIT_INDEX_FILE", index.path());
+    }
     create::bytes(
-        create::git(root)
-            .env("GIT_OPTIONAL_LOCKS", "0")
+        git.env("GIT_OPTIONAL_LOCKS", "0")
             .args(["-c", "core.fsmonitor=false", "status", "--porcelain=v1"])
-            .args(["-z", "--untracked-files=normal", "--ignore-submodules=none"]),
+            .args(["-z", "--untracked-files=all", "--ignore-submodules=none"]),
     )
+}
+
+/// Git says nothing about a changed file that is marked `assume-unchanged` or
+/// `skip-worktree`, and deletes it. A copy of the index without the marks
+/// shows it. None where no file here has one.
+fn unhidden(root: &Path) -> Result<Option<tempfile::NamedTempFile>, String> {
+    let list = create::bytes(create::git(root).args(["ls-files", "-v", "-z"]))?;
+    let mut marked = vec![];
+    for field in list.split(|&b| b == 0) {
+        let [tag, b' ', path @ ..] = field else {
+            continue;
+        };
+        let hidden = *tag == b'S' || tag.is_ascii_lowercase();
+        // A sparse checkout marks the files it leaves out.
+        if hidden
+            && root
+                .join(OsStr::from_bytes(path))
+                .symlink_metadata()
+                .is_ok()
+        {
+            marked.extend_from_slice(path);
+            marked.push(0);
+        }
+    }
+    if marked.is_empty() {
+        return Ok(None);
+    }
+    let failed = |e: io::Error| format!("Cannot check for hidden changes · {e}");
+    let args = ["rev-parse", "--path-format=absolute", "--git-path", "index"];
+    let path = create::bytes(create::git(root).args(args))?;
+    let path = path.strip_suffix(b"\n").unwrap_or(&path);
+    let index = tempfile::NamedTempFile::new().map_err(failed)?;
+    fs::copy(OsStr::from_bytes(path), index.path()).map_err(failed)?;
+    for clear in ["--no-assume-unchanged", "--no-skip-worktree"] {
+        let mut paths = tempfile::tempfile().map_err(failed)?;
+        paths.write_all(&marked).map_err(failed)?;
+        paths.rewind().map_err(failed)?;
+        create::bytes(
+            create::git(root)
+                .env("GIT_INDEX_FILE", index.path())
+                .stdin(paths)
+                .args(["update-index", "-z", clear, "--stdin"]),
+        )?;
+    }
+    Ok(Some(index))
 }
 
 /// The changed paths, one for a renamed file.
@@ -305,11 +407,20 @@ fn commits(project: &Path, entry: &Entry) -> Result<(Vec<String>, usize), String
     Ok((rows, count))
 }
 
-/// A worktree keeps the repositories of its submodules to itself.
+/// A worktree keeps the repositories of its submodules to itself, in its Git
+/// folder or, for one that was cloned in place, where the submodule is.
 fn submodules(root: &Path) -> Result<bool, String> {
     let dir = create::bytes(create::git(root).args(["rev-parse", "--absolute-git-dir"]))?;
     let dir = Path::new(OsStr::from_bytes(dir.trim_ascii_end())).join("modules");
-    Ok(fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()))
+    if dir.is_dir() {
+        return Ok(true);
+    }
+    let list = create::bytes(create::git(root).args(["ls-files", "-s", "-z"]))?;
+    Ok(list
+        .split(|&b| b == 0)
+        .filter(|field| field.starts_with(b"160000 "))
+        .filter_map(|field| field.splitn(2, |&b| b == b'\t').nth(1))
+        .any(|path| root.join(OsStr::from_bytes(path)).join(".git").exists()))
 }
 
 fn stashes(project: &Path, branch: Option<&str>) -> Result<usize, String> {
@@ -330,9 +441,52 @@ fn personal(name: &[u8]) -> bool {
             .any(|end| name.ends_with(end))
 }
 
+/// Whether a repository has something no remote has. One that cannot be read
+/// counts.
+fn unsaved(repository: &Path) -> bool {
+    let status = status(repository).map_or(true, |s| !s.is_empty());
+    let args = "rev-list -n 1 --all HEAD --not --remotes --tags";
+    status
+        || create::run(create::git(repository).args(args.split(' ')))
+            .map_or(true, |commit| !commit.is_empty())
+}
+
+/// Look a little way into an ignored folder for personal files and
+/// repositories. Deeper down and in packages there is only what tools made.
+fn search(root: &Path, dir: &[u8], depth: usize, left: &mut usize, names: &mut Vec<Vec<u8>>) {
+    let path = root.join(OsStr::from_bytes(dir));
+    if path.join(".git").exists() {
+        if unsaved(&path) {
+            names.push(dir.to_vec());
+        }
+        return;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        let name = entry.file_name();
+        let mut path = [dir, name.as_bytes()].concat();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                if depth > 0 && name != "node_modules" {
+                    path.push(b'/');
+                    search(root, &path, depth - 1, left, names);
+                }
+            }
+            Ok(_) if personal(name.as_bytes()) => names.push(path),
+            _ => {}
+        }
+    }
+}
+
 /// Ignored files worth a word: personal ones and those the project copies,
-/// unless the main checkout has the same contents. Build folders are not
-/// opened, only checked for being a repository.
+/// unless the main checkout has the same contents, and repositories with work
+/// of their own.
 fn ignored(root: &Path, project: &Path, settings: &Settings) -> Result<Vec<String>, String> {
     let list = |extra: Option<&Path>| {
         let mut git = create::git(root);
@@ -348,16 +502,18 @@ fn ignored(root: &Path, project: &Path, settings: &Settings) -> Result<Vec<Strin
         create::bytes(&mut git)
     };
     let mut names: Vec<Vec<u8>> = vec![];
+    let mut left = 20_000;
     for name in list(None)?.split(|&b| b == 0) {
         let file = name.rsplit(|&b| b == b'/').next().unwrap_or_default();
-        let path = root.join(OsStr::from_bytes(name));
-        let repository = name.ends_with(b"/") && path.join(".git").exists();
-        if personal(file) || repository {
+        if name.ends_with(b"/") {
+            if name != b"node_modules/" && !name.ends_with(b"/node_modules/") {
+                search(root, name, 2, &mut left, &mut names);
+            }
+        } else if personal(file) {
             names.push(name.to_vec());
         }
     }
     if !settings.copy().is_empty() {
-        use std::io::Write;
         let failed = |e: io::Error| format!("Cannot list ignored files · {e}");
         let mut rules = tempfile::NamedTempFile::new().map_err(failed)?;
         for pattern in settings.copy() {
@@ -401,7 +557,7 @@ fn same(one: &Path, other: &Path) -> bool {
 }
 
 /// The sessions in this folder, and whether this process is in one of them.
-fn running(root: &Path) -> Result<(Vec<(u64, String)>, bool), String> {
+fn running(root: &Path) -> Result<(Vec<Running>, bool), String> {
     let failed = |e: io::Error| format!("Could not check for running sessions · {e}");
     let mut socket = match crate::daemon::connect_existing() {
         Ok(socket) => sessions::hello(socket).map_err(failed)?,
@@ -433,7 +589,11 @@ fn running(root: &Path) -> Result<(Vec<(u64, String)>, bool), String> {
             own_inside = true;
         } else if !sessions::is_workbench(&s.name, s.program.as_deref()) {
             let program = s.program.as_deref().unwrap_or("shell");
-            found.push((s.id.0, clean(&format!("#{}  {}  {program}", s.id, s.name))));
+            found.push(Running {
+                id: s.id.0,
+                pid: s.pid,
+                name: clean(&format!("#{}  {}  {program}", s.id, s.name)),
+            });
         }
     }
     Ok((found, own_inside))
@@ -479,7 +639,7 @@ impl Report {
         };
         if self.leftover && !self.missing {
             let title = "Files that Git left in the folder".into();
-            add(Kind::Leftover, title, &[]);
+            add(Kind::Leftover, title, &self.left);
         }
         let changes = changes(&self.status);
         if !changes.is_empty() {
@@ -500,7 +660,7 @@ impl Report {
             add(Kind::Ignored, title, &self.ignored);
         }
         if !self.sessions.is_empty() {
-            let names: Vec<_> = self.sessions.iter().map(|(_, name)| name.clone()).collect();
+            let names: Vec<_> = self.sessions.iter().map(|s| s.name.clone()).collect();
             let title = count(names.len(), "running session", "running sessions");
             add(Kind::Sessions, title, &names);
         }
@@ -569,17 +729,25 @@ impl Report {
     /// What this newer look has that the earlier one did not show.
     pub fn beyond(&self, earlier: &Self) -> Option<String> {
         let more = |now: &[String], then: &[String]| now.iter().any(|i| !then.contains(i));
-        let what = if self.head != earlier.head || self.branch != earlier.branch {
+        // The archive command may clean up. Only what is new counts.
+        let new_changes = more(&changes(&self.status), &changes(&earlier.status));
+        let what = if self.leftover != earlier.leftover || self.missing != earlier.missing {
+            "The folder"
+        } else if self.head != earlier.head || self.branch != earlier.branch {
             "Its commits"
-        } else if self.status != earlier.status || self.submodules && !earlier.submodules {
+        } else if new_changes
+            || more(&self.left, &earlier.left)
+            || self.submodules && !earlier.submodules
+        {
             "Its files"
         } else if more(&self.ignored, &earlier.ignored) {
             "Its ignored files"
-        } else if self
-            .sessions
-            .iter()
-            .any(|(id, _)| !earlier.sessions.iter().any(|(old, _)| old == id))
-        {
+        } else if self.sessions.iter().any(|s| {
+            !earlier
+                .sessions
+                .iter()
+                .any(|e| (e.id, e.pid) == (s.id, s.pid))
+        }) {
             "Its sessions"
         } else if self.commit_count > earlier.commit_count {
             "The other branches"

@@ -75,15 +75,18 @@ Nothing is created until every question has an answer. Then Git makes the worktr
 
 | Loss | Flag |
 | --- | --- |
-| Uncommitted and untracked files | `--discard-changes` |
+| Uncommitted and untracked files, and edits hidden with `skip-worktree` or `assume-unchanged` | `--discard-changes` |
 | Commits on no remote, no tag and no other branch, on a detached HEAD or with `--delete-branch` | `--discard-commits` |
-| Repositories of submodules, which live in the worktree | `--discard-submodules` |
-| Ignored files filled in by hand, such as `.env`, that differ from the main checkout, and ignored repositories | `--discard-ignored` |
+| Repositories of submodules, which go with the worktree | `--discard-submodules` |
+| Ignored files filled in by hand, such as `.env`, that differ from the main checkout, and ignored repositories with work that no remote has | `--discard-ignored` |
 | Running sessions | `--end-sessions` |
 | Open slc tasks | `--abandon-tasks` |
+| What an interrupted removal left in the folder | `--delete-leftover` |
 
-Stashes and the branch stay in the repository. The answer mentions them. Build output that Git ignores goes without a word.
+Stashes and the branch stay in the repository. The answer mentions them. Build output that Git ignores goes without a word. Ignored folders are searched for personal files and repositories three levels deep, without `node_modules`.
 
-The state is checked again just before the removal and after the sessions ended. A new change stops it. A failing archive command stops it too, unless you choose to skip it.
+The state is checked again just before the removal, after the sessions ended and after the archive command. Anything new stops it, so an archive command that writes a file has to be confirmed once more. A failing archive command stops it too, unless you choose to skip it.
 
-The main checkout, a locked worktree, one that contains another worktree and a path that leads through a link are refused. Only `git worktree remove` deletes the folder. If it is interrupted after Git dropped its entry, run the removal again. slc then deletes the leftover, but only if it is the same folder and you confirm it.
+The main checkout, a locked worktree, one that contains another worktree and a path that leads through a link are refused.
+
+Only `git worktree remove` deletes the folder. If it is interrupted, run the removal again. It names what is left and continues once you confirm it. slc deletes files itself only where Git has already dropped its entry and the folder is still the same one.

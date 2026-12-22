@@ -89,7 +89,7 @@ fn ask(app: &mut App, context: Context) {
     if safe {
         text.push("Nothing is lost.".into());
     }
-    text.extend(report.notes(false));
+    text.extend(report.notes(report.resumed_branch));
     let mut choices = vec![('r', if safe { "Remove" } else { "Discard" })];
     if branch {
         let lost = report.losses(true).len() > report.losses(false).len();

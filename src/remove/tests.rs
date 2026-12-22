@@ -229,3 +229,129 @@ fn the_archive_command_runs_first_and_its_failure_keeps_the_worktree() {
     assert_eq!(log, format!("topic {}\n", f.tree.display()));
     assert!(!f.tree.exists());
 }
+
+#[test]
+fn edits_hidden_from_git_status_are_named() {
+    let f = Fixture::new();
+    for (mark, back) in [
+        ("--skip-worktree", "--no-skip-worktree"),
+        ("--assume-unchanged", "--no-assume-unchanged"),
+    ] {
+        git(&f.tree, &["update-index", mark, "file"]);
+        assert_eq!(kinds(&f.look(&f.tree).unwrap(), true), [], "{mark}");
+        fs::write(f.tree.join("file"), "my own port\n").unwrap();
+        let report = f.look(&f.tree).unwrap();
+        assert!(report.lines(false).join("\n").contains(" M file"), "{mark}");
+        // The mark itself stays as it was.
+        let marked = create::run(create::git(&f.tree).args(["ls-files", "-v", "file"]));
+        assert_ne!(marked.unwrap(), "H file");
+        git(&f.tree, &["update-index", back, "file"]);
+        git(&f.tree, &["checkout", "file"]);
+    }
+    // A file that a sparse checkout leaves out is no change.
+    git(&f.tree, &["update-index", "--skip-worktree", "file"]);
+    fs::remove_file(f.tree.join("file")).unwrap();
+    assert_eq!(kinds(&f.look(&f.tree).unwrap(), true), []);
+}
+
+#[test]
+fn a_file_written_by_the_archive_command_stops_the_removal() {
+    let f = Fixture::new();
+    fs::create_dir(f.tree.join("notes")).unwrap();
+    fs::write(f.tree.join("notes/one"), "given up").unwrap();
+    let report = f.look(&f.tree).unwrap();
+    let choice = Choice {
+        archive: Some("echo x > notes/two".into()),
+        ..Choice::default()
+    };
+    let error = f.run(&report, &choice).unwrap_err();
+    assert!(matches!(error, Failure::Changed(what) if what.contains("files")));
+    assert!(f.tree.join("notes/two").exists());
+    // Once it was named, the same command is no surprise. Nor is a clean up.
+    let report = f.look(&f.tree).unwrap();
+    let choice = Choice {
+        archive: Some("echo x > notes/two; rm notes/one".into()),
+        ..Choice::default()
+    };
+    f.run(&report, &choice).unwrap();
+    assert!(!f.tree.exists());
+}
+
+#[test]
+fn a_repository_inside_is_named_only_with_work_of_its_own() {
+    let f = Fixture::new();
+    let clone = f.tree.join("build/deps/clone");
+    let from = f.repo.to_str().unwrap();
+    git(&f.tree, &["clone", "-q", from, clone.to_str().unwrap()]);
+    fs::write(f.tree.join("build/deps/.env"), "KEY=1").unwrap();
+    let ignored = || {
+        let report = f.look(&f.tree).unwrap();
+        report.lines(false).join("\n")
+    };
+    assert!(ignored().contains("build/deps/.env") && !ignored().contains("clone"));
+    let commit = ["commit", "--no-gpg-sign", "--allow-empty", "-m", "mine"];
+    git(&clone, &commit);
+    assert!(ignored().contains("build/deps/clone/"), "{}", ignored());
+    // One that was added as a submodule but keeps its own Git folder.
+    let sub = f.tree.join("sub");
+    git(&f.tree, &["clone", "-q", from, "sub"]);
+    git(&f.tree, &["add", "sub"]);
+    f.commit("sub");
+    git(&sub, &["checkout", "-q", "-b", "other"]);
+    git(&sub, &commit);
+    git(&sub, &["checkout", "-q", "main"]);
+    let report = f.look(&f.tree).unwrap();
+    assert_eq!(kinds(&report, false), [Kind::Submodules, Kind::Ignored]);
+}
+
+#[test]
+fn a_removal_that_lost_the_git_file_first_can_be_finished() {
+    let f = Fixture::new();
+    fs::remove_file(f.tree.join(".git")).unwrap();
+    // Nobody started a removal, so this may be anything.
+    assert!(f.look(&f.tree).unwrap_err().contains("lost its .git file"));
+    git(&f.repo, &["worktree", "repair"]);
+    let report = f.look(&f.tree).unwrap();
+    record::add(&f.state(), &report, false).unwrap();
+    fs::remove_file(f.tree.join(".git")).unwrap();
+    let report = f.look(&f.tree).unwrap();
+    assert_eq!(kinds(&report, false), [Kind::Leftover]);
+    assert!(report.lines(false).join("\n").contains("  file"));
+    // Something new in the folder is not what was agreed to.
+    fs::write(f.tree.join("late"), "x").unwrap();
+    let error = f.run(&report, &Choice::default()).unwrap_err();
+    assert!(matches!(error, Failure::Changed(_)));
+    let report = f.look(&f.tree).unwrap();
+    f.run(&report, &Choice::default()).unwrap();
+    assert!(!f.tree.exists());
+    assert_eq!(look::entries(&f.repo).unwrap().len(), 1);
+}
+
+#[test]
+fn deleting_the_branch_of_a_leftover_names_its_commits() {
+    let f = Fixture::new();
+    f.commit("only here");
+    let report = f.look(&f.tree).unwrap();
+    record::add(&f.state(), &report, false).unwrap();
+    fs::remove_dir_all(&f.tree).unwrap();
+    git(&f.repo, &["worktree", "prune"]);
+    let report = f.look(&f.tree).unwrap();
+    assert_eq!(kinds(&report, false), []);
+    assert_eq!(kinds(&report, true), [Kind::Commits]);
+}
+
+#[test]
+fn a_session_that_took_a_known_number_is_new() {
+    let f = Fixture::new();
+    let mut before = f.look(&f.tree).unwrap();
+    before.sessions = vec![look::Running {
+        id: 3,
+        pid: Some(10),
+        name: "#3  shell".into(),
+    }];
+    let mut now = before.clone();
+    now.sessions[0].name = "#3  shell  vim".into();
+    assert_eq!(now.beyond(&before), None);
+    now.sessions[0].pid = Some(11);
+    assert!(now.beyond(&before).unwrap().contains("sessions"));
+}

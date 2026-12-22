@@ -95,16 +95,25 @@ pub fn same(record: &Record, root: &Path) -> bool {
         && !root.join(".git").is_dir()
 }
 
-/// Delete what Git left behind. This is the only place that deletes a folder
-/// without Git, and only one that Git has already dropped.
+/// Delete what an interrupted removal left behind. This is the only place that
+/// deletes a folder without Git, and only one that Git has already dropped.
 pub fn leftover(state: &Path, root: &Path) -> Result<(), String> {
     let record = find(state, root)?.ok_or("No removal of this folder was started")?;
     if root.symlink_metadata().is_err() {
         return Ok(());
     }
-    let listed = look::entries(&record.project())?;
-    if listed.iter().any(|e| e.root.starts_with(root)) || !same(&record, root) {
+    let project = record.project();
+    let listed = look::entries(&project)?;
+    let nested = |e: &look::Entry| e.root != root && e.root.starts_with(root);
+    if listed.iter().any(nested) || !same(&record, root) {
         return Err("The folder is not the one Git left behind".into());
+    }
+    if listed.iter().any(|e| e.root == root) {
+        // Git still lists it and only misses the .git file, so Git can finish.
+        create::run(create::git(&project).args(["worktree", "repair"]))?;
+        let mut git = create::git(&project);
+        create::run(git.args(["worktree", "remove", "--force", "--"]).arg(root))?;
+        return Ok(());
     }
     fs::remove_dir_all(root).map_err(|e| format!("Cannot remove {} · {e}", root.display()))
 }
