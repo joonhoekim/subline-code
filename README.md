@@ -170,7 +170,9 @@ Workers can use [local and remote web tools](docs/orchestration.md#browser-previ
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
-The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including a transcript path when provided. The session list never opens those paths or runs resume commands.
+The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
+
+Open a past conversation and click **Resume** or press `R` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 

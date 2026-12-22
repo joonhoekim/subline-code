@@ -82,7 +82,7 @@ impl App {
             return Ok(true);
         }
         self.error = None;
-        if !matches!(k.code, Key::Char('n' | 'N' | ',')) {
+        if !matches!(k.code, Key::Char('n' | 'N' | 'R' | ',')) {
             self.pending = None;
             self.starting = None;
         }

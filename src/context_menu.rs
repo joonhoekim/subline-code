@@ -241,6 +241,12 @@ impl App {
                 Panel::Agents => {
                     pages.push(w.agent_page(i)?);
                     add("Open conversation", Run(Action::View(ViewAction::Open(i))));
+                    if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
+                        add(
+                            command::agents::RESUME.name,
+                            Run(Action::Agents(AgentAction::ResumeRow(i))),
+                        );
+                    }
                     add(
                         command::sessions::NEW.name,
                         Run(Action::Sessions(SessionAction::New)),

@@ -2,6 +2,7 @@
 //! The modules below start agents and continue their conversations.
 pub mod catalog;
 pub mod launcher;
+pub mod resume;
 
 use crate::{
     sessions::{Session, Worker},

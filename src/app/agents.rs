@@ -1,7 +1,7 @@
 //! Starting an agent or a shell, and what the window remembers of it.
 use super::*;
 
-use crate::agents::launcher::Launcher;
+use crate::agents::{launcher::Launcher, resume};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentAction {
@@ -9,6 +9,10 @@ pub enum AgentAction {
     Launch,
     /// The same for the pane of a tab.
     LaunchIn(usize),
+    /// Continue the conversation of a tab, or go to where it runs.
+    Resume(usize),
+    /// The same for a row of the Agents list.
+    ResumeRow(usize),
 }
 
 pub const LAUNCH: Command = Command {
@@ -27,6 +31,19 @@ pub const LAUNCH: Command = Command {
     }),
     action: |_| Some(Action::Agents(AgentAction::Launch)),
     available: |_| true,
+};
+
+pub const RESUME: Command = Command {
+    name: "Resume conversation",
+    key: "R",
+    bindings: &[char('R')],
+    help: HelpRow::Own,
+    action: |app| {
+        let index = app.current().active?;
+        matches!(app.current().page(), Some(Page::Conversation(_)))
+            .then_some(Action::Agents(AgentAction::Resume(index)))
+    },
+    available: |app| matches!(app.current().page(), Some(Page::Conversation(_))),
 };
 
 /// A program that ends this soon most likely refused to start.
@@ -78,12 +95,40 @@ impl AgentAction {
                 app.load()?;
                 Self::Launch.run(app)?;
             }
+            Self::Resume(i) => {
+                let page = app.current().tabs.get(i).map(|t| t.page.clone());
+                app.resume(page)?;
+            }
+            Self::ResumeRow(i) => {
+                let page = app.current().agent_page(i);
+                app.resume(page)?;
+            }
         }
         Ok(())
     }
 }
 
 impl App {
+    fn resume(&mut self, page: Option<Page>) -> Result<(), String> {
+        let Some(Page::Conversation(record)) = page else {
+            return Ok(());
+        };
+        let wanted = record
+            .conversation()
+            .ok_or("The report does not say which conversation this was")?;
+        if let Some(id) = resume::alive(&self.reports, &wanted) {
+            // The row of a session can be hidden below its lead.
+            if !self.trees.iter().any(|w| w.session(id).is_some()) {
+                return Err(format!("It runs in session #{id}, outside this workspace"));
+            }
+            return SessionAction::Open(id).run(self);
+        }
+        let root = self.current().tree.root.clone();
+        let shown = format!("{} {}", wanted.program, wanted.id);
+        self.start_session(shown, move || resume::start(&record, &root));
+        Ok(())
+    }
+
     /// Start a session away from the input thread. It opens as a tab of the
     /// current pane once the daemon lists it. `command` is what to tell the
     /// user when it ends at once. Leave it empty for a shell.

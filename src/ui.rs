@@ -347,7 +347,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             let name = rec
                 .transcript
                 .as_ref()
-                .map(|p| label(Path::new(p)))
+                .map(|p| crate::sessions::clean(&label(Path::new(p))))
                 .unwrap_or_else(|| format!("#{}", rec.at));
             row(f, r, 1, format!("    {name}").fg(palette.muted))
         }

@@ -60,7 +60,8 @@ impl Page {
         match self {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
-            Self::Diff(_) | Self::Conversation(_) => line,
+            Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
+            Self::Diff(_) => line,
         }
     }
 

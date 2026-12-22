@@ -11,7 +11,7 @@ use std::{
 pub const FILE: &str = "agents.json";
 /// The system refuses a longer argument.
 const PROMPT_LIMIT: usize = 100 * 1024;
-const ID: &str = "{id}";
+pub const ID: &str = "{id}";
 
 /// How an agent takes a first prompt and still stays interactive.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -236,6 +236,14 @@ impl Agent {
         )
     }
 
+    /// The command that continues conversation `id`.
+    pub fn resume(&self, id: &str) -> Option<Vec<String>> {
+        (!self.resume.is_empty() && conversation_id(id)).then(|| {
+            let words = self.resume.iter();
+            words.map(|word| word.replace(ID, id)).collect()
+        })
+    }
+
     /// The command that starts it, with an optional first prompt.
     pub fn start(&self, prompt: &str) -> Result<Vec<String>, String> {
         let prompt = prompt.trim();
@@ -262,6 +270,16 @@ impl Agent {
         }
         Ok(command)
     }
+}
+
+/// Whether text can be the number of a conversation. It comes from a record
+/// or a report, so it must not be able to be an option or a path.
+pub fn conversation_id(id: &str) -> bool {
+    (1..=200).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
 }
 
 #[cfg(test)]
@@ -328,6 +346,18 @@ mod tests {
         );
         assert!(find("aider").start("hi").unwrap_err().contains("Aider"));
         assert!(find("claude").start(&"x".repeat(PROMPT_LIMIT + 1)).is_err());
+    }
+
+    #[test]
+    fn a_conversation_number_cannot_become_an_option_or_a_path() {
+        let list = merge(vec![]);
+        assert_eq!(
+            list[1].resume("0199-ab").unwrap(),
+            ["codex", "resume", "0199-ab"]
+        );
+        for id in ["", "--help", "a b", "../x", "a;b", "a\n"] {
+            assert!(list[0].resume(id).is_none(), "{id:?}");
+        }
     }
 
     #[test]
