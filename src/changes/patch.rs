@@ -260,6 +260,27 @@ impl File {
         file
     }
 
+    /// Git deletes and adds a file that becomes a link or a submodule. For
+    /// the reader it is one file, and marks go by its name.
+    fn is_replaced_by(&self, new: &Self) -> bool {
+        (self.status, new.status) == (Status::Deleted, Status::Added) && self.path == new.path
+    }
+
+    fn replace(&mut self, new: Self, modes: (String, String), raw: &[u8]) {
+        let base = self.lines.len();
+        self.status = Status::Modified;
+        self.modes = Some(modes);
+        if new.content != Content::Text {
+            self.content = new.content;
+        }
+        self.lines.extend(new.lines);
+        self.hunks.extend(new.hunks.into_iter().map(|hunk| Hunk {
+            lines: hunk.lines.start + base..hunk.lines.end + base,
+            ..hunk
+        }));
+        self.finish(raw);
+    }
+
     fn finish(&mut self, raw: &[u8]) {
         let mut hash = Hash::default();
         let mode = |m: &Option<(String, String)>| m.as_ref().map(|(a, b)| format!("{a} {b}"));
@@ -427,6 +448,8 @@ impl Patch {
         let mut lines = Lines(bytes);
         let mut patch = Self::default();
         let mut total = 0;
+        // The mode of the last file, if it was deleted.
+        let mut former = String::new();
         while let Some(line) = lines.next() {
             let text = |prefix: &str| line.strip_prefix(prefix.as_bytes());
             let mut file = if let Some(names) = text("diff --git ") {
@@ -442,10 +465,20 @@ impl Patch {
                 continue;
             };
             let raw = lines.0;
-            let complete = patch_file(&mut file, &mut lines, limit - total);
+            let mut mode = String::new();
+            let complete = patch_file(&mut file, &mut lines, limit - total, &mut mode);
             total += file.lines.len();
-            file.finish(&raw[..raw.len() - lines.0.len()]);
-            patch.files.push(file);
+            let raw = &raw[..raw.len() - lines.0.len()];
+            match patch.files.last_mut() {
+                Some(old) if old.is_replaced_by(&file) => {
+                    old.replace(file, (former, mode.clone()), raw)
+                }
+                _ => {
+                    file.finish(raw);
+                    patch.files.push(file);
+                }
+            }
+            former = mode;
             if !complete {
                 patch.truncated = true;
                 break;
@@ -470,8 +503,9 @@ impl Patch {
     }
 }
 
-/// Everything below the first header line. False when the output ends early.
-fn patch_file(file: &mut File, lines: &mut Lines, limit: usize) -> bool {
+/// Everything below the first header line. `whole` is the mode of a new or deleted
+/// file. False when the output ends early.
+fn patch_file(file: &mut File, lines: &mut Lines, limit: usize, whole: &mut String) -> bool {
     let string = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let mut old_mode = String::new();
     while let Some(line) = lines.peek() {
@@ -497,11 +531,13 @@ fn patch_file(file: &mut File, lines: &mut Lines, limit: usize) -> bool {
             }
         } else if let Some(mode) = text("new file mode ") {
             submodule(file, mode);
+            *whole = string(mode);
             if file.status != Status::Conflicted {
                 file.status = Status::Added;
             }
         } else if let Some(mode) = text("deleted file mode ") {
             submodule(file, mode);
+            *whole = string(mode);
             if file.status != Status::Conflicted {
                 file.status = Status::Deleted;
             }

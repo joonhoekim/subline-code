@@ -156,3 +156,20 @@ fn an_untracked_file_reads_like_an_added_one() {
     assert_ne!(file.hash, File::untracked("a".into(), b"one\n\ntwo\n").hash);
     assert!(File::untracked("a".into(), b"").hunks.is_empty());
 }
+
+#[test]
+fn a_file_that_becomes_a_link_is_one_file() {
+    let patch = parse(
+        "diff --git a/f b/f\ndeleted file mode 100644\nindex 8e27be7..0000000\n--- a/f\n+++ /dev/null\n\
+         @@ -1,2 +0,0 @@\n-text\n-more\ndiff --git a/f b/f\nnew file mode 120000\nindex 0000000..0765a58\n\
+         --- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+c.rs\n\\ No newline at end of file\n",
+    );
+    let [file] = &patch.files[..] else {
+        panic!("{:?}", patch.files)
+    };
+    assert_eq!(file.status, Status::Modified);
+    assert_eq!(file.modes, Some(("100644".into(), "120000".into())));
+    assert_eq!((file.added, file.removed), (1, 2));
+    assert_eq!(patch.text(), ["-text", "-more", "+c.rs"]);
+    assert_eq!(file.hunks[1].lines, 2..3);
+}
