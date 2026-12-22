@@ -4,7 +4,7 @@ use super::pattern::{self, Glob};
 use crate::sessions::clean;
 use std::{
     ffi::OsStr,
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read, Write},
     ops::Range,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -105,8 +105,10 @@ fn ripgrep(program: &str, request: &Request, include: &[Glob], exclude: &[Glob])
     c.args(["--with-filename", "--color=always", "--colors=match:none"]);
     c.args(["--colors=match:fg:red", "--colors=path:none"]);
     c.args(["--colors=line:none", "--colors=column:none"]);
-    for glob in include {
-        c.arg(format!("--glob={}", glob.ripgrep()));
+    if !include.is_empty() {
+        // A file named by --glob is searched even when Git ignores it. Rules of
+        // an ignore file rank below those of the worktree instead.
+        c.arg("--ignore-file=/dev/stdin");
     }
     for glob in exclude {
         c.arg(format!("--glob=!{}", glob.ripgrep()));
@@ -124,6 +126,15 @@ fn ripgrep(program: &str, request: &Request, include: &[Glob], exclude: &[Glob])
     }
     c.arg("-e").arg(&request.text).args(["--", "."]);
     c
+}
+
+/// Ignore everything but the patterns.
+fn only(include: &[Glob]) -> String {
+    let mut rules = String::from("*\n!*/\n");
+    for glob in include {
+        rules += &format!("!{}\n", glob.ripgrep());
+    }
+    rules
 }
 
 fn git(root: &Path, request: &Request, include: &[Glob], exclude: &[Glob]) -> Command {
@@ -186,7 +197,10 @@ fn search(
 ) -> Result<bool, String> {
     let include = pattern::parse(&request.include)?;
     let exclude = pattern::parse(&request.exclude)?;
-    let mut started = None;
+    if !root.is_dir() {
+        return Err("The worktree is not there any more".into());
+    }
+    let (mut started, mut input) = (None, None);
     for name in ["rg", "git grep"] {
         let mut command = if name == "rg" {
             ripgrep(rg, request, &include, &exclude)
@@ -196,12 +210,17 @@ fn search(
         quiet(&mut command, root)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let rules = name == "rg" && !include.is_empty();
+        if rules {
+            command.stdin(Stdio::piped());
+        }
         let mut process = process.lock().unwrap();
         if process.stopped {
             return Ok(false);
         }
         match command.spawn() {
             Ok(mut child) => {
+                input = child.stdin.take();
                 started = Some((name, child.stdout.take(), child.stderr.take()));
                 process.child = Some(child);
                 break;
@@ -214,8 +233,16 @@ fn search(
         return Err("Install ripgrep or Git to search".into());
     };
     let _ = send.send(Update::Started(name));
+    if let Some(mut input) = input {
+        // A program that ended early says why itself.
+        let _ = input.write_all(only(&include).as_bytes());
+    }
+    let wanted = |path: &Path| {
+        let path = path.to_string_lossy();
+        name != "rg" || include.is_empty() || include.iter().any(|g| g.matches(&path))
+    };
     let errors = thread::spawn(move || first_error(errors));
-    let read = read(output, limit, send);
+    let read = read(output, limit, wanted, send);
     let child = process.lock().unwrap().child.take();
     let status = child.map(|mut child| {
         if !matches!(read, Ok((_, false))) {
@@ -255,12 +282,20 @@ fn first_error(mut errors: impl Read) -> String {
     clean(line)
 }
 
-fn read(output: impl Read, limit: usize, send: &SyncSender<Update>) -> io::Result<(usize, bool)> {
+fn read(
+    output: impl Read,
+    limit: usize,
+    wanted: impl Fn(&Path) -> bool,
+    send: &SyncSender<Update>,
+) -> io::Result<(usize, bool)> {
     let mut output = BufReader::with_capacity(64 * 1024, output);
     let (mut batch, mut count) = (vec![], 0);
     let mut sent = Instant::now();
     let mut limited = false;
     while let Some(hit) = record(&mut output)? {
+        if !wanted(&hit.path) {
+            continue;
+        }
         if count == limit {
             limited = true;
             break;
@@ -292,26 +327,12 @@ fn until(output: &mut impl BufRead, end: u8, limit: usize) -> io::Result<Option<
     Ok(None)
 }
 
-/// Take out colours. They surround each field, also when the colour is none.
-fn plain(bytes: &[u8]) -> Vec<u8> {
-    let mut result = Vec::with_capacity(bytes.len());
-    let mut rest = bytes;
-    while let Some(start) = rest.windows(2).position(|w| w == b"\x1b[") {
-        result.extend(&rest[..start]);
-        let end = rest[start..].iter().position(|&b| b == b'm');
-        rest = end.map_or(&[], |end| &rest[start + end + 1..]);
-    }
-    result.extend(rest);
-    result
-}
-
 /// `path NUL line sep column sep text LF`, where sep is a colon or NUL.
 fn record(output: &mut impl BufRead) -> io::Result<Option<Hit>> {
     loop {
         let Some(name) = until(output, 0, NAME)? else {
             return Ok(None);
         };
-        let name = plain(&name);
         // A binary file ends with a note, in a line of its own without NUL.
         let note = b" byte around offset ";
         let from = name
@@ -320,6 +341,11 @@ fn record(output: &mut impl BufRead) -> io::Result<Option<Hit>> {
             .and_then(|at| Some(at + name[at..].iter().position(|&b| b == b'\n')? + 1))
             .unwrap_or(0);
         let name = &name[from..];
+        // `rg` resets the colour around a name. Any other sequence is the name's.
+        let reset = b"\x1b[0m";
+        let name = name
+            .strip_prefix(reset)
+            .map_or(name, |n| n.strip_suffix(reset).unwrap_or(n));
         let name = name.strip_prefix(b"./").unwrap_or(name);
         let (Some(line), Some(column)) = (number(output)?, number(output)?) else {
             // Not a match. Drop what is left of the line.
@@ -516,6 +542,7 @@ mod tests {
             ("src/deep/b.ts", "f.o\nfoo\n"),
             ("notes.log", "foo\n"),
             ("-dash", "-foo\n"),
+            ("src/deep/build.log", "foo\n"),
         ] {
             fs::write(root.join(name), text).unwrap();
         }
@@ -558,6 +585,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_does_not_bring_back_what_git_ignores() {
+        for repository in [true, false] {
+            let (_dir, root) = worktree(repository);
+            fs::write(root.join(".gitignore"), "*.log\nbuild/\n*.tmp\n!keep.tmp\n").unwrap();
+            fs::create_dir(root.join("src/build")).unwrap();
+            for name in ["src/build/c.rs", "keep.tmp"] {
+                fs::write(root.join(name), "foo\n").unwrap();
+            }
+            for rg in tools() {
+                let find = |include: &str| {
+                    let include = include.into();
+                    lines(
+                        &root,
+                        &Request {
+                            include,
+                            ..request("foo")
+                        },
+                        rg,
+                    )
+                };
+                let src = ["src/a.rs:1", "src/a.rs:2", "src/deep/b.ts:2"];
+                assert_eq!(find("src"), src, "{rg}");
+                assert_eq!(find("/src/"), src, "{rg}");
+                assert_eq!(find("*.log, build"), [""; 0], "{rg}");
+                assert_eq!(find("*.rs"), ["src/a.rs:1", "src/a.rs:2"], "{rg}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_worktree_that_is_gone_is_named_as_the_reason() {
+        let (dir, root) = worktree(false);
+        drop(dir);
+        let (_, _, result) = collect(&Run::start(root, request("foo")));
+        assert!(result.unwrap_err().contains("not there"));
+    }
+
+    #[test]
     fn a_hit_names_its_place_and_marks_every_match() {
         let (_dir, root) = worktree(true);
         for (rg, name) in tools().into_iter().zip(["rg", "git grep"]) {
@@ -577,6 +642,8 @@ mod tests {
         let (_dir, root) = worktree(true);
         let name = PathBuf::from(std::ffi::OsString::from_vec(b"n\xffl\nq".to_vec()));
         fs::write(root.join(&name), "needle").unwrap();
+        let colour = Path::new("a\x1b[31mb\u{202e}c");
+        fs::write(root.join(colour), "needle").unwrap();
         fs::write(root.join("binary"), b"\0 needle\n").unwrap();
         // The null byte comes after what the programs look at first.
         let mut late = b"needle\n".to_vec();
@@ -591,6 +658,7 @@ mod tests {
             assert_eq!(result, Ok(false));
             let find = |name: &Path| hits.iter().find(|h| h.path == name);
             assert_eq!(find(&name).unwrap().text, "needle");
+            assert!(find(colour).is_some(), "the file opens by its real name");
             assert!(find(Path::new("binary")).is_none());
             let long = find(Path::new("long")).unwrap();
             assert_eq!(long.column, 800_003);
