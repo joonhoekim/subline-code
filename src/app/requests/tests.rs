@@ -869,9 +869,19 @@ fn a_draft_fills_title_and_description_and_can_be_taken_back() {
     };
     let text = press(&mut app);
     assert!(
-        text.contains("claude will get") && text.contains("Own title"),
+        text.contains("claude gets") && text.contains("Own title"),
         "{text}"
     );
+    let small = screen(&mut app, 44, 10);
+    let words: Vec<_> = small.split_whitespace().filter(|w| *w != "│").collect();
+    let small = words.join(" ");
+    for part in [
+        "claude gets",
+        "Other secrets go along.",
+        "for this project.",
+    ] {
+        assert!(small.contains(part), "{part} in {small}");
+    }
     let text = press(&mut app);
     for part in ["Better title", "Better text", "Undo draft"] {
         assert!(text.contains(part), "{part} in {text}");
@@ -882,6 +892,76 @@ fn a_draft_fills_title_and_description_and_can_be_taken_back() {
         text.contains("Own title") && text.contains("Own text"),
         "{text}"
     );
+    // Taking it back gives exactly what stood there, also after the kind of
+    // the request was changed.
+    app.handle(Event::Key(Key::BackTab.into())).unwrap();
+    key(&mut app, Key::End);
+    app.handle(Event::Paste("\n\n  ends\n\n".into())).unwrap();
+    let own = |app: &App| app.overlay.get::<Composer>().unwrap().written();
+    let before = own(&app);
+    assert!(before.1.ends_with("\n\n"), "{before:?}");
+    assert!(press(&mut app).contains("Better text"));
+    app.handle(Event::Key(Key::BackTab.into())).unwrap();
+    key(&mut app, Key::Char(' '));
+    assert!(press(&mut app).contains("ends"));
+    assert_eq!(own(&app), before);
+    // A draft against another branch is about other changes.
+    let draft = KeyEvent::new(Key::Char('d'), KeyModifiers::ALT);
+    app.handle(Event::Key(draft)).unwrap();
+    app.handle(Event::Key(Key::BackTab.into())).unwrap();
+    app.handle(Event::Paste("x".into())).unwrap();
+    overlay_ready(&mut app);
+    assert!(screen(&mut app, 100, 24).contains("another one now"));
+    assert_eq!(own(&app), before);
+}
+
+#[test]
+fn a_drafted_line_that_acts_on_gitlab_is_named_before_it_is_sent() {
+    use crate::widgets::Ask;
+    let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = window(temp.path(), fake.path());
+    app.stores = crate::project_settings::Stores::at(fake.path());
+    app.forge.requests.drafts.dir = Some(fake.path().join("forge"));
+    // What a hostile diff could talk an agent into.
+    let script = "cat > /dev/null; printf 'Title\\n\\nText\\n/merge\\n'";
+    app.hands.agents = vec![agent_script(fake.path(), "claude", script)];
+    git(
+        temp.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    fs::write(temp.path().join("new"), "x\n").unwrap();
+    git(temp.path(), &["add", "new"]);
+    git(
+        temp.path(),
+        &["commit", "-q", "--no-gpg-sign", "-m", "Work"],
+    );
+    let mut client = address().client(&app.forge.requests.programs);
+    client.repo.kind = subline_forge::Kind::GitLab;
+    // No program is there to send anything.
+    client.programs.glab = temp.path().join("none");
+    let proposal = crate::forge::propose::Proposal {
+        client: client.clone(),
+        source: "o/r".into(),
+        branch: "topic".into(),
+        base: "main".into(),
+        title: String::new(),
+        body: String::new(),
+        notes: vec![],
+    };
+    let place = Place::New(temp.path().into());
+    let what = What::Create(Box::new(proposal));
+    let to = (client, Subject::default());
+    let form = Composer::new(&app, what, place.clone(), to, "New".into(), vec![]);
+    app.overlay.open(form);
+    for _ in 0..2 {
+        let draft = KeyEvent::new(Key::Char('d'), KeyModifiers::ALT);
+        app.handle(Event::Key(draft)).unwrap();
+        overlay_ready(&mut app);
+    }
+    assert!(screen(&mut app, 100, 24).contains("/merge"));
+    ctrl_s(&mut app);
+    assert_eq!(app.overlay.get::<Ask>().unwrap().text, ["/merge"]);
+    assert!(app.forge.requests.free(&place).is_ok(), "nothing is sent");
 }
 
 #[test]

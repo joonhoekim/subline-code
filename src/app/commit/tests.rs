@@ -404,7 +404,7 @@ fn a_draft_replaces_the_message_after_a_yes_and_can_be_taken_back() {
     let idle = |app: &App| !runs(app);
     w.wait(idle);
     assert_eq!(w.message(), "mine");
-    assert!(w.shows("claude will get the changes") && w.shows("Yes, draft"));
+    assert!(w.shows("claude gets changes") && w.shows("Yes, draft"));
     hand(&mut w, HandAction::DraftMessage(0));
     w.wait(idle);
     assert_eq!(w.message(), "Add 파일");
@@ -418,6 +418,37 @@ fn a_draft_replaces_the_message_after_a_yes_and_can_be_taken_back() {
     hand(&mut w, HandAction::DraftMessage(0));
     assert_eq!(w.message(), "mine");
     assert!(!w.shows("Draft from claude"));
+}
+
+/// The consent is only one when all of it can be read.
+#[test]
+fn whoever_gets_the_code_is_named_in_full_in_a_small_window() {
+    let mut w = window();
+    let base = w.root.parent().unwrap().to_owned();
+    w.app.stores = crate::project_settings::Stores::at(&base);
+    w.stage("file", "text");
+    w.open();
+    w.ready();
+    let mut agent = agent_script(&base, "claude", "cat > /dev/null; echo x");
+    agent.name = "Claude Code".into();
+    w.app.hands.agents = vec![agent];
+    hand(&mut w, HandAction::DraftMessage(0));
+    let root = w.root.clone();
+    w.wait(move |app| !app.commits.desk(&root).unwrap().drafting.runs());
+    for size in [(120, 36), (80, 24), (44, 10)] {
+        let text = screen(&mut w.app, size.0, size.1).join(" ");
+        let text = text.replace('│', " ");
+        let words: Vec<_> = text.split_whitespace().collect();
+        let text = words.join(" ");
+        for part in [
+            "Claude Code gets",
+            "Other secrets go along.",
+            "for this project.",
+        ] {
+            assert!(text.contains(part), "{part} at {size:?}\n{text}");
+        }
+        assert!(text.contains("Yes, draft"), "{text}");
+    }
 }
 
 #[test]

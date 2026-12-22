@@ -283,6 +283,10 @@ impl Desk {
             self.offered.clone_from(&new.prepared);
         }
         let changed = self.shown.as_ref() != Some(&new);
+        let print = |s: &Result<Snapshot, String>| s.as_ref().ok().map(|s| s.print);
+        if changed && self.shown.as_ref().and_then(print) != print(&new) {
+            self.drafting.outdate();
+        }
         self.shown = Some(new);
         changed
     }

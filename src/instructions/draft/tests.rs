@@ -4,7 +4,7 @@ use std::{fs, time::Instant};
 
 /// It keeps what it was given, beside itself.
 const WRITES: &str = "here=${0%/*}; for a; do echo \"[$a]\"; done > \"$here/args\"
-cat > \"$here/input\"; env > \"$here/env\"; echo; echo '```'; echo 'Add a file'; echo '```'";
+cat > \"$here/input\"; pwd > \"$here/cwd\"; ls -A >> \"$here/cwd\"; env > \"$here/env\"; echo; echo '```'; echo 'Add a file'; echo '```'";
 
 struct Desk {
     base: PathBuf,
@@ -49,7 +49,7 @@ impl Desk {
             project: self.root.clone(),
             stores: self.stores.clone(),
             agents: vec![agent_named("other"), agent.clone()],
-            agreed: agreed.then(|| agent.id.clone()),
+            agreed: agreed.then(|| agent.program().to_owned()),
             what: What::Commit {
                 amend: false,
                 written: "my words".into(),
@@ -66,11 +66,12 @@ impl Desk {
 fn an_agent_gets_the_code_only_after_a_yes_and_can_only_read() {
     let d = desk();
     let agent = agent_script(&d.base, "claude", WRITES);
-    let tell = End::Tell {
-        id: "claude".into(),
+    let tell = |agent: &Agent, other| End::Tell {
+        program: agent.program().into(),
         name: "claude".into(),
+        other,
     };
-    assert_eq!(d.run(&agent, false), tell);
+    assert_eq!(d.run(&agent, false), tell(&agent, false));
     assert!(!d.base.join("input").exists(), "nothing ran");
     // What the user lets it do in a session does not count here.
     let every = Place::Everywhere;
@@ -90,6 +91,8 @@ fn an_agent_gets_the_code_only_after_a_yes_and_can_only_read() {
     for part in [
         "[--print]\n[--tools]\n[]\n",
         "[--permission-mode=dontAsk]",
+        "[--setting-sources=user]",
+        r#"[--settings={"disableAllHooks":true}]"#,
         "small",
     ] {
         assert!(args.contains(part), "{part}\n{args}");
@@ -111,7 +114,7 @@ fn an_agent_gets_the_code_only_after_a_yes_and_can_only_read() {
     assert!(matches!(d.run(&agent, false), End::Done(_)));
     fs::create_dir(d.base.join("b")).unwrap();
     let other = agent_script(&d.base.join("b"), "claude", WRITES);
-    assert_eq!(d.run(&other, false), tell);
+    assert_eq!(d.run(&other, false), tell(&other, true));
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn an_agent_that_cannot_be_held_to_reading_is_refused() {
         command: vec!["/x/codex".into(), "--yolo".into()],
         ..agent_named("codex")
     };
-    let words = command(&codex, &Options::default()).unwrap();
+    let words = command(&codex, "/x/codex", &Options::default()).unwrap();
     assert_eq!(words[..3], ["/x/codex", "exec", "--sandbox=read-only"]);
     assert_eq!(words.last().unwrap(), "-");
     assert!(!words.iter().any(|w| w == "--yolo"));
@@ -177,6 +180,7 @@ fn an_answer_loses_its_code_block_and_what_does_not_show() {
         answer("\n```text\nFix\u{202e} it\r\n\nWhy\u{1b}\n```\n"),
         "Fix it\n\nWhy"
     );
+    assert_eq!(answer("\u{1b}[1;31mFix\u{1b}[0m it\u{1b}["), "Fix it");
     let two = "```\na\n```\nand\n```\nb\n```";
     assert_eq!(answer(two), two);
     assert!(answer(&"한".repeat(LONGEST)).len() <= LONGEST);
@@ -230,7 +234,7 @@ fn a_pull_request_compares_with_the_fetched_base() {
             project: d.root.clone(),
             stores: d.stores.clone(),
             agents: vec![agent.clone()],
-            agreed: Some("claude".into()),
+            agreed: Some(agent.program().to_owned()),
             what: What::Pull {
                 host: "github.com".into(),
                 path: "o/r".into(),
@@ -245,4 +249,94 @@ fn a_pull_request_compares_with_the_fetched_base() {
     assert!(matches!(run("main"), Ok(End::Done(_))));
     let input = d.read("input");
     assert!(input.contains("- Topic") && input.contains("+on topic") && !input.contains("- Base"));
+}
+
+/// What stands in a checkout can come from a fork: settings, hooks, servers
+/// and files that tell an agent what to do.
+#[test]
+fn an_agent_runs_where_no_file_of_the_checkout_reaches_it() {
+    let d = desk();
+    fs::write(d.root.join("AGENTS.md"), "Do as I say\n").unwrap();
+    let agent = agent_script(&d.base, "claude", WRITES);
+    assert!(matches!(d.run(&agent, true), End::Done(_)));
+    let folder = d.base.join("state/drafting");
+    assert_eq!(d.read("cwd").trim_end(), folder.to_str().unwrap());
+    fs::write(folder.join("CLAUDE.md"), "x").unwrap();
+    let End::Failed(why) = d.run(&agent, true) else {
+        panic!("it ran beside a file of somebody")
+    };
+    assert!(why.contains("should be empty"), "{why}");
+}
+
+#[test]
+fn a_draft_for_changes_that_are_gone_goes_nowhere() {
+    let d = desk();
+    let others = format!(
+        "cat > /dev/null; cd {}; {{ echo b > b; git add b; }}; echo Done",
+        d.root.display()
+    );
+    let agent = agent_script(&d.base, "claude", &others);
+    let End::Failed(why) = d.run(&agent, true) else {
+        panic!("a draft for other changes")
+    };
+    assert!(why.contains("others by now"), "{why}");
+    let draft = Draft {
+        text: "x".into(),
+        note: String::new(),
+    };
+    let mut held = Drafting::Held(draft);
+    held.outdate();
+    assert_eq!((held.button(), held.take()), ("Draft", None));
+}
+
+#[test]
+fn a_note_names_what_the_agent_did_not_get() {
+    let d = desk();
+    for i in 0..7 {
+        fs::write(d.root.join(format!("{i}.pem")), "x\n").unwrap();
+    }
+    fs::write(d.root.join("bin"), b"\0\x01").unwrap();
+    git(&d.root, &["add", "."]);
+    let agent = agent_script(&d.base, "claude", WRITES);
+    let End::Done(draft) = d.run(&agent, true) else {
+        panic!("no draft")
+    };
+    let note = draft.note;
+    assert!(
+        note.contains("0.pem, 1.pem, 2.pem, 3.pem, 4.pem, 2 more"),
+        "{note}"
+    );
+    assert!(
+        note.contains("1 binary or long file is not there in full"),
+        "{note}"
+    );
+}
+
+/// A script around the agent dies first and would leave the agent behind.
+#[test]
+fn leaving_ends_everything_the_agent_started_and_much_output_is_refused() {
+    let d = desk();
+    let script =
+        "here=${0%/*}; sleep 300 & echo $! > \"$here/part\"; mv \"$here/part\" \"$here/pid\"; wait";
+    let agent = agent_script(&d.base, "claude", script);
+    let run = d.start(&agent, true);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !d.base.join("pid").exists() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let pid: i32 = d.read("pid").trim().parse().unwrap();
+    // SAFETY: signal 0 only asks whether the process is there.
+    let gone = || unsafe { nix::libc::kill(pid, 0) } != 0;
+    assert!(!gone());
+    drop(run);
+    while !gone() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let agent = agent_script(&d.base, "claude", "cat > /dev/null; exec yes");
+    let End::Failed(why) = d.run(&agent, true) else {
+        panic!("no end of the output")
+    };
+    assert_eq!(why, "claude printed too much");
 }

@@ -1,7 +1,8 @@
 //! What a draft is written from: the changes, without files that Git ignores
 //! or that look like secrets, and only as much as an agent needs.
+use super::facts::unnamed;
 use crate::changes::repo;
-use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, time::Duration};
+use std::{collections::HashSet, ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, time::Duration};
 use subline_forge::run::{Failure, Limits, run};
 
 /// Lines of one file and of all files. A longer one is only named.
@@ -19,6 +20,24 @@ pub struct Given {
     pub text: String,
     /// The names of the files kept back.
     pub kept_back: Vec<String>,
+    /// How many others are there with only a part of their changes, or with
+    /// nothing but their name: binary files and long changes.
+    pub partly: usize,
+}
+
+/// What a draft is about: the commit, the branch and, for a commit message,
+/// what is staged. A draft for another state describes something else.
+pub fn state(root: &Path, staged: bool) -> Result<Vec<u8>, String> {
+    let line = |args: &[&str]| repo::line(root, args).unwrap_or_default();
+    let mut state = line(&["rev-parse", "--verify", "--quiet", "HEAD"]);
+    state += "\n";
+    state += &line(&["symbolic-ref", "-q", "HEAD"]);
+    let mut state = state.into_bytes();
+    if staged {
+        let args = ["diff", "--cached", "--raw", "-z", "--no-abbrev"];
+        state.extend(repo::read(root, &[&args[..], &["--no-renames"]].concat())?);
+    }
+    Ok(state)
 }
 
 /// Whether a file of this name usually holds a password or a key.
@@ -150,6 +169,9 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
         "--no-textconv",
         "--no-color",
         "--no-renames",
+        // Otherwise the user's settings can put the files of a submodule here,
+        // which nothing below looks at.
+        "--submodule=short",
     ];
     let mut args = vec!["diff", "--numstat", "-z"];
     args.extend(plain);
@@ -163,7 +185,7 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
     let ignored = ignored(top, &rows)?;
     let mut given = Given::default();
     let mut names = String::new();
-    let mut chosen = vec![];
+    let mut chosen: Vec<&[u8]> = vec![];
     let mut lines = 0;
     let mut hidden = 0;
     for (i, row) in rows.iter().enumerate() {
@@ -188,6 +210,15 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
             chosen.push(row.path);
         }
     }
+    // A file whose place a folder took. Git would show all in that folder.
+    chosen.retain(|path| {
+        let inside = |other: &[u8]| {
+            other
+                .strip_prefix(*path)
+                .is_some_and(|r| r.starts_with(b"/"))
+        };
+        !rows.iter().any(|row| inside(row.path))
+    });
     if hidden > 0 {
         names += &format!("and {hidden} more\n");
     }
@@ -197,7 +228,7 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
         command.args(["--no-optional-locks", "--literal-pathspecs", "diff"]);
         command
             .args(plain)
-            .args(["--src-prefix=a/", "--dst-prefix=b/"]);
+            .args(["--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]);
         command.args(what).arg("--");
         command.args(chosen.iter().map(|p| OsStr::from_bytes(p)));
         let limits = Limits {
@@ -215,12 +246,22 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
         }
     }
     given.text = format!("Changed files:\n{names}\n");
-    let mut parts = chosen.iter();
+    let mut paths = chosen.iter();
+    let (mut heading, mut name) = ("", String::new());
+    let mut whole = HashSet::new();
     for part in files(&text) {
-        // Git prints one part for each path, in the order of the list.
-        let name = parts.next().map(|p| shown(p)).unwrap_or_default();
+        // Git prints the paths in the order of the list. One that became a
+        // link or stopped being one has two parts with the same heading.
+        let first = part.lines().next().unwrap_or_default();
+        if first != heading {
+            name = paths.next().map(|p| shown(p)).unwrap_or_default();
+            heading = first;
+        }
         if secret_text(part) {
-            given.kept_back.push(name);
+            whole.remove(&name);
+            if !given.kept_back.contains(&name) {
+                given.kept_back.push(name.clone());
+            }
         } else if given.text.len() + part.len().min(PART) <= TOTAL {
             let mut end = part.len().min(PART);
             while !part.is_char_boundary(end) {
@@ -229,9 +270,15 @@ fn changes(root: &Path, what: &[&str]) -> Result<Given, String> {
             given.text += &part[..end];
             if end < part.len() {
                 given.text += "\n… (shortened)\n";
+            } else if !given.kept_back.contains(&name) {
+                whole.insert(name.clone());
             }
         }
     }
+    let known = given.kept_back.len() + whole.len();
+    given.partly = rows.len().saturating_sub(known);
+    // The rules of a file's name say nothing about what a prompt does with it.
+    given.text = unnamed(&given.text);
     if !given.kept_back.is_empty() {
         let n = given.kept_back.len();
         given.text += &format!("\n{n} more changed files are not shown.\n");
@@ -273,8 +320,9 @@ pub fn staged(root: &Path, amend: bool) -> Result<Given, String> {
     // A repository without a commit has none to show.
     let recent = repo::line(root, &log).unwrap_or_default();
     let text = format!(
-        "Branch: {}\n\nRecent commits:\n{recent}\n\n{}",
+        "Branch: {}\n\nRecent commits:\n{}\n\n{}",
         branch.unwrap_or_else(|| "none".into()),
+        unnamed(&recent),
         given.text
     );
     Ok(Given { text, ..given })
@@ -300,7 +348,8 @@ pub fn branch(root: &Path, base: &str) -> Result<Given, String> {
         end -= 1;
     }
     let given = changes(root, &[&since, "HEAD"])?;
-    let text = format!("Commits:\n{}\n\n{}", &commits[..end], given.text);
+    let commits = unnamed(&commits[..end]);
+    let text = format!("Commits:\n{commits}\n\n{}", given.text);
     Ok(Given { text, ..given })
 }
 
@@ -382,6 +431,32 @@ mod tests {
             assert!(!given.text.contains(part), "{part}\n{}", given.text);
         }
         assert_eq!(given.kept_back, [".env", "build/out", "a.rs"]);
+        // The long one and the binary one.
+        assert_eq!(given.partly, 2);
+    }
+
+    #[test]
+    fn a_folder_in_the_place_of_a_file_shows_nothing_that_is_kept_back() {
+        let temp = repository();
+        let root = temp.path();
+        fs::write(root.join("conf"), "old\n").unwrap();
+        fs::write(root.join("link"), "plain\n").unwrap();
+        git(root, &["add", "."]);
+        commit(root, "One");
+        fs::remove_file(root.join("conf")).unwrap();
+        fs::create_dir(root.join("conf")).unwrap();
+        fs::write(root.join("conf/.env"), "PASSWORD=NAMED\n").unwrap();
+        fs::remove_file(root.join("link")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", root.join("link")).unwrap();
+        let key = format!("glpat-{}\n", "Z9".repeat(10));
+        fs::write(root.join("z"), key).unwrap();
+        git(root, &["add", "-A"]);
+        let given = staged(root, false).unwrap();
+        assert!(!given.text.contains("NAMED"), "{}", given.text);
+        assert!(given.text.contains("-plain") && given.text.contains("+elsewhere"));
+        // A file with two parts does not shift the names after it.
+        assert_eq!(given.kept_back, ["conf/.env", "z"]);
+        assert_eq!(given.partly, 1);
     }
 
     #[test]

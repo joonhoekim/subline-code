@@ -10,6 +10,7 @@ use crate::{
         staging::files,
     },
     changes::commit::{Snapshot, State},
+    instructions::draft::Drafting,
     sessions::clean,
     theme, tree,
     ui::{Layout, cut, label, paint, row, strip},
@@ -197,7 +198,13 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
     let mut say = |f: &mut Frame, text: &str, ink: Color| {
         let text = Paragraph::new(text.fg(ink)).wrap(Wrap { trim: true });
         // Leave a row for the list where there is more than one.
-        let most = if rest.height > 1 { rest.height - 1 } else { 1 };
+        // A question whom to give the code has to be there in full.
+        let asks = matches!(desk.drafting, Drafting::Told { .. });
+        let most = if rest.height > 1 && !asks {
+            rest.height - 1
+        } else {
+            rest.height
+        };
         let height = (text.line_count(rest.width) as u16)
             .min(most)
             .min(rest.height);

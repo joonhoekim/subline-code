@@ -490,6 +490,11 @@ impl Settings {
         self.approved.get(key).is_some_and(|t| t == text)
     }
 
+    /// Whether the user agreed to any text under this key.
+    pub fn answered(&self, key: &str) -> bool {
+        self.approved.contains_key(key)
+    }
+
     /// An error when a file of the user's cannot be read at all. An agent that
     /// started then would lose what the file says it may do.
     pub fn readable(&self) -> Result<(), String> {

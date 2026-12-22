@@ -47,6 +47,9 @@ pub enum Field {
     Body,
 }
 
+/// The title and the description exactly as they stand there.
+pub type Written = (String, String);
+
 pub struct Composer {
     what: What,
     place: Place,
@@ -66,8 +69,10 @@ pub struct Composer {
     focus: Field,
     error: Option<String>,
     drafting: Drafting,
-    /// The text before a draft took its place, and that draft.
-    replaced: Option<(Text, Text)>,
+    /// The branch to merge into when the draft began.
+    against: String,
+    /// Title and description before a draft took their place, and that draft.
+    replaced: Option<(Written, Written)>,
 }
 
 impl Composer {
@@ -124,6 +129,7 @@ impl Composer {
             error: sent.then(|| "This was sent, but no answer came. Look for it first".into()),
             what,
             drafting: Drafting::Off,
+            against: String::new(),
             replaced: None,
         }
     }
@@ -149,24 +155,28 @@ impl Composer {
 
     fn show(&mut self, title: &str, body: &str) {
         self.title = clean(title).as_str().into();
-        let mut area = TextArea::from(body.lines());
+        let mut area = TextArea::from(body.split('\n'));
         area.set_wrap_mode(WrapMode::WordOrGlyph);
         area.set_cursor_line_style(Style::default());
         area.set_placeholder_text("Markdown");
         self.body = area;
     }
 
+    pub fn written(&self) -> Written {
+        (self.title.to_string(), self.body.lines().join("\n"))
+    }
+
     fn place(&mut self, draft: &str) {
-        let before = self.text();
+        let before = self.written();
         let (title, body) = draft::title_and_body(draft);
         self.show(&title, &body);
-        self.replaced = Some((before, self.text()));
+        self.replaced = Some((before, self.written()));
     }
 
     /// The text the user had, while the draft stands there unchanged.
-    fn before(&self) -> Option<&Text> {
+    fn before(&self) -> Option<&Written> {
         let (before, draft) = self.replaced.as_ref()?;
-        (*draft == self.text()).then_some(before)
+        (*draft == self.written()).then_some(before)
     }
 
     /// Start a draft, agree to one, stop it, use it or take it back.
@@ -180,7 +190,7 @@ impl Composer {
             return;
         }
         if let Some(before) = self.before().cloned() {
-            self.show(&before.title, &before.body);
+            self.show(&before.0, &before.1);
             (self.replaced, self.drafting) = (None, Drafting::Off);
             return;
         }
@@ -193,6 +203,7 @@ impl Composer {
             .map(|w| &w.tree.project);
         let project = project.next().unwrap_or(root).clone();
         let written = self.both();
+        self.against = self.base.trim().to_owned();
         let repo = &proposal.client.repo;
         let run = Run::start(draft::Order {
             root: root.clone(),
@@ -203,7 +214,7 @@ impl Composer {
             what: draft::What::Pull {
                 host: repo.host.clone(),
                 path: repo.path.clone(),
-                base: self.base.trim().to_owned(),
+                base: self.against.clone(),
                 written: written.clone(),
             },
         });
@@ -274,6 +285,7 @@ impl Composer {
             focus: self.focus,
             error: None,
             drafting: mem::take(&mut self.drafting),
+            against: mem::take(&mut self.against),
             replaced: self.replaced.take(),
         }
     }
@@ -480,8 +492,13 @@ impl Overlay for Composer {
                 None => p.gold,
             };
             let lines = ui::wrap(text, usize::from(area.width).max(1));
-            // It covers the end of the text only as far as it needs to.
-            let count = (lines.len() as u16).min(body.height + 1);
+            // It covers the end of the text only as far as it needs to. The
+            // question whom to give the code has to be there in full.
+            let room = match self.drafting {
+                Drafting::Told { .. } => area.height - 2,
+                _ => body.height + 1,
+            };
+            let count = (lines.len() as u16).min(room);
             let place = Rect {
                 y: notice.bottom() - count,
                 height: count,
@@ -549,6 +566,11 @@ impl Overlay for Composer {
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
         if !self.drafting.runs() {
             return None;
+        }
+        if self.base.trim() != self.against {
+            let text = "The branch to merge into is another one now. Draft again";
+            self.drafting = Drafting::Failed(text.into());
+            return Some(Flow::Stay);
         }
         let now = self.both();
         if let Some(text) = self.drafting.poll(&now)? {

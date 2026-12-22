@@ -168,7 +168,7 @@ fn wait<T>(
             Some(stop) if stop.load(Ordering::Relaxed) => {
                 return Err(Failure::Other("Stopped".into()));
             }
-            Some(_) => left.min(Duration::from_millis(50)),
+            Some(_) => left.min(Duration::from_millis(20)),
             None => left,
         };
         match parts.recv_timeout(step) {
