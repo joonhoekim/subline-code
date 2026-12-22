@@ -1,4 +1,5 @@
 //! `slc open` against a window that runs in a session of a private daemon.
+mod support;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -104,7 +105,7 @@ fn a_command_opens_a_file_in_the_window_and_the_socket_goes_with_it() {
     let mut desk = Desk::new();
     let daemon = desk.command("subline-terminald").spawn().unwrap();
     desk.daemon = Some(daemon);
-    until(|| desk.base.join("daemon.sock").exists());
+    support::await_daemon(&desk.base);
     fs::create_dir(desk.base.join("runtime")).unwrap();
     let slc = env!("CARGO_BIN_EXE_subline-code");
     let repo = desk.base.join("repo");

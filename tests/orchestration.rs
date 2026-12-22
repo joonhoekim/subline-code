@@ -103,8 +103,7 @@ fn a_report_hands_the_same_live_tab_to_the_lead_after_worker_exit() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     browser_fonts(root);
-    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    let _daemon = daemon(root);
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let start_url = format!("http://{}/start", server.local_addr().unwrap());
     // Chromium resolves *.localhost to loopback, outside the local-only host list.
@@ -489,8 +488,7 @@ fn readiness_and_follow_up_require_acceptance() {
 fn follow_up_context_shares_the_accepted_report_without_the_old_mail() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    let _daemon = daemon(root);
     ok(root, &["task", "new", "First change"]);
     ok(
         root,
@@ -553,8 +551,7 @@ fn review_preview_is_explicit_and_retirement_does_not_imply_exit() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    let _daemon = daemon(root);
     let url = "https://staging.example.test:4321/review?a=1&b=two#item";
     let opener = root.join(if cfg!(target_os = "macos") {
         "open"
@@ -632,8 +629,7 @@ echo done > after-stop"#,
 fn two_disposable_sessions_share_a_worktree_and_receive_different_answers() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    let _daemon = daemon(root);
     fs::write(
         root.join("worker.sh"),
         r#"set -eu
@@ -738,8 +734,7 @@ while [ ! -e allow-exit ]; do sleep 0.05; done
 fn workers_delegate_recursively_while_the_lead_answers_and_reviews() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let _daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    let _daemon = daemon(root);
     fs::write(root.join("delegate.sh"), r#"set -eu
 s=$SUBLINE_CODE_BIN
 level=$1

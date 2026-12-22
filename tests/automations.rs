@@ -1,5 +1,6 @@
 //! Automations from the command line, with private folders and, where a run
 //! starts, a private daemon.
+mod support;
 use serde_json::Value;
 use std::{
     fs,
@@ -49,7 +50,7 @@ impl Desk {
     fn with_daemon() -> Self {
         let mut desk = Self::new();
         desk.daemon = Some(desk.command("subline-terminald").spawn().unwrap());
-        until("daemon", || desk.base.join("daemon.sock").exists());
+        support::await_daemon(&desk.base);
         desk
     }
 

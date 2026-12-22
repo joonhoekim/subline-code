@@ -64,8 +64,21 @@ pub fn until(mut test: impl FnMut() -> bool) {
 /// A private daemon, ready to answer.
 pub fn daemon(root: &Path) -> Daemon {
     let daemon = Daemon(isolated(root, "subline-terminald").spawn().unwrap());
-    until(|| root.join("daemon.sock").exists());
+    await_daemon(root);
     daemon
+}
+
+/// Until the daemon of `root` answers. Its socket is there before it listens,
+/// and a client that connects then is refused.
+pub fn await_daemon(root: &Path) {
+    until(|| {
+        wire::Stream::connect(root.join("daemon.sock")).is_ok_and(|mut s| {
+            let version = wire::VERSION;
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let hello = wire::write(&mut s, &Request::Hello { version });
+            hello.is_ok() && matches!(wire::read(&mut s), Ok(Some(Notice::Hello { .. })))
+        })
+    });
 }
 
 pub fn connect(root: &Path) -> wire::Stream {
@@ -217,13 +230,7 @@ pub fn hot_restart(root: &Path) {
     while let Ok(Some(notice)) = wire::read::<Notice>(&mut socket) {
         assert!(!matches!(notice, Notice::Error(_)), "{notice:?}");
     }
-    until(|| {
-        wire::Stream::connect(root.join("daemon.sock")).is_ok_and(|mut s| {
-            let version = wire::VERSION;
-            let hello = wire::write(&mut s, &Request::Hello { version });
-            hello.is_ok() && matches!(wire::read(&mut s), Ok(Some(Notice::Hello { .. })))
-        })
-    });
+    await_daemon(root);
 }
 
 /// What an agent's hook does: it holds a request until somebody answers.

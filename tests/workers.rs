@@ -743,3 +743,14 @@ fn a_status_somebody_set_by_command_does_not_stand_in_for_a_hook() {
     );
     fs::write(root.join("done-lead"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_private_daemon_is_awaited_until_it_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The file alone, as between the daemon's bind and its listen.
+    drop(std::os::unix::net::UnixListener::bind(root.join("daemon.sock")).unwrap());
+    let _daemon = daemon(root);
+    assert!(sessions(root).is_empty());
+}
