@@ -34,7 +34,9 @@ pub mod command {
 use crate::{
     add, catalog, context_menu, dock, editor, find,
     live::{self, Live},
-    overlay, panes, picker, pointer, quick_open, registry, saved,
+    overlay, panes, picker, pointer,
+    project_settings::Stores,
+    quick_open, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -75,6 +77,8 @@ pub enum Action {
     QuickOpen(quick_open::Choice),
     Input(add::Field),
     Existing(bool),
+    /// One of the choices a dialog offers, by position.
+    Choice(usize),
     Submit,
     Cancel,
 }
@@ -108,6 +112,7 @@ pub struct App {
     pub edit: Option<editor::Request>,
     pub find: Option<find::Find>,
     pub shared: bool,
+    pub stores: Stores,
     pub interrupted: bool,
     pub interrupted_session: Option<u64>,
     pub focus_session: Option<u64>,
@@ -129,7 +134,9 @@ pub struct App {
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
-    pub starting: Option<Receiver<io::Result<u64>>>,
+    /// Opens as a tab before the pending one does.
+    pub beside: Option<u64>,
+    pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diff: Vec<String>,
     pub layout: ui::Layout,
@@ -169,6 +176,7 @@ impl App {
             edit: None,
             find: None,
             shared,
+            stores: Stores::user(),
             interrupted: false,
             interrupted_session: None,
             focus_session: None,
@@ -190,6 +198,7 @@ impl App {
             live: Live::default(),
             attached: false,
             pending: None,
+            beside: None,
             starting: None,
             preview_at: Instant::now(),
             diff: vec![],
@@ -249,6 +258,7 @@ impl App {
             | Action::QuickOpen(_)
             | Action::Input(_)
             | Action::Existing(_)
+            | Action::Choice(_)
             | Action::Submit
             | Action::Cancel => {}
         }

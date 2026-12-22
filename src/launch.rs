@@ -60,6 +60,12 @@ pub fn launch(
             && !v.starts_with(b"SUBLINE_TERMINAL_SESSION=")
             && !v.starts_with(b"SUBLINE_TERMINAL_REMOTE=")
     });
+    let project = crate::projects::direct(std::slice::from_ref(&root))
+        .into_iter()
+        .find(|tree| root.starts_with(&tree.root))
+        .map_or_else(|| root.clone(), |tree| tree.project);
+    let settings = crate::project_settings::Stores::user().load(&project);
+    sessions::replace_vars(&mut vars, &settings.environment());
     for name in ["SUBLINE_CODE_BROWSER", "SUBLINE_CODE_BROWSER_HEADLESS"] {
         if let Some(value) = env::var_os(name) {
             let mut setting = format!("{name}=").into_bytes();

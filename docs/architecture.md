@@ -37,6 +37,9 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/background.rs`, `src/state_file.rs`, `src/settings.rs` | Background readers, private files and preferences |
 | `src/catalog.rs`, `src/registry.rs`, `src/discovery.rs` | Shared project membership, change detection and Git discovery |
 | `src/files.rs`, `src/files/`, `src/quick_open.rs`, `src/search.rs`, `src/find.rs` | File tree, previews, opening files by name, searching their contents and finding text in a page |
+| `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
+| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
+| `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |

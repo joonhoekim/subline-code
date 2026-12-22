@@ -6,6 +6,7 @@ mod open;
 mod ports;
 mod project;
 mod task;
+mod terminal;
 mod usage;
 mod worker;
 mod worktree;
