@@ -78,7 +78,7 @@ A leading `~` marks a state inferred from a notification, recent output from a r
 
 Click a project heading to fold or expand it. Click **+** on that heading to create a worktree for the project, or press `w` for the active project. The button in the tab bar still creates a shell.
 
-![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
+![New worktree with a branch name, starting revision, suggested folder and agent](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
 2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
