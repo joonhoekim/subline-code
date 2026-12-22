@@ -34,6 +34,7 @@ mod tree;
 mod ui;
 mod usage;
 mod viewport;
+mod widgets;
 mod workspace;
 
 use crossterm::{
@@ -615,8 +616,8 @@ impl App {
                 if !self.paths.contains(project) {
                     return Err("This repository is listed through its parent folder".into());
                 }
-                let prompt = catalog::Prompt::Remove(project.clone());
-                self.overlay.open(prompt);
+                let ask = catalog::ask_to_remove(self, project.clone());
+                self.overlay.open(ask);
             }
             Action::Add(i) => {
                 let project = &self.trees[i].tree;

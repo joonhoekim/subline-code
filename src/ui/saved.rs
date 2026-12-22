@@ -140,9 +140,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
             format!("⌕ {hint}").fg(palette.mint),
         );
         let capacity = (area.height as usize - 2) / 2;
-        let first = browser
-            .view
-            .layout(browser.entries.len(), capacity, browser.index);
+        let first = browser.list.first(browser.entries.len(), capacity);
         for (n, (index, item)) in browser
             .entries
             .iter()
@@ -152,7 +150,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
             .enumerate()
         {
             let r = Rect::new(area.x, area.y + 1 + 2 * n as u16, area.width, 2);
-            let selected = browser.index == index;
+            let selected = browser.list.index == index;
             if selected {
                 paint(f, r, palette.selected);
             }

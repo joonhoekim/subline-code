@@ -1,4 +1,4 @@
-//! Adding folders to the shared project list and removing them.
+//! Adding folders to the shared project list.
 use super::*;
 use crate::{
     catalog::Prompt,
@@ -6,7 +6,7 @@ use crate::{
 };
 use unicode_width::UnicodeWidthChar;
 
-fn tail(text: &str, width: u16) -> String {
+pub(super) fn tail(text: &str, width: u16) -> String {
     let mut remaining = usize::from(width);
     let mut from = text.len();
     for (i, c) in text.char_indices().rev() {
@@ -56,50 +56,6 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                     .indicators
                     .progress(strip(r, 2), "Adding repositories…", palette.mint);
             row(f, r, 2, line);
-        }
-        Prompt::Remove(path) => {
-            let grouped = app
-                .trees
-                .iter()
-                .any(|w| w.tree.project == *path && w.tree.folder.is_some());
-            row(
-                f,
-                r,
-                0,
-                if grouped {
-                    "Remove separate registration?"
-                } else {
-                    "Remove project from all windows?"
-                }
-                .fg(palette.mint)
-                .bold(),
-            );
-            row(
-                f,
-                r,
-                2,
-                if grouped {
-                    "Still visible under its parent folder."
-                } else {
-                    "Files and sessions stay available."
-                }
-                .fg(palette.muted),
-            );
-            row(
-                f,
-                r,
-                3,
-                tail(&clean(&path.to_string_lossy()), r.width).fg(palette.text),
-            );
-            layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
-            layout.shortcut(
-                f,
-                cut(bar, bar.width - 14, 14),
-                "Enter",
-                "Remove",
-                true,
-                Action::Submit,
-            );
         }
         Prompt::Open(p) => {
             let title = match p.view {
@@ -152,7 +108,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                               name: String,
                               color: Color| {
                 let area = strip(r, 3 + (i - start) as u16);
-                let selected = i == p.index;
+                let selected = i == p.list.index;
                 if selected {
                     paint(f, area, palette.selected);
                 }
@@ -209,7 +165,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                         ]),
                     );
                     if !p.folders.is_empty() {
-                        let pos = format!("{}/{}", p.index + 1, p.folders.len());
+                        let pos = format!("{}/{}", p.list.index + 1, p.folders.len());
                         row(
                             f,
                             note,
@@ -241,9 +197,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, app: &App, prompt: &Promp
                     };
                     row(f, r, 3, hint.fg(palette.muted));
                     paint(f, input, palette.base);
-                    let value = tail(text, input.width - 1);
-                    f.set_cursor_position((input.x + value.width() as u16, input.y));
-                    row(f, input, 0, value.fg(palette.text));
+                    text.draw(f, input, true, palette.text);
                     if create {
                         row(
                             f,

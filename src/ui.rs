@@ -176,7 +176,7 @@ impl Layout {
             .find(|(r, _)| r.contains(p))
             .map(|(_, pane)| *pane)
     }
-    fn add(&mut self, a: Rect, action: Action) {
+    pub fn add(&mut self, a: Rect, action: Action) {
         self.targets.push((a, action))
     }
 }
@@ -198,6 +198,7 @@ pub(crate) use controls::Feedback;
 use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
+pub(crate) mod confirm;
 mod help;
 pub(crate) mod projects;
 pub(crate) mod saved;

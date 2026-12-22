@@ -1,14 +1,15 @@
 //! Shared project membership, with selection and tabs owned by the window.
 use crate::{
-    Action, App, discovery,
+    App, discovery,
     overlay::{Flow, Overlay},
     picker::{Outcome, Picker},
     projects::{self, Tree},
     registry,
     sessions::clean,
     ui::{self, Layout},
+    widgets::Confirm,
 };
-use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, MouseButton, MouseEventKind};
 use ratatui::Frame;
 use std::{
     collections::BTreeSet,
@@ -20,7 +21,6 @@ use std::{
 
 pub enum Prompt {
     Open(Picker),
-    Remove(PathBuf),
     Importing(
         mpsc::Receiver<io::Result<(Vec<PathBuf>, Vec<Tree>)>>,
         PathBuf,
@@ -107,6 +107,37 @@ impl App {
     }
 }
 
+pub fn ask_to_remove(app: &App, path: PathBuf) -> Confirm {
+    let grouped = app
+        .trees
+        .iter()
+        .any(|w| w.tree.project == path && w.tree.folder.is_some());
+    let (title, note) = if grouped {
+        (
+            "Remove separate registration?",
+            "Still visible under its parent folder.",
+        )
+    } else {
+        (
+            "Remove project from all windows?",
+            "Files and sessions stay available.",
+        )
+    };
+    Confirm {
+        title: title.into(),
+        note: note.into(),
+        items: vec![path.to_string_lossy().into()],
+        button: "Remove",
+        run: Box::new(move |_| {
+            let paths = registry::remove(&path).map_err(|e| clean(&e.to_string()))?;
+            Ok(Flow::then(move |app| {
+                app.replace_catalog(paths.clone(), projects::registered(&paths))?;
+                Ok(true)
+            }))
+        }),
+    }
+}
+
 impl Overlay for Prompt {
     fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
         ui::projects::draw(f, layout, app, self);
@@ -136,7 +167,7 @@ impl Overlay for Prompt {
             Prompt::Open(picker) => match picker.event(event, hit, visible)? {
                 Outcome::Cancel => return Ok(Flow::Close),
                 Outcome::Stay => return Ok(Flow::Stay),
-                Outcome::Add(path) => (registry::add_folder(&path), Some(path)),
+                Outcome::Add(path) => (registry::add_folder(&path), path),
                 Outcome::Import(selected) => {
                     let first = selected[0].clone();
                     let (send, rx) = mpsc::channel();
@@ -150,31 +181,11 @@ impl Overlay for Prompt {
                     return Ok(Flow::Stay);
                 }
             },
-            Prompt::Remove(path) => {
-                let action = match event {
-                    Event::Key(k)
-                        if k.code == KeyCode::Esc
-                            || (k.code == KeyCode::Char('c')
-                                && k.modifiers.contains(KeyModifiers::CONTROL)) =>
-                    {
-                        Some(Action::Cancel)
-                    }
-                    Event::Key(k) if k.code == KeyCode::Enter => Some(Action::Submit),
-                    _ => hit,
-                };
-                match action {
-                    Some(Action::Cancel) => return Ok(Flow::Close),
-                    Some(Action::Submit) => (registry::remove(path), None),
-                    _ => return Ok(Flow::Stay),
-                }
-            }
         };
         let paths = paths.map_err(|e| clean(&e.to_string()))?;
         Ok(Flow::then(move |app| {
             app.replace_catalog(paths.clone(), projects::registered(&paths))?;
-            if let Some(path) = preferred
-                && let Some(i) = app.index_at(&path)
-            {
+            if let Some(i) = app.index_at(&preferred) {
                 app.switch(i)?
             }
             Ok(true)
@@ -205,7 +216,6 @@ impl Overlay for Prompt {
                     Ok(true)
                 }))
             }
-            Prompt::Remove(_) => None,
         }
     }
 

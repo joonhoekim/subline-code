@@ -1,5 +1,9 @@
 //! Directory navigation and cancellable Git discovery for the shared project list.
-use crate::{Action, discovery, sessions::clean};
+use crate::{
+    Action, discovery,
+    sessions::clean,
+    widgets::{List, Refused, TextField},
+};
 use crossterm::event::{Event, KeyCode as Key, KeyModifiers, MouseButton, MouseEventKind};
 use std::{
     env, fs, io,
@@ -43,8 +47,8 @@ impl Drop for Scan {
 
 pub enum View {
     Folders,
-    Edit(String),
-    NewFolder(String),
+    Edit(TextField),
+    NewFolder(TextField),
     Searching(Scan),
     Review(Vec<Choice>),
 }
@@ -53,8 +57,7 @@ pub struct Picker {
     pub folder: PathBuf,
     pub folders: Vec<PathBuf>,
     pub view: View,
-    pub index: usize,
-    viewport: crate::viewport::Viewport,
+    pub list: List,
     pub hidden: bool,
 }
 
@@ -63,6 +66,13 @@ pub enum Outcome {
     Add(PathBuf),
     Import(Vec<PathBuf>),
     Stay,
+}
+
+fn refused(reason: Refused) -> String {
+    match reason {
+        Refused::Control => "Enter one folder path".into(),
+        Refused::TooLong => "Input is too long".into(),
+    }
 }
 
 fn home() -> io::Result<PathBuf> {
@@ -76,8 +86,7 @@ impl Picker {
         let mut picker = Self {
             folder: PathBuf::new(),
             folders: Vec::new(),
-            index: 0,
-            viewport: Default::default(),
+            list: List::default(),
             hidden: false,
             view: View::Folders,
         };
@@ -98,8 +107,8 @@ impl Picker {
             .map(|entry| entry.path())
             .collect();
         rows.sort_by_cached_key(|p| p.file_name().unwrap().to_string_lossy().to_lowercase());
-        self.index = rows.iter().position(|p| *p == self.folder).unwrap_or(0);
-        self.viewport = Default::default();
+        let from = rows.iter().position(|p| *p == self.folder);
+        self.list.reset(from.unwrap_or(0));
         self.folder = path;
         self.folders = rows;
         self.view = View::Folders;
@@ -141,8 +150,7 @@ impl Picker {
                 })
                 .collect(),
         );
-        self.index = 0;
-        self.viewport = Default::default();
+        self.list.reset(0);
         Ok(true)
     }
 
@@ -155,15 +163,7 @@ impl Picker {
     }
 
     pub fn first(&self, visible: usize) -> usize {
-        self.viewport.layout(self.len(), visible, self.index)
-    }
-
-    fn move_by(&mut self, delta: isize) {
-        self.viewport.follow();
-        self.index = self
-            .index
-            .saturating_add_signed(delta)
-            .min(self.len().saturating_sub(1));
+        self.list.first(self.len(), visible)
     }
 
     fn edit(&mut self, input: &str) -> Result<(), String> {
@@ -173,18 +173,14 @@ impl Picker {
         ) {
             return Ok(());
         }
-        if input.chars().any(char::is_control) || input.len() > 4096 {
-            return Err("Enter one folder path".into());
-        }
-        if let View::Edit(text) | View::NewFolder(text) = &mut self.view {
-            if text.len() + input.len() > 4096 {
-                return Err("Input is too long".into());
-            }
-            text.push_str(input)
-        } else {
-            self.view = View::Edit(input.into());
-        }
-        Ok(())
+        // Typing in the folder list starts a path.
+        let mut new = TextField::default();
+        let (View::Edit(text) | View::NewFolder(text)) = &mut self.view else {
+            new.insert(input).map_err(refused)?;
+            self.view = View::Edit(new);
+            return Ok(());
+        };
+        text.insert(input).map_err(refused)
     }
 
     pub fn event(
@@ -195,7 +191,7 @@ impl Picker {
     ) -> Result<Outcome, String> {
         use Command::*;
         use Outcome::*;
-        let visible = visible.max(1);
+        let count = self.len();
         let action = match event {
             Event::Mouse(m) => match m.kind {
                 MouseEventKind::Down(MouseButton::Left) => hit,
@@ -205,7 +201,7 @@ impl Picker {
                     } else {
                         3
                     };
-                    self.viewport.scroll(delta);
+                    self.list.scroll(delta);
                     None
                 }
                 _ => None,
@@ -218,53 +214,16 @@ impl Picker {
                 Key::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(Cancel),
                 Key::Esc => Some(Action::Picker(Back)),
                 Key::Enter if matches!(self.view, View::Folders) => {
-                    Some(Action::Picker(Row(self.index)))
+                    Some(Action::Picker(Row(self.list.index)))
                 }
                 Key::Enter => Some(Action::Submit),
-                key if matches!(self.view, View::Edit(_) | View::NewFolder(_)) => {
-                    let (View::Edit(text) | View::NewFolder(text)) = &mut self.view else {
-                        unreachable!()
-                    };
-                    match key {
-                        Key::Backspace => {
-                            text.pop();
-                        }
-                        Key::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                            text.clear()
-                        }
-                        Key::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                            self.edit(&c.to_string())?
-                        }
-                        _ => (),
-                    }
+                _ if let View::Edit(text) | View::NewFolder(text) = &mut self.view => {
+                    text.key(&k).map_err(refused)?;
                     None
                 }
-                Key::Up => {
-                    self.move_by(-1);
-                    None
-                }
-                Key::Down => {
-                    self.move_by(1);
-                    None
-                }
-                Key::PageUp => {
-                    self.move_by(-(visible as isize));
-                    None
-                }
-                Key::PageDown => {
-                    self.move_by(visible as isize);
-                    None
-                }
-                Key::Home => {
-                    self.move_by(isize::MIN);
-                    None
-                }
-                Key::End => {
-                    self.move_by(isize::MAX);
-                    None
-                }
+                _ if self.list.key(&k, count, visible) => None,
                 Key::Left | Key::Backspace => Some(Action::Picker(Up)),
-                Key::Right | Key::Char(' ') => Some(Action::Picker(Row(self.index))),
+                Key::Right | Key::Char(' ') => Some(Action::Picker(Row(self.list.index))),
                 Key::Char('a') if matches!(self.view, View::Review(_)) => Some(Action::Picker(All)),
                 Key::Char('a') => Some(Action::Submit),
                 Key::Char('n') => Some(Action::Picker(NewFolder)),
@@ -285,7 +244,7 @@ impl Picker {
             (Some(Action::Picker(Back)), View::Folders) => return Ok(Cancel),
             (Some(Action::Picker(Back | Up)), view) if !matches!(view, View::Folders) => {
                 self.view = View::Folders;
-                self.move_by(0);
+                self.list.step(0, self.folders.len());
                 return Ok(Stay);
             }
             (Some(Action::Submit), View::Folders) => return Ok(Add(self.folder.clone())),
@@ -301,17 +260,14 @@ impl Picker {
                 return Ok(Import(paths));
             }
             (Some(Action::Picker(NewFolder)), View::Folders) => {
-                self.view = View::NewFolder(String::new());
+                self.view = View::NewFolder(TextField::default());
                 None
             }
             (Some(Action::Submit), View::NewFolder(name)) => {
-                if name.trim().is_empty()
-                    || matches!(name.as_str(), "." | "..")
-                    || name.contains('/')
-                {
+                if name.trim().is_empty() || matches!(&**name, "." | "..") || name.contains('/') {
                     return Err("Enter a single folder name".into());
                 }
-                let path = self.folder.join(name);
+                let path = self.folder.join(&**name);
                 fs::create_dir(&path).map_err(|e| match e.kind() {
                     io::ErrorKind::AlreadyExists => "That name is already in use".into(),
                     _ => format!("Cannot create folder · {e}"),
@@ -322,13 +278,13 @@ impl Picker {
                 return Ok(Add(path));
             }
             (Some(Action::Submit), View::Edit(text)) => {
-                let path = match text.as_str() {
+                let path = match &**text {
                     "" => return Err("Enter a folder path".into()),
                     "~" => home().map_err(|e| e.to_string())?,
                     _ if text.starts_with("~/") => {
                         home().map_err(|e| e.to_string())?.join(&text[2..])
                     }
-                    _ => self.folder.join(text),
+                    _ => self.folder.join(&**text),
                 };
                 Some(path)
             }
@@ -349,7 +305,7 @@ impl Picker {
             }
             (Some(Action::Picker(Row(i))), View::Review(rows)) => {
                 if let Some(row) = rows.get_mut(i) {
-                    self.index = i;
+                    self.list.index = i;
                     if !row.registered {
                         row.checked = !row.checked;
                     }

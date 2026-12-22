@@ -1,7 +1,6 @@
 //! The form for a new or existing worktree.
-use super::*;
+use super::{projects::tail, *};
 use crate::add::{Field, Form};
-use unicode_width::UnicodeWidthChar;
 
 pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     let a = f.area();
@@ -53,20 +52,19 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         clean(&request.target().to_string_lossy())
     };
     let base = format!("HEAD · {}", clean(&request.source.branch));
-    let mut cursor = None;
     for (i, (field, title, value, hint)) in [
         (
             Field::Branch,
             "Branch",
-            request.branch.as_str(),
+            &request.branch,
             if request.existing {
                 "Local branch name"
             } else {
                 "feature/search"
             },
         ),
-        (Field::Base, "From", request.base.as_str(), base.as_str()),
-        (Field::Path, "Folder", request.path.as_str(), path.as_str()),
+        (Field::Base, "From", &request.base, base.as_str()),
+        (Field::Path, "Folder", &request.path, path.as_str()),
     ]
     .into_iter()
     .enumerate()
@@ -86,45 +84,17 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         let box_area = cut(r, 9, r.width - 9);
         paint(f, box_area, if focus { palette.rule } else { palette.base });
         let slot = inset(box_area, 1, 0);
-        let limit = slot.width as usize;
-        let before = if focus { &value[..form.cursor] } else { value };
-        let mut prefix = before;
-        let mut shift = 0;
-        let mut n = prefix.width();
-        while n >= limit {
-            let Some(c) = prefix.chars().next() else {
-                break;
-            };
-            shift += c.len_utf8();
-            prefix = &before[shift..];
-            n = n.saturating_sub(c.width().unwrap_or(0));
-        }
-        if focus {
-            cursor = Some((slot.x + n as u16, slot.y))
-        }
         if value.is_empty() {
-            if field == Field::Path && hint.width() > limit {
-                let mut remaining = limit - 1;
-                let mut text = &hint[hint.len()..];
-                for (j, ch) in hint.char_indices().rev() {
-                    let width = ch.width().unwrap_or(0);
-                    if width > remaining {
-                        break;
-                    }
-                    remaining -= width;
-                    text = &hint[j..];
-                }
-                row(f, slot, 0, format!("…{text}").fg(palette.muted))
+            let limit = slot.width;
+            let hint = if field == Field::Path && hint.width() > usize::from(limit) {
+                format!("…{}", tail(hint, limit - 1))
             } else {
-                row(f, slot, 0, hint.to_owned().fg(palette.muted))
-            }
-        } else {
-            row(f, slot, 0, value[shift..].to_owned().fg(palette.text))
+                hint.to_owned()
+            };
+            row(f, slot, 0, hint.fg(palette.muted));
         }
+        value.draw(f, slot, focus, palette.text);
         layout.add(r, Action::Input(field));
-    }
-    if let Some(p) = cursor {
-        f.set_cursor_position(p)
     }
     let message = Rect::new(
         inner.x,

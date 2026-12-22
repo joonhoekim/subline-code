@@ -5,6 +5,7 @@ use crate::{
     projects::Tree,
     sessions::clean,
     ui::{self, Layout},
+    widgets::{Edit, Refused, TextField},
 };
 use crossterm::event::{
     Event, KeyCode as Key, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -22,26 +23,26 @@ pub enum Field {
 #[derive(Clone)]
 pub struct Request {
     pub source: Tree,
-    pub branch: String,
-    pub base: String,
+    pub branch: TextField,
+    pub base: TextField,
     pub existing: bool,
-    pub path: String,
+    pub path: TextField,
 }
 
 impl Request {
     pub fn new(source: Tree) -> Self {
         Self {
             source,
-            branch: String::new(),
-            base: String::new(),
+            branch: Default::default(),
+            base: Default::default(),
             existing: false,
-            path: String::new(),
+            path: Default::default(),
         }
     }
 
     pub fn target(&self) -> PathBuf {
         if !self.path.is_empty() {
-            return self.source.root.join(&self.path);
+            return self.source.root.join(&*self.path);
         }
         let mut name = self
             .source
@@ -59,7 +60,7 @@ impl Request {
         } else if self.base.is_empty() {
             Some("HEAD")
         } else {
-            Some(self.base.as_str())
+            Some(&*self.base)
         };
         create::create(&self.source.root, &self.branch, base, &self.target())
     }
@@ -68,7 +69,6 @@ impl Request {
 pub struct Form {
     pub request: Request,
     pub field: Field,
-    pub cursor: usize,
     pub error: Option<String>,
     job: Option<mpsc::Receiver<Result<PathBuf, String>>>,
 }
@@ -78,7 +78,6 @@ impl Form {
         Self {
             request: Request::new(tree),
             field: Field::Branch,
-            cursor: 0,
             error: None,
             job: None,
         }
@@ -114,7 +113,7 @@ impl Form {
     }
     pub fn focus(&mut self, field: Field) {
         self.field = field;
-        self.cursor = self.text().len();
+        self.input().move_to_end();
     }
     pub fn step(&mut self, forward: bool) {
         use Field::*;
@@ -126,51 +125,19 @@ impl Form {
         };
         self.focus(next);
     }
-    pub fn text(&self) -> &str {
+    fn input(&mut self) -> &mut TextField {
         match self.field {
-            Field::Branch => &self.request.branch,
-            Field::Base => &self.request.base,
-            Field::Path => &self.request.path,
-        }
-    }
-    pub fn edit(&mut self, key: crossterm::event::KeyCode, ctrl: bool) {
-        use crossterm::event::KeyCode::*;
-        let prev = self.text()[..self.cursor]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let next = self.text()[self.cursor..]
-            .chars()
-            .next()
-            .map_or(self.cursor, |c| self.cursor + c.len_utf8());
-        match key {
-            Left => self.cursor = prev,
-            Right => self.cursor = next,
-            Home => self.cursor = 0,
-            End => self.cursor = self.text().len(),
-            Backspace => self.replace(prev, self.cursor, ""),
-            Delete => self.replace(self.cursor, next, ""),
-            Char('u') if ctrl => self.replace(0, self.text().len(), ""),
-            Char(c) if !ctrl && !c.is_control() => self.insert(&c.to_string()),
-            _ => (),
-        }
-    }
-    pub fn insert(&mut self, s: &str) {
-        if s.chars().any(char::is_control) || self.text().len() + s.len() > 4096 {
-            self.error = Some("Use a single line of up to 4096 bytes".into());
-            return;
-        }
-        self.replace(self.cursor, self.cursor, s)
-    }
-    fn replace(&mut self, from: usize, to: usize, s: &str) {
-        let text = match self.field {
             Field::Branch => &mut self.request.branch,
             Field::Base => &mut self.request.base,
             Field::Path => &mut self.request.path,
-        };
-        text.replace_range(from..to, s);
-        self.cursor = from + s.len();
-        self.error = None;
+        }
+    }
+    fn edited(&mut self, result: Result<Edit, Refused>) {
+        match result {
+            Ok(Edit::Changed) => self.error = None,
+            Ok(_) => {}
+            Err(_) => self.error = Some("Use a single line of up to 4096 bytes".into()),
+        }
     }
 }
 
@@ -189,7 +156,7 @@ impl Form {
                 if req.existing
                     && req.path.is_empty()
                     && let Some(w) = app.trees.iter().find(|w| {
-                        w.tree.project == req.source.project && w.tree.branch == req.branch
+                        w.tree.project == req.source.project && req.branch == *w.tree.branch
                     })
                 {
                     return reveal(w.tree.root.clone());
@@ -222,7 +189,10 @@ impl Overlay for Form {
             return Ok(Flow::Stay);
         }
         match event {
-            Event::Paste(text) => self.insert(&text),
+            Event::Paste(text) => {
+                let result = self.input().insert(&text).map(|()| Edit::Changed);
+                self.edited(result);
+            }
             Event::Key(k) => {
                 let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
                 match k.code {
@@ -236,7 +206,10 @@ impl Overlay for Form {
                         let next = !self.request.existing;
                         return Ok(self.choose(app, Action::Existing(next)));
                     }
-                    code => self.edit(code, ctrl),
+                    _ => {
+                        let result = self.input().key(&k);
+                        self.edited(result);
+                    }
                 }
             }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {

@@ -4,7 +4,7 @@ use crate::{
     overlay::{Flow, Overlay},
     sessions::clean,
     ui::{self, Layout},
-    viewport::Viewport,
+    widgets::{List, TextField},
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -30,10 +30,9 @@ pub enum Choice {
 pub struct Browser {
     library: Library,
     project: PathBuf,
-    pub query: String,
+    pub query: TextField,
     pub entries: Vec<Entry>,
-    pub view: Viewport,
-    pub index: usize,
+    pub list: List,
     pub detail: Option<Detail>,
     pub message: String,
 }
@@ -185,10 +184,9 @@ impl Browser {
         let mut browser = Self {
             library,
             project: project.to_owned(),
-            query: String::new(),
+            query: TextField::default(),
             entries: Vec::new(),
-            view: Viewport::default(),
-            index: 0,
+            list: List::default(),
             detail: None,
             message: String::new(),
         };
@@ -197,14 +195,10 @@ impl Browser {
     }
 
     fn refresh(&mut self) -> Result<()> {
-        let old = self.entries.get(self.index).map(|e| e.id);
+        let old = self.entries.get(self.list.index).map(|e| e.id);
         self.entries = self.library.list(&self.project, &self.query, 500)?;
-        self.index = self
-            .entries
-            .iter()
-            .position(|e| Some(e.id) == old)
-            .unwrap_or(0);
-        self.view.follow();
+        let index = self.entries.iter().position(|e| Some(e.id) == old);
+        self.list.select(index.unwrap_or(0));
         Ok(())
     }
 
@@ -251,11 +245,7 @@ impl Browser {
                 .saturating_add_signed(delta as i16)
                 .min(detail.max_offset.get());
         } else {
-            self.index = self
-                .index
-                .saturating_add_signed(delta)
-                .min(self.entries.len().saturating_sub(1));
-            self.view.follow();
+            self.list.step(delta, self.entries.len());
         }
     }
 
@@ -270,7 +260,7 @@ impl Browser {
             }
             Choice::Row(index) => {
                 if let Some(entry) = self.entries.get(index) {
-                    self.index = index;
+                    self.list.index = index;
                     self.inspect(entry.id)?;
                 }
             }
@@ -319,11 +309,11 @@ impl Browser {
                     self.move_by(8);
                     None
                 }
-                Key::Enter if self.detail.is_none() => Some(Choice::Row(self.index)),
+                Key::Enter if self.detail.is_none() => Some(Choice::Row(self.list.index)),
                 Key::Char('c') if self.detail.is_some() => Some(Choice::Copy),
                 Key::Char('p') if self.detail.is_some() => Some(Choice::Parent),
                 Key::Backspace if self.detail.is_none() => {
-                    self.query.pop();
+                    let _ = self.query.key(&k);
                     Some(Choice::Refresh)
                 }
                 Key::Char(c)
@@ -332,18 +322,14 @@ impl Browser {
                         && !c.is_control()
                         && self.query.len() < 256 =>
                 {
-                    self.query.push(c);
+                    let _ = self.query.key(&k);
                     Some(Choice::Refresh)
                 }
                 Key::F(5) if self.detail.is_none() => Some(Choice::Refresh),
                 _ => None,
             },
             Event::Paste(text) if self.detail.is_none() => {
-                self.query.extend(
-                    text.chars()
-                        .filter(|c| !c.is_control())
-                        .take(256usize.saturating_sub(self.query.chars().count())),
-                );
+                self.query.insert_clipped(&text, 256);
                 Some(Choice::Refresh)
             }
             Event::Mouse(m) => match m.kind {

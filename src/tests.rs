@@ -1246,7 +1246,7 @@ fn picker_wheel_does_not_move_the_keyboard_selection() {
     let Some(catalog::Prompt::Open(p)) = app.overlay.get::<crate::catalog::Prompt>() else {
         panic!()
     };
-    assert_eq!(p.index, 1);
+    assert_eq!(p.list.index, 1);
     assert!(visible(&app, list, Action::Picker(Row(1))));
 }
 
