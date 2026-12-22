@@ -449,10 +449,7 @@ mod tests {
         go(&mut app, "wait_for_setup");
         key(&mut app, Key::Enter);
         settle(&mut app);
-        assert_eq!(
-            stores.load(&repo).value("wait_for_setup").0,
-            Some(&Value::Switch(false))
-        );
+        assert!(!stores.load(&repo).waits());
 
         go(&mut app, "");
         key(&mut app, Key::Enter);

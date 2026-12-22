@@ -88,7 +88,7 @@ fn invalid_base_preserves_the_form_and_escape_never_creates_a_tree() {
 }
 
 #[test]
-fn a_large_copy_waits_for_an_answer() {
+fn a_repositorys_command_and_a_large_copy_wait_for_an_answer() {
     use crate::{project_settings::Stores, widgets::Ask};
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
@@ -98,7 +98,7 @@ fn a_large_copy_waits_for_an_answer() {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "--no-gpg-sign", "-m", "initial"]);
     fs::write(repo.join("big"), "data").unwrap();
-    let shared = "copy = [\"big\"]\ncopy_limit_mb = 0\n";
+    let shared = "setup = \"touch ran\"\ncopy = [\"big\"]\ncopy_limit_mb = 0\n";
     fs::write(repo.join(".slc.toml"), shared).unwrap();
     let mut app = App::new(vec![repo.clone()]).unwrap();
     app.stores = Stores::at(&base);
@@ -107,7 +107,7 @@ fn a_large_copy_waits_for_an_answer() {
     app.handle(Event::Paste("topic".into())).unwrap();
     key(&mut app, Key::Enter);
     wait_for_creation(&mut app);
-    assert!(app.overlay.get::<Ask>().unwrap().title.contains("4 B in 1"));
+    assert_eq!(app.overlay.get::<Ask>().unwrap().text, ["touch ran"]);
     // Back returns to the form as it was, and nothing exists yet.
     key(&mut app, Key::Esc);
     let form = app.overlay.get::<crate::add::Form>().unwrap();
@@ -115,9 +115,20 @@ fn a_large_copy_waits_for_an_answer() {
     assert!(!base.join("repo-topic").exists());
     key(&mut app, Key::Enter);
     wait_for_creation(&mut app);
+    key(&mut app, Key::Char('s'));
+    draw(&mut app, 44, 10);
+    assert!(app.overlay.get::<Ask>().unwrap().title.contains("4 B in 1"));
     key(&mut app, Key::Char('c'));
     wait_for_creation(&mut app);
     let tree = base.join("repo-topic");
     assert_eq!(app.current().tree.root, tree);
     assert_eq!(fs::read(tree.join("big")).unwrap(), b"data");
+    assert!(!tree.join("ran").exists());
+    assert!(
+        app.error
+            .as_ref()
+            .unwrap()
+            .contains("Setup command not run")
+    );
+    assert!(app.stores.load(&repo).unapproved("setup").is_some());
 }

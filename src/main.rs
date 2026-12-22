@@ -30,6 +30,7 @@ mod registry;
 mod saved;
 mod sessions;
 mod settings;
+mod setup;
 mod state_file;
 mod sync;
 mod tasks;

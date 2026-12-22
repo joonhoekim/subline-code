@@ -91,6 +91,8 @@ From the repository root, the following commands run without an interactive term
 ./slc context ../project
 ./slc worktree add feature/search --repo ../project --base main
 ./slc worktree add fix/scroll --repo ../project --existing --path ../scroll
+./slc worktree add fix/tests --repo ../project -- npm test
+./slc worktree setup ../project-fix-tests
 ```
 
 The CLI creates a new checkout and rejects branches already checked out. Check `context` and `git branch --list` after a late Git failure. A branch can survive a failed checkout. The workbench never resets or deletes it.
@@ -133,7 +135,7 @@ Inside the focused terminal, applications requesting mouse tracking receive cell
 
 ### Preparing a worktree
 
-A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`.
+A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
 
 ### CLI usage
 
@@ -355,5 +357,6 @@ cargo fmt --all --check
 cargo test --workspace --locked
 # Include the private session test when a matching subline-terminald is on PATH.
 cargo test --locked --test orchestration -- --include-ignored
+cargo test --locked --test worktrees -- --include-ignored
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```

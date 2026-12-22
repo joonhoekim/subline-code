@@ -55,12 +55,16 @@ A `setup` or `archive` command and the variables in `.slc.toml` do nothing until
 
 - In the workbench the text is shown in full. The key is `a`, never Enter, and it works only after the last line was on the screen.
 - In a terminal, `slc project settings approve setup` shows the text and waits for `yes`.
-- Without a terminal, `--text` must repeat the text exactly. An agent should ask the user first. No flag approves whatever is there.
+- Without a terminal, `--text` or `--approve-setup` must repeat the text exactly. An agent should ask the user first. No flag approves whatever is there.
 
 Your own file needs no approval.
 
 ## Creating a worktree
 
-Nothing is created until every question has an answer. Then Git makes the worktree and the files are copied.
+Nothing is created until every question has an answer. Then Git makes the worktree, the files are copied, and the sessions start.
 
 **Copying.** Git decides which files match a pattern, and only ignored files count. Other repositories inside the checkout, links that leave it and special files are left out and named. Nothing in the new worktree is replaced. Files keep their permissions and share their blocks where the file system can. More than `copy_limit_mb`, or 50,000 files, asks first. Without a terminal the command needs `--copy-all` or `--no-copy`.
+
+**Setup.** The command runs with `sh -e`, so it stops at the first line that fails. It can read `SLC_MAIN_CHECKOUT`, `SLC_WORKTREE` and `SLC_BRANCH`. A waiting agent takes over the same session afterwards. A failed setup offers `r` to run it again, `c` to go on and `q` to close. The session is a plain shell script, so it survives the workbench.
+
+**Starting a program.** `-- PROGRAM ARGS` starts a program in a session of its own. The new path goes to standard output, everything else to standard error. If a session cannot start, the worktree stays and the command fails.

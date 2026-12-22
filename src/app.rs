@@ -129,6 +129,8 @@ pub struct App {
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
+    /// Opens as a tab before the pending one does.
+    pub beside: Option<u64>,
     pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diff: Vec<String>,
@@ -190,6 +192,7 @@ impl App {
             live: Live::default(),
             attached: false,
             pending: None,
+            beside: None,
             starting: None,
             preview_at: Instant::now(),
             diff: vec![],

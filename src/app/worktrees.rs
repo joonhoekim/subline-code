@@ -1,12 +1,18 @@
 //! Selecting, adding and refreshing worktrees.
 use super::*;
 
-use crate::projects;
+use crate::{
+    project_settings::Script,
+    projects,
+    setup::{self, After},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WorktreeAction {
     Add(usize),
     Switch(usize),
+    /// Run the project's setup command again.
+    Setup(usize),
     Refresh,
 }
 
@@ -16,6 +22,14 @@ pub const ADD: Command = Command {
     bindings: &[char('w'), char('+')],
     help: HelpRow::Group(|_| ("w  /  +", "Add a worktree to this project")),
     action: |app| Some(Action::Worktrees(WorktreeAction::Add(app.selected))),
+    available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
+};
+pub const SETUP: Command = Command {
+    name: "Run setup",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| Some(Action::Worktrees(WorktreeAction::Setup(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
 };
 pub const NEXT: Command = Command {
@@ -63,6 +77,23 @@ impl WorktreeAction {
                 }
                 let form = add::Form::new(source.clone(), app.stores.clone());
                 app.overlay.open(form);
+            }
+            Self::Setup(i) => {
+                app.switch(i)?;
+                let tree = app.current().tree.clone();
+                let stores = app.stores.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let settings = stores.load(&tree.project);
+                    let _ = tx.send(match settings.script("setup") {
+                        Script::Ready(text) => setup::start(&tree, &settings, &text, &After::Shell),
+                        Script::None => Err("No setup command. Add one with P".into()),
+                        Script::Unapproved(_) => {
+                            Err("The setup command waits for your approval. Read it with P".into())
+                        }
+                    });
+                });
+                app.starting = Some(rx);
             }
             Self::Switch(i) => {
                 app.switch(i)?;

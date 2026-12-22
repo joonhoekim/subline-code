@@ -1,7 +1,7 @@
 //! Terminals, the sessions behind them and keyboard focus.
 use super::*;
 
-use crate::sessions;
+use crate::{sessions, setup};
 use subline_terminal_proto::{SessionId, web_wait};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +59,7 @@ impl Action {
         matches!(
             self,
             Action::Sessions(SessionAction::New | SessionAction::NewIn(_))
+                | Action::Worktrees(WorktreeAction::Setup(_))
         )
     }
 }
@@ -120,12 +121,7 @@ impl SessionAction {
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let settings = stores.load(&tree.project);
-                    let start = sessions::Start {
-                        vars: &settings.environment(),
-                        ..Default::default()
-                    };
-                    let result = sessions::start(&tree.root, start);
-                    let _ = tx.send(result.map_err(|e| e.to_string()));
+                    let _ = tx.send(setup::program_in(&tree.root, &settings, vec![]));
                 });
                 app.starting = Some(rx);
             }
@@ -279,7 +275,7 @@ impl App {
             if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
                 self.starting = None;
                 match result {
-                    Ok(Ok(id)) => self.pending = Some((id, Instant::now())),
+                    Ok(Ok(id)) => self.open_started(id, None),
                     Ok(Err(e)) => self.error = Some(clean(&e)),
                     Err(_) => self.error = Some("Shell launcher unavailable".into()),
                 }
@@ -291,6 +287,11 @@ impl App {
             if self.reports.iter().any(|s| s.id == id) {
                 self.pending = None;
                 self.remember();
+                if let Some(other) = self.beside.take()
+                    && self.reports.iter().any(|s| s.id == other)
+                {
+                    self.current_mut().open(Page::Terminal(other));
+                }
                 self.current_mut().open(Page::Terminal(id));
                 self.regroup();
                 self.focus_right = false;
@@ -308,6 +309,13 @@ impl App {
             }
         }
         false
+    }
+
+    /// Open the tabs of sessions that were just started, as soon as they are
+    /// listed. The first gets the keyboard.
+    pub fn open_started(&mut self, id: u64, beside: Option<u64>) {
+        self.beside = beside.filter(|other| *other != id);
+        self.pending = Some((id, Instant::now()));
     }
 
     pub fn poll_reply(&mut self) -> bool {

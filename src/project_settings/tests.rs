@@ -34,10 +34,7 @@ fn the_private_file_wins_key_by_key_and_variable_by_variable() {
     assert_eq!(settings.problems, []);
     assert_eq!(settings.base(), Some("main"));
     assert_eq!(settings.copy(), [".env"]);
-    assert_eq!(
-        settings.value("wait_for_setup").0,
-        Some(&Value::Switch(false))
-    );
+    assert!(!settings.waits());
     // The repository's variables wait for approval, the user's do not.
     assert_eq!(settings.environment(), [b"A=own".to_vec()]);
     let waiting = settings.unapproved("env").unwrap();

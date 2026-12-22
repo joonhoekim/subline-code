@@ -1,12 +1,15 @@
-//! Create a worktree with the same rules as the window.
+//! Create and prepare worktrees with the same rules as the window.
 mod add;
+mod setup;
 
 use super::Command;
 use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
-    usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]",
+    usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
+slc worktree add BRANCH ... [-- PROGRAM ARGS]
+slc worktree setup [FOLDER] [--approve-setup TEXT]",
     notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
 resolve inside the source checkout. With no --path the project's worktrees
 setting names the folder, by default PROJECT-BRANCH beside the main checkout.
@@ -16,15 +19,29 @@ Success prints its path. See worktree add --help.",
     run,
 };
 
+type Run = fn(&[OsString]) -> Result<()>;
+
 fn run(args: &[OsString]) -> Result<()> {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", add::HELP);
+    let help = args.iter().take_while(|a| *a != "--");
+    let help = help.into_iter().any(|a| a == "--help" || a == "-h");
+    let (op, rest) = match args.get(1) {
+        Some(op) => (op.to_str().unwrap_or_default(), &args[2..]),
+        None => ("", &args[..0]),
+    };
+    let (page, run): (&str, Run) = match op {
+        "add" => (add::HELP, add::run),
+        "setup" => (setup::HELP, setup::run),
+        _ if help => {
+            println!("{}\n\n{}", add::HELP, setup::HELP);
+            return Ok(());
+        }
+        _ => return Err(super::invalid()),
+    };
+    if help {
+        println!("{page}");
         return Ok(());
     }
-    match args.get(1) {
-        Some(op) if op == "add" => add::run(&args[2..]),
-        _ => Err(super::invalid()),
-    }
+    run(rest)
 }
 
 /// The value after an option.

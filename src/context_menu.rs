@@ -309,6 +309,12 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::worktrees::SETUP.name,
+                        Run(Action::Worktrees(WorktreeAction::Setup(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.root.clone()));
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {

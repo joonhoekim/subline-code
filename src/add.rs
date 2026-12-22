@@ -5,9 +5,10 @@ use crate::{
     Action, App, create,
     include::{self, Progress},
     overlay::{Flow, Overlay},
-    project_settings::{Settings, Stores},
+    project_settings::{Script, Settings, Stores},
     projects::Tree,
     sessions::clean,
+    setup::{self, After},
     ui::{self, Layout},
     widgets::{Ask, Edit, Refused, TextField},
 };
@@ -16,6 +17,7 @@ use crossterm::event::{
 };
 use ratatui::Frame;
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, atomic::Ordering::Relaxed, mpsc},
     thread,
@@ -28,6 +30,14 @@ pub enum Field {
     Path,
 }
 
+/// What starts in the new worktree.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Program {
+    #[default]
+    None,
+    Command(Vec<String>),
+}
+
 #[derive(Clone)]
 pub struct Request {
     pub stores: Stores,
@@ -36,6 +46,9 @@ pub struct Request {
     pub base: TextField,
     pub existing: bool,
     pub path: TextField,
+    pub program: Program,
+    /// Keep a shell after the setup command, for a person who watches it.
+    pub keep_shell: bool,
 }
 
 impl Request {
@@ -47,6 +60,8 @@ impl Request {
             base: Default::default(),
             existing: false,
             path: Default::default(),
+            program: Program::None,
+            keep_shell: false,
         }
     }
 
@@ -59,6 +74,10 @@ impl Request {
 
     /// Read the project's settings and look at what a creation involves.
     pub fn prepare(self) -> Result<Prepared, String> {
+        let command = match &self.program {
+            Program::None => vec![],
+            Program::Command(words) => words.clone(),
+        };
         let settings = self.stores.load(&self.source.project);
         // A bare repository has no checkout of its own to copy from.
         let main = &self.source.project;
@@ -71,7 +90,9 @@ impl Request {
         Ok(Prepared {
             request: self,
             settings,
+            command,
             copy,
+            answers: BTreeMap::new(),
             copies: None,
         })
     }
@@ -81,13 +102,20 @@ impl Request {
 pub struct Prepared {
     request: Request,
     settings: Settings,
+    command: Vec<String>,
     copy: include::Plan,
+    /// The texts the user approved, or None for one to leave out.
+    answers: BTreeMap<&'static str, Option<String>>,
     copies: Option<bool>,
 }
 
 #[derive(Debug, Default)]
 pub struct Created {
     pub path: PathBuf,
+    /// The program, or the setup command when there is no program.
+    pub session: Option<u64>,
+    /// The setup command where it runs beside the program.
+    pub setup: Option<u64>,
     pub notes: Vec<String>,
     /// The worktree is there, but something after it did not work.
     pub failure: Option<String>,
@@ -96,6 +124,20 @@ pub struct Created {
 impl Prepared {
     pub fn problems(&self) -> impl Iterator<Item = String> {
         self.settings.problems.iter().map(ToString::to_string)
+    }
+
+    /// What the repository wants to run or set and the user has not seen yet,
+    /// as key and exact text.
+    pub fn approval(&self) -> Option<(&'static str, String)> {
+        ["setup", "env"]
+            .into_iter()
+            .filter(|key| !self.answers.contains_key(key))
+            .find_map(|key| Some((key, self.settings.unapproved(key)?)))
+    }
+
+    /// None leaves it out this time.
+    pub fn answer(&mut self, key: &'static str, approved: Option<String>) {
+        self.answers.insert(key, approved);
     }
 
     pub fn copy_question(&self) -> Option<String> {
@@ -113,7 +155,21 @@ impl Prepared {
         &self.copy
     }
 
-    pub fn run(self, progress: &Arc<Progress>) -> Result<Created, String> {
+    pub fn run(mut self, progress: &Arc<Progress>) -> Result<Created, String> {
+        let project = self.request.source.project.clone();
+        for (key, text) in &self.answers {
+            if let Some(text) = text {
+                self.request.stores.approve(&project, key, text)?;
+            }
+        }
+        if self.answers.values().any(Option::is_some) {
+            self.settings = self.request.stores.load(&project);
+            for (key, text) in &self.answers {
+                if text.is_some() && self.settings.unapproved(key).is_some() {
+                    return Err(format!("The {key} setting changed. Try again"));
+                }
+            }
+        }
         let request = &self.request;
         let base = match (request.existing, &*request.base) {
             (true, _) => None,
@@ -137,7 +193,61 @@ impl Prepared {
                 Err(e) => created.failure = Some(e),
             }
         }
+        let tree = Tree {
+            root: path,
+            branch: request.branch.to_string(),
+            ..request.source.clone()
+        };
+        let text = match self.settings.script("setup") {
+            Script::Ready(text) if self.answers.get("setup") != Some(&None) => text,
+            Script::None => String::new(),
+            _ => {
+                created.notes.push("Setup command not run".into());
+                String::new()
+            }
+        };
+        // Without its files a setup would only fail in a more confusing way.
+        if created.failure.is_some() {
+            if !text.is_empty() || !self.command.is_empty() {
+                created.notes.push("Nothing started".into());
+            }
+            return Ok(created);
+        }
+        if self.settings.unapproved("env").is_some() {
+            created
+                .notes
+                .push("The repository's variables are not set".into());
+        }
+        let waits = self.settings.waits() && !self.command.is_empty();
+        if !text.is_empty() {
+            let after = if waits {
+                After::Run(std::mem::take(&mut self.command))
+            } else if self.command.is_empty() && request.keep_shell {
+                After::Shell
+            } else {
+                After::Close
+            };
+            let result = setup::start(&tree, &self.settings, &text, &after);
+            created.started(result);
+            if created.failure.is_some() {
+                return Ok(created);
+            }
+        }
+        if !self.command.is_empty() {
+            created.setup = created.session.take();
+            let result = setup::program_in(&tree.root, &self.settings, self.command);
+            created.started(result);
+        }
         Ok(created)
+    }
+}
+
+impl Created {
+    fn started(&mut self, result: Result<u64, String>) {
+        match result {
+            Ok(id) => self.session = Some(id),
+            Err(e) => self.failure = Some(format!("Could not start a session · {e}")),
+        }
     }
 }
 
@@ -175,7 +285,10 @@ impl Form {
         let request = Request::new(tree, stores.clone());
         let load = spawn(move || stores.load(&project));
         Self {
-            request,
+            request: Request {
+                keep_shell: true,
+                ..request
+            },
             field: Field::Branch,
             error: None,
             settings: None,
@@ -294,6 +407,9 @@ impl Form {
 fn reveal(created: Created) -> Flow {
     Flow::then(move |app| {
         app.reveal(created.path)?;
+        if let Some(id) = created.session {
+            app.open_started(id, created.setup);
+        }
         let mut notes = created.notes;
         notes.splice(..0, created.failure);
         if !notes.is_empty() {
@@ -305,7 +421,32 @@ fn reveal(created: Created) -> Flow {
 
 /// Ask the next open question, or go ahead without one.
 fn proceed(app: &mut App, mut form: Form, mut prepared: Prepared) -> Result<bool, String> {
-    if let Some(question) = prepared.copy_question() {
+    if let Some((key, text)) = prepared.approval() {
+        let (title, note) = match key {
+            "setup" => (
+                "Run this setup command?",
+                "In .slc.toml. Asked again if it changes.",
+            ),
+            _ => (
+                "Set these variables?",
+                "In .slc.toml, for this project's sessions.",
+            ),
+        };
+        let lines = text.lines().map(str::to_owned).collect();
+        let choices = vec![('a', "Approve"), ('s', "Skip")];
+        app.overlay
+            .open(Ask::new(title, note, lines, choices, move |app, choice| {
+                match choice {
+                    Some(0) => prepared.answer(key, Some(text)),
+                    Some(_) => prepared.answer(key, None),
+                    None => {
+                        app.overlay.open(form);
+                        return Ok(true);
+                    }
+                }
+                proceed(app, form, prepared)
+            }));
+    } else if let Some(question) = prepared.copy_question() {
         let text = vec!["The project's copy patterns match this many ignored files.".into()];
         let note = "They come from the main checkout.";
         let choices = vec![('c', "Copy"), ('s', "Skip files")];

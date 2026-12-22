@@ -254,6 +254,11 @@ impl Settings {
         }
     }
 
+    /// Whether an agent starts only after the setup command succeeded.
+    pub fn waits(&self) -> bool {
+        !matches!(self.value("wait_for_setup").0, Some(Value::Switch(false)))
+    }
+
     /// The setup or archive command.
     pub fn script(&self, key: &str) -> Script {
         let (Some(text), source) = (self.text(key), self.value(key).1) else {
