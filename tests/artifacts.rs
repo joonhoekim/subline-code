@@ -52,6 +52,12 @@ fn explicit_project_history_preserves_the_original_after_its_source_changes() {
     assert_ne!(second["sha256"], saved["sha256"]);
     assert!(!slc(&project, &["remove", "1"]).status.success());
     run(&["remove", "1", "--yes"]);
-    assert!(!slc(&project, &["show", "1"]).status.success());
+    let gone = slc(&project, &["show", "1"]);
+    assert!(!gone.status.success());
+    let said = String::from_utf8_lossy(&gone.stderr);
+    assert_eq!(
+        said,
+        "slc: no artifact 1 in this project, see slc artifact list\n"
+    );
     assert_eq!(run(&["read", "2"]), b"<p>v2");
 }
