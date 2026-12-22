@@ -319,6 +319,7 @@ mod tests {
             input: input.into(),
             always: always.iter().map(|s| s.to_string()).collect(),
             questions: vec![],
+            cwd: None,
         }
     }
 

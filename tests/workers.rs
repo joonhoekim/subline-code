@@ -31,6 +31,29 @@ fn worker(root: &Path, run: i64) -> Value {
 
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
+fn a_private_daemon_is_awaited_until_it_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The file alone, as between the daemon's bind and its listen.
+    drop(std::os::unix::net::UnixListener::bind(root.join("daemon.sock")).unwrap());
+    let _daemon = daemon(root);
+    assert!(sessions(root).is_empty());
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_session_that_ends_at_once_stays_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    shell(root, "brief", &["true"]);
+    until(|| sessions(root).iter().any(|s| s.ended.is_some()));
+    let list = sessions(root);
+    assert_eq!((list.len(), list[0].name.as_str()), (1, "brief"));
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
 fn the_list_says_who_is_alive_what_they_do_and_who_needs_the_lead() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

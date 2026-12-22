@@ -1,7 +1,13 @@
 //! The text of a question or a request as a person reads it. Nothing of it may be hidden, as
 //! what is not seen cannot be judged.
 use serde_json::Value;
-use subline_terminal_proto::Permission;
+use subline_terminal_proto::{
+    Permission,
+    paths::{ending, homely},
+};
+
+/// The most characters of a folder's path: a few rows of a small card.
+const LONGEST_FOLDER: usize = 120;
 
 /// Whether a terminal acts on it, hides it, or shows it as an empty cell.
 pub fn hidden(c: char) -> bool {
@@ -54,13 +60,21 @@ fn field(name: &str, value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// All of the input of a tool, what it runs or changes first.
+/// The folder a tool is to run in, when its agent told one.
+fn folder(asked: &Permission) -> Option<String> {
+    let home = std::env::home_dir();
+    let path = homely(asked.cwd.as_ref()?, home.as_deref());
+    Some(format!("in {}", visible(&ending(&path, LONGEST_FOLDER))))
+}
+
+/// The folder and all of the input of a tool, what it runs or changes first.
 pub fn request(asked: &Permission) -> Vec<String> {
+    let mut out = Vec::from_iter(folder(asked));
     let Ok(Value::Object(fields)) = serde_json::from_str(&asked.input) else {
-        return lines(&asked.input);
+        out.extend(lines(&asked.input));
+        return out;
     };
     const FIRST: [&str; 4] = ["command", "file_path", "old_string", "new_string"];
-    let mut out = vec![];
     for name in FIRST {
         if let Some(value) = fields.get(name) {
             field(name, value, &mut out);
@@ -85,7 +99,28 @@ mod tests {
             input: input.into(),
             always: vec![],
             questions: vec![],
+            cwd: None,
         }
+    }
+
+    #[test]
+    fn the_folder_comes_first_with_its_end_and_nothing_hidden() {
+        let told = |cwd: String| {
+            let cwd = Some(cwd);
+            let asked = Permission {
+                cwd,
+                ..asked("Bash", r#"{"command":"rm -rf build"}"#)
+            };
+            request(&asked)
+        };
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(
+            told(home.join("a\n\u{202e}b").to_str().unwrap().into()),
+            ["in ~/a\\u{a}\\u{202e}b", "command: rm -rf build"]
+        );
+        let long = told(format!("/{}end", "deep/".repeat(100)));
+        assert!(long[0].starts_with("in …") && long[0].ends_with("/deep/end"));
+        assert_eq!(long[0].chars().count(), 3 + LONGEST_FOLDER);
     }
 
     #[test]

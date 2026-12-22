@@ -361,7 +361,9 @@ impl Typing<'_> {
             true => self.active(stream)?,
             false => None,
         };
-        self.send(stream, pasted(self.text, bracketed), self.from)?;
+        // Until it is sent it is the user's, like text they type there.
+        let (bytes, from) = (pasted(self.text, bracketed), self.from);
+        self.act(stream, Act::Paste { bytes, from })?;
         if !self.enter {
             return Ok(Typed::Sent);
         }
@@ -382,7 +384,8 @@ impl Typing<'_> {
                 return Ok(Typed::Unsent(Why::NotShown));
             }
         };
-        // The daemon forgets a draft when it restarts, and the screen still has it.
+        // The daemon guesses a draft from the keys: text recalled from a history is only on
+        // the screen.
         // Only the line itself goes away again.
         if beside_text {
             self.take_back(stream, &vec![BACKSPACE; self.text.chars().count()])?;
@@ -419,7 +422,10 @@ impl Typing<'_> {
     }
 
     fn send(&self, stream: &mut Stream, bytes: Vec<u8>, from: Option<SessionId>) -> Result<()> {
-        let act = Act::Send { bytes, from };
+        self.act(stream, Act::Send { bytes, from })
+    }
+
+    fn act(&self, stream: &mut Stream, act: Act) -> Result<()> {
         Ok(wire::write(stream, &Request::numbered(self.id, act))?)
     }
 
