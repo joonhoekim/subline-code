@@ -120,6 +120,19 @@ impl Search {
         self.change();
     }
 
+    /// Whether the results are, or are about to be, those of the fields.
+    fn answers(&self) -> bool {
+        let known = self.run.is_some() || self.result.is_some();
+        self.due.is_none() && known && self.shown.as_ref() == Some(&self.request())
+    }
+
+    /// Closing the tab ends its search half way. Search again when it is back.
+    pub fn resume(&mut self) {
+        if !self.running() && !self.answers() {
+            self.change();
+        }
+    }
+
     /// Collect results. `open` is whether the tab still exists.
     fn poll(&mut self, root: &std::path::Path, open: bool) -> bool {
         if !open {
@@ -129,7 +142,7 @@ impl Search {
         }
         if self.due.is_some_and(|due| Instant::now() >= due) {
             self.due = None;
-            if self.shown.as_ref() != Some(&self.request()) || self.result.is_none() {
+            if !self.answers() {
                 self.start(root.to_owned());
                 return true;
             }
@@ -292,7 +305,7 @@ impl Search {
             Key::BackTab if at > 0 => self.focus = order[at - 1],
             Key::Enter if at < 3 => {
                 self.focus = Results;
-                if self.running() || self.shown.as_ref() != Some(&self.request()) {
+                if !self.answers() {
                     return Reply::Start;
                 }
             }

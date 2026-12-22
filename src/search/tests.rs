@@ -121,6 +121,36 @@ fn keys_leave_the_fields_and_reach_the_window_again() {
 }
 
 #[test]
+fn a_search_that_lost_its_tab_starts_over_and_enter_leaves_a_running_one_alone() {
+    let (_dir, _root, mut app) = fixture();
+    let close = |app: &mut App| {
+        let w = KeyEvent::new(Key::Char('w'), KeyModifiers::CONTROL);
+        app.handle(Event::Key(w)).unwrap();
+        app.tick();
+    };
+    key(&mut app, Key::Char('/'));
+    app.handle(Event::Paste("needle".into())).unwrap();
+    key(&mut app, Key::Enter);
+    let search = &mut app.current_mut().search;
+    assert!(search.run.is_some());
+    // A result that is there shows whether the search began again.
+    search.count = 7;
+    search.focus = Focus::Query;
+    key(&mut app, Key::Enter);
+    assert_eq!(app.current().search.count, 7);
+    close(&mut app);
+    assert!(!app.current().search.running());
+    key(&mut app, Key::Char('/'));
+    settle(&mut app);
+    assert_eq!(app.current().search.count, 3);
+    // A complete answer is still there.
+    close(&mut app);
+    key(&mut app, Key::Char('/'));
+    assert!(!app.current().search.running());
+    assert_eq!(app.current().search.count, 3);
+}
+
+#[test]
 fn results_that_arrive_leave_the_chosen_row_alone() {
     let hit = |path: &str, line| Hit {
         path: path.into(),

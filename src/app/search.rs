@@ -58,6 +58,7 @@ impl SearchAction {
                 let w = app.current_mut();
                 w.search.focus = Focus::Query;
                 w.search.query.move_to_end();
+                w.search.resume();
                 w.open(Page::Search);
                 app.load()?;
             }
