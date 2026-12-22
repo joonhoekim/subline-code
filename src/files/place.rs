@@ -1,5 +1,5 @@
 //! A position in a file that another tool named, and the mark it leaves.
-use super::{FULL_LIMIT, Preview, clean};
+use super::{FULL_LIMIT, Preview, TextView, clean};
 use crate::{find::Marks, theme};
 use ratatui::{
     buffer::{Buffer, CellWidth},
@@ -42,7 +42,7 @@ pub(super) struct Mark {
 }
 
 /// The text as it is shown and where its tabs were.
-pub(super) fn expand(line: &str) -> (String, Vec<u32>) {
+pub(crate) fn expand(line: &str) -> (String, Vec<u32>) {
     let mut text = String::with_capacity(line.len());
     let mut tabs = vec![];
     for (i, part) in line.split('\t').enumerate() {
@@ -57,7 +57,7 @@ pub(super) fn expand(line: &str) -> (String, Vec<u32>) {
 
 /// Where a line of the old text is in the new one. Inside the part that changed
 /// it is the line whose surroundings agree most, or the one of the same number.
-pub(super) fn follow(old: &[String], new: &[String], line: usize) -> usize {
+pub(crate) fn follow(old: &[String], new: &[String], line: usize) -> usize {
     let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     if line < same {
         return line;
@@ -104,9 +104,26 @@ impl Preview {
     /// Show a position. A part of the file that is not loaded is read first.
     pub fn go(&self, place: Place) {
         self.goal.set(Some(place));
+        if self.is_table() && place.column != Column::Whole {
+            // Only the text shows a position inside a line.
+            self.set_view(TextView {
+                rendered: false,
+                left: 0,
+                ..self.view()
+            });
+        }
         if self.truncated && place.line >= self.lines.len() {
             self.load_all();
         }
+    }
+
+    /// The line that is read: one that a search or link led to, or else the
+    /// first of the `height` on screen.
+    pub fn here(&self, height: usize) -> usize {
+        let top = self.top();
+        let mark = self.mark.get().map(|mark| mark.line);
+        mark.filter(|line| (top..top + height).contains(line))
+            .unwrap_or(top)
     }
 
     /// Ask the background reader for the rest of the file, up to the limit.

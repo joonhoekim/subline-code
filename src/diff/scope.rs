@@ -2,6 +2,7 @@
 use super::outline::{Input, Picker};
 use crate::{
     App,
+    app::HistoryAction,
     changes::load::{Commit, Scope, Set, commits},
     overlay::{Flow, Overlay},
     sessions::clean,
@@ -52,8 +53,11 @@ impl Scopes {
         let scopes = Rc::new(RefCell::new(Vec::<Scope>::new()));
         let targets = scopes.clone();
         let picker = Picker::new("Review", vec![], move |app, row| {
-            let scope = targets.borrow()[row].clone();
-            app.open_review(scope)?;
+            let scope = targets.borrow().get(row).cloned();
+            match scope {
+                Some(scope) => app.open_review(scope)?,
+                None => HistoryAction::Show.run(app)?,
+            }
             Ok(true)
         });
         let mut dialog = Self {
@@ -71,7 +75,9 @@ impl Scopes {
     fn show(&mut self) {
         let rows = || self.sections.iter().chain(&self.commits);
         *self.scopes.borrow_mut() = rows().map(|(_, scope)| scope.clone()).collect();
-        let rows = rows().map(|(row, _)| row.clone()).collect();
+        let rows = rows().map(|(row, _)| row.clone());
+        // Older commits, and those of other branches.
+        let rows = rows.chain(["All commits…".to_owned()]).collect();
         if let Some(picker) = &mut self.picker {
             picker.replace(rows);
         }

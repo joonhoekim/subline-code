@@ -16,6 +16,9 @@ pub struct TextView {
     /// Old and new text of a diff side by side, where the pane has room.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub split: bool,
+    /// Leave out changes of a diff that are only white space.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_space: bool,
     /// An anchor inside the first visible source line. Never used directly as a slice index.
     pub byte: usize,
     /// Show Markdown for reading instead of its source.
@@ -229,7 +232,15 @@ impl Preview {
 
     pub fn scroll_x(&self, delta: i32) {
         let mut view = self.view();
-        if !view.wrap && !self.is_reading() {
+        if let Some(picture) = self.picture() {
+            picture.pan(delta, 0);
+        } else if self.shows_table() {
+            // One column at a time, whatever the distance.
+            let last = self.table_columns().saturating_sub(1);
+            let by = delta.signum() as isize;
+            view.left = view.left.saturating_add_signed(by).min(last);
+            self.set_view(view);
+        } else if !view.wrap && !self.is_reading() {
             view.left = view
                 .left
                 .saturating_add_signed(delta as isize)
@@ -241,6 +252,12 @@ impl Preview {
     pub fn scroll(&self, delta: i32) {
         if self.error.is_some() {
             return;
+        }
+        if let Some(picture) = self.picture() {
+            return picture.pan(0, delta);
+        }
+        if self.shows_table() {
+            return self.scroll_table(delta);
         }
         if self.is_reading() {
             return self.scroll_reading(delta);
@@ -295,6 +312,11 @@ impl Preview {
         pictures: Option<&Path>,
     ) -> Vec<Target> {
         self.selecting.clear_pieces();
+        self.area.set(area);
+        if self.shows_table() {
+            self.draw_table(frame, area);
+            return vec![];
+        }
         let targets = if self.is_reading() {
             self.draw_reading(frame, area, marks, pictures)
         } else {

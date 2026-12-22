@@ -11,7 +11,8 @@ use std::time::Duration;
 fn document(text: &str) -> Document {
     let patch = Patch::parse(text.as_bytes(), usize::MAX);
     let raw = text.len() as u64;
-    Document::new(Loaded { patch, raw })
+    let shape = Shape::default();
+    Document::new(Loaded { patch, shape, raw })
 }
 
 fn view(text: &str, single: bool) -> View {

@@ -6,7 +6,7 @@ use crate::{
     background::{Job, Pace},
     changes::{
         load::{self, Loaded, Scope, Set, Target},
-        patch::{Hash, Patch},
+        patch::{Hash, Patch, shape::Shape},
     },
     diff,
     widgets::List,
@@ -178,6 +178,7 @@ pub struct Text {
 
 struct DiffState {
     head: Option<String>,
+    hide_space: bool,
     due: u64,
 }
 
@@ -590,7 +591,7 @@ fn waits(pull: &Pull) -> bool {
 
 enum Slow {
     Log(Address, String, subline_forge::pull::Handle),
-    Diff(PathBuf, Address, Option<String>),
+    Diff(PathBuf, Address, Option<String>, bool),
 }
 
 /// Reads logs and diffs, which take longer than a page.
@@ -601,7 +602,7 @@ pub enum SlowUpdate {
     Diff(
         PathBuf,
         Address,
-        Option<String>,
+        (Option<String>, bool),
         Box<Result<diff::Document, Problem>>,
     ),
 }
@@ -622,7 +623,7 @@ impl Job for SlowJob {
     fn visible(app: &App) -> Option<Self> {
         let w = app.trees.get(app.selected)?;
         let state = &app.forge.requests;
-        crate::sync::panes(app).find_map(|(_, page)| match page {
+        crate::sync::panes(app).find_map(|(i, page)| match page {
             Page::Log(address, id) => {
                 let known = state.logs.get(&(address.clone(), id.clone()));
                 if known.is_some_and(|l| l.asked) {
@@ -636,18 +637,21 @@ impl Job for SlowJob {
             Page::Review(scope) => {
                 let address = pull_of(scope)?;
                 let head = state.pull(address).map(|p| p.change.head.clone());
+                let hide_space = w.tabs[i].text_view.hide_space;
                 let known = state.diffs.get(&(w.tree.root.clone(), address.clone()));
                 let shown = app.diffs.get(&w.tree.root, &Target::All(scope.clone()));
                 let due = match (known, shown) {
                     (Some(known), Some(_)) => {
                         // The commit it was read at was not known then.
                         let moved = head.is_some() && known.head != head;
-                        moved && known.head.is_some() || known.due <= clock::now()
+                        moved && known.head.is_some()
+                            || known.hide_space != hide_space
+                            || known.due <= clock::now()
                     }
                     _ => true,
                 };
                 due.then(|| {
-                    let what = Slow::Diff(w.tree.root.clone(), address.clone(), head);
+                    let what = Slow::Diff(w.tree.root.clone(), address.clone(), head, hide_space);
                     Self(what, state.programs.clone())
                 })
             }
@@ -661,14 +665,23 @@ impl Job for SlowJob {
                 let log = address.client(&self.1).log(&handle);
                 SlowUpdate::Log(address, id, log)
             }
-            Slow::Diff(root, address, head) => {
+            Slow::Diff(root, address, head, hide_space) => {
                 let read = address.client(&self.1).diff(address.number).map(|bytes| {
+                    let mut patch = Patch::parse(&bytes, load::LINES);
+                    for file in &mut patch.files {
+                        file.only_patch = true;
+                        file.shape(None, None, hide_space);
+                    }
                     diff::Document::new(Loaded {
                         raw: Hash::default().add(&bytes).finish(),
-                        patch: Patch::parse(&bytes, load::LINES),
+                        patch,
+                        shape: Shape {
+                            hide_space,
+                            ..Shape::default()
+                        },
                     })
                 });
-                SlowUpdate::Diff(root, address, head, Box::new(read))
+                SlowUpdate::Diff(root, address, (head, hide_space), Box::new(read))
             }
         }
     }
@@ -694,11 +707,12 @@ impl Job for SlowJob {
                 }
                 true
             }
-            SlowUpdate::Diff(root, address, head, answer) => {
+            SlowUpdate::Diff(root, address, (head, hide_space), answer) => {
                 let now = clock::now();
                 let failed = answer.is_err();
                 let state = DiffState {
                     head,
+                    hide_space,
                     // Only a new commit changes what was read.
                     due: if failed { now + 300 } else { u64::MAX },
                 };

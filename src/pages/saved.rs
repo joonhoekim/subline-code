@@ -25,6 +25,7 @@ pub enum Saved {
     Request(Address),
     /// The folder of the checkout, or empty for the worktree itself.
     Commit(PathBuf),
+    History(PathBuf),
     Branch(PathBuf),
     /// A kind this version does not have, retired or newer. It is kept as it
     /// was for worktrees that are not listed now.
@@ -48,11 +49,12 @@ enum Known {
     Request(Address),
     Commit(PathBuf),
     Branch(PathBuf),
+    History(PathBuf),
 }
 
-const KNOWN: [&str; 11] = [
+const KNOWN: [&str; 12] = [
     "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Requests", "Request",
-    "Commit", "Branch",
+    "Commit", "Branch", "History",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -78,6 +80,7 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Requests {} => Self::Requests {},
                 Known::Request(address) => Self::Request(address),
                 Known::Commit(dir) => Self::Commit(dir),
+                Known::History(dir) => Self::History(dir),
                 Known::Branch(dir) => Self::Branch(dir),
             },
         )
@@ -98,6 +101,7 @@ mod tests {
         for text in [
             r#"{"File":"src/a.rs"}"#,
             r#"{"Commit":""}"#,
+            r#"{"History":"sub"}"#,
             r#"{"Branch":"a"}"#,
             r#"{"Diff":{"path":"a","section":"Staged"}}"#,
             r#"{"Review":{"dir":"","set":"Branch"}}"#,

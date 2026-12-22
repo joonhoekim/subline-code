@@ -413,7 +413,7 @@ fn a_new_answer_never_moves_a_button_to_another_thread_or_job() {
 fn files_and_logs_come_from_the_service_and_open_where_it_matters() {
     let (temp, fake) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let answer = "case \"$*\" in\n*logs*) seq 1 200; echo '##[error]it broke'; echo end;;\n\
-        *pulls/7*) printf 'diff --git a/x b/x\\n--- a/x\\n+++ b/x\\n@@ -1 +1 @@\\n-one\\n+two\\n';;\nesac";
+        *pulls/7*) printf 'diff --git a/x b/x\\n--- a/x\\n+++ b/x\\n@@ -9,2 +9,2 @@\\n-a b\\n-one\\n+a  b\\n+two\\n';;\nesac";
     fs::write(fake.path().join("gh"), answer).unwrap();
     let mut app = window(temp.path(), fake.path());
     know(&mut app, pull());
@@ -429,6 +429,16 @@ fn files_and_logs_come_from_the_service_and_open_where_it_matters() {
     let shown = app.current().active.unwrap();
     assert!(app.shown_patch(shown).iter().any(|l| l == "+two"));
     assert!(SlowJob::visible(&app).is_none() && !app.is_waiting());
+    let space = Action::Review(crate::app::ReviewAction::Space(shown));
+    app.act(space).unwrap();
+    assert!(read(&mut app));
+    assert!(!app.shown_patch(shown).iter().any(|l| l == "+a  b"));
+    assert!(SlowJob::visible(&app).is_none());
+    app.act(space).unwrap();
+    assert!(read(&mut app));
+    // The service has no more than the patch, so nothing unfolds.
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("a  b") && !text.contains(" All "), "{text}");
     // A new commit is another diff.
     let mut newer = pull();
     newer.change.head = "ffff".into();

@@ -54,6 +54,7 @@ impl Action {
             self,
             Action::Sessions(SessionAction::New | SessionAction::NewIn(_))
                 | Action::Worktrees(WorktreeAction::Setup(_))
+                | Action::Explorer(ExplorerAction::Selected(explorer::Verb::Shell))
         )
     }
 }
