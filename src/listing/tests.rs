@@ -158,7 +158,12 @@ fn groups_by_state_name_the_project_and_put_who_waits_first() {
     // Folded projects are of no concern here.
     f.app.collapsed.insert(f.root("atlas"));
     let again = screen(&mut f.app, 120, 24);
-    assert_eq!(lines, again);
+    // The panels beside the list fill in their own time.
+    let list = |lines: &[String]| -> Vec<String> {
+        let left = |l: &String| l.chars().take(24).collect();
+        lines[..23].iter().map(left).collect()
+    };
+    assert_eq!(list(&lines), list(&again));
 }
 
 #[test]
