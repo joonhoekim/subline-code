@@ -436,10 +436,7 @@ impl Overlay for Preparing {
                     let word = repo.kind.pull();
                     let heading = format!("New {word} in {} on {}", repo.path, repo.host);
                     let client = proposal.client.clone();
-                    let subject = Subject {
-                        number: 0,
-                        node: String::new(),
-                    };
+                    let subject = Subject::default();
                     let notes = proposal.notes.clone();
                     let what = What::Create(Box::new(proposal));
                     let form = Composer::new(app, what, place, (client, subject), heading, notes);

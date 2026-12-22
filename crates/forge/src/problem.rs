@@ -226,7 +226,14 @@ impl Problem {
         let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
         let answer = serde_json::from_slice::<Value>(&output.stdout).ok();
         let reason = answer.as_ref().map(refusal).unwrap_or_default();
-        let server = has(&["http 5", "internal server error", "bad gateway"]);
+        // GraphQL answers with success and these words when it gave up on a
+        // change that may go on.
+        let gave_up = [
+            "something went wrong while executing",
+            "respond to your request in time",
+        ];
+        let server = has(&["http 5", "internal server error", "bad gateway"])
+            || gave_up.iter().any(|w| reason.to_lowercase().contains(w));
         let refused = has(&["http 4"]) || !reason.is_empty() && !server;
         match known {
             Self::NotLoggedIn { .. }

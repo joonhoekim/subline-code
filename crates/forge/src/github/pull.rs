@@ -31,7 +31,7 @@ fn fields(client: &Client, number: u64) -> String {
         ""
     };
     format!(
-        "...P id body additions deletions changedFiles mergeStateStatus viewerCanUpdate \
+        "...P id locked body additions deletions changedFiles mergeStateStatus viewerCanUpdate \
          viewerCanClose viewerCanReopen viewerCanEnableAutoMerge autoMergeRequest{{mergeMethod}} \
          {queue} \
          comments(last:100){{pageInfo{{hasPreviousPage}} \
@@ -46,7 +46,7 @@ fn fields(client: &Client, number: u64) -> String {
          jobs:statusCheckRollup{{contexts(first:100){{totalCount nodes{{__typename \
          ...on CheckRun{{databaseId name status conclusion detailsUrl startedAt completedAt \
          isRequired(pullRequestNumber:{number}) \
-         steps(first:60){{nodes{{name status conclusion startedAt completedAt}}}} \
+         steps(first:60){{totalCount nodes{{name status conclusion startedAt completedAt}}}} \
          checkSuite{{app{{slug}} workflowRun{{databaseId event workflow{{name}}}}}}}} \
          ...on StatusContext{{context state description targetUrl createdAt \
          isRequired(pullRequestNumber:{number})}}}}}}}}"
@@ -56,7 +56,7 @@ fn fields(client: &Client, number: u64) -> String {
 pub fn read(client: &Client, number: u64) -> Result<Pull, Problem> {
     let query = format!(
         "query{{viewer{{login}} {}{{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
-         viewerDefaultMergeMethod deleteBranchOnMerge autoMergeAllowed viewerPermission \
+         viewerDefaultMergeMethod deleteBranchOnMerge autoMergeAllowed viewerPermission isArchived \
          pullRequest(number:{number}){{{}}}}}}} {PULL}",
         client.repository(),
         fields(client, number)
@@ -78,6 +78,8 @@ pub fn read(client: &Client, number: u64) -> Result<Pull, Problem> {
         .map(|n| job(client, n))
         .collect();
     let open = change.state.is_open();
+    let may = writes(repo);
+    let archived = yes(repo, "/isArchived");
     let mut remarks: Vec<_> = nodes(node, "/comments/nodes")
         .iter()
         .chain(nodes(node, "/reviews/nodes"))
@@ -99,7 +101,8 @@ pub fn read(client: &Client, number: u64) -> Result<Pull, Problem> {
         remarks,
         merge: merge(repo, node, &change, &jobs),
         rights: Rights {
-            comment: true,
+            comment: !archived && (may || !yes(node, "/locked")),
+            rerun: may,
             ready: change.state == State::Draft && yes(node, "/viewerCanUpdate"),
             close: open && yes(node, "/viewerCanClose"),
             reopen: change.state == State::Closed && yes(node, "/viewerCanReopen"),
@@ -141,6 +144,8 @@ fn job(client: &Client, node: &Value) -> Job {
         required: yes(node, "/isRequired"),
         started: time(node, "/startedAt"),
         ended: time(node, "/completedAt"),
+        more_steps: count(node, "/steps/totalCount")
+            .saturating_sub(nodes(node, "/steps/nodes").len() as u64),
         steps: steps.collect(),
         handle: (run && actions).then(|| Handle {
             repo: client.repo.path.clone(),
@@ -227,6 +232,12 @@ fn names(jobs: &[Job], outcome: Outcome) -> Vec<&str> {
     jobs.map(|j| j.name.as_str()).collect()
 }
 
+/// Whether the user may change the repository. An archived one takes nothing.
+fn writes(repo: &Value) -> bool {
+    let permission = string(repo, "/viewerPermission");
+    matches!(permission.as_str(), "WRITE" | "MAINTAIN" | "ADMIN") && !yes(repo, "/isArchived")
+}
+
 fn merge(repo: &Value, node: &Value, change: &Change, jobs: &[Job]) -> Merge {
     if !change.state.is_open() {
         return Merge::default();
@@ -280,10 +291,7 @@ fn merge(repo: &Value, node: &Value, change: &Change, jobs: &[Job]) -> Merge {
             needs.push("A rule of the repository. The page on GitHub names it".into());
         }
     }
-    let may = matches!(
-        string(repo, "/viewerPermission").as_str(),
-        "WRITE" | "MAINTAIN" | "ADMIN"
-    );
+    let may = writes(repo);
     let usual = match string(repo, "/viewerDefaultMergeMethod").as_str() {
         "SQUASH" => Method::Squash,
         "REBASE" => Method::Rebase,
@@ -304,7 +312,9 @@ fn merge(repo: &Value, node: &Value, change: &Change, jobs: &[Job]) -> Merge {
         needs,
         methods,
         // GitHub has no such choice for a single merge.
-        branch: if yes(repo, "/deleteBranchOnMerge") {
+        // The setting does not reach into a fork.
+        branch: if yes(repo, "/deleteBranchOnMerge") && change.source.as_ref() == Some(&change.repo)
+        {
             Fate::Deleted
         } else {
             Fate::Stays
@@ -313,6 +323,7 @@ fn merge(repo: &Value, node: &Value, change: &Change, jobs: &[Job]) -> Merge {
         waiting: yes(node, "/isInMergeQueue")
             || node.get("autoMergeRequest").is_some_and(|r| !r.is_null()),
         queue: yes(node, "/isMergeQueueEnabled"),
+        queued: yes(node, "/isInMergeQueue"),
     }
 }
 

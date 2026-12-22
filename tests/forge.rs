@@ -389,7 +389,11 @@ fn whole() -> Value {
 impl World {
     /// Answer reads with `whole` and each change with `change`.
     fn serve(&self, change: &str) {
-        fs::write(self.path("whole"), whole().to_string()).unwrap();
+        let mut answer = whole();
+        // A merge asks once more where the pull request goes.
+        let node = answer["data"]["repository"]["pullRequest"].clone();
+        answer["data"]["w0"] = json!({"n": node});
+        fs::write(self.path("whole"), answer.to_string()).unwrap();
         self.script(&format!(
             "case \"$*\" in\n\
              *--method*) case \"$*\" in *--input*) cat >> \"$FAKE_FORGE/sent\";; esac; {change};;\n\

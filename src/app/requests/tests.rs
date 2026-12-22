@@ -75,6 +75,7 @@ fn job(id: u64, name: &str, outcome: Outcome) -> Job {
             started: Some(110),
             ended: Some(290),
         }],
+        more_steps: 0,
         handle: Some(Handle {
             repo: "o/r".into(),
             job: id,
@@ -131,9 +132,11 @@ fn pull() -> Pull {
             auto: true,
             waiting: false,
             queue: false,
+            queued: false,
         },
         rights: Rights {
             comment: true,
+            rerun: true,
             ready: false,
             close: true,
             reopen: false,
@@ -197,8 +200,10 @@ fn writes(fake: &Path) -> usize {
     log.lines().filter(|l| l.contains("--method")).count()
 }
 
-const DONE: &str =
-    "cat >> \"$FAKE_FORGE/sent\"; echo >> \"$FAKE_FORGE/sent\"; echo '{\"data\":{}}'";
+/// Takes every change. A merge first reads where the pull request goes.
+const DONE: &str = "case \"$*\" in *issueOrPullRequest*) echo '{\"data\":{\"w0\":{\"n\":\
+    {\"number\":7,\"state\":\"OPEN\",\"baseRefName\":\"main\"}}}}'; exit;; esac
+cat >> \"$FAKE_FORGE/sent\"; echo >> \"$FAKE_FORGE/sent\"; echo '{\"data\":{}}'";
 
 fn sent(fake: &Path) -> Vec<Value> {
     let sent = fs::read_to_string(fake.join("sent")).unwrap_or_default();

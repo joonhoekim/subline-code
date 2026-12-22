@@ -103,6 +103,7 @@ pub fn read(client: &Client, number: u64) -> Result<Pull, Problem> {
         merge: merge(&project, &request, &change, may),
         rights: Rights {
             comment: yes(node, "/userPermissions/createNote"),
+            rerun: may || update,
             ready: change.state == State::Draft && update,
             close: open && update,
             reopen: change.state == State::Closed && update,
@@ -145,6 +146,7 @@ fn job(client: &Client, node: &Value, run: Option<u64>) -> Job {
         started: time(node, "/startedAt"),
         ended: time(node, "/finishedAt"),
         steps: vec![],
+        more_steps: 0,
         handle: count_id(&id).map(|job| Handle {
             repo: repo.to_owned(),
             job,
@@ -323,6 +325,7 @@ fn merge(project: &Value, request: &Value, change: &Change, may: bool) -> Merge 
         auto: may && gate == Gate::Shut && change.checks.outcome == Some(Outcome::Pending),
         waiting: yes(request, "/merge_when_pipeline_succeeds"),
         queue: false,
+        queued: false,
     }
 }
 

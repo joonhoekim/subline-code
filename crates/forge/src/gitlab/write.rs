@@ -35,7 +35,7 @@ pub fn send(client: &Client, subject: &Subject, act: &Act) -> Result<Option<u64>
                 },
                 "description": draft.body,
             });
-            if draft.source != *path {
+            if !draft.source.eq_ignore_ascii_case(path) {
                 // The request is made in the fork and names its target.
                 let target = super::rest(client, "").map_err(Broken::Refused)?;
                 body["target_project_id"] = target.get("id").cloned().unwrap_or_default();

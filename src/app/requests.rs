@@ -240,7 +240,7 @@ impl RequestAction {
             Self::CancelAuto(tab) => {
                 let (address, pull) = app.known(tab)?;
                 let act = Act::CancelAuto {
-                    queue: pull.merge.queue,
+                    queue: pull.merge.queued,
                 };
                 let title = "Stop the automatic merge?";
                 app.confirm(address, act, title, "Stop", vec![])?;
@@ -295,7 +295,7 @@ impl App {
         context: Vec<String>,
     ) {
         let client = address.client(&self.forge.requests.programs);
-        let subject = subject(&pull);
+        let subject = Subject::of(&pull);
         let place = Place::Request(address);
         let form = Composer::new(self, what, place, (client, subject), heading, context);
         self.overlay.open(form);
@@ -303,7 +303,13 @@ impl App {
 
     fn transmit(&mut self, address: Address, pull: &Pull, act: Act) -> Result<(), String> {
         let client = address.client(&self.forge.requests.programs);
-        self.send_change(Place::Request(address), client, subject(pull), act, None)
+        self.send_change(
+            Place::Request(address),
+            client,
+            Subject::of(pull),
+            act,
+            None,
+        )
     }
 
     /// Ask before `act`. The dialog names what it is about.
@@ -417,6 +423,7 @@ impl App {
                     head: pull.change.head.clone(),
                     delete_branch: delete,
                     queue,
+                    base: pull.change.base.clone(),
                 };
                 let act = if later {
                     Act::Auto(order)
@@ -497,13 +504,6 @@ impl App {
     /// Whether the worktree at `i` has served its purpose.
     pub fn is_finished(&self, i: usize, pull: &Pull) -> bool {
         pull.change.state == State::Merged && worktrees::linked(&self.trees[i].tree)
-    }
-}
-
-fn subject(pull: &Pull) -> Subject {
-    Subject {
-        number: pull.change.number,
-        node: pull.node.clone(),
     }
 }
 

@@ -111,6 +111,9 @@ fn summary(text: &mut Document, change: &Change) {
 
 /// A run with several failed jobs, which can start again together.
 pub fn failed_run(pull: &Pull) -> Option<(String, u64, Vec<String>)> {
+    if !pull.rights.rerun {
+        return None;
+    }
     let failed = || pull.jobs.iter().filter(|j| j.reruns());
     let failed = || failed().filter(|j| j.outcome == Outcome::Failed);
     let runs = failed().filter_map(|j| j.handle.as_ref());
@@ -210,11 +213,18 @@ impl Writer<'_> {
         if job.outcome == Outcome::Passed && !all {
             return;
         }
+        if job.more_steps > 0 {
+            let line = format!(
+                "      {} more steps are only in the browser",
+                job.more_steps
+            );
+            self.text.add(&line, Ink::Warning);
+        }
         let mut buttons = vec![];
         if job.has_log() {
             buttons.push(("Log", false, act(RequestAction::Log(self.index, id))));
         }
-        if job.reruns() {
+        if job.reruns() && self.detail.pull.as_ref().is_some_and(|p| p.rights.rerun) {
             let again = act(RequestAction::Rerun(self.index, id));
             buttons.push(("Run again…", false, again));
         }
@@ -330,7 +340,7 @@ impl Writer<'_> {
     fn merge(&mut self, pull: &Pull) {
         let merge = &pull.merge;
         if merge.waiting {
-            let line = if merge.queue {
+            let line = if merge.queued {
                 "Merge     in the queue"
             } else {
                 "Merge     by itself, once nothing is missing"

@@ -2,10 +2,10 @@
 //! that does not arrive is looked up, never sent again.
 use crate::{
     Client, Kind, Problem, Want,
-    change::{Outcome, State},
+    change::{Change, Outcome, State},
     clock, github, gitlab,
     problem::Broken,
-    pull::{Method, Remark},
+    pull::{Method, Pull, Remark},
     text,
 };
 use serde::Serialize;
@@ -68,14 +68,32 @@ pub struct Order {
     pub delete_branch: Option<bool>,
     /// The repository merges through a queue.
     pub queue: bool,
+    /// The branch the user saw it going into. The services do not compare it.
+    pub base: String,
 }
 
 /// What an act is about.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Subject {
     pub number: u64,
     /// `Pull::node`.
     pub node: String,
+    /// The user's own comments from before. One with the same words is not
+    /// the one that was just sent.
+    pub said: Vec<String>,
+}
+
+impl Subject {
+    pub fn of(pull: &Pull) -> Self {
+        let threads = pull.threads.iter().flat_map(|t| &t.remarks);
+        let own = pull.remarks.iter().chain(threads);
+        let own = own.filter(|r| r.author == pull.viewer);
+        Self {
+            number: pull.change.number,
+            node: pull.node.clone(),
+            said: own.map(|r| r.id.clone()).collect(),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -154,6 +172,11 @@ impl Sent {
 impl Client {
     /// Send `act` once.
     pub fn act(&self, subject: &Subject, act: &Act) -> Sent {
+        if let Act::Merge(order) | Act::Auto(order) = act
+            && let Err(problem) = self.still(subject.number, order)
+        {
+            return Sent::Refused(problem);
+        }
         let started = clock::now();
         let sent = match self.repo.kind {
             Kind::GitHub => github::write::send(self, subject, act),
@@ -178,6 +201,22 @@ impl Client {
         }
     }
 
+    /// Whether the pull request still goes into the branch the user saw. The
+    /// author can change that at any time, and a merge names only the commit.
+    fn still(&self, number: u64, order: &Order) -> Result<(), Problem> {
+        let repo = self.repo.path.clone();
+        let answers = self.changes(&[Want::Number { repo, number }])?;
+        let now = answers.changes.into_iter().flatten().next();
+        let now = now.ok_or_else(|| Problem::NotFound(format!("{}#{number}", self.repo.path)))?;
+        if now.base == order.base {
+            return Ok(());
+        }
+        Err(Problem::Refused(format!(
+            "It goes into {} now, not into {}. Nothing was merged",
+            now.base, order.base
+        )))
+    }
+
     /// Whether the service shows that `act` happened. The inner value is the
     /// number of a new pull request.
     fn arrived(
@@ -188,11 +227,18 @@ impl Client {
     ) -> Result<Option<Option<u64>>, Problem> {
         if let Act::Create(draft) = act {
             let answers = self.changes(&[Want::Branch(draft.branch.clone())])?;
+            let title = text::line(&draft.title);
+            // GitLab keeps the state of a draft in its title.
+            let titled = |t: &str| t == title || t.strip_prefix("Draft: ") == Some(&title);
+            let source = |c: &Change| {
+                let source = c.source.as_deref().unwrap_or("");
+                source.eq_ignore_ascii_case(&draft.source)
+            };
             let new = answers.changes.into_iter().flatten().find(|c| {
                 c.state.is_open()
-                    && c.title == text::line(&draft.title)
-                    && c.source.as_deref() == Some(&draft.source)
-                    && c.repo == self.repo.path
+                    && titled(&c.title)
+                    && source(c)
+                    && c.repo.eq_ignore_ascii_case(&self.repo.path)
             });
             return Ok(new.map(|c| Some(c.number)));
         }
@@ -200,7 +246,8 @@ impl Client {
         let state = pull.change.state;
         let written = |remarks: &[Remark], body: &str| {
             let body = text::block(body);
-            let mut new = remarks.iter().filter(|r| r.at >= since);
+            let new = |r: &&Remark| r.at >= since && !subject.said.contains(&r.id);
+            let mut new = remarks.iter().filter(new);
             new.any(|r| r.author == pull.viewer && r.body == body)
         };
         let thread = |id: &str| pull.threads.iter().find(|t| t.id == id);
@@ -227,7 +274,8 @@ impl Client {
             Act::Ready => state == State::Open,
             Act::Close => state == State::Closed,
             Act::Reopen => state.is_open(),
-            Act::Merge(_) | Act::Auto(_) => state == State::Merged || pull.merge.waiting,
+            Act::Merge(order) => state == State::Merged || order.queue && pull.merge.queued,
+            Act::Auto(_) => state == State::Merged || pull.merge.waiting,
             Act::CancelAuto { .. } => state.is_open() && !pull.merge.waiting,
         };
         Ok(yes.then_some(None))

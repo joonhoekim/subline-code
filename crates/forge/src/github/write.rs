@@ -42,7 +42,7 @@ pub fn send(client: &Client, subject: &Subject, act: &Act) -> Result<Option<u64>
                 "head": format!("{owner}:{}", draft.branch),
                 "draft": draft.draft,
             });
-            if draft.source != client.repo.path {
+            if !draft.source.eq_ignore_ascii_case(&client.repo.path) {
                 // Two forks of one owner have the same `head`.
                 body["head_repo"] = draft.source.split('/').nth(1).into();
             }

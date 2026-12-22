@@ -149,6 +149,7 @@ fn subject() -> Subject {
     Subject {
         number: 7,
         node: "PR_7".into(),
+        said: vec![],
     }
 }
 
@@ -283,7 +284,10 @@ fn gitlab_gives_the_same_with_its_own_choices() {
 fn github_changes_carry_the_text_and_the_commit_the_user_saw() {
     let done = json!({"data": {"x": {"clientMutationId": null}}});
     let created = json!({"number": 8});
+    let seen = github("OPEN", "CLEAN")["data"]["repository"]["pullRequest"].clone();
+    let seen = json!({"data": {"w0": {"n": seen}}});
     let fake = Fake::answers(&[
+        ("*issueOrPullRequest*", &seen),
         ("*graphql*", &done),
         ("*repos/o/r/pulls*", &created),
         ("*actions/jobs/3/rerun*", &json!({})),
@@ -298,6 +302,7 @@ fn github_changes_carry_the_text_and_the_commit_the_user_saw() {
         head: "abc".into(),
         delete_branch: None,
         queue: false,
+        base: "main".into(),
     };
     assert_eq!(send(Act::Merge(order.clone())), Sent::Done(None));
     let queued = Order {
@@ -336,7 +341,10 @@ fn github_changes_carry_the_text_and_the_commit_the_user_saw() {
 fn gitlab_changes_go_to_the_project_that_has_the_thing() {
     let made = json!({"iid": 9});
     let project = json!({"id": 44});
+    let seen = gitlab_rules()[0].1["data"]["project"]["mergeRequest"].clone();
+    let seen = json!({"data": {"project": {"mergeRequests": {"nodes": [seen]}}}});
     let fake = Fake::answers(&[
+        ("*iids:*", &seen),
         ("*projects/me%2Fr/merge_requests*", &made),
         ("*projects/me%2Fr/jobs/12/retry*", &json!({})),
         ("*merge_requests/7/merge*", &json!({})),
@@ -364,6 +372,7 @@ fn gitlab_changes_go_to_the_project_that_has_the_thing() {
         head: "abc".into(),
         delete_branch: Some(false),
         queue: false,
+        base: "main".into(),
     };
     assert_eq!(send(Act::Auto(order)), Sent::Done(None));
     let resolve = Act::Resolve {
@@ -464,6 +473,169 @@ fn a_change_is_sent_once_and_looked_up_when_the_connection_breaks() {
     let sent = fake.client(Kind::GitHub).act(&subject(), &act);
     assert!(matches!(sent, Sent::Unknown { looked: false, .. }));
     assert_eq!(fake.writes(), 1);
+}
+
+/// A service that answers reads with `answer` and breaks off at each change.
+fn broken(answer: &Value, change: &str) -> Fake {
+    let fake = Fake::new("");
+    let file = fake.0.path().join("answer");
+    fs::write(&file, answer.to_string()).unwrap();
+    let script = format!(
+        "case \"$*\" in *--method*) {change};; *) cat '{}';; esac",
+        file.display()
+    );
+    for name in ["gh", "glab"] {
+        fs::write(fake.0.path().join(name), &script).unwrap();
+    }
+    fake
+}
+
+const EOF: &str = "echo 'Post: unexpected EOF' >&2; exit 1";
+
+fn squash() -> Order {
+    Order {
+        method: Method::Squash,
+        head: "abc".into(),
+        delete_branch: None,
+        queue: false,
+        base: "main".into(),
+    }
+}
+
+#[test]
+fn a_service_that_gave_up_may_still_have_done_it() {
+    let said =
+        "Something went wrong while executing your query. This may be the result of a timeout";
+    let answer = json!({"data": null, "errors": [{"message": said}]});
+    let change = format!("echo '{answer}'; echo 'gh: {said}' >&2; exit 1");
+    let fake = broken(&github("OPEN", "CLEAN"), &change);
+    let act = Act::Comment { body: "x".into() };
+    let sent = fake.client(Kind::GitHub).act(&subject(), &act);
+    assert!(
+        matches!(sent, Sent::Unknown { looked: true, .. }),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn an_earlier_comment_with_the_same_words_is_not_the_lost_one() {
+    let mut answer = github("OPEN", "CLEAN");
+    let now = std::process::Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .unwrap();
+    let now = String::from_utf8(now.stdout).unwrap();
+    answer["data"]["repository"]["pullRequest"]["comments"]["nodes"] = json!([
+        {"id": "C9", "url": "https://github.com/c", "body": "LGTM", "createdAt": now.trim(),
+         "author": {"login": "me"}}]);
+    let fake = broken(&answer, EOF);
+    let client = fake.client(Kind::GitHub);
+    let before = Subject::of(&client.pull(7).unwrap());
+    assert_eq!(before.said, ["C9"]);
+    let act = Act::Comment {
+        body: "LGTM".into(),
+    };
+    let sent = client.act(&before, &act);
+    assert!(
+        matches!(sent, Sent::Unknown { looked: true, .. }),
+        "{sent:?}"
+    );
+    assert_eq!(client.act(&subject(), &act), Sent::Done(None));
+}
+
+#[test]
+fn a_merge_goes_only_into_the_branch_the_user_saw() {
+    let mut node = github("OPEN", "CLEAN")["data"]["repository"]["pullRequest"].clone();
+    node["baseRefName"] = json!("release");
+    let fake = broken(&json!({"data": {"w0": {"n": node}}}), EOF);
+    for act in [Act::Merge(squash()), Act::Auto(squash())] {
+        let sent = fake.client(Kind::GitHub).act(&subject(), &act);
+        let Sent::Refused(problem) = sent else {
+            panic!("{sent:?}")
+        };
+        assert!(
+            problem
+                .message()
+                .contains("into release now, not into main")
+        );
+    }
+    assert_eq!(fake.writes(), 0);
+}
+
+#[test]
+fn a_lost_merge_that_only_waits_is_not_called_merged() {
+    let mut answer = github("OPEN", "BLOCKED");
+    let node = &mut answer["data"]["repository"]["pullRequest"];
+    node["autoMergeRequest"] = json!({"mergeMethod": "SQUASH"});
+    let seen = node.clone();
+    answer["data"]["w0"] = json!({"n": seen});
+    let fake = broken(&answer, EOF);
+    let client = fake.client(Kind::GitHub);
+    let sent = client.act(&subject(), &Act::Merge(squash()));
+    assert!(
+        matches!(sent, Sent::Unknown { looked: true, .. }),
+        "{sent:?}"
+    );
+    assert_eq!(
+        client.act(&subject(), &Act::Auto(squash())),
+        Sent::Done(None)
+    );
+}
+
+#[test]
+fn a_lost_new_pull_request_is_found_in_other_spelling() {
+    let draft = Draft {
+        title: "Fix it".into(),
+        body: String::new(),
+        base: "main".into(),
+        branch: "fix".into(),
+        source: "O/R".into(),
+        draft: true,
+    };
+    let node = github("OPEN", "CLEAN")["data"]["repository"]["pullRequest"].clone();
+    let answer = json!({"data": {"repository": {"nameWithOwner": "o/r", "w0": {"nodes": [node]}}}});
+    let act = Act::Create(draft.clone());
+    let sent = broken(&answer, EOF)
+        .client(Kind::GitHub)
+        .act(&subject(), &act);
+    assert_eq!(sent, Sent::Done(Some(7)));
+    let mut node = gitlab_rules()[0].1["data"]["project"]["mergeRequest"].clone();
+    node["title"] = json!("Draft: Fix it");
+    let answer = json!({"data": {"project": {"mergeRequests": {"nodes": [node]}}}});
+    let act = Act::Create(Draft {
+        source: "me/r".into(),
+        ..draft
+    });
+    let sent = broken(&answer, EOF)
+        .client(Kind::GitLab)
+        .act(&subject(), &act);
+    assert_eq!(sent, Sent::Done(Some(7)));
+}
+
+#[test]
+fn what_the_repository_does_not_allow_is_absent() {
+    let mut answer = github("OPEN", "CLEAN");
+    let read = |answer: &Value| broken(answer, EOF).client(Kind::GitHub).pull(7).unwrap();
+    assert!(read(&answer).rights.rerun);
+    // Waiting for its checks is not being in the queue.
+    let node = &mut answer["data"]["repository"]["pullRequest"];
+    node["autoMergeRequest"] = json!({"mergeMethod": "SQUASH"});
+    node["isMergeQueueEnabled"] = json!(true);
+    node["headRepository"]["nameWithOwner"] = json!("me/r");
+    node["jobs"]["contexts"]["nodes"][0]["steps"]["totalCount"] = json!(10_000);
+    let pull = read(&answer);
+    assert!(pull.merge.waiting && pull.merge.queue && !pull.merge.queued);
+    assert_eq!(pull.merge.branch, Fate::Stays, "a fork keeps its branch");
+    assert!(pull.jobs.iter().any(|j| j.more_steps == 9998));
+    answer["data"]["repository"]["viewerPermission"] = json!("READ");
+    answer["data"]["repository"]["pullRequest"]["locked"] = json!(true);
+    let pull = read(&answer);
+    assert!(!pull.rights.rerun && !pull.rights.comment && pull.merge.methods.is_empty());
+    answer["data"]["repository"]["viewerPermission"] = json!("ADMIN");
+    assert!(read(&answer).rights.comment);
+    answer["data"]["repository"]["isArchived"] = json!(true);
+    let pull = read(&answer);
+    assert!(!pull.rights.rerun && !pull.rights.comment && pull.merge.methods.is_empty());
 }
 
 #[test]

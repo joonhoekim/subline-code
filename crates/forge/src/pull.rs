@@ -27,6 +27,8 @@ pub struct Job {
     pub started: Option<u64>,
     pub ended: Option<u64>,
     pub steps: Vec<Step>,
+    /// Steps that were left out.
+    pub more_steps: u64,
     /// How to reach it on the service. None for a check of another program,
     /// which has no log there and cannot be started again from here.
     pub handle: Option<Handle>,
@@ -177,12 +179,16 @@ pub struct Merge {
     pub waiting: bool,
     /// Merges go through a queue.
     pub queue: bool,
+    /// It is in that queue. One that only waits for its checks is not yet.
+    pub queued: bool,
 }
 
 /// What the user may do with it besides merging.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Rights {
     pub comment: bool,
+    /// Run failed jobs again.
+    pub rerun: bool,
     pub ready: bool,
     pub close: bool,
     pub reopen: bool,

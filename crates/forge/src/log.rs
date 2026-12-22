@@ -10,6 +10,10 @@ pub const BYTES: u64 = 4 * 1024 * 1024;
 const ABOVE: usize = 60;
 const BELOW: usize = 15;
 
+/// Characters of one line. A longer one goes on in the next, so that all of
+/// it can be reached and a frame never has to break megabytes.
+const LINE: usize = 1000;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Log {
     pub lines: Vec<String>,
@@ -117,6 +121,10 @@ impl Log {
                     line = rest.to_owned();
                 }
             }
+            while let Some((at, _)) = line.char_indices().nth(LINE) {
+                let rest = line.split_off(at);
+                lines.push(std::mem::replace(&mut line, rest));
+            }
             lines.push(line);
         }
         while lines.last().is_some_and(String::is_empty) {
@@ -194,5 +202,8 @@ mod tests {
         assert_eq!(log.lines, ["next!\u{fffd}"]);
         assert_eq!((log.failure, log.excerpt()), (None, 0..1));
         assert!(Log::read(b"", false).lines.is_empty());
+        let long = Log::read("한".repeat(2 * LINE + 1).as_bytes(), false);
+        let sizes: Vec<_> = long.lines.iter().map(|l| l.chars().count()).collect();
+        assert_eq!(sizes, [LINE, LINE, 1]);
     }
 }

@@ -134,10 +134,7 @@ fn create(root: &Path, mut options: Options) -> Result<Plan> {
         ),
         lines,
         client: proposal.client,
-        subject: Subject {
-            number: 0,
-            node: String::new(),
-        },
+        subject: Subject::default(),
         act: Act::Create(draft),
     })
 }
@@ -210,10 +207,7 @@ fn change(word: &str, root: &Path, mut options: Options) -> Result<Plan> {
     Ok(Plan {
         title: format!("{what} {}{sign}{number}", client.repo),
         lines,
-        subject: Subject {
-            number,
-            node: pull.node.clone(),
-        },
+        subject: Subject::of(&pull),
         client,
         act,
     })
@@ -289,7 +283,9 @@ impl Merging {
         ensure!(change.state.is_open(), "It is {}", change.state.word());
         if self.cancel {
             ensure!(merge.waiting, "It does not merge by itself");
-            return Ok(Act::CancelAuto { queue: merge.queue });
+            return Ok(Act::CancelAuto {
+                queue: merge.queued,
+            });
         }
         ensure!(
             !merge.waiting,
@@ -351,6 +347,7 @@ impl Merging {
             head: change.head.clone(),
             delete_branch: delete,
             queue,
+            base: change.base.clone(),
         };
         Ok(if self.auto {
             Act::Auto(order)
