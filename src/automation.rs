@@ -7,9 +7,16 @@ pub mod runner;
 pub mod runs;
 pub mod schedule;
 pub mod scheduler;
-pub mod service;
 mod store;
 pub mod supervise;
 
 pub use definition::{Changes, Definition, Overlap, Program};
 pub use store::Store;
+
+pub const SERVICE: crate::service::Job = crate::service::Job {
+    name: "auto",
+    word: "tick",
+    about: "Start the slc automations that are due",
+    instead: "slc auto serve",
+    timer: Some("Look for slc automations every minute"),
+};

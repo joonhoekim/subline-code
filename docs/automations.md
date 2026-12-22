@@ -67,7 +67,7 @@ The check runs with `sh` in the automation's folder for up to a minute. It asks 
 
 The last 50 runs that started are kept with their output, and the last 20 that did not. They are private files in `~/.local/state/subline-code/automations`. If a list of runs is damaged, the page and the commands name its file, and the automation does not run until you repair or remove it. A run names the agent's conversation and the command that opens it again, where the agent told the terminal. The conversation itself is not copied.
 
-The first failure of a series is sent with `subline-terminal push` where the terminal has that command, and so is the first success after it. The failures in between are only recorded. A message that could not be sent is tried again at the next failure. An agent that waits for your answer is told by the terminal itself each time, as in any session. The message has the automation's name, the number of the run and its result, and never any output.
+The first failure of a series is sent as [`slc notify`](orchestration.md#messages-to-the-user) sends one, and so is the first success after it. The failures in between are only recorded. A message that could not be sent is tried again at the next failure. An agent that waits for your answer is told by the terminal itself each time, as in any session. The message has the automation's name, the number of the run and its result, and never any output.
 
 ## Starting on time
 

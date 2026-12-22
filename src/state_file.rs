@@ -86,6 +86,12 @@ pub struct StateFile<'a> {
     pub limit: u64,
 }
 
+/// A regular file that nobody else can reach. One without any link was replaced
+/// after it was opened, and still has the contents from before.
+fn private(file: &fs::Metadata) -> bool {
+    file.is_file() && file.mode() & 0o077 == 0 && file.nlink() <= 1
+}
+
 impl StateFile<'_> {
     /// Refuse links, special files and files other users can reach. A missing
     /// file or directory is None, and reading creates neither.
@@ -100,7 +106,7 @@ impl StateFile<'_> {
             Err(e) => return Err(e),
         };
         let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
+        if !private(&metadata) {
             return Err(io::Error::other(format!(
                 "Expected a private {} file",
                 self.label.to_lowercase()
@@ -141,6 +147,23 @@ mod tests {
         label: "Example",
         limit: 16,
     };
+
+    #[test]
+    fn reading_during_a_replacement_finds_one_of_the_two() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("state");
+        let dir = Directory::private(&path).unwrap().lock().unwrap();
+        FILE.write(&dir, b"first").unwrap();
+        // A reader that opened the file just before keeps one without a name.
+        let file = File::open(path.join(FILE.name)).unwrap();
+        FILE.write(&dir, b"second").unwrap();
+        assert_eq!(file.metadata().unwrap().nlink(), 0);
+        assert!(private(&file.metadata().unwrap()));
+        let extra = path.join("extra");
+        fs::hard_link(path.join(FILE.name), &extra).unwrap();
+        assert!(!private(&extra.metadata().unwrap()));
+        assert!(FILE.read(&path).is_err());
+    }
 
     #[test]
     fn a_locked_replacement_is_private_and_reading_creates_nothing() {

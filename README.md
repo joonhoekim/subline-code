@@ -265,6 +265,10 @@ Click **Agents** or press `2` to open a session or revisit a conversation in the
 
 When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. A lead sees all its workers with `slc task workers` and can have its session [woken when one needs it](docs/orchestration.md#waking-the-lead). Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
 
+An agent can send you a message with `slc notify 'TEXT'` when nobody is at the window. It goes out through the command set as `push.command` in the settings of subline-terminal. A worker's message [goes to its lead](docs/orchestration.md#messages-to-the-user) unless the lead lets it through.
+
+[A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
+
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
@@ -470,6 +474,14 @@ If an agent has staged something since the list was drawn, the tab names the dif
 - During a merge, cherry-pick or squash the message starts with the one Git prepared.
 - Lines that begin with `#` are part of the message.
 
+### Questions for you
+
+An agent can put a decision to you with [`slc ask`](docs/orchestration.md#questions-to-the-user). The status bar then shows **1 for you**, the worktree gets a count such as **?1**, and its overview lists the question. Nothing opens by itself. Click one of them or press `W` to see the card.
+
+Choose an option by click or number and then **Send**. **Write** takes an answer in your own words, and **Decline** a reason why not. **Next** goes to another question. A question longer than the card has to be scrolled to its end before anything is sent. The answer goes back to the session that asked.
+
+Permission requests of agents in sessions you opened show on the same kind of card, with the tool and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
+
 ## Tabs and context menus
 
 Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
@@ -664,13 +676,14 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
 | Space | Toggle full width |
+| W | Open the questions and permission requests that wait for you |
 | ? / q | Show shortcuts / quit |
 
 Click the worktree, tab, sidebar entry or footer control to use it. Scroll over the main view to read a file or diff. Below 100 columns only the focused sidebar appears. Below 74 columns input mode hides both sidebars. The workbench pauses input below 44 columns or 10 rows.
 
 ## Development
 
-The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/` and the reader for GitHub and GitLab in `crates/forge/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
+The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/`, the reader for GitHub and GitLab in `crates/forge/` and the connection to Telegram in `crates/connectors/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
 
 The daemon owns terminal state, session lifetimes, parent links and status reports. The workbench subscribes to session metadata, requests a screen snapshot about every 800 ms during preview and consumes screen updates while attached.
 

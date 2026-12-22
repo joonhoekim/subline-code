@@ -99,6 +99,12 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
                 if let Some(message) = e.message {
                     event["message"] = json!(message);
                 }
+                if let Some(approval) = e.approval {
+                    event["approval"] = json!(approval);
+                }
+                if let Some(notice) = e.notice {
+                    event["notice"] = json!(notice);
+                }
                 if let Some(stall) = &e.stall {
                     event["stall"] = json!({
                         "kind": stall.kind, "reason": stall.reason,
@@ -121,6 +127,12 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
             }
             if let Some(message) = event.message {
                 write!(out, "  M{message}")?;
+            }
+            if let Some(approval) = event.approval {
+                write!(out, "  P{approval}")?;
+            }
+            if let Some(notice) = event.notice {
+                write!(out, "  N{notice}")?;
             }
             writeln!(out)?;
             if let Some(stall) = &event.stall {

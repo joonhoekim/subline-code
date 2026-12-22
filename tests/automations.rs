@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
@@ -51,6 +51,35 @@ impl Desk {
         desk.daemon = Some(desk.command("subline-terminald").spawn().unwrap());
         until("daemon", || desk.base.join("daemon.sock").exists());
         desk
+    }
+
+    /// A daemon that only sends messages, and writes them to the file returned.
+    fn takes_messages(&self) -> PathBuf {
+        let listener = UnixListener::bind(self.base.join("daemon.sock")).unwrap();
+        let path = self.base.join("pushed");
+        let file = path.clone();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                while let Ok(Some(request)) = wire::read(&mut stream) {
+                    let answer = match request {
+                        Request::Hello { version } => Notice::Hello {
+                            version,
+                            build: String::new(),
+                        },
+                        Request::Push { title, text, .. } => {
+                            let before = read(&file);
+                            fs::write(&file, format!("{before}{title}|{text}|")).unwrap();
+                            Notice::Pushed(wire::Pushed::Sent)
+                        }
+                        _ => Notice::Error("no sessions here".into()),
+                    };
+                    if wire::write(&mut stream, &answer).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        path
     }
 
     fn socket(&self) -> wire::Stream {
@@ -371,15 +400,7 @@ fn claimed(desk: &Desk, command: &[&str], setup: Option<&str>, seconds: u64) -> 
 #[test]
 fn a_run_is_ended_at_its_limit_and_a_failure_is_pushed_without_output() {
     let desk = Desk::new();
-    let pushed = desk.base.join("pushed");
-    desk.program(
-        "subline-terminal",
-        &format!(
-            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
-             printf '%s|' \"$@\" >> '{}'",
-            pushed.display()
-        ),
-    );
+    let pushed = desk.takes_messages();
     let supervise = |command: &[&str], setup, seconds| {
         claimed(&desk, command, setup, seconds);
         let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
@@ -392,10 +413,7 @@ fn a_run_is_ended_at_its_limit_and_a_failure_is_pushed_without_output() {
     let run = supervise(&["sleep", "60"], None, 1);
     assert_eq!(run["result"], "timed-out");
     assert!(start.elapsed() < Duration::from_secs(20));
-    assert_eq!(
-        read(&pushed),
-        "push|--title|x|Run 1 timed out. See slc auto runs x|"
-    );
+    assert_eq!(read(&pushed), "x|Run 1 timed out. See slc auto runs x|");
     let run = supervise(&["sh", "-c", "echo secret; exit 3"], None, 60);
     assert_eq!(
         (&run["result"], &run["exit_code"]),
@@ -613,15 +631,7 @@ fn an_agents_turn_ends_the_run_and_its_unused_session_goes_with_the_next() {
 #[test]
 fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
     let desk = Desk::new();
-    let pushed = desk.base.join("pushed");
-    desk.program(
-        "subline-terminal",
-        &format!(
-            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
-             printf '%s|' \"$@\" >> '{}'",
-            pushed.display()
-        ),
-    );
+    let pushed = desk.takes_messages();
     desk.ok(&[
         "add",
         "x",
@@ -644,13 +654,10 @@ fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
     fs::write(desk.base.join("repo/go"), "").unwrap();
     // Another time than before, because one time never starts two runs.
     desk.due("x", 3);
-    // There is no daemon, and a private socket never starts one.
+    // The daemon of this test starts no session.
     assert!(errors(&desk.auto(&["tick"])).contains("run 2 of x failed"));
     assert_eq!(desk.last("x")["result"], "failed");
-    assert_eq!(
-        read(&pushed),
-        "push|--title|x|Run 2 failed. See slc auto runs x|"
-    );
+    assert_eq!(read(&pushed), "x|Run 2 failed. See slc auto runs x|");
     desk.due("x", 20);
     desk.ok(&["tick"]);
     let run = desk.last("x");
@@ -663,7 +670,7 @@ fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
     desk.ok(&["tick"]);
     assert_eq!(desk.last("x")["result"], "interrupted");
     // The user knows since run 2 that it fails.
-    assert_eq!(read(&pushed).matches("push|").count(), 1);
+    assert_eq!(read(&pushed).matches("x|Run").count(), 1);
     // After a success that is news again, and told once.
     let mut runs: Value = serde_json::from_str(&read(&path)).unwrap();
     runs["runs"][1]["outcome"] = "succeeded".into();
@@ -717,42 +724,6 @@ fn a_run_can_be_stopped_while_it_is_prepared() {
     fs::write(desk.base.join("repo/go"), "").unwrap();
     assert!(tick.wait().unwrap().success());
     assert_eq!(desk.last("x")["result"], "stopped");
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn a_message_from_the_service_is_sent_outside_of_it() {
-    let desk = Desk::new();
-    // The terminal starts its daemon for a message where none runs.
-    desk.program(
-        "systemd-run",
-        "while [ \"$1\" != -- ]; do shift; done; shift; OUTSIDE=1 exec \"$@\"",
-    );
-    desk.program(
-        "subline-terminal",
-        &format!(
-            "[ \"$1\" = --help ] && echo '  push [--title TITLE] TEXT  sends' && exit\n\
-             env > '{}'",
-            desk.base.join("sent").display()
-        ),
-    );
-    desk.ok(&[
-        "add", "x", "--every", "1h", "--folder", "repo", "--", "true",
-    ]);
-    desk.due("x", 5);
-    let mut cmd = desk.command(env!("CARGO_BIN_EXE_subline-code"));
-    cmd.env("SLC_AUTO_SERVICE", "systemd")
-        .env("INVOCATION_ID", "1");
-    assert!(
-        cmd.args(["auto", "tick"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    let sent = read(&desk.base.join("sent"));
-    assert!(sent.contains("OUTSIDE=1"), "{sent}");
-    assert!(!sent.contains("SLC_AUTO_SERVICE") && !sent.contains("INVOCATION_ID"));
 }
 
 #[test]

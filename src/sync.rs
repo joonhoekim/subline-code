@@ -8,6 +8,7 @@ use crate::{
     background::{Job, Pace, Reader, Source},
     blame::BlameJob,
     changes::{self, load::Target, patch::shape::Shape},
+    decisions::QuestionJob,
     diff::{Document, View, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
@@ -41,6 +42,7 @@ impl Updates {
             Reader::<crate::before::job::NoteJob>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<QuestionJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
         ])
