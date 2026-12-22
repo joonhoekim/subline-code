@@ -171,3 +171,26 @@ fn the_form_offers_a_task_only_with_an_agent() {
     key(&mut app, Key::Right);
     assert_eq!(form(&app).1, None);
 }
+
+#[test]
+fn a_copy_that_leaves_out_many_files_names_only_some() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let repo = base.join("repo");
+    git(&base, &["init", "-b", "main", "repo"]);
+    let commit = ["commit", "--no-gpg-sign", "--allow-empty", "-m", "initial"];
+    git(&repo, &commit);
+    fs::write(repo.join(".git/info/exclude"), "links/\n").unwrap();
+    fs::create_dir(repo.join("links")).unwrap();
+    for i in 0..add::MOST_NOTES + 5 {
+        std::os::unix::fs::symlink("/outside", repo.join(format!("links/{i}"))).unwrap();
+    }
+    let stores = crate::project_settings::Stores::at(&base);
+    fs::write(repo.join(".slc.toml"), "copy = [\"links/\"]\n").unwrap();
+    let tree = crate::projects::direct(std::slice::from_ref(&repo)).swap_remove(0);
+    let mut request = add::Request::new(tree, stores);
+    request.branch = "topic".into();
+    let created = request.prepare().unwrap().run(&Default::default()).unwrap();
+    assert_eq!(created.notes.len(), add::MOST_NOTES + 1);
+    assert_eq!(created.notes.last().unwrap(), "Not copied: 5 more");
+}

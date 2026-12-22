@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -192,7 +192,8 @@ impl Folders<'_> {
             match target.symlink_metadata() {
                 Ok(meta) => ready &= meta.is_dir(),
                 Err(e) if e.kind() == io::ErrorKind::NotFound && ready => {
-                    fs::create_dir(&target)?;
+                    // Private until it is full, like the files in it.
+                    fs::DirBuilder::new().mode(0o700).create(&target)?;
                     self.made
                         .push((target, source.permissions().mode() & 0o777));
                 }
@@ -377,6 +378,21 @@ mod tests {
             assert!(!target.join(absent).exists(), "{absent}");
         }
         fs::set_permissions(target.join("cache/deep"), Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_new_folder_is_private_until_it_is_full() {
+        let (_temp, repo, target) = fixture();
+        fs::create_dir(repo.join("conf")).unwrap();
+        let mut folders = Folders {
+            from: &repo,
+            to: &target,
+            seen: HashMap::new(),
+            made: vec![],
+        };
+        assert!(folders.ready(Path::new("conf")).unwrap());
+        let mode = target.join("conf").metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

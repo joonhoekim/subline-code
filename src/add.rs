@@ -23,6 +23,9 @@ use std::{
     thread,
 };
 
+/// Files left out of a copy that are named one by one.
+const MOST_NOTES: usize = 20;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Field {
     Branch,
@@ -214,8 +217,14 @@ impl Prepared {
         } else {
             match include::copy(&self.copy, &path, progress) {
                 Ok(notes) => {
-                    let notes = notes.into_iter().map(|n| format!("Not copied: {n}"));
+                    // A package folder can have thousands of links.
+                    let hidden = notes.len().saturating_sub(MOST_NOTES);
+                    let notes = notes.into_iter().take(MOST_NOTES);
+                    let notes = notes.map(|n| format!("Not copied: {n}"));
                     created.notes.extend(notes);
+                    if hidden > 0 {
+                        created.notes.push(format!("Not copied: {hidden} more"));
+                    }
                 }
                 Err(e) => created.failure = Some(e),
             }
