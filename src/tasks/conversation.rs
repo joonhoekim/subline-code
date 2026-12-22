@@ -15,7 +15,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
 };
-use subline_core::{Assigned, Scope, Store};
+use subline_core::{Assigned, Store};
 use subline_terminal_proto::{SessionInfo, Stream};
 
 /// As many turns of the user as one reading without a cursor looks back.
@@ -118,6 +118,13 @@ fn after(kind: Kind, last: u64) -> u64 {
 fn since(path: &Path, kind: Kind, at: u64, limit: usize) -> std::io::Result<Part> {
     // The reader starts at a line, and the cursor may be behind its start.
     let (mut lines, mut more) = excerpt::from(path, kind, at.saturating_sub(1), 1000)?;
+    // A cursor comes after something that was read, unless the record was
+    // written anew since. Then nothing would ever follow it.
+    if at > 0 && lines.is_empty() && !more {
+        return Err(std::io::Error::other(
+            "it is shorter than at that reading. Read it without --after",
+        ));
+    }
     lines.retain(|l| l.at >= at);
     let mut next = lines.last().map_or(at, |l| after(kind, l.at));
     let mut kept: Vec<Entry> = entries::build(&lines).into_iter().filter(told).collect();
@@ -217,7 +224,8 @@ pub(crate) fn run(db: &mut Store, run: i64, mut options: Options) -> Result<()> 
         cursor.is_none() || turns.is_none(),
         "--turns is for a reading without --after"
     );
-    let runs = db.assigned(&Scope::default())?;
+    // Also an earlier attempt, or one of a task that was cancelled.
+    let runs = db.tree(run)?;
     let run = runs
         .iter()
         .find(|r| r.run == run)
@@ -312,6 +320,8 @@ mod tests {
         assert_eq!(said(&part), ["c"]);
         assert!(!part.more);
         assert_eq!(said(&since(&path, Kind::Claude, 0, 9).unwrap()).len(), 7);
+        let error = since(&path, Kind::Claude, 1 << 40, 9).err().unwrap();
+        assert!(error.to_string().contains("without --after"));
     }
 
     #[test]

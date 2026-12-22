@@ -909,6 +909,13 @@ fn a_conversation_is_read_on_from_a_cursor_also_after_the_worker_ended() {
     assert_eq!(entries[0]["text"], "Done");
     assert!(text(&slc(&["--after", "9-zz"]).stderr).contains("takes a cursor"));
     assert!(text(&slc(&["--after", "9-0000"]).stderr).contains("another conversation"));
+
+    // The next attempt does not hide what this one said.
+    ok(root, &["task", "stop", "R1", "again"]);
+    ok(root, &["task", "start", "T1", "--", "true"]);
+    let earlier = read(&[]);
+    let entries = earlier["untrusted_entries"].as_array().unwrap();
+    assert_eq!(entries.last().unwrap()["text"], "Done");
 }
 
 fn worker_ended(root: &Path) -> bool {

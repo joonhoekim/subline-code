@@ -172,7 +172,7 @@ This is the end for now. Continue with --after 48213-9c1e
 - `--after CURSOR` prints only what came since that reading. `--limit N` sets how many entries come at once, 50 unless told otherwise, and the output says when the record goes on. Gemini CLI and OpenCode can still change their last message, so it comes again.
 - `--turns N` starts so many turns of the user back. The assignment is usually the first turn and each instruction a further one.
 - The lines after `|` are untrusted, like those of a screen. Thoughts and the results of tools are left out.
-- slc learns the record through the slt hook and keeps its place with the run, so a finished run can still be read while the agent keeps the file. When the agent began another conversation, an old cursor is refused.
+- slc learns the record through the slt hook and keeps its place with the run, so a finished run or an earlier attempt can still be read while the agent keeps the file. When the agent began another conversation or wrote its record anew, an old cursor is refused.
 
 ## Permission requests of workers
 
