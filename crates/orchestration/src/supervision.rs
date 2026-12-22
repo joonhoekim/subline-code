@@ -22,7 +22,7 @@ pub struct Scope {
     pub root: Option<PathBuf>,
 }
 
-/// The current run of a task, with what the store knows about its progress.
+/// A run of a task, with what the store knows about its progress.
 #[derive(Clone, Debug)]
 pub struct Assigned {
     pub task: i64,
@@ -95,6 +95,15 @@ impl Store {
 
     /// The current run of every task in scope, the oldest first.
     pub fn assigned(&self, scope: &Scope) -> Result<Vec<Assigned>> {
+        self.select(scope, None)
+    }
+
+    /// A run and every attempt at the tasks delegated below it, in any state.
+    pub fn tree(&self, run: i64) -> Result<Vec<Assigned>> {
+        self.select(&Scope::default(), Some(run))
+    }
+
+    fn select(&self, scope: &Scope, tree: Option<i64>) -> Result<Vec<Assigned>> {
         let root = scope
             .root
             .as_deref()
@@ -113,7 +122,7 @@ impl Store {
                 s.kind,s.reason,
                 (SELECT count(*) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
                 (SELECT min(sent_ms) FROM run_messages WHERE run=r.id AND read_ms IS NULL)
-             FROM tasks t JOIN runs r ON r.id=t.current_run
+             FROM runs r JOIN tasks t ON t.id=r.task
              JOIN run_roots rr ON rr.run=r.id
              LEFT JOIN run_leads l ON l.root_run=rr.root
              LEFT JOIN run_processes p ON p.run=r.id
@@ -123,9 +132,17 @@ impl Store {
                                             WHERE run=r.id AND answer IS NULL)
              LEFT JOIN run_stalls s ON s.run=r.id AND s.cleared_ms IS NULL
              WHERE (?1 IS NULL OR l.lead=?1) AND (?2 IS NULL OR t.root=?2)
+               AND CASE WHEN ?3 IS NULL THEN r.id=t.current_run ELSE r.id IN (
+                 WITH RECURSIVE below(run) AS (
+                   SELECT ?3
+                   UNION
+                   SELECT cr.id FROM below JOIN delegations c ON c.parent_run=below.run
+                   JOIN runs cr ON cr.task=c.task
+                 )
+                 SELECT run FROM below) END
              ORDER BY r.id",
         )?;
-        let rows = stmt.query_map(params![scope.lead, root], |r| {
+        let rows = stmt.query_map(params![scope.lead, root, tree], |r| {
             let session: Option<String> = r.get(7)?;
             let place = match (
                 r.get::<_, Option<Vec<u8>>>(8)?,

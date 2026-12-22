@@ -24,6 +24,9 @@ mod platform {
     pub fn listeners(_: &[Process]) -> io::Result<HashMap<u32, Vec<u16>>> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub fn name(_: u32) -> Option<String> {
+        None
+    }
     pub fn children(_: u32) -> io::Result<Vec<u32>> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -57,6 +60,20 @@ impl Process {
         boot()?;
         let pid = identity.split(':').next()?.parse().ok()?;
         Some(Self::read(pid).and_then(Self::identity).as_deref() == Some(identity))
+    }
+
+    pub fn pid(self) -> u32 {
+        self.pid
+    }
+
+    /// Whether it still runs, also under another parent.
+    pub fn alive(self) -> bool {
+        Self::read(self.pid).is_some_and(|p| p.start == self.start)
+    }
+
+    /// The name the system lists it under.
+    pub fn name(self) -> Option<String> {
+        platform::name(self.pid)
     }
 
     pub fn current(self) -> bool {
@@ -104,6 +121,14 @@ fn descendants(root: Process) -> io::Result<Vec<Process>> {
         i += 1;
     }
     Ok(tree)
+}
+
+/// A process and what it started that is still below it, itself first.
+pub(crate) fn tree(pid: u32) -> Vec<Process> {
+    let Some(root) = Process::read(pid) else {
+        return Vec::new();
+    };
+    descendants(root).unwrap_or_else(|_| vec![root])
 }
 
 /// Only publish results for the same live process and parent chain.

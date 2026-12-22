@@ -1,6 +1,7 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod bridge;
 pub(crate) mod browser;
+pub(crate) mod end;
 mod observe;
 pub(crate) mod place;
 pub(crate) mod preview;
@@ -151,7 +152,7 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
             }
             if matches!(run.state.as_str(), "review" | "starting" | "running") {
                 detail.push(format!(
-                    "slc task stop R{} 'REASON'  (does not end the session)",
+                    "slc task stop R{} 'REASON'  (add --end to end its sessions too)",
                     run.id
                 ))
             }

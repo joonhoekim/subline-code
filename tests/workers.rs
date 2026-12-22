@@ -364,3 +364,97 @@ fn a_line_the_session_does_not_show_is_never_sent() {
     assert!(typed(root, "1").is_empty());
     fs::write(root.join("done-1"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn stopping_with_end_ends_the_tree_and_names_what_it_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let delegate = format!(
+        "printf '%s' \"$SUBLINE_CODE_TOKEN\" > token
+\"$SUBLINE_CODE_BIN\" delegate child -- sh -c '{WAIT}'
+setsid sh -c 'echo $$ > stray; {}; sleep 60' & {WAIT}",
+        "trap \"\" HUP TERM"
+    );
+    start(root, "parent", &delegate);
+    start(root, "bystander", WAIT);
+    until(|| root.join("stray").exists() && sessions(root).len() == 3);
+    let names = |root: &Path| -> Vec<String> {
+        let list = sessions(root).into_iter();
+        list.filter(|s| s.ended.is_none()).map(|s| s.name).collect()
+    };
+    // A session the worker opened for itself is no run.
+    shell(root, "notes", &["sh", "-c", "sleep 60"]);
+    let (parent, notes) = (session(root, "slc-worker-R1").id, session(root, "notes").id);
+    let mut socket = connect(root);
+    let link = subline_terminal_proto::Act::SetParent(Some(parent));
+    subline_terminal_proto::write(
+        &mut socket,
+        &subline_terminal_proto::Request::numbered(notes, link),
+    )
+    .unwrap();
+    until(|| session(root, "notes").parent == Some(parent));
+
+    // Without the flag everything goes on.
+    ok(root, &["task", "stop", "R1", "wrong way"]);
+    assert_eq!(names(root).len(), 4);
+    let runs = ok(root, &["task", "list"]);
+    let child = if runs.contains("T2  stopped  child") {
+        2
+    } else {
+        3
+    };
+    let report = ok(root, &["task", "stop", "R1", "wrong way", "--end"]);
+    let stray = fs::read_to_string(root.join("stray")).unwrap();
+    for expected in [
+        "R1  ended session #".to_owned(),
+        format!("R{child}  ended session #"),
+        "May still run and change files:".into(),
+        format!("process {} ", stray.trim()),
+        "notes  opened below R1".into(),
+    ] {
+        assert!(report.contains(&expected), "{expected} in {report}");
+    }
+    let left = names(root);
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.contains(&"notes".into()));
+    assert!(worker(root, 5 - child)["process"] == "alive");
+    let again = ok(root, &["task", "stop", "R1", "wrong way", "--end"]);
+    assert!(again.contains("R1  had ended") && again.contains("Nothing else"));
+    let kill = isolated(root, "kill")
+        .args(["-KILL", stray.trim()])
+        .status();
+    assert!(kill.unwrap().success());
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_session_with_a_reused_number_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    shell(root, "mine", &["sh", "-c", "sleep 60"]);
+    let mine = session(root, "mine").id.0;
+    ok(root, &["task", "new", "from an earlier daemon"]);
+    let mut db = subline_core::Store::open(&root.join("state")).unwrap();
+    let claim = db.claim(1, &["sh".into()], "launch").unwrap();
+    db.register(1, &claim.ticket.unwrap(), &mine.to_string())
+        .unwrap();
+    // First no record at all, then the record of a process that is gone.
+    let unknown = ok(root, &["task", "stop", "R1", "old", "--end"]);
+    assert!(unknown.contains("not proven to be its own"), "{unknown}");
+    let place = subline_core::Place {
+        daemon: root
+            .join("daemon.sock")
+            .into_os_string()
+            .into_encoded_bytes(),
+        session: mine,
+        process: "1:earlier-boot:1".into(),
+    };
+    db.runs_in(1, &place, "sh").unwrap();
+    let gone = ok(root, &["task", "stop", "R1", "old", "--end"]);
+    assert!(gone.contains("R1  had ended"), "{gone}");
+    assert_eq!(session(root, "mine").id.0, mine);
+    assert!(!cli(root, &["task", "stop", "R1", "old"]).status.success());
+}

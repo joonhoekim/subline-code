@@ -99,6 +99,26 @@ An agent deep in its work runs none of those commands for a while. So `tell` als
 
 Use `task reply` for an answer to a question. Use `task stop` when the work so far is of no use.
 
+## Ending worker sessions
+
+`slc task stop R1 'REASON'` revokes the run and its unfinished descendants and leaves their processes alone. Add `--end` to end their sessions too, for example when the work took a wrong direction and must not touch more files.
+
+```text
+R1
+R1  ended session #12
+R4  ended session #15
+May still run and change files:
+  process 48213 node  started by R1
+  session #20 notes  opened below R4
+```
+
+- The runs are revoked first, so nothing that still runs can report or delegate. Then every session of the run and of all attempts below it is ended, finished ones included.
+- A session is ended only when it still runs the process its supervisor recorded. A number that another session took since, or a run without such a record, is listed and left alone.
+- The list names what is left: processes that ignored the hangup or moved to a session of their own, and sessions the worker opened for itself. A process that had already left the tree before the stop cannot be found this way.
+- `--end` also works on a run that was stopped before.
+
+Unsaved work in the session is lost, and files stay as they are. Check for unfinished edits before you start the task again.
+
 ## Following events
 
 An event tells the lead what changed while it was away. The inbox shows what still needs attention. To use both, take a cursor before reading the inbox. A change during the read may appear in both. Check the current task before acting.
@@ -169,7 +189,7 @@ Use the command prefix from the worker brief. For example, in a shell that prese
 - `delegate` creates and starts one task in the same worktree and prints its task and run IDs. The child inherits the file scope and expected evidence unless you specify them. Narrow the scope to prevent conflicting edits. Use the same request key after an uncertain launch. Check `children` before trying anything else.
 - `children` shows remaining slots and direct assignments. With a timeout it waits until all are accepted, one stops or the timeout expires. Check the returned states. A timeout still prints the current snapshot. Only accepted results and evidence appear. Questions, answers and review decisions stay with the lead.
 - The lead uses the usual inbox and watch commands for the whole tree. `task show` identifies the delegating run and lists each run’s child tasks. Review the leaves first. A worker can `finish` once the lead has accepted every child and the worker has integrated the results.
-- If a child stops, ask the lead to check the old process and retry that task. Stopping a parent or losing it before submission retires every unfinished descendant. This revokes their credentials and launch tickets. Processes can still run and change files. Check all affected sessions before retrying. A new parent attempt starts a fresh subtree.
+- If a child stops, ask the lead to check the old process and retry that task. Stopping a parent or losing it before submission retires every unfinished descendant. This revokes their credentials and launch tickets. Without `--end` their processes can still run and change files. Check all affected sessions before retrying. A new parent attempt starts a fresh subtree.
 
 ## Browser previews
 
@@ -217,7 +237,7 @@ Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLIN
 - `starting` means registration is pending or the launch could not be confirmed. If the terminal connection fails after a launch request, the CLI briefly checks whether that same run registered. It never repeats the creation request. `running` means a worker registered. Neither state proves the process is alive. Check the actual session and working directory before reassigning. Session numbers can be reused.
 - A known launch failure or an observed exit without a report leaves the run `stopped`. An explicit rejection invalidates an unused launch ticket. A lost response leaves registration possible even after the three-second check. Silent sessions never trigger automatic retries.
 - Check the **Worker process** line in `task show` before reassigning. An active supervisor has yet to confirm exit. An ended direct command can still have background jobs. Older sessions, missing evidence and a lost supervisor can leave the status unknown. Verify the session and any remaining jobs separately.
-- Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone.** Check for unfinished edits and end the old process separately as needed. For a delegated task, the parent run must still be active. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
+- Review the changes and evidence before using `task accept R1 'NOTE'`. This closes the task. To request changes or retire a stalled run, use `task stop R1 'REASON'`. **Stop revokes the binding and leaves the process alone unless you add [`--end`](#ending-worker-sessions).** Check for unfinished edits. For a delegated task, the parent run must still be active. Start the same task again with a new request key. The replacement can read earlier decisions and evidence through `context`. Old runs cannot report on the replacement.
 
 ## Storage and trust
 

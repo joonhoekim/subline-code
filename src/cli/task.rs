@@ -3,8 +3,8 @@ use super::{Command, worker};
 use crate::{
     sessions::clean,
     tasks::{
-        Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, id, is_worker,
-        observe, place, preview, print_card, print_inbox, process_note, roster, state_dir, tell,
+        Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, end, id,
+        is_worker, observe, place, preview, print_card, print_inbox, roster, state_dir, tell,
         watch, worktree,
     },
 };
@@ -32,7 +32,7 @@ slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
 slc task tell RUN TEXT
 slc task accept RUN NOTE
-slc task stop RUN REASON
+slc task stop RUN REASON [--end]
 
 Worker commands (bound session only)
 slc context [--run RUN]
@@ -78,7 +78,9 @@ Preview prints the pending URL. --open activates the submitted tab or opens a pl
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
-Stop retires a run and its unfinished descendants in the database. Check all affected processes before reassigning.";
+Stop retires a run and its unfinished descendants in the database. Their processes go on
+unless --end is given. It ends the sessions proven to belong to them, and lists what may
+still run. Check all affected processes before reassigning.";
 
 /// Each command with the number of words it needs before its options.
 const LEAD: &[(&str, usize)] = &[
@@ -311,20 +313,14 @@ fn run(args: &[OsString]) -> Result<()> {
             options.done()?;
             tell::run(&mut db, id(&pos[1], 'R')?, &pos[2], &key)?
         }
-        "accept" | "stop" => {
+        "accept" => {
             options.done()?;
-            let run = db.decide(id(&pos[1], 'R')?, op == "accept", &pos[2], &key)?;
-            println!("R{run}");
-            if op == "stop" {
-                if let Ok(task) = db.task_for_run(run)
-                    && let Some(attempt) = task.runs.iter().find(|r| r.id == run)
-                {
-                    eprintln!("{}", process_note(&dir, attempt));
-                }
-                eprintln!(
-                    "Run and unfinished descendants retired. Check the old processes before reassigning."
-                )
-            }
+            println!("R{}", db.decide(id(&pos[1], 'R')?, true, &pos[2], &key)?)
+        }
+        "stop" => {
+            let end = options.flag("--end");
+            options.done()?;
+            end::stop(&mut db, &dir, id(&pos[1], 'R')?, &pos[2], &key, end)?
         }
         _ => bail!("unknown task command"),
     }

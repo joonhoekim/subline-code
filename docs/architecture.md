@@ -112,7 +112,7 @@ A parent could otherwise submit a stale result while a child was still editing f
 
 ## Coordination across restarts
 
-Stopping a run revokes access while its command can continue to edit files. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.
+Stopping a run revokes access while its command can continue to edit files. Ending the sessions as well is a separate flag, because a stop is also how a lead asks for corrections while it reads what the worker left on its screen. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.
 
 A browser preview belongs to one report. Plain links use the desktop opener after a fresh check of the pending review. A [live tab](orchestration.md#handing-off-a-live-tab) needs a stable owner because the worker can exit before the lead reviews it. A separate process holds the private browser pipe and the original target ID. Its local socket serializes commands, including a pause while the worker commits the submission. Each request checks the current registration and run state. The store commits the tab instance and origin with the report in a separate table. An older reader cannot accidentally open a fresh copy of the page.
 
