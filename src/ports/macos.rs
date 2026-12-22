@@ -44,6 +44,14 @@ pub(super) fn process(pid: u32) -> Option<Process> {
     })
 }
 
+pub(super) fn name(pid: u32) -> Option<String> {
+    let mut name = [0u8; 64];
+    // Safety: proc_name writes at most the supplied size into the buffer.
+    let size = unsafe { libc::proc_name(pid as i32, name.as_mut_ptr().cast(), name.len() as u32) };
+    let name = name.get(..usize::try_from(size).ok()?)?;
+    (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+}
+
 pub(super) fn children(pid: u32) -> io::Result<Vec<u32>> {
     let mut pids = vec![0u32; 32];
     loop {
