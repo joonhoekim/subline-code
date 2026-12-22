@@ -4,9 +4,6 @@ pub mod dialog;
 mod form;
 mod quoting;
 mod repository;
-mod send;
-
-pub use send::send;
 
 use crate::{
     config::setting,

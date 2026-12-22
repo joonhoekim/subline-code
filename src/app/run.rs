@@ -57,10 +57,7 @@ pub fn run(
             && layout.due()
             && let Err(e) = layout.save(&mut app)
         {
-            app.error = Some(format!(
-                "Layout saving disabled · {}",
-                clean(&e.to_string())
-            ));
+            app.failed("Layout saving disabled", &e.to_string());
             store = None;
             dirty = true;
         }

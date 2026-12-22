@@ -14,9 +14,11 @@ mod input;
 pub mod links;
 pub mod projects;
 pub mod quick;
+pub mod resources;
 pub mod review;
 mod run;
 pub mod search;
+pub mod selection;
 pub mod sessions;
 pub mod staging;
 pub mod tabs;
@@ -37,9 +39,11 @@ pub use forge::ForgeAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
+pub use resources::ResourceAction;
 pub use review::ReviewAction;
 pub use run::run;
 pub use search::SearchAction;
+pub use selection::SelectionAction;
 pub use sessions::SessionAction;
 pub use staging::StagingAction;
 pub use tabs::TabAction;
@@ -52,8 +56,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, commit, files, forge, projects, quick, review, search,
-        sessions, tabs, tools, transcript, view, worktrees,
+        agents, automations, before, commit, files, forge, projects, quick, resources, review,
+        search, selection, sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -91,6 +95,7 @@ pub enum Action {
     Files(FileAction),
     Changes(ChangeAction),
     Review(ReviewAction),
+    Selection(SelectionAction),
     Staging(StagingAction),
     Commit(CommitAction),
     Search(SearchAction),
@@ -101,6 +106,7 @@ pub enum Action {
     Jump(JumpAction),
     Forge(ForgeAction),
     Decisions(DecisionAction),
+    Resources(ResourceAction),
     Usage,
     Settings,
     Automations,
@@ -208,6 +214,9 @@ pub struct App {
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
     pub board: crate::decisions::Board,
+    pub resources: resources::Resources,
+    /// The session that got the last selection.
+    pub sent_to: Option<String>,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
@@ -286,6 +295,8 @@ impl App {
             jump: Default::default(),
             forge: Default::default(),
             board: Default::default(),
+            resources: Default::default(),
+            sent_to: None,
             staging: Default::default(),
             commits: Default::default(),
             passive: Default::default(),
@@ -325,6 +336,7 @@ impl App {
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
+            Action::Selection(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
@@ -335,6 +347,7 @@ impl App {
             Action::Jump(a) => a.run(self),
             Action::Forge(a) => a.run(self)?,
             Action::Decisions(a) => a.run(self),
+            Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
             Action::Automations => self.open_automations()?,
@@ -381,6 +394,7 @@ impl App {
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()
+            || self.poll_resources()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

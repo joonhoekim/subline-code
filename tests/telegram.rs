@@ -407,7 +407,7 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.write(CHAT, "/sessions", json!({}));
     telegram.wait_for(&format!("{lead}  lead"));
     telegram.write(CHAT, &format!("/send {left} rm -rf x"), json!({}));
-    telegram.wait_for("no agent is in front");
+    telegram.wait_for("the agent is not in front");
     telegram.write(CHAT, &format!("/send {lead} early"), json!({}));
     telegram.wait_for("does not report what it does");
     telegram.write(CHAT, &format!("/send {lead} !rm -rf x"), json!({}));

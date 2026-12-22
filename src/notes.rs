@@ -3,7 +3,6 @@
 pub mod form;
 pub mod list;
 pub mod message;
-pub mod send;
 pub mod state;
 pub mod store;
 

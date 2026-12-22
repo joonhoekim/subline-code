@@ -1,8 +1,6 @@
 //! The one way by which other parts of slc type a line into a session.
-use super::{
-    place,
-    typing::{self, Typed, Who},
-};
+use super::place;
+use crate::typing::{self, Typed, Who};
 use anyhow::{Result, bail};
 use subline_core::Place;
 
@@ -28,6 +26,6 @@ pub(crate) fn tell_agent(to: &Place, line: &str) -> Result<()> {
     let mut stream = place::connect(&to.daemon)?;
     match typing::line(&mut stream, to, Who::User, line, || Ok(true))? {
         Typed::Sent => Ok(()),
-        Typed::Refused(why) | Typed::Unsent(why) => bail!("{why}"),
+        Typed::Refused(why) | Typed::Unsent(why) => bail!("{}", why.text()),
     }
 }
