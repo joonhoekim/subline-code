@@ -94,6 +94,14 @@ struct Double {
     bracketed: bool,
     /// The user has typed something and not submitted it.
     draft: bool,
+    /// The sessions once so many clients have come, or once text has.
+    next: Option<(Next, Vec<SessionInfo>)>,
+}
+
+#[derive(PartialEq)]
+enum Next {
+    Client(usize),
+    Paste,
 }
 
 impl Double {
@@ -104,8 +112,11 @@ impl Double {
         let listener = UnixListener::bind(path).unwrap();
         thread::spawn(move || {
             let mut acts = vec![];
-            for _ in 0..connections {
+            for n in 0..connections {
                 let (mut socket, _) = listener.accept().unwrap();
+                if let Some((_, list)) = self.next.take_if(|(at, _)| *at == Next::Client(n)) {
+                    self.list = list;
+                }
                 let limit = Some(Duration::from_secs(10));
                 socket.set_read_timeout(limit).unwrap();
                 while let Ok(Some(request)) = wire::read(&mut socket) {
@@ -131,6 +142,11 @@ impl Double {
                                     draft: self.draft,
                                 },
                                 Act::Send { .. } => {
+                                    if let Some((_, list)) =
+                                        self.next.take_if(|(at, _)| *at == Next::Paste)
+                                    {
+                                        self.list = list;
+                                    }
                                     // The program shows what it got.
                                     self.list.iter_mut().for_each(|s| s.active_ms += 1);
                                     continue;
@@ -234,6 +250,7 @@ fn a_send_pastes_under_a_hold_and_presses_enter_by_itself() {
         list: list(),
         bracketed: true,
         draft: false,
+        next: None,
     };
     let acts = double.start(&root, 2);
     let out = slc(&root, &["send"]);
@@ -258,6 +275,7 @@ fn a_send_pastes_under_a_hold_and_presses_enter_by_itself() {
             list: list(),
             bracketed,
             draft,
+            next: None,
         };
         double.start(&root, connections)
     };
@@ -301,10 +319,53 @@ fn a_session_that_waits_for_an_answer_gets_nothing() {
         list: vec![lead],
         bracketed: true,
         draft: false,
+        next: None,
     };
     let acts = double.start(&root, 2);
     let out = slc(&root, &["send"]);
     assert!(!out.status.success() && text(&out).contains("waiting for an answer"));
     assert!(typed(&acts.join().unwrap()).is_empty());
+    assert!(text(&slc(&root, &[])).contains("#1  not sent"));
+}
+
+#[test]
+fn a_number_that_belongs_to_another_program_now_gets_nothing() {
+    let (_dir, root) = worktree();
+    let agent = |name: &str, pid| SessionInfo {
+        pid,
+        ..entry(3, name, "codex", &root)
+    };
+    let send = |before: SessionInfo, at: Next, after: SessionInfo| {
+        let double = Double {
+            list: vec![before],
+            bracketed: true,
+            draft: false,
+            next: Some((at, vec![after])),
+        };
+        let acts = double.start(&root, 2);
+        let out = slc(&root, &["send", "1"]);
+        assert!(!out.status.success(), "{}", text(&out));
+        (text(&out), typed(&acts.join().unwrap()))
+    };
+    // Without a process to compare, as on another machine, the name decides.
+    let (said, sent) = send(agent("lead", None), Next::Client(1), agent("other", None));
+    assert!(said.contains("choose again") && sent.is_empty(), "{said}");
+    // The same name with a new process.
+    let mut programs = [0; 2].map(|_| Command::new("sleep").arg("60").spawn().unwrap());
+    let [old, new] = [0, 1].map(|i| agent("lead", Some(programs[i].id())));
+    let (said, sent) = send(old, Next::Client(1), new);
+    for program in &mut programs {
+        program.kill().unwrap();
+        program.wait().unwrap();
+    }
+    assert!(said.contains("choose again") && sent.is_empty(), "{said}");
+    // The agent ends right after the paste. Enter would run it in the shell.
+    let (said, sent) = send(
+        agent("lead", None),
+        Next::Paste,
+        entry(3, "lead", "bash", &root),
+    );
+    assert!(said.contains("not submitted"), "{said}");
+    assert_eq!(sent.len(), 1);
     assert!(text(&slc(&root, &[])).contains("#1  not sent"));
 }

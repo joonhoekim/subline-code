@@ -42,7 +42,7 @@ impl Session {
 
 // Older workbenches requested a random name. Keep existing sessions alive
 // under their original names and give them a short local label.
-fn display_name(s: &wire::SessionInfo) -> String {
+pub(crate) fn display_name(s: &wire::SessionInfo) -> String {
     if s.name
         .strip_prefix("shell-")
         .is_some_and(|key| key.len() == 12 && key.bytes().all(|c| c.is_ascii_hexdigit()))

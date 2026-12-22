@@ -5,7 +5,7 @@ use crate::{
     notes::{
         Book, Note,
         message::message,
-        send::deliver,
+        send::{To, deliver},
         store::{Op, apply, current},
     },
     sessions::{self, clean},
@@ -158,17 +158,17 @@ fn run(args: &[OsString]) -> Result<()> {
             if chosen.is_empty() {
                 bail!("No open notes that were not sent yet. Name the notes to send by ID.");
             }
-            let ids = chosen.iter().map(|n| n.id).collect();
+            let sent = chosen.iter().map(|n| (n.id, n.text.clone())).collect();
             let text = message(chosen);
             if options.has("--print") {
                 println!("{text}");
                 return Ok(());
             }
             let roots: Vec<_> = trees.iter().map(|t| t.root.clone()).collect();
-            let id = target(&roots, active, options.to.as_deref(), &book)?;
+            let to = target(&roots, active, options.to.as_deref(), &book)?;
             let enter = !options.has("--no-enter");
-            let name = deliver(id, &text, enter).map_err(Error::msg)?;
-            save(Op::Sent(ids, name.clone()))?;
+            let name = deliver(&to, &text, enter).map_err(Error::msg)?;
+            save(Op::Sent(sent, name.clone()))?;
             println!("Sent to {name}");
             Ok(())
         }
@@ -218,7 +218,7 @@ fn list(book: &Book, options: &Options) -> Result<()> {
 
 /// The session to send to: the named one, or the only agent of the worktree,
 /// or the one that got notes before.
-fn target(roots: &[PathBuf], active: usize, name: Option<&str>, book: &Book) -> Result<u64> {
+fn target(roots: &[PathBuf], active: usize, name: Option<&str>, book: &Book) -> Result<To> {
     let mut socket = sessions::connect()?;
     let mut list = sessions::list(&mut socket)?;
     let own = wire::env::own_session();
@@ -236,7 +236,7 @@ fn target(roots: &[PathBuf], active: usize, name: Option<&str>, book: &Book) -> 
         if Some(found.id) == own {
             bail!("This is the session the command runs in. Read the notes with slc notes list.");
         }
-        return Ok(found.id.0);
+        return Ok(To::new(&socket, found));
     }
     sessions::exclude_workers(&mut list, &mut Default::default());
     list.retain(|s| {
@@ -254,8 +254,8 @@ fn target(roots: &[PathBuf], active: usize, name: Option<&str>, book: &Book) -> 
     let last = last.max_by_key(|s| s.at).map(|s| &*s.session);
     let used = list.iter().find(|s| Some(&*clean(&s.name)) == last);
     match (&list[..], used) {
-        ([one], _) => Ok(one.id.0),
-        (_, Some(used)) => Ok(used.id.0),
+        ([one], _) => Ok(To::new(&socket, one)),
+        (_, Some(used)) => Ok(To::new(&socket, used)),
         ([], _) => bail!("No agent session in this worktree. Name a session with --to."),
         (several, _) => {
             let names: Vec<_> = several.iter().map(|s| clean(&s.name)).collect();

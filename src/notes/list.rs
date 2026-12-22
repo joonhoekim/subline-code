@@ -54,7 +54,8 @@ pub enum Choice {
 }
 
 struct Sending {
-    ids: Vec<u64>,
+    /// The notes as they are in the text.
+    notes: Vec<(u64, String)>,
     text: String,
     sessions: Vec<Session>,
     list: List,
@@ -190,12 +191,12 @@ impl Dialog {
                 }
                 Some(sending) if sending.result.is_none() => {
                     let session = sending.sessions.get(sending.list.index);
-                    let id = session
-                        .ok_or("No live session in this worktree. Copy the text instead.")?
-                        .id;
+                    let to = session
+                        .map(send::To::from)
+                        .ok_or("No live session in this worktree. Copy the text instead.")?;
                     let (text, enter) = (sending.text.clone(), app.notes.enter);
                     let (send, result) = mpsc::channel();
-                    thread::spawn(move || send.send(send::deliver(id, &text, enter)));
+                    thread::spawn(move || send.send(send::deliver(&to, &text, enter)));
                     sending.result = Some(result);
                 }
                 Some(_) => {}
@@ -269,10 +270,11 @@ impl Sending {
         let last = sent.max_by_key(|s| s.at).map(|s| s.session.clone());
         let shown: Vec<_> = shown.collect();
         let sessions = if app.offline { &[][..] } else { &w.sessions };
+        let notes = app.book().notes.iter().filter(|n| ids.contains(&n.id));
         Self {
             text: compose(app, &ids),
             sessions: candidates(sessions, &shown, last.as_deref()),
-            ids,
+            notes: notes.map(|n| (n.id, n.text.clone())).collect(),
             list: List::default(),
             offset: 0,
             last: Cell::new(0),
@@ -434,7 +436,7 @@ impl Overlay for Dialog {
             row(f, cut(head, 0, room), 0, line);
         };
         if let Some(sending) = &self.sending {
-            let count = sending.ids.len();
+            let count = sending.notes.len();
             let title = match count {
                 1 => "Send 1 note to".into(),
                 n => format!("Send {n} notes to"),
@@ -605,8 +607,8 @@ impl Overlay for Dialog {
         sending.result = None;
         match result {
             Ok(name) => {
-                let ids = std::mem::take(&mut sending.ids);
-                app.save_note(Op::Sent(ids, name.clone()));
+                let notes = std::mem::take(&mut sending.notes);
+                app.save_note(Op::Sent(notes, name.clone()));
                 self.sending = None;
                 self.chosen.clear();
                 self.message = Ok(format!("Sent to {name}"));

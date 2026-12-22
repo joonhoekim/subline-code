@@ -78,10 +78,16 @@ fn the_file_is_private_and_every_change_starts_from_what_is_saved() {
         0o600
     );
     let run = |op| apply(&p.state, &p.root, op);
-    let book = run(Op::Sent(vec![1, 2], "lead".into())).unwrap().0;
+    let as_sent = |line| (line, format!("about {}", book.note(line).unwrap().line));
+    let mut both = vec![as_sent(1), as_sent(2)];
+    let book = run(Op::Sent(both.clone(), "lead".into())).unwrap().0;
     assert_eq!(book.note(2).unwrap().state(), "sent to lead");
     // The agent has not seen the new text.
     let book = run(Op::Edit(2, "changed".into())).unwrap().0;
+    assert_eq!(book.note(2).unwrap().sent, None);
+    // Also when it was edited while the old text was on its way.
+    both.remove(0);
+    let book = run(Op::Sent(both, "lead".into())).unwrap().0;
     assert_eq!(book.note(2).unwrap().sent, None);
     assert!(
         run(Op::Edit(9, "x".into()))

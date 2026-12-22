@@ -39,7 +39,8 @@ pub enum Op {
     Edit(u64, String),
     Remove(Vec<u64>),
     Resolve(Vec<u64>, bool),
-    Sent(Vec<u64>, String),
+    /// The notes with the text that was sent, and the session.
+    Sent(Vec<(u64, String)>, String),
     /// Mark a file as read at this hash, or take the mark away.
     Viewed(Scope, PathBuf, Option<u64>),
 }
@@ -146,14 +147,16 @@ pub fn apply(state: &Path, root: &Path, op: Op) -> Result<(Book, Option<u64>), S
             }
             Op::Remove(ids) => book.notes.retain(|n| !ids.contains(&n.id)),
             Op::Resolve(ids, resolved) => all(book, &ids, &|n| n.resolved = resolved),
-            Op::Sent(ids, session) => {
+            Op::Sent(sent, session) => {
                 let at = now();
-                all(book, &ids, &|n| {
-                    n.sent = Some(Sent {
-                        at,
-                        session: session.clone(),
-                    })
-                });
+                for (id, text) in sent {
+                    // One that was edited meanwhile is still to be sent.
+                    let mut notes = book.notes.iter_mut();
+                    if let Some(note) = notes.find(|n| n.id == id && n.text == text) {
+                        let session = session.clone();
+                        note.sent = Some(Sent { at, session });
+                    }
+                }
             }
             Op::Viewed(scope, path, hash) => {
                 book.viewed.retain(|v| v.path != path || v.scope != scope);
