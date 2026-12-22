@@ -17,6 +17,8 @@ pub enum Drag {
     Sidebar(usize),
     /// Select lines of the diff in a tab.
     Lines(usize),
+    /// Select text of the open file.
+    Text(usize),
 }
 
 impl App {
@@ -98,6 +100,11 @@ impl App {
                     if !self.attached {
                         self.request_focus()
                     }
+                    let tab = pane.tab;
+                    if let Some(file) = self.file_preview(tab) {
+                        file.press(p, m.modifiers.contains(KeyModifiers::SHIFT));
+                        self.drag = Some(Drag::Text(tab));
+                    }
                 } else if self.layout.left.contains(p) || self.layout.right.contains(p) {
                     self.detach();
                     self.focus_right = self.layout.right.contains(p);
@@ -129,6 +136,10 @@ impl App {
                             self.look(Some(tab), |view| view.step(by, true));
                         }
                     }
+                    Drag::Text(tab) if !release => {
+                        self.adjust_file(*tab, |file| file.drag(p));
+                    }
+                    Drag::Text(_) => {}
                     Drag::Sidebar(i) => {
                         let size = if *i == 0 {
                             p.x.saturating_sub(self.layout.left.x)

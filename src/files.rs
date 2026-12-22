@@ -4,6 +4,7 @@ pub mod link;
 mod markdown;
 mod place;
 mod reading;
+mod select;
 mod text;
 
 pub(crate) use highlight::Highlight;
@@ -183,6 +184,7 @@ pub struct Preview {
     /// Where to go once the size of the pane and that part of the file are known.
     goal: Cell<Option<Place>>,
     mark: Cell<Option<place::Mark>>,
+    selecting: select::Selecting,
     /// Where a tab became spaces, as (line, byte), for columns from other tools.
     tabs: Vec<(u32, u32)>,
 }
@@ -516,6 +518,7 @@ impl Preview {
             anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
+            selecting: Default::default(),
             tabs: vec![],
         }))
     }
@@ -689,6 +692,7 @@ impl Preview {
             anchor: Default::default(),
             goal: Default::default(),
             mark: Default::default(),
+            selecting: Default::default(),
             tabs,
         })
     }

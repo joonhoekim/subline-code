@@ -175,6 +175,12 @@ Links are in the worktree's own Git directory. Git moves and deletes it with the
 
 `slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
 
+## Selecting text
+
+A selection in a file is a pair of positions in the shown text, as a search result is, so it survives scrolling, wrapping and a new width. Drawing records where each part of a line went, and the pointer is looked up there. A new version of the file or the other view of a document has other positions and drops the selection.
+
+Notes and selections share the list of sessions, the preview and the sending. A selection never has Enter typed after it. It is only the subject of an instruction that the user still has to write.
+
 ## Resources
 
 Each process counts for one owner. The tree of a session ends where a program with a row of its own begins, so a workbench or a daemon started in a session is not counted twice. Processor time needs two looks. The meter keeps the times of the last one and waits a moment only when it has none.

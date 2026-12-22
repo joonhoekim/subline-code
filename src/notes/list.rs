@@ -6,14 +6,14 @@ use super::{
     store::Op,
 };
 use crate::{
-    Action, App, Page,
+    Action, App,
     app::ReviewAction,
     context_menu,
     diff::plain,
     overlay::{Flow, Overlay},
-    sessions::{Session, clean},
+    sessions::clean,
     theme, tree,
-    typing::{To, candidates, deliver},
+    typing::Choose,
     ui::{ClearOverlay, Layout, cut, inset, row, strip},
     widgets::{Confirm, List},
 };
@@ -23,14 +23,9 @@ use ratatui::{
     layout::Rect,
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Paragraph, Wrap},
+    widgets::Block,
 };
-use std::{
-    cell::Cell,
-    collections::HashSet,
-    sync::mpsc::{self, Receiver},
-    thread,
-};
+use std::collections::HashSet;
 
 /// The buttons of the dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,12 +51,7 @@ pub enum Choice {
 struct Sending {
     /// The notes as they are in the text.
     notes: Vec<(u64, String)>,
-    text: String,
-    sessions: Vec<Session>,
-    list: List,
-    offset: u16,
-    last: Cell<u16>,
-    result: Option<Receiver<Result<String, String>>>,
+    choose: Choose,
 }
 
 pub struct Dialog {
@@ -155,7 +145,7 @@ impl Dialog {
             Choice::Copy => {
                 need(&ids)?;
                 let text = match &self.sending {
-                    Some(sending) => sending.text.clone(),
+                    Some(sending) => sending.choose.text.clone(),
                     None => compose(app, &ids),
                 };
                 context_menu::copy_bytes(text.as_bytes())?;
@@ -189,21 +179,11 @@ impl Dialog {
                     need(&ids)?;
                     self.sending = Some(Sending::new(app, ids));
                 }
-                Some(sending) if sending.result.is_none() => {
-                    let session = sending.sessions.get(sending.list.index);
-                    let to = session
-                        .map(To::from)
-                        .ok_or("No live session in this worktree. Copy the text instead.")?;
-                    let (text, enter) = (sending.text.clone(), app.notes.enter);
-                    let (send, result) = mpsc::channel();
-                    thread::spawn(move || send.send(deliver(&to, &text, enter)));
-                    sending.result = Some(result);
-                }
-                Some(_) => {}
+                Some(sending) => sending.choose.send(app.notes.enter)?,
             },
             Choice::Session(i) => {
                 if let Some(sending) = &mut self.sending {
-                    sending.list.index = i;
+                    sending.choose.list.index = i;
                 }
             }
             Choice::Enter => app.notes.enter = !app.notes.enter,
@@ -215,21 +195,21 @@ impl Dialog {
     }
 
     fn busy(&self) -> bool {
-        self.sending.as_ref().is_some_and(|s| s.result.is_some())
+        self.sending.as_ref().is_some_and(|s| s.choose.busy())
     }
 
     fn key(&mut self, app: &App, key: &crossterm::event::KeyEvent) -> Option<Choice> {
         let control = key.modifiers.intersects(Mod::CONTROL | Mod::ALT);
-        if let Some(sending) = &mut self.sending {
-            if sending.result.is_some() {
+        if let Some(Sending { choose, .. }) = &mut self.sending {
+            if choose.busy() {
                 return None;
             }
             match key.code {
                 Key::Up | Key::Down => {
-                    sending.list.key(key, sending.sessions.len(), 1);
+                    choose.list.key(key, choose.sessions.len(), 1);
                 }
-                Key::PageUp => sending.scroll(-5),
-                Key::PageDown => sending.scroll(5),
+                Key::PageUp => choose.scroll(-5),
+                Key::PageDown => choose.scroll(5),
                 Key::Enter => return Some(Choice::Send),
                 Key::Esc | Key::Backspace => return Some(Choice::Back),
                 Key::Tab | Key::Char(' ') => return Some(Choice::Enter),
@@ -258,111 +238,12 @@ impl Dialog {
 
 impl Sending {
     fn new(app: &App, ids: Vec<u64>) -> Self {
-        let w = app.current();
-        // The tab in front first, then the others.
-        let mut tabs: Vec<_> = (0..w.tabs.len()).collect();
-        tabs.sort_by_key(|&i| Some(i) != w.active);
-        let shown = tabs.into_iter().filter_map(|i| match w.tabs[i].page {
-            Page::Terminal(id) => Some(id),
-            _ => None,
-        });
         let sent = app.book().notes.iter().filter_map(|n| n.sent.as_ref());
         let last = sent.max_by_key(|s| s.at).map(|s| s.session.clone());
-        let shown: Vec<_> = shown.collect();
-        let sessions = if app.offline { &[][..] } else { &w.sessions };
         let notes = app.book().notes.iter().filter(|n| ids.contains(&n.id));
         Self {
-            text: compose(app, &ids),
-            sessions: candidates(sessions, &shown, last.as_deref()),
+            choose: Choose::new(app, compose(app, &ids), last.as_deref()),
             notes: notes.map(|n| (n.id, n.text.clone())).collect(),
-            list: List::default(),
-            offset: 0,
-            last: Cell::new(0),
-            result: None,
-        }
-    }
-
-    fn scroll(&mut self, delta: i16) {
-        self.offset = self
-            .offset
-            .saturating_add_signed(delta)
-            .min(self.last.get());
-    }
-
-    fn draw(&self, f: &mut Frame, layout: &mut Layout, area: Rect, app: &App) {
-        let p = theme::get();
-        let button = |choice| Action::Review(ReviewAction::Notes(choice));
-        let count = self.sessions.len().max(1);
-        // The text to send keeps most of the room.
-        let shown = count.min(usize::from(area.height.saturating_sub(5) / 3).max(1));
-        let first = self.list.first(self.sessions.len(), shown);
-        if self.sessions.is_empty() {
-            row(f, area, 1, "No live session in this worktree".fg(p.gold));
-        }
-        for (n, session) in self.sessions.iter().enumerate().skip(first).take(shown) {
-            let r = strip(area, 1 + (n - first) as u16);
-            let here = n == self.list.index;
-            if here {
-                f.buffer_mut().set_style(r, Style::new().bg(p.selected));
-            }
-            let kind = session.agent_program.as_deref().unwrap_or("shell");
-            let mut detail = format!("  {}", clean(kind));
-            if let Some(state) = session.activity.state {
-                detail.push_str(&format!(" · {}", state.word()));
-            }
-            if !session.title.is_empty() {
-                detail.push_str(&format!(" · {}", session.title));
-            }
-            let mark = if here { "◉ " } else { "○ " };
-            let line = vec![
-                mark.fg(if here { p.mint } else { p.muted }),
-                session.name.clone().fg(p.text).bold(),
-                detail.fg(p.muted),
-            ];
-            row(f, r, 0, Line::from(line));
-            layout.add(r, button(Choice::Session(n)));
-        }
-        let mut y = 1 + shown as u16;
-        let mark = if app.notes.enter { "☑" } else { "☐" };
-        let toggle = strip(area, y);
-        row(
-            f,
-            toggle,
-            0,
-            format!("{mark} Press Enter after the text").fg(p.text),
-        );
-        layout.add(cut(toggle, 0, 30), button(Choice::Enter));
-        y += 1;
-        let body = Rect::new(
-            area.x,
-            area.y + y,
-            area.width,
-            area.height.saturating_sub(y + 1),
-        );
-        f.buffer_mut()
-            .set_style(body, Style::new().bg(p.base).fg(p.text));
-        let text = self
-            .text
-            .lines()
-            .map(|l| Line::from(plain(l)))
-            .collect::<Vec<_>>();
-        let text = Paragraph::new(text).wrap(Wrap { trim: false });
-        let lines = text.line_count(body.width);
-        let last = lines
-            .saturating_sub(body.height.into())
-            .min(u16::MAX.into()) as u16;
-        self.last.set(last);
-        f.render_widget(text.scroll((self.offset.min(last), 0)), body);
-        if last > 0 {
-            let more = format!(" {}/{} ", self.offset.min(last) + body.height, lines);
-            let width = more.len() as u16;
-            let at = Rect::new(
-                body.right() - width.min(body.width),
-                body.bottom() - 1,
-                width.min(body.width),
-                1,
-            );
-            row(f, at, 0, more.fg(p.muted).bg(p.side));
         }
     }
 }
@@ -441,7 +322,9 @@ impl Overlay for Dialog {
                 1 => "Send 1 note to".into(),
                 n => format!("Send {n} notes to"),
             };
-            sending.draw(f, layout, area, app);
+            let pick = |n| button(Choice::Session(n));
+            let enter = (app.notes.enter, button(Choice::Enter));
+            sending.choose.draw(f, layout, area, pick, Some(enter));
             heading(f, title, head.width);
             layout.shortcut(
                 f,
@@ -452,7 +335,7 @@ impl Overlay for Dialog {
                 button(Choice::Back),
             );
             layout.shortcut(f, cut(bar, 11, 8), "c", "Copy", false, button(Choice::Copy));
-            if !sending.sessions.is_empty() {
+            if !sending.choose.sessions.is_empty() {
                 let label = if self.busy() { "Sending…" } else { "Send" };
                 let place = cut(bar, bar.width - 16, 16);
                 layout.shortcut(f, place, "Enter", label, true, button(Choice::Send));
@@ -573,7 +456,7 @@ impl Overlay for Dialog {
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                     let down = m.kind == MouseEventKind::ScrollDown;
                     match &mut self.sending {
-                        Some(sending) => sending.scroll(if down { 3 } else { -3 }),
+                        Some(sending) => sending.choose.scroll(if down { 3 } else { -3 }),
                         None => self.list.scroll(if down { 1 } else { -1 }),
                     }
                     None
@@ -599,13 +482,7 @@ impl Overlay for Dialog {
 
     fn poll(&mut self, app: &mut App) -> Option<Flow> {
         let sending = self.sending.as_mut()?;
-        let result = match sending.result.as_ref()?.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Sending stopped".into()),
-        };
-        sending.result = None;
-        match result {
+        match sending.choose.poll()? {
             Ok(name) => {
                 let notes = std::mem::take(&mut sending.notes);
                 app.save_note(Op::Sent(notes, name.clone()));

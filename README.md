@@ -175,6 +175,14 @@ The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an exter
 
 For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
 
+### Selecting text
+
+Drag over the text of a file or a Markdown document to select it, also past the edge of the pane. Shift and a click extend the selection. With the keyboard, Shift+↓ selects the first line on screen or the line a search opened, and Shift+↑ and Shift+↓ change the selection by a line. In a diff the same keys and the mouse select [lines](#reading-diffs). Esc drops the selection.
+
+`Y` or **Copy** copies the text as the file has it. In a document shown for reading it is the text on screen, without markup.
+
+`T`, **Send…** or **Send to session…** in the context menu sends the selection to a session that you choose, together with its path and lines. The dialog shows the exact text and lists the sessions of this worktree first, then those of the others, which get the whole path. The text is pasted without Enter, so you can add what to do with it. The session opens afterwards. A session that asks a question or takes no paste gets nothing, and the dialog says why.
+
 ### Agents
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
@@ -500,8 +508,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
 | d | Show a diff side by side or unified |
-| Shift+↑ / Shift+↓ | Select lines in a diff |
+| Shift+↑ / Shift+↓ | Select lines in a file or diff |
 | C / N | Add a review note / open all notes |
+| Y / T | Copy the selected text / send it to a session |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |
 | Shift+L | List the links of a Markdown file |

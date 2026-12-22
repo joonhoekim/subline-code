@@ -2,8 +2,8 @@
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
     ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, ResourceAction,
-    ReviewAction, SearchAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction,
-    command,
+    ReviewAction, SearchAction, SelectionAction, SessionAction, TabAction, ToolAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -374,6 +374,26 @@ impl App {
                 );
                 add("New shell here", Shell(owner));
             }
+            None if let Some(tab) = self.file_at(at) => {
+                pages.push(w.tabs.get(tab)?.page.clone());
+                if self.selection(tab).is_some() {
+                    use SelectionAction::{Copy, Send};
+                    for (name, action) in [
+                        (command::selection::COPY.name, Copy(tab)),
+                        (command::selection::SEND.name, Send(tab)),
+                    ] {
+                        add(name, Run(Action::Selection(action)));
+                    }
+                }
+                add(
+                    command::review::NOTE.name,
+                    Run(Action::Review(ReviewAction::Note(tab))),
+                );
+                add(
+                    command::files::EDIT.name,
+                    Run(Action::Files(FileAction::Edit(tab))),
+                );
+            }
             _ => {
                 let pane = self.layout.tab_strip(at)?;
                 add(
@@ -416,6 +436,13 @@ impl App {
             tabs,
             rows,
         })
+    }
+
+    /// The tab whose file is drawn at a position.
+    fn file_at(&self, at: Position) -> Option<usize> {
+        let pane = self.layout.geometry.at(at)?;
+        let inside = pane.body().contains(at);
+        (inside && self.file_preview(pane.tab).is_some()).then_some(pane.tab)
     }
 
     pub fn open_menu(&mut self, origin: Position) {

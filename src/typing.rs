@@ -6,10 +6,13 @@
 //! that was meant, at each step. A session that asks a question gets nothing.
 //! Before Enter the text has to show on the screen with nothing in front of it,
 //! no draft of the user may be there, and the program must still be an agent.
+mod choose;
 mod screen;
 mod target;
 
-pub use target::{To, candidates, deliver};
+pub use choose::Choose;
+use target::candidates;
+pub use target::{To, deliver};
 
 use crate::{
     sessions,
