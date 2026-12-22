@@ -59,53 +59,64 @@ fn conversation(app: &App) -> Option<crate::workspace::Record> {
 }
 
 pub const READ: Command = Command {
+    id: "conversation.read",
     name: "Read conversation",
-    key: "m",
+    place: Place::Window,
     bindings: &[char('m')],
     help: HelpRow::Own,
     action: |app| conversation(app).map(|_| Action::Read(ReadAction::Open)),
     available: |app| conversation(app).is_some(),
 };
 pub const FIND: Command = Command {
+    id: "conversation.find",
     name: "Find in conversation",
-    key: "Ctrl+F",
+    place: Place::Conversation,
     bindings: &[ctrl('f')],
-    help: HelpRow::Group(|_| {
-        (
-            "Ctrl+F { } y z",
-            "Conversation: find / your messages / copy / unfold",
-        )
-    }),
+    help: HelpRow::Row(
+        &[
+            "conversation.find",
+            "conversation.copy",
+            "conversation.unfold",
+        ],
+        "Conversation: find / copy / unfold",
+    ),
     action: |app| reading(app).then_some(Action::Read(ReadAction::Search)),
     available: reading,
 };
 pub const PREVIOUS: Command = Command {
+    id: "conversation.previous",
     name: "Your previous message",
-    key: "{",
+    place: Place::Conversation,
     bindings: &[char('{')],
-    help: HelpRow::Shared,
+    help: HelpRow::Row(
+        &["conversation.previous", "conversation.next"],
+        "Conversation: your previous / next message",
+    ),
     action: |app| reading(app).then_some(Action::Read(ReadAction::User(true))),
     available: reading,
 };
 pub const NEXT: Command = Command {
+    id: "conversation.next",
     name: "Your next message",
-    key: "}",
+    place: Place::Conversation,
     bindings: &[char('}')],
     help: HelpRow::Shared,
     action: |app| reading(app).then_some(Action::Read(ReadAction::User(false))),
     available: reading,
 };
 pub const COPY: Command = Command {
+    id: "conversation.copy",
     name: "Copy turn",
-    key: "y",
+    place: Place::Conversation,
     bindings: &[char('y')],
     help: HelpRow::Shared,
     action: |app| reading(app).then_some(Action::Read(ReadAction::Copy(None))),
     available: reading,
 };
 pub const UNFOLD: Command = Command {
+    id: "conversation.unfold",
     name: "Unfold tools and thinking",
-    key: "z",
+    place: Place::Conversation,
     bindings: &[char('z')],
     help: HelpRow::Shared,
     action: |app| reading(app).then_some(Action::Read(ReadAction::FoldAll)),
@@ -113,16 +124,18 @@ pub const UNFOLD: Command = Command {
 };
 
 pub const EDITS: Command = Command {
+    id: "conversation.edits",
     name: "Changes of this turn",
-    key: "",
+    place: crate::keys::Place::Conversation,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| reading(app).then_some(Action::Read(ReadAction::Edits(None))),
     available: reading,
 };
 pub const HAND_OFF: Command = Command {
+    id: "conversation.hand-off",
     name: "Hand off to another agent…",
-    key: "",
+    place: crate::keys::Place::Conversation,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| open(app).map(|_| Action::Read(ReadAction::HandOff)),

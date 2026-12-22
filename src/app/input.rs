@@ -61,9 +61,10 @@ impl App {
             return self.pointer(m);
         }
         if self.attached {
-            if matches!(&e, Event::Key(k) if k.code == Key::F(6) && k.modifiers.is_empty()) {
+            if matches!(&e, Event::Key(k) if keys::leaves_terminal(k)) {
                 self.detach()
-            } else if matches!(&e, Event::Key(k) if k.code == Key::F(12) && k.modifiers.is_empty())
+            } else if matches!(&e, Event::Key(k) if keys::passes_terminal(k)
+                && crate::jump::OPEN.shortcut().pressed(k))
             {
                 return self.act(Action::Jump(JumpAction::Open));
             } else if !self.layout.body.is_empty() {
@@ -115,7 +116,15 @@ impl App {
             return Ok(true);
         }
         self.error = None;
-        if !matches!(k.code, Key::Char('n' | 'T' | 'O' | ',')) {
+        // These wait for a session that is starting.
+        if !matches!(
+            action,
+            Some(
+                Action::Agents(AgentAction::Launch | AgentAction::Resume(_))
+                    | Action::Sessions(SessionAction::New)
+                    | Action::Settings
+            )
+        ) {
             self.pending = None;
             self.starting = None;
         }
@@ -129,16 +138,22 @@ impl App {
     /// Without a project there is only a button to open one.
     fn empty_window(&mut self, e: Event) -> Result<bool, String> {
         match e {
-            Event::Key(k) => match k.code {
-                Key::Char('q') | Key::Esc => Ok(false),
-                Key::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Ok(false),
-                Key::Char('p' | '+') | Key::Enter => {
-                    self.act(Action::Projects(ProjectAction::Open))
+            Event::Key(k) => {
+                let hears = |c: &Command| c.shortcut().pressed(&k);
+                if k.code == Key::Esc || hears(&commands::QUIT) {
+                    return Ok(false);
                 }
-                Key::Char(',') => self.act(Action::Settings),
-                Key::Char('U') if self.has_usage() => self.act(Action::Usage),
-                _ => Ok(true),
-            },
+                let opens = hears(&projects::OPEN) || hears(&worktrees::ADD);
+                if k.code == Key::Enter || opens {
+                    return self.act(Action::Projects(ProjectAction::Open));
+                }
+                // The others need a project.
+                let general = [&commands::SETTINGS, &commands::KEYS, &commands::USAGE];
+                match general.into_iter().find(|c| hears(c)) {
+                    Some(command) => (command.action)(self).map_or(Ok(true), |a| self.act(a)),
+                    None => Ok(true),
+                }
+            }
             Event::Mouse(m)
                 if m.kind == MouseEventKind::Down(MouseButton::Left)
                     && let Some(

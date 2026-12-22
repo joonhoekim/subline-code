@@ -13,10 +13,11 @@ pub enum DecisionAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "decisions.show",
     name: "Questions and permissions",
-    key: "W",
+    place: Place::Window,
     bindings: &[char('W')],
-    help: HelpRow::Group(|_| ("W", "Questions and permissions for you")),
+    help: HelpRow::Row(&["decisions.show"], "Questions and permissions for you"),
     action: |app| {
         let waits = app.board.count() > 0;
         waits.then_some(Action::Decisions(DecisionAction::First))

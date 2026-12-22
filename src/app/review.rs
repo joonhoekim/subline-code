@@ -86,30 +86,6 @@ fn file(app: &App) -> Option<usize> {
         .filter(|&i| matches!(w.tabs[i].page, Page::File(_)))
 }
 
-const fn step(code: Key, modifiers: KeyModifiers, action: fn(&App) -> Option<Action>) -> Command {
-    const BINDINGS: [[Binding; 1]; 4] = [
-        [alt_key(Key::Up, KeyModifiers::NONE)],
-        [alt_key(Key::Down, KeyModifiers::NONE)],
-        [alt_key(Key::Up, KeyModifiers::SHIFT)],
-        [alt_key(Key::Down, KeyModifiers::SHIFT)],
-    ];
-    let shift = modifiers.contains(KeyModifiers::SHIFT);
-    let down = matches!(code, Key::Down);
-    Command {
-        name: "Move in the diff",
-        key: "↑ ↓",
-        bindings: match (down, shift) {
-            (false, false) => &BINDINGS[0],
-            (true, false) => &BINDINGS[1],
-            (false, true) => &BINDINGS[2],
-            (true, true) => &BINDINGS[3],
-        },
-        help: HelpRow::Shared,
-        action,
-        available: |app| reading(app).is_some(),
-    }
-}
-
 fn act(app: &App, action: ReviewAction) -> Option<Action> {
     reading(app).map(|_| Action::Review(action))
 }
@@ -118,28 +94,13 @@ fn on_diff(app: &App, action: ReviewAction) -> Option<Action> {
     diff(app).map(|_| Action::Review(action))
 }
 
-pub const UP: Command = step(Key::Up, KeyModifiers::NONE, |app| {
-    act(app, ReviewAction::Step(-1, false))
-});
-pub const DOWN: Command = step(Key::Down, KeyModifiers::NONE, |app| {
-    act(app, ReviewAction::Step(1, false))
-});
-pub const SELECT_UP: Command = step(Key::Up, KeyModifiers::SHIFT, |app| {
-    act(app, ReviewAction::Step(-1, true))
-});
-pub const SELECT_DOWN: Command = Command {
-    help: HelpRow::Group(|_| ("Shift+↑ ↓", "Select lines in a file or diff")),
-    ..step(Key::Down, KeyModifiers::SHIFT, |app| {
-        act(app, ReviewAction::Step(1, true))
-    })
-};
-
 /// A command of the diff with one key.
 macro_rules! command {
-    ($id:ident, $name:expr, $key:expr, $binding:expr, $help:expr, $action:expr, $available:expr) => {
-        pub const $id: Command = Command {
+    ($const:ident, $id:expr, $name:expr, $place:ident, $binding:expr, $help:expr, $action:expr, $available:expr) => {
+        pub const $const: Command = Command {
+            id: $id,
             name: $name,
-            key: $key,
+            place: Place::$place,
             bindings: &[$binding],
             help: $help,
             action: $action,
@@ -160,9 +121,53 @@ fn combined(app: &App) -> bool {
 }
 
 command!(
+    UP,
+    "diff.up",
+    "Up in the diff",
+    Diff,
+    Binding::new(Key::Up),
+    HelpRow::Shared,
+    |app| act(app, ReviewAction::Step(-1, false)),
+    |app| reading(app).is_some()
+);
+command!(
+    DOWN,
+    "diff.down",
+    "Down in the diff",
+    Diff,
+    Binding::new(Key::Down),
+    HelpRow::Shared,
+    |app| act(app, ReviewAction::Step(1, false)),
+    |app| reading(app).is_some()
+);
+command!(
+    SELECT_UP,
+    "diff.select-up",
+    "Select lines up",
+    Diff,
+    alt_key(Key::Up, KeyModifiers::SHIFT),
+    HelpRow::Shared,
+    |app| act(app, ReviewAction::Step(-1, true)),
+    |app| reading(app).is_some()
+);
+command!(
+    SELECT_DOWN,
+    "diff.select-down",
+    "Select lines down",
+    Diff,
+    alt_key(Key::Down, KeyModifiers::SHIFT),
+    HelpRow::Row(
+        &["diff.select-up", "diff.select-down"],
+        "Select lines in a file or diff"
+    ),
+    |app| act(app, ReviewAction::Step(1, true)),
+    |app| reading(app).is_some()
+);
+command!(
     PAGE_UP,
+    "diff.page-up",
     "Page up",
-    "PgUp",
+    Diff,
     Binding::new(Key::PageUp),
     HelpRow::Shared,
     |app| act(app, ReviewAction::Page(-1)),
@@ -170,8 +175,9 @@ command!(
 );
 command!(
     PAGE_DOWN,
+    "diff.page-down",
     "Page down",
-    "PgDn",
+    Diff,
     Binding::new(Key::PageDown),
     HelpRow::Shared,
     |app| act(app, ReviewAction::Page(1)),
@@ -179,17 +185,19 @@ command!(
 );
 command!(
     START,
+    "diff.start",
     "Start of the diff",
-    "Home",
+    Diff,
     Binding::new(Key::Home),
-    HelpRow::Group(|_| ("Home / End", "Start / end of the diff")),
+    HelpRow::Row(&["diff.start", "diff.end"], "Start / end of the diff"),
     |app| on_diff(app, ReviewAction::End(false)),
     |_| false
 );
 command!(
     END,
+    "diff.end",
     "End of the diff",
-    "End",
+    Diff,
     Binding::new(Key::End),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::End(true)),
@@ -197,8 +205,9 @@ command!(
 );
 command!(
     OLD_SIDE,
+    "diff.old-side",
     "Old side",
-    "←",
+    Diff,
     Binding::new(Key::Left),
     HelpRow::Shared,
     |app| act(app, ReviewAction::Side(Side::Old)).filter(|_| split(app)),
@@ -206,8 +215,9 @@ command!(
 );
 command!(
     NEW_SIDE,
+    "diff.new-side",
     "New side",
-    "→",
+    Diff,
     Binding::new(Key::Right),
     HelpRow::Shared,
     |app| act(app, ReviewAction::Side(Side::New)).filter(|_| split(app)),
@@ -215,10 +225,14 @@ command!(
 );
 command!(
     ENTER,
+    "diff.enter",
     "Read the diff",
-    "Enter",
+    Diff,
     Binding::new(Key::Enter),
-    HelpRow::Group(|_| ("Enter in a diff", "Move by line, then fold / edit note")),
+    HelpRow::Row(
+        &["diff.enter"],
+        "In a diff: move by line, then fold / edit note"
+    ),
     |app| {
         let action = if app.reading() {
             ReviewAction::Enter
@@ -231,8 +245,9 @@ command!(
 );
 command!(
     LEAVE,
+    "diff.leave",
     "Leave the diff",
-    "Esc",
+    Diff,
     Binding::new(Key::Esc),
     HelpRow::Shared,
     |app| act(app, ReviewAction::Leave),
@@ -240,26 +255,37 @@ command!(
 );
 command!(
     CHOOSE,
+    "diff.choose",
     "Review all changes…",
-    "A",
+    Window,
     char('A'),
-    HelpRow::Group(|_| ("A", "Review a section, the branch or a commit")),
+    HelpRow::Row(&["diff.choose"], "Review a section, the branch or a commit"),
     |_| Some(Action::Review(ReviewAction::Choose)),
     |_| true
 );
 command!(
     NEXT_FILE,
+    "diff.next-file",
     "Next file",
-    "}",
+    Diff,
     char('}'),
-    HelpRow::Group(|_| ("{ }  /  < >", "Previous, next file / change in a diff")),
+    HelpRow::Row(
+        &[
+            "diff.previous-file",
+            "diff.next-file",
+            "diff.previous-change",
+            "diff.next-change"
+        ],
+        "Previous, next file / change in a diff"
+    ),
     |app| on_diff(app, ReviewAction::NextFile(1)),
     combined
 );
 command!(
     PREVIOUS_FILE,
+    "diff.previous-file",
     "Previous file",
-    "{",
+    Diff,
     char('{'),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::NextFile(-1)),
@@ -267,8 +293,9 @@ command!(
 );
 command!(
     NEXT_CHANGE,
+    "diff.next-change",
     "Next change",
-    ">",
+    Diff,
     char('>'),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::NextChange(1)),
@@ -276,8 +303,9 @@ command!(
 );
 command!(
     PREVIOUS_CHANGE,
+    "diff.previous-change",
     "Previous change",
-    "<",
+    Diff,
     char('<'),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::NextChange(-1)),
@@ -285,17 +313,22 @@ command!(
 );
 command!(
     OUTLINE,
+    "diff.outline",
     "Go to file…",
-    "y",
+    Diff,
     char('y'),
-    HelpRow::Group(|_| ("y  /  z  /  m", "Diff files / fold / mark viewed")),
+    HelpRow::Row(
+        &["diff.outline", "diff.fold", "diff.viewed"],
+        "Diff files / fold / mark viewed"
+    ),
     |app| diff(app).map(|i| Action::Review(ReviewAction::Outline(i))),
     combined
 );
 command!(
     FOLD,
+    "diff.fold",
     "Fold file",
-    "z",
+    Diff,
     char('z'),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::FoldHere),
@@ -303,8 +336,9 @@ command!(
 );
 command!(
     VIEWED,
+    "diff.viewed",
     "Mark file as viewed",
-    "m",
+    Diff,
     char('m'),
     HelpRow::Shared,
     |app| on_diff(app, ReviewAction::ViewedHere),
@@ -312,16 +346,18 @@ command!(
 );
 command!(
     SPLIT,
+    "diff.split",
     "Side by side",
-    "d",
+    Diff,
     char('d'),
-    HelpRow::Group(|_| ("d", "Diff side by side / unified")),
+    HelpRow::Row(&["diff.split"], "Diff side by side / unified"),
     |app| diff(app).map(|i| Action::Review(ReviewAction::Split(i))),
     |app| diff(app).is_some()
 );
 pub const SPACE: Command = Command {
+    id: "diff.space",
     name: "Hide white space changes",
-    key: "",
+    place: Place::Diff,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| diff(app).map(|i| Action::Review(ReviewAction::Space(i))),
@@ -329,25 +365,31 @@ pub const SPACE: Command = Command {
 };
 command!(
     WHOLE,
+    "diff.whole",
     "Show the whole file",
-    "Z",
+    Diff,
     char('Z'),
-    HelpRow::Group(|_| ("Z", "Show the whole file in a diff / only changes")),
+    HelpRow::Row(
+        &["diff.whole"],
+        "Show the whole file in a diff / only changes"
+    ),
     |app| diff(app).map(|i| Action::Review(ReviewAction::Whole(i))),
     |app| diff(app).is_some()
 );
 pub const WRAP: Command = Command {
+    id: "diff.wrap",
     name: "Toggle word wrap",
-    key: "Ctrl+Shift+G",
-    bindings: &[ctrl('g').once(), ctrl('G').once()],
+    place: Place::Diff,
+    bindings: &[ctrl('g').once()],
     help: HelpRow::Shared,
     action: |app| diff(app).map(|i| Action::Review(ReviewAction::Wrap(i))),
     available: |app| diff(app).is_some(),
 };
 command!(
     PAN_LEFT,
+    "diff.pan-left",
     "Pan diff left",
-    "Ctrl+←",
+    Diff,
     alt_key(Key::Left, KeyModifiers::CONTROL),
     HelpRow::Shared,
     |app| diff(app).map(|i| Action::Review(ReviewAction::Pan(i, -8))),
@@ -355,8 +397,9 @@ command!(
 );
 command!(
     PAN_RIGHT,
+    "diff.pan-right",
     "Pan diff right",
-    "Ctrl+→",
+    Diff,
     alt_key(Key::Right, KeyModifiers::CONTROL),
     HelpRow::Shared,
     |app| diff(app).map(|i| Action::Review(ReviewAction::Pan(i, 8))),
@@ -364,10 +407,14 @@ command!(
 );
 command!(
     NOTE,
+    "diff.note",
     "Add note…",
-    "C",
+    Window,
     char('C'),
-    HelpRow::Group(|_| ("C  /  N", "Add a review note / all notes")),
+    HelpRow::Row(
+        &["diff.note", "diff.notes"],
+        "Add a review note / all notes"
+    ),
     |app| {
         let tab = diff(app).or_else(|| file(app))?;
         Some(Action::Review(ReviewAction::Note(tab)))
@@ -376,8 +423,9 @@ command!(
 );
 command!(
     NOTES,
+    "diff.notes",
     "Review notes…",
-    "N",
+    Window,
     char('N'),
     HelpRow::Shared,
     |_| Some(Action::Review(ReviewAction::AllNotes)),
@@ -499,7 +547,12 @@ impl ReviewAction {
                 let pane = panes.find(|p| p.tab == tab);
                 if on && pane.is_some_and(|p| p.body().width < SPLIT_WIDTH) {
                     return Err(format!(
-                        "Side by side starts at {SPLIT_WIDTH} columns. Space gives the tab more room."
+                        "Side by side starts at {SPLIT_WIDTH} columns. {} gives the tab more room.",
+                        command::view::SIDEBAR
+                            .shortcut()
+                            .keys()
+                            .as_deref()
+                            .unwrap_or("Hiding the sidebar")
                     ));
                 }
             }

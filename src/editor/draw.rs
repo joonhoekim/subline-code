@@ -1,6 +1,11 @@
 //! The editor's screen: a heading, the text, and what can be done below it.
 use super::{Action, Editor, view::Look};
-use crate::{sessions::clean, theme, tree::fit};
+use crate::{
+    keys::{Shortcut, close_editor, editor as keys},
+    sessions::clean,
+    theme,
+    tree::fit,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -10,19 +15,30 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
+/// A button with its key, if it has one.
+fn label(key: &Shortcut, name: &str) -> String {
+    format!("{} {name}", key.key()).trim_start().into()
+}
+
 impl Editor<'_> {
     /// Draw buttons from the left while they fit. Returns where they end.
-    fn draw_buttons(&mut self, f: &mut Frame, bar: Rect, buttons: &[(&str, Action)]) -> u16 {
+    fn draw_buttons(
+        &mut self,
+        f: &mut Frame,
+        bar: Rect,
+        buttons: &[(impl AsRef<str>, Action)],
+    ) -> u16 {
         let p = theme::get();
         let mut x = bar.x;
-        for &(text, action) in buttons {
+        for (text, action) in buttons {
+            let text = text.as_ref();
             let width = text.width() as u16 + 2;
             if x + width > bar.right() {
                 break;
             }
             let area = Rect::new(x, bar.y, width, 1);
             f.render_widget(Line::from(text).centered().fg(p.mint).bold(), area);
-            self.buttons.push((area, action));
+            self.buttons.push((area, *action));
             x += width;
         }
         x
@@ -74,17 +90,17 @@ impl Editor<'_> {
         let mut buttons = vec![];
         if !gone {
             let compare = if self.compare.is_some() {
-                "F5 Edit"
+                "Edit"
             } else {
-                "F5 Compare"
+                "Compare"
             };
-            buttons.push((compare, Action::Compare));
+            buttons.push((label(&keys::COMPARE, compare), Action::Compare));
             if self.seen.is_some() {
-                buttons.push(("F6 Merge", Action::Merge));
+                buttons.push((label(&keys::MERGE, "Merge"), Action::Merge));
             }
-            buttons.push(("F7 Take theirs", Action::Theirs));
+            buttons.push((label(&keys::THEIRS, "Take theirs"), Action::Theirs));
         }
-        buttons.push(("F8 Keep mine", Action::Mine));
+        buttons.push((label(&keys::MINE, "Keep mine"), Action::Mine));
         let what = if gone {
             " Deleted on disk"
         } else {
@@ -169,27 +185,27 @@ impl Editor<'_> {
         let bar = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         f.render_widget(Block::new().bg(p.side), bar);
         let wrap = if self.view.wrap {
-            "✓ Ctrl+G Wrap"
+            format!("✓ {}", label(&keys::WRAP, "Wrap"))
         } else {
-            "Ctrl+G Wrap"
+            label(&keys::WRAP, "Wrap")
         };
-        let buttons: &[_] = if self.confirm {
-            &[
-                ("s Save", Action::Save),
-                ("d Discard", Action::Discard),
-                ("Esc Back", Action::Cancel),
+        let buttons = if self.confirm {
+            vec![
+                (label(&close_editor::SAVE, "Save"), Action::Save),
+                (label(&close_editor::DISCARD, "Discard"), Action::Discard),
+                ("Esc Back".into(), Action::Cancel),
             ]
         } else if self.compare.is_some() {
-            &[("Esc Back", Action::Compare)]
+            vec![("Esc Back".into(), Action::Compare)]
         } else {
-            &[
-                ("Ctrl+S Save", Action::Save),
-                ("Esc Close", Action::Close),
-                ("Ctrl+F Find", Action::Find),
+            vec![
+                (label(&keys::SAVE, "Save"), Action::Save),
+                ("Esc Close".into(), Action::Close),
+                (label(&keys::FIND, "Find"), Action::Find),
                 (wrap, Action::Wrap),
             ]
         };
-        let end = self.draw_buttons(f, bar, buttons);
+        let end = self.draw_buttons(f, bar, &buttons);
         let note = if self.confirm {
             "Unsaved changes"
         } else {

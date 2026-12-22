@@ -4,10 +4,11 @@ use super::*;
 use crate::automation::{Store, page};
 
 pub const OPEN: Command = Command {
+    id: "automations.open",
     name: "Automations…",
-    key: "J",
+    place: Place::Window,
     bindings: &[char('J')],
-    help: HelpRow::Group(|_| ("J", "Agents and programs at set times")),
+    help: HelpRow::Row(&["automations.open"], "Agents and programs at set times"),
     action: |_| Some(Action::Automations),
     available: |_| true,
 };
