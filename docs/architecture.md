@@ -155,6 +155,8 @@ A branch name alone does not identify a pull request. Another fork can use the s
 
 Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
 
+`slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
+
 ## File views and editing
 
 Long lines used to end at the pane edge with no way to read the rest. File tabs store a source line, a byte position inside a wrapped line, a horizontal cell offset and the wrap setting. A change in pane width recalculates the visual rows from the source position. Horizontal scrolling keeps the gutter fixed and skips partial graphemes.
