@@ -37,6 +37,11 @@ pub fn environment(project: &Path) -> Vec<Vec<u8>> {
 }
 
 impl Stores {
+    /// The folders for the user's settings and for state, as `user` found them.
+    pub fn folders(&self) -> Option<(&Path, &Path)> {
+        self.config.as_deref().zip(self.state.as_deref())
+    }
+
     pub fn user() -> Self {
         Self {
             config: config_dir(),

@@ -1,6 +1,6 @@
 ---
 name: subline-code
-description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, stalled workers, retries, handoffs and the user's review notes on code.
+description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, stalled workers, retries, handoffs and the user's review notes on code. Also use to open, read, test or photograph a web page with slc browser from any session.
 ---
 
 # Coordinate tasks with slc
@@ -13,6 +13,7 @@ is a run (`R1`) in a fresh session. Switching windows leaves the assignment inta
 - **Worker** — If the brief assigns a task and run, use the steps below, even
   when the shell omits `SUBLINE_CODE_RUN`. A terminal session ID alone does
   not identify an slc assignment. Delegating a subtask keeps you a worker.
+- **Web page** — In any session, read [the browser guide](references/browser.md).
 
 ## Assigned run
 
@@ -34,7 +35,7 @@ and reuse it only to retry identical input after an uncertain response.
 5. Acknowledge all replies and read all instructions before submitting
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
-   `--tab` to hand off the original live tab from `browser open URL`.
+   `--tab` to hand off the current live tab from `browser open URL`.
 
 ## Review notes
 
@@ -53,3 +54,12 @@ after the change is made and checked. Leave deleting and sending to the user.
   `--approve-env`, `--approve-archive` or `--text` on your own.
 - Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
   `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.
+
+## Automations
+
+- An automation starts an agent or a program at set times. Add, change or
+  remove one only when the user asks for it. `slc auto --help` has every
+  option, and `slc auto list --json` shows what there is.
+- Read a result with `slc auto runs NAME --json` and `slc auto logs NAME`.
+- `slc auto service install` is the user's to run. If `slc auto list` says that
+  nothing starts automations on time, tell the user the command.

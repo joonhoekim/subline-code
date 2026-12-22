@@ -337,6 +337,7 @@ impl App {
                         Run(Action::Projects(ProjectAction::Settings(i))),
                     );
                 }
+                add(command::automations::OPEN.name, Run(Action::Automations));
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
                     add(

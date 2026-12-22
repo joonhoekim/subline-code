@@ -1,6 +1,7 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
 pub mod agents;
+pub mod automations;
 pub mod before;
 mod changes;
 mod commands;
@@ -45,8 +46,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, before, commit, files, forge, projects, quick, review, search, sessions, tabs,
-        tools, transcript, view, worktrees,
+        agents, automations, before, commit, files, forge, projects, quick, review, search,
+        sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -93,6 +94,7 @@ pub enum Action {
     Forge(ForgeAction),
     Usage,
     Settings,
+    Automations,
     Saved,
     Help,
     Theme,
@@ -130,6 +132,7 @@ impl Action {
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
+            | Action::Automations
             | Action::Saved
             | Action::Theme
             | Action::Preference(_) => true,
@@ -310,6 +313,7 @@ impl App {
             Action::Forge(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
+            Action::Automations => self.open_automations()?,
             Action::Saved => {
                 let project = &self.current().tree.project;
                 let browser = saved::Browser::open(project).map_err(|e| clean(&e.to_string()))?;

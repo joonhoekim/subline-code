@@ -206,6 +206,7 @@ use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
+pub(crate) mod automations;
 pub(crate) mod confirm;
 pub(crate) mod document;
 mod help;

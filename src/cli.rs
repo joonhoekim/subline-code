@@ -2,6 +2,8 @@
 //! and what it does. The table below is the only place that lists them.
 mod agent;
 pub(crate) mod artifact;
+mod auto;
+mod browser;
 mod context;
 mod forge;
 mod issue;
@@ -42,6 +44,7 @@ pub struct Command {
 const COMMANDS: &[Command] = &[
     agent::COMMAND,
     artifact::COMMAND,
+    browser::COMMAND,
     ports::COMMAND,
     project::COMMAND,
     quick::COMMAND,
@@ -53,6 +56,7 @@ const COMMANDS: &[Command] = &[
     pull::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
+    auto::COMMAND,
 ];
 
 fn help() -> String {

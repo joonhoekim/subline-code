@@ -272,7 +272,8 @@ fn look_up(request: &mut Request, from: &str) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &str) -> Result<String> {
+/// An instruction from a file, or `-` for standard input.
+pub fn read(path: &str) -> Result<String> {
     // One more than an argument can hold, so that a longer text is refused.
     let mut text = String::new();
     let result = if path == "-" {
