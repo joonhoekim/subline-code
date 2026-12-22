@@ -358,6 +358,7 @@ pub const ALL: &[&Command] = &[
     &transcript::HAND_OFF,
     &quick::QUICK,
     &sessions::NEW,
+    &sessions::END,
     &worktrees::REFRESH,
     &tools::FIRST,
     &decisions::SHOW,

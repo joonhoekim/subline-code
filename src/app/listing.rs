@@ -204,12 +204,25 @@ impl App {
         rows
     }
 
-    /// Name every session that ends, and end those only.
     fn ask_to_end_marked(&mut self) {
+        let marked = self.marked().into_iter();
+        let ids = marked.flat_map(|i| self.trees[i].sessions.iter().map(|s| s.id));
+        self.ask_to_end_sessions(ids.collect());
+    }
+
+    pub fn ask_to_end_one(&mut self, id: u64) {
+        self.ask_to_end_sessions(vec![id]);
+    }
+
+    /// Name every session that ends, and end those only.
+    fn ask_to_end_sessions(&mut self, ids: Vec<u64>) {
         let mut names = vec![];
         let mut sessions = vec![];
-        for i in self.marked() {
+        for i in 0..self.trees.len() {
             for s in &self.trees[i].sessions {
+                if !ids.contains(&s.id) {
+                    continue;
+                }
                 names.push(format!("{} · {}", self.worktree_name(i), clean(s.label())));
                 sessions.push((s.id, s.name.clone(), s.identity.clone()));
             }
@@ -217,11 +230,16 @@ impl App {
         if sessions.is_empty() {
             return;
         }
-        let title = match sessions.len() {
-            1 => "End 1 session?".into(),
-            n => format!("End {n} sessions?"),
+        let (title, note) = match sessions.len() {
+            1 => (
+                format!("End session {}?", clean(&sessions[0].1)),
+                "Its programs stop. The worktree stays as it is.",
+            ),
+            n => (
+                format!("End {n} sessions?"),
+                "Their programs stop. The worktrees stay as they are.",
+            ),
         };
-        let note = "Their programs stop. The worktrees stay as they are.";
         // It scrolls and takes no answer before every name was on screen.
         let ask = widgets::Ask::new(title, note, names, vec![('e', "End")], |app, choice| {
             if choice.is_some() {

@@ -419,6 +419,41 @@ fn several_worktrees_are_chosen_by_click_and_key_and_share_a_menu() {
 }
 
 #[test]
+fn one_session_can_be_ended_from_its_menus_after_a_question() {
+    let mut f = fixture();
+    f.agent("zeta", State::Idle);
+    let i = f.index("zeta");
+    let id = f.app.trees[i].sessions[0].id;
+    f.app
+        .act(Action::Sessions(SessionAction::Open(id)))
+        .unwrap();
+    f.app
+        .act(Action::View(ViewAction::Select(Panel::Agents)))
+        .unwrap();
+    for (left, target) in [
+        (true, Action::Sessions(SessionAction::Open(id))),
+        (false, Action::View(ViewAction::Open(0))),
+    ] {
+        draw(&mut f.app, 120, 24);
+        let columns = if left { 0..24 } else { 90..119 };
+        let at = (0..24)
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .find(|&p| f.app.layout.hit(p.into()) == Some(target))
+            .unwrap();
+        pointer_event(&mut f.app, at, MouseEventKind::Down(MouseButton::Right));
+        let end = rendered_point(&mut f.app, "End session…", 120, 24);
+        pointer_event(&mut f.app, end, MouseEventKind::Down(MouseButton::Left));
+        let text = screen(&mut f.app, 100, 24).join("\n");
+        assert!(
+            text.contains("End session ") && text.contains("?"),
+            "{text}"
+        );
+        key(&mut f.app, Key::Esc);
+        assert!(!f.app.overlay.is_open());
+    }
+}
+
+#[test]
 fn ending_sessions_of_several_worktrees_names_them_first() {
     let mut f = fixture();
     f.agent("zeta", State::Idle);

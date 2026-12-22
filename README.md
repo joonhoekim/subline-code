@@ -286,7 +286,7 @@ Drag over the text of a file or a Markdown document to select it, also past the 
 
 ### Starting an agent
 
-Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `T` or choose **New shell** in a context menu to open a shell directly.
+Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `T` or choose **New shell** in a context menu to open a shell directly. To end a session, right-click it or its tab and choose **End session…**. Closing its tab leaves it running.
 
 The workbench knows Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor Agent, Amp, Aider, Goose, Qwen Code, Crush and Droid. The first prompt is an argument of the program, so nothing is typed into the session. Copilot CLI, Amp, Aider, Goose and Crush take their first prompt after they start. If a program ends within ten seconds, the status line shows its command so that you can run it in a shell and read the error.
 

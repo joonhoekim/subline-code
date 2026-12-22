@@ -14,6 +14,8 @@ pub enum SessionAction {
     New,
     /// A new shell in the pane of a tab.
     NewIn(usize),
+    /// Ask before the programs of a session stop.
+    End(u64),
 }
 
 /// The link of a program that waits for an answer in a web page.
@@ -50,6 +52,19 @@ pub const NEW: Command = Command {
     available: |_| true,
 };
 
+pub const END: Command = Command {
+    id: "sessions.end",
+    name: "End session…",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| {
+        app.terminal()
+            .map(|id| Action::Sessions(SessionAction::End(id)))
+    },
+    available: |app| app.terminal().is_some(),
+};
+
 impl Action {
     pub fn starts_shell(self) -> bool {
         matches!(
@@ -63,7 +78,7 @@ impl Action {
 
 impl SessionAction {
     pub fn keeps_terminal(self) -> bool {
-        matches!(self, Self::Team(_))
+        matches!(self, Self::Team(_) | Self::End(_))
     }
 
     pub fn run(self, app: &mut App) -> Result<(), String> {
@@ -108,6 +123,7 @@ impl SessionAction {
                 app.request_focus();
             }
             Self::Connect => app.request_focus(),
+            Self::End(id) => app.ask_to_end_one(id),
             Self::NewIn(i) => {
                 app.remember();
                 app.current_mut().select(i);

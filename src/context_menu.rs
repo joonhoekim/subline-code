@@ -200,6 +200,24 @@ impl App {
         }
     }
 
+    /// What both lists of sessions offer for a running one.
+    fn session_menu(&self, id: u64) -> Vec<(&'static str, Action)> {
+        let mut rows = vec![("Open session", Action::Sessions(SessionAction::Open(id)))];
+        // These find the record by its row in the list of agents.
+        let sessions = &self.trees[self.selected].sessions;
+        if let Some(i) = sessions.iter().position(|s| s.id == id)
+            && let Some(record) = sessions[i].record()
+            && record.readable().is_some()
+        {
+            use command::transcript::{HAND_OFF, READ};
+            rows.push((READ.name, Action::Read(ReadAction::OpenRow(i))));
+            rows.push((HAND_OFF.name, Action::Read(ReadAction::HandOffRow(i))));
+        }
+        let end = Action::Sessions(SessionAction::End(id));
+        rows.push((command::sessions::END.name, end));
+        rows
+    }
+
     fn choices(&self, at: Position) -> Option<Choices> {
         let w = self.trees.get(self.selected)?;
         let mut pages = vec![];
@@ -257,13 +275,15 @@ impl App {
                     add("Select range to here", Range(i));
                 }
                 tabs = Some(scope);
-                if let Page::Terminal(id) = w.tabs[i].page
-                    && command::room::can(self, id)
-                {
-                    add(
-                        command::room::title(self, id),
-                        Run(Action::Room(RoomAction::Continue(id))),
-                    );
+                if let Page::Terminal(id) = w.tabs[i].page {
+                    if command::room::can(self, id) {
+                        add(
+                            command::room::title(self, id),
+                            Run(Action::Room(RoomAction::Continue(id))),
+                        );
+                    }
+                    let end = Action::Sessions(SessionAction::End(id));
+                    add(command::sessions::END.name, Run(end));
                 }
                 if let Page::File(path) = &w.tabs[i].page {
                     add(
@@ -336,23 +356,22 @@ impl App {
                 }
                 Panel::Agents => {
                     pages.push(w.agent_page(i)?);
-                    add("Open conversation", Run(Action::View(ViewAction::Open(i))));
-                    let live = w.sessions.get(i).and_then(|s| s.record());
-                    if live.as_ref().is_some_and(|r| r.readable().is_some()) {
-                        add(
-                            command::transcript::READ.name,
-                            Run(Action::Read(ReadAction::OpenRow(i))),
-                        );
-                    }
-                    let past = match w.agent_page(i) {
-                        Some(Page::Conversation(record)) => record.readable(),
-                        _ => live.and_then(|r| r.readable()),
-                    };
-                    if past.is_some() {
-                        add(
-                            command::transcript::HAND_OFF.name,
-                            Run(Action::Read(ReadAction::HandOffRow(i))),
-                        );
+                    match w.agent_page(i)? {
+                        Page::Terminal(id) => {
+                            for (label, action) in self.session_menu(id) {
+                                add(label, Run(action));
+                            }
+                        }
+                        Page::Conversation(record) => {
+                            add("Open conversation", Run(Action::View(ViewAction::Open(i))));
+                            if record.readable().is_some() {
+                                add(
+                                    command::transcript::HAND_OFF.name,
+                                    Run(Action::Read(ReadAction::HandOffRow(i))),
+                                );
+                            }
+                        }
+                        _ => {}
                     }
                     if let Some(Page::Conversation(record)) = w.agent_page(i) {
                         add(
@@ -558,10 +577,9 @@ impl App {
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;
-                add(
-                    "Open session",
-                    Run(Action::Sessions(SessionAction::Open(id))),
-                );
+                for (label, action) in self.session_menu(id) {
+                    add(label, Run(action));
+                }
                 add("New shell here", Shell(owner));
             }
             None if let Some(tab) = self.file_at(at) => {
