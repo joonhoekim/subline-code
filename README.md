@@ -272,6 +272,7 @@ slc agent set claude permissions plan --project    # for this project
 slc agent set codex env.RUST_LOG debug
 slc agent unset claude model
 slc agent defaults claude                          # what applies here, and which file says so
+slc agent defaults claude --show-values            # with the values of variables
 slc agent models codex
 slc agent start claude --model sonnet --effort high ~/project
 ```
