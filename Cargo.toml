@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 subline-core = {path = "crates/orchestration"}
+subline-forge = {path = "crates/forge"}
 anyhow = "1"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
@@ -28,5 +29,5 @@ opt-level = "s"
 debug = 0
 
 [workspace]
-members = ["crates/orchestration"]
+members = ["crates/forge", "crates/orchestration"]
 resolver = "3"
