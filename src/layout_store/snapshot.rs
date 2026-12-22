@@ -55,6 +55,10 @@ struct SavedTab {
     top: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_view: Option<crate::files::TextView>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 impl View {
@@ -69,6 +73,8 @@ impl View {
                         page,
                         top: t.top,
                         text_view: (t.text_view != Default::default()).then_some(t.text_view),
+                        pinned: t.pinned,
+                        name: t.name.clone(),
                     })
                 })
                 .collect(),
@@ -143,6 +149,8 @@ impl View {
             tabs.push(Tab {
                 top: tab.top,
                 text_view: tab.text_view.unwrap_or_default(),
+                pinned: tab.pinned,
+                name: tab.name.as_deref().map(crate::app::tab_name),
                 ..Tab::new(page, group)
             });
         }

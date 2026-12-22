@@ -58,7 +58,7 @@ pub use search::SearchAction;
 pub use selection::SelectionAction;
 pub use sessions::SessionAction;
 pub use staging::StagingAction;
-pub use tabs::TabAction;
+pub use tabs::{TabAction, tab_name};
 pub use tools::ToolAction;
 pub use transcript::{Part, ReadAction};
 pub use view::ViewAction;

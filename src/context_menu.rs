@@ -175,11 +175,19 @@ impl App {
             Close::Right => *i > index,
             Close::All => true,
         });
+        let count = closing.len();
+        closing.retain(|&i| !w.tabs[i].pinned);
+        if closing.is_empty() && count > 0 {
+            return Err(match count {
+                1 => "This tab is pinned. Unpin it in its menu to close it.".into(),
+                _ => "These tabs are pinned. Unpin them in their menus to close them.".into(),
+            });
+        }
         let changes_active = w.active.is_some_and(|i| closing.contains(&i));
         let mut regroup = false;
         for i in closing.into_iter().rev() {
             regroup |= matches!(w.tabs[i].page, Page::Terminal(_));
-            w.close_at(i);
+            w.put_away(i);
         }
         if regroup {
             self.regroup();
@@ -228,6 +236,22 @@ impl App {
                 }
                 if scope.indices.len() > 1 {
                     add("Close all tabs", CloseTabs(i, Close::All));
+                }
+                let pin = if w.tabs[i].pinned {
+                    "Unpin tab"
+                } else {
+                    command::tabs::PIN.name
+                };
+                add(pin, Run(Action::Tabs(TabAction::Pin(i))));
+                add(
+                    command::tabs::NAME.name,
+                    Run(Action::Tabs(TabAction::Name(i))),
+                );
+                if w.has_closed() {
+                    add(
+                        command::tabs::REOPEN.name,
+                        Run(Action::Tabs(TabAction::Reopen)),
+                    );
                 }
                 if scope.visible != i {
                     add("Select range to here", Range(i));

@@ -308,7 +308,7 @@ fn entries(app: &App) -> Vec<Entry> {
         };
         let label = match &place.page {
             Some(Page::Terminal(id)) if w.session(*id).is_none() => continue,
-            Some(page) => page.title(w),
+            Some(page) => w.title_of(page),
             None => "Overview".into(),
         };
         if shown.len() < RECENT {
@@ -354,7 +354,7 @@ fn entries(app: &App) -> Vec<Entry> {
             let detail = format!("{} · {}", t.page.heading(w), worktree(app, w));
             add(
                 Group::Tabs,
-                t.page.title(w),
+                w.title_of(&t.page),
                 detail,
                 goal,
                 tab(root, &t.page),

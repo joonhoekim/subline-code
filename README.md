@@ -617,6 +617,8 @@ Click one tab and Shift-click another to select the range. Ctrl-click or Alt-cli
 
 Right-click a selected tab to close the group, close the other tabs or close everything to its right. Right-click an unselected tab to act on it separately. The **×** on the active tab, Ctrl+W and `x` close the selection. Closing tabs leaves terminal sessions running. Esc clears the selection first.
 
+`X` or **Reopen closed tab** brings back the tab you closed last in this worktree, at the same place, then the one before. A terminal comes back while its session runs. **Pin tab** marks a tab with **◆**: closing other tabs leaves it, and it has to be unpinned before it closes. **Name tab…** gives a tab a name of its own, for example to tell two shells apart. Pins and names are part of a [saved layout](docs/layouts.md).
+
 Press F6 to return to the workbench before using its keyboard shortcuts. In terminal input mode Ctrl+W goes to the running program. Ctrl+Shift+W belongs to the host terminal and may close a pane or window.
 
 ## Pictures in a terminal
@@ -821,6 +823,7 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | u | Keep only the focused pane visible |
 | Shift+Left / Shift+Right | Extend or shrink a tab selection |
 | Ctrl+W / x | Close the selected tabs |
+| X | Reopen the tab closed last |
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
