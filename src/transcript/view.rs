@@ -42,6 +42,12 @@ const TOOL_ROWS: usize = 400;
 
 type Rows = Rc<Vec<Line<'static>>>;
 
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    First,
+    Last,
+}
+
 pub struct View {
     have: Option<Range>,
     more: bool,
@@ -52,6 +58,9 @@ pub struct View {
     unfolded: bool,
     anchor: (Key, usize),
     following: bool,
+    /// The end that was dropped last. It is not read again before the user
+    /// scrolls, or a window with little to show would go back and forth.
+    dropped: Option<End>,
     want: Want,
     serial: u64,
     cancel: Arc<AtomicBool>,
@@ -74,6 +83,7 @@ impl Default for View {
             unfolded: false,
             anchor: ((0, 0), 0),
             following: true,
+            dropped: None,
             want: Want::Follow,
             serial: 0,
             cancel: Default::default(),
@@ -159,6 +169,7 @@ impl View {
             Change::None => {}
             Change::Replace => {
                 self.lines = loaded.lines;
+                self.dropped = None;
                 if loaded.target.is_none() {
                     self.following = true;
                 }
@@ -204,6 +215,7 @@ impl View {
                     self.lines.truncate(keep);
                     self.more = true;
                     self.following = false;
+                    self.dropped = Some(End::Last);
                 }
             }
             Change::After => {
@@ -212,6 +224,7 @@ impl View {
                 if let Some(first) = self.lines.get(drop) {
                     have.start = first.at;
                     self.lines.drain(..drop);
+                    self.dropped = Some(End::First);
                 }
             }
             _ => {}
@@ -227,9 +240,13 @@ impl View {
         }
         let height = usize::from(height);
         let (index, skip) = self.top();
-        if have.start > 0 && self.rows_before(index, height) + skip < height {
+        if have.start > 0
+            && self.dropped != Some(End::First)
+            && self.rows_before(index, height) + skip < height
+        {
             self.ask(Want::Older);
         } else if self.more
+            && self.dropped != Some(End::Last)
             && !self.following
             && self.rows_from(index, skip, 2 * height) < 2 * height
         {
@@ -316,6 +333,7 @@ impl View {
         if let Some(entry) = self.entries.get(index) {
             self.anchor = (entry.key, skip);
         }
+        self.dropped = None;
         self.fill();
     }
 
@@ -333,7 +351,25 @@ impl View {
         let index = self.entries.iter().position(|e| {
             (e.key.0 == at || e.result_at == Some(at)) && (!user || matches!(e.body, Body::User(_)))
         });
-        let Some(index) = index else { return };
+        self.following = false;
+        let Some(index) = index else {
+            // The line repeats a message and is not listed. Look further.
+            let next = |back: bool| if back { at } else { self.next_line(at) };
+            let want = match served.clone() {
+                Want::Find { query, back, .. } => Want::Find {
+                    from: next(back),
+                    query,
+                    back,
+                },
+                Want::User { back, .. } => Want::User {
+                    from: next(back),
+                    back,
+                },
+                _ => return,
+            };
+            self.ask(want);
+            return;
+        };
         self.note = None;
         let key = self.entries[index].key;
         let mut skip = 0;
@@ -349,7 +385,6 @@ impl View {
             let holds = |line: &Line| line.to_string().to_lowercase().contains(&self.query);
             skip = self.rows(index).iter().position(holds).unwrap_or(0);
         }
-        self.following = false;
         self.anchor = (key, skip);
         if user {
             return;

@@ -108,42 +108,33 @@ impl Record {
     }
 
     fn after(&mut self, start: u64) -> io::Result<Part> {
-        let mut to = (start + STEP).min(self.len);
-        let mut bytes = self.bytes(start, to)?;
-        loop {
-            if let Some(i) = bytes.iter().rposition(|&b| b == b'\n') {
-                let end = to - (bytes.len() - i - 1) as u64;
-                bytes.truncate(i + 1);
-                if end - start > LINE_LIMIT + STEP {
-                    bytes.clear();
-                }
-                return Ok(Part { start, end, bytes });
-            }
-            if to == self.len {
-                let end = start;
-                return Ok(Part {
-                    start,
-                    end,
-                    bytes: vec![],
-                });
-            }
-            let next = (to + STEP).min(self.len);
-            let more = self.bytes(to, next)?;
-            if to - start > LINE_LIMIT {
+        let mut bytes = vec![];
+        let mut at = start;
+        while at < self.len {
+            let to = (at + STEP).min(self.len);
+            let more = self.bytes(at, to)?;
+            let newline = |b: &u8| *b == b'\n';
+            if at - start > LINE_LIMIT {
                 // Look only for the end of a line that is not kept.
-                if let Some(i) = more.iter().position(|&b| b == b'\n') {
-                    let end = to + i as u64 + 1;
-                    return Ok(Part {
-                        start,
-                        end,
-                        bytes: vec![],
-                    });
+                bytes = vec![];
+                if let Some(i) = more.iter().position(newline) {
+                    let end = at + i as u64 + 1;
+                    return Ok(Part { start, end, bytes });
                 }
+            } else if let Some(i) = more.iter().rposition(newline) {
+                bytes.extend_from_slice(&more[..=i]);
+                let end = at + i as u64 + 1;
+                return Ok(Part { start, end, bytes });
             } else {
                 bytes.extend(more);
             }
-            to = next;
+            at = to;
         }
+        Ok(Part {
+            start,
+            end: start,
+            bytes: vec![],
+        })
     }
 
     pub fn older(&mut self, end: u64, format: &dyn Format) -> io::Result<(u64, Vec<Line>)> {

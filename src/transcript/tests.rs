@@ -404,3 +404,84 @@ fn a_small_window_shows_the_text_and_the_search() {
         assert!(visible(&app, app.layout.screen, action));
     }
 }
+
+/// A finished item that repeats a message of the user is not listed. Going
+/// back finds that line first, and has to go on to the message.
+#[test]
+fn going_back_reaches_a_message_that_the_record_has_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("sessions");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("rollout-2026-01-02T03-04-05-{ID1}.jsonl"));
+    let said = |role: &str, text: &str| {
+        item(
+            json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}),
+        )
+    };
+    let again = |text: &str| {
+        json!({"type": "event_msg", "payload": {"type": "item_completed",
+            "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}}})
+    };
+    let filler = "word ".repeat(600);
+    let mut records = vec![];
+    for i in 0..3 {
+        let question = format!("question {i}");
+        records.extend([said("user", &question), again(&question)]);
+        records.extend((0..400).map(|n| said("assistant", &format!("answer {n} {filler}"))));
+    }
+    let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+    fs::write(&path, text).unwrap();
+    let mut app = opened(&path);
+    for i in [2, 1, 0] {
+        key(&mut app, Key::Char('{'));
+        settle(&mut app);
+        assert!(shows(&mut app, &format!("question {i}")), "{i}");
+    }
+    key(&mut app, Key::Char('}'));
+    settle(&mut app);
+    assert!(shows(&mut app, "question 1"));
+}
+
+#[test]
+fn a_long_record_of_unknown_kinds_comes_to_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record_file(dir.path(), &[]);
+    let line = json!({"type": "from-the-future", "x": "x".repeat(4000)});
+    fs::write(&path, format!("{line}\n").repeat(5000)).unwrap();
+    let mut app = opened(&path);
+    assert!(shows(&mut app, "of a kind slc does not know"));
+}
+
+#[test]
+fn the_lines_after_one_that_is_too_long_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record_file(dir.path(), &[asks("first")]);
+    let mut file = File::options().append(true).open(&path).unwrap();
+    for _ in 0..80 {
+        file.write_all(&vec![b'x'; 1 << 20]).unwrap();
+    }
+    file.write_all(b"\n").unwrap();
+    append(&path, &asks("last"));
+    let format = Kind::Claude.format();
+    let mut record = Record::open(&path).unwrap();
+    let mut at = 0;
+    let mut all = vec![];
+    while at < record.len {
+        let (end, lines) = record.newer(at, format).unwrap();
+        assert!(end > at);
+        all.extend(lines);
+        at = end;
+    }
+    let known: Vec<_> = all.iter().map(|l| l.events.is_some()).collect();
+    assert_eq!(known, [true, false, true]);
+}
+
+#[test]
+fn a_line_with_very_many_results_is_listed() {
+    let blocks: Vec<_> = (0..40_000)
+        .map(|_| json!({"type": "tool_result", "tool_use_id": "t", "content": "x"}))
+        .collect();
+    let record = json!({"type": "user", "message": {"content": blocks}});
+    let all = build(&lines(Kind::Claude, &[record]));
+    assert!(all.windows(2).all(|w| w[0].key < w[1].key));
+}

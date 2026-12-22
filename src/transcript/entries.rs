@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 /// The line in the file and the position within it. Loading more of the file
 /// does not change it.
-pub type Key = (u64, u16);
+pub type Key = (u64, u32);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
@@ -69,14 +69,14 @@ pub fn build(lines: &[Line]) -> Vec<Entry> {
     let mut turn = 0;
     for line in lines {
         for (n, event) in line.events.iter().flatten().enumerate() {
-            let key = (line.at, n as u16 * 2 + 1);
+            let key = (line.at, n as u32 * 2 + 1);
             let body = match event {
                 Event::User(text) => {
                     let body = Body::User(text.clone());
                     if repeated(&all[turn..], &body) {
                         continue;
                     }
-                    all.extend(total.entry((line.at, n as u16 * 2)));
+                    all.extend(total.entry((line.at, n as u32 * 2)));
                     turn = all.len();
                     body
                 }
@@ -166,7 +166,7 @@ pub fn build(lines: &[Line]) -> Vec<Entry> {
         }
     }
     if let Some(last) = lines.last() {
-        all.extend(total.entry((last.at, u16::MAX)));
+        all.extend(total.entry((last.at, u32::MAX)));
     }
     all
 }

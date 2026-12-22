@@ -16,8 +16,8 @@ pub enum ReadAction {
     /// The user's message before or after the first row.
     User(bool),
     Copy,
-    CopyTurn(usize, (u64, u16)),
-    Fold(usize, (u64, u16)),
+    CopyTurn(usize, (u64, u32)),
+    Fold(usize, (u64, u32)),
     FoldAll,
     Latest(usize),
 }
@@ -154,7 +154,7 @@ impl App {
         }
     }
 
-    fn copy_turn(&mut self, index: Option<usize>, key: Option<(u64, u16)>) -> Result<(), String> {
+    fn copy_turn(&mut self, index: Option<usize>, key: Option<(u64, u32)>) -> Result<(), String> {
         let path = index.and_then(|i| self.record_at(i));
         let Some(view) = path.and_then(|path| self.transcripts.get_mut(&path)) else {
             return Ok(());
