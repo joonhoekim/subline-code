@@ -455,3 +455,23 @@ fn hidden_white_space_is_said_and_notes_and_marks_see_the_file() {
     assert!(has(&lines, "Show white space changes"), "{lines:?}");
     key(&mut app, Key::Esc);
 }
+
+#[test]
+fn enter_in_the_list_opens_a_diff_and_then_goes_into_it_and_a_note_says_what_it_needs() {
+    let (_temp, mut app) = window();
+    press(&mut app, Key::Char('3'));
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Enter);
+    assert!(app.focus_right && !app.reading());
+    // A note has no line yet. It asks for one in the diff.
+    let said = app.act(Action::Review(ReviewAction::Note(0))).unwrap_err();
+    assert!(
+        said.contains("Choose a line") && said.contains('C'),
+        "{said}"
+    );
+    assert!(app.reading());
+    press(&mut app, Key::Char('3'));
+    assert!(!app.reading());
+    press(&mut app, Key::Enter);
+    assert!(app.reading());
+}

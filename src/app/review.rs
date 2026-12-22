@@ -781,8 +781,11 @@ impl App {
                 )
             }
             _ => {
-                let place = self.view(tab).and_then(View::place);
-                let place = place.ok_or("Move to a line of code first")?;
+                let Some(place) = self.view(tab).and_then(View::place) else {
+                    self.read_diff();
+                    let key = NOTE.key();
+                    return Err(format!("Choose a line with ↑ ↓ or a click, then {key}"));
+                };
                 if place.path.is_absolute() {
                     return Err("Notes belong to files of the worktree".into());
                 }
