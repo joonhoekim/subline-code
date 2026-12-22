@@ -588,5 +588,8 @@ fn picture(document: &Path, target: &str) -> Option<(PathBuf, String)> {
             _ => url += &format!("%{b:02X}"),
         }
     }
-    subline_terminal_proto::local_image_url(&url).map(|path| (path, url))
+    let path = subline_terminal_proto::local_image_url(&url)?;
+    // The caller compares this with the worktree, which a link can leave.
+    let real = path.canonicalize().unwrap_or(path);
+    Some((real, url))
 }

@@ -247,3 +247,24 @@ fn a_picture_inside_the_worktree_is_offered_to_the_terminal() {
         assert!(!outside.symbol().contains("file:"));
     }
 }
+
+#[test]
+fn a_picture_that_is_a_link_out_of_the_worktree_stays_a_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let outer = dir.path().canonicalize().unwrap();
+    let root = outer.join("root");
+    std::fs::create_dir(&root).unwrap();
+    for name in ["secret.png", "root/in.png"] {
+        std::fs::write(outer.join(name), "").unwrap();
+    }
+    std::os::unix::fs::symlink(outer.join("secret.png"), root.join("out.png")).unwrap();
+    let lines = ["![a](in.png) ![b](out.png)".to_owned()];
+    let doc = Document::new(&root.join("file.md"), &lines);
+    let mut term = Terminal::new(TestBackend::new(30, 1)).unwrap();
+    term.draw(|f| {
+        doc.draw(f, f.area(), 0, None, Marks::default(), Some(&root));
+    })
+    .unwrap();
+    let linked = |x: u16| term.backend().buffer()[(x, 0)].symbol().contains("file:");
+    assert!(linked(0) && !linked(4));
+}
