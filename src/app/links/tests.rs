@@ -246,3 +246,19 @@ fn a_disk_that_does_not_answer_gives_the_click_back_and_lets_the_window_rest() {
     assert_eq!(desk.sent(), b"\x1b[<16;2;1M");
     assert_eq!(desk.pages().len(), 1);
 }
+
+#[test]
+fn a_disk_that_never_answers_holds_only_a_few_threads() {
+    let mut desk = desk((160, 24), &["c.rs"]);
+    let stuck: Vec<_> = (0..LOOKS).map(|_| desk.app.links.looks.clone()).collect();
+    desk.click(1);
+    assert_eq!(
+        desk.sent(),
+        b"\x1b[<16;2;1M",
+        "the program has it meanwhile"
+    );
+    assert_eq!(desk.pages().len(), 1);
+    drop(stuck);
+    desk.click(1);
+    assert_eq!(desk.pages().len(), 2);
+}

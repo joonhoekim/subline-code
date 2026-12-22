@@ -15,7 +15,10 @@ use ratatui::{
 };
 use std::{
     path::Path,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
 };
 use subline_terminal_proto::{
@@ -25,6 +28,8 @@ use subline_terminal_proto::{
 
 /// A disk that does not answer must not swallow the click.
 const PATIENCE: Duration = Duration::from_millis(700);
+/// Threads that may wait for such a disk. Links rest until one returns.
+const LOOKS: usize = 4;
 /// A pane that is narrower keeps its width, and the file takes its place.
 const SPLIT: u16 = 72;
 
@@ -65,6 +70,8 @@ pub struct Links {
     /// The cell last looked at while Ctrl was held, and its link.
     over: Option<(u64, Cell)>,
     pub cells: Vec<Cell>,
+    /// Each thread that looks holds a copy.
+    looks: Arc<()>,
 }
 
 impl Links {
@@ -189,6 +196,9 @@ impl App {
 
     /// Look for a link under the pointer on a thread.
     fn link_under(&self, m: MouseEvent) -> Option<Look> {
+        if Arc::strong_count(&self.links.looks) > LOOKS {
+            return None;
+        }
         let session = self.terminal()?;
         let at = self.terminal_cell(m)?;
         let screen = self.live.screen()?.clone();
@@ -208,7 +218,9 @@ impl App {
             spaced: true,
         };
         let (send, answer) = mpsc::sync_channel(1);
+        let looks = self.links.looks.clone();
         thread::spawn(move || {
+            let _looks = looks;
             let _ = send.send(find(&screen, at, &ground, local).unwrap_or_default());
         });
         Some(Look {
