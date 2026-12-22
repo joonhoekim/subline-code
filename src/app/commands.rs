@@ -258,6 +258,7 @@ pub const ALL: &[&Command] = &[
     &transcript::COPY,
     &transcript::UNFOLD,
     &transcript::EDITS,
+    &transcript::HAND_OFF,
     &quick::QUICK,
     &sessions::NEW,
     &worktrees::REFRESH,

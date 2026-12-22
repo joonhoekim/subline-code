@@ -259,6 +259,16 @@ impl App {
                             Run(Action::Read(ReadAction::OpenRow(i))),
                         );
                     }
+                    let past = match w.agent_page(i) {
+                        Some(Page::Conversation(record)) => record.readable(),
+                        _ => live.and_then(|r| r.readable()),
+                    };
+                    if past.is_some() {
+                        add(
+                            command::transcript::HAND_OFF.name,
+                            Run(Action::Read(ReadAction::HandOffRow(i))),
+                        );
+                    }
                     if matches!(w.agent_page(i), Some(Page::Conversation(_))) {
                         add(
                             command::agents::RESUME.name,

@@ -183,6 +183,8 @@ The same pass collects the tokens of each request. Agents copy earlier lines int
 
 The edits of a turn become a diff tab of their own kind. The record is read again from the line that starts the turn, because the page keeps only a part of a long record. Hunks of one file are joined in the order of the edits: applying them to each other would need the file as it was, which most records do not have.
 
+A handoff passes a text and never a record. The formats of the agents hold signatures, tool names and states that another agent could not honour, and a converted record would claim that it had done the work itself.
+
 ## Issues and pull requests
 
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.

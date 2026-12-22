@@ -2,6 +2,7 @@
 use super::*;
 
 use crate::{
+    agents::handoff::Handoff,
     changes::load::Target,
     diff::Go,
     transcript::{Kind, find::Find, view::View},
@@ -40,6 +41,9 @@ pub enum ReadAction {
     Edits(Option<(usize, Key, Option<usize>)>),
     /// Nothing for a click. It says where a menu opens.
     Row(usize, Key),
+    /// Give the work to another agent: of the open tab or a row in Agents.
+    HandOff,
+    HandOffRow(usize),
     FoldAll,
     Latest(usize),
 }
@@ -116,6 +120,23 @@ pub const EDITS: Command = Command {
     action: |app| reading(app).then_some(Action::Read(ReadAction::Edits(None))),
     available: reading,
 };
+pub const HAND_OFF: Command = Command {
+    name: "Hand off to another agent…",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| open(app).map(|_| Action::Read(ReadAction::HandOff)),
+    available: |app| open(app).is_some(),
+};
+
+/// The conversation in the active tab, live or past.
+fn open(app: &App) -> Option<crate::workspace::Record> {
+    match app.current().page()? {
+        Page::Conversation(record) => record.readable().is_some().then(|| record.clone()),
+        _ => conversation(app),
+    }
+}
+
 impl ReadAction {
     pub fn run(self, app: &mut App) -> Result<(), String> {
         match self {
@@ -139,6 +160,18 @@ impl ReadAction {
             Self::Copy(Some((i, key, part))) => app.copy_part(Some(i), Some((key, part)))?,
             Self::Edits(None) => app.open_edits(app.current().active, None, None)?,
             Self::Edits(Some((i, key, file))) => app.open_edits(Some(i), Some(key), file)?,
+            Self::HandOff => {
+                let record = open(app).ok_or("There is no conversation that slc can read here")?;
+                app.hand_off(&record)?;
+            }
+            Self::HandOffRow(i) => {
+                let w = app.current();
+                let record = match w.agent_page(i) {
+                    Some(Page::Conversation(record)) => Some(record),
+                    _ => w.sessions.get(i).and_then(Session::record),
+                };
+                app.hand_off(&record.ok_or("This session reported no conversation")?)?;
+            }
             Self::User(back) => app.with_view(None, |view| view.user(back)),
             Self::FoldAll => app.with_view(None, View::fold_all),
             Self::Fold(i, key) => app.with_view(Some(i), |view| view.fold(key)),
@@ -184,6 +217,13 @@ impl App {
         if let Some(view) = path.and_then(|path| self.transcripts.get_mut(&path)) {
             act(view);
         }
+    }
+
+    fn hand_off(&mut self, record: &crate::workspace::Record) -> Result<(), String> {
+        let dialog = Handoff::open(&self.current().tree, record);
+        self.overlay
+            .open(dialog.ok_or("slc cannot read the record of this conversation")?);
+        Ok(())
     }
 
     fn open_edits(

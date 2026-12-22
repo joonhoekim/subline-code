@@ -49,6 +49,7 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
             ("‹", ReadAction::User(true)),
             ("Copy", ReadAction::Copy(None)),
             ("Find", ReadAction::Search),
+            ("Hand off", ReadAction::HandOff),
         ] {
             // These act on the active tab.
             if app.current().active != Some(index) {

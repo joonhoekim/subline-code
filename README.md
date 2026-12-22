@@ -310,6 +310,12 @@ slc history search --project . --since 30d 'file lock'
 slc history read ~/.claude/projects/…/ID.jsonl --at 48213
 ```
 
+#### Handing work to another agent
+
+**Hand off** above a conversation, or in the context menu of a session in **Agents**, starts another agent with a brief. slc drafts it from the record: the first request as the goal, the last request and answer as the state, the files that were edited, room for open points and where the record is. Choose the agent with Tab or a click, edit the brief, and press Ctrl+S to start the agent in this worktree. The first agent goes on undisturbed.
+
+The new agent gets the brief as its first prompt and can read more with `slc history read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
+
 #### Tokens and cost
 
 **Tokens** on that page, or `slc history tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.
