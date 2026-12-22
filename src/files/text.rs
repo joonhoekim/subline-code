@@ -238,7 +238,15 @@ impl Preview {
 
     pub fn scroll_x(&self, delta: i32) {
         let mut view = self.view();
-        if !view.wrap && !self.is_reading() {
+        if let Some(picture) = self.picture() {
+            picture.pan(delta, 0);
+        } else if self.shows_table() {
+            // One column at a time, whatever the distance.
+            let last = self.table_columns().saturating_sub(1);
+            let by = delta.signum() as isize;
+            view.left = view.left.saturating_add_signed(by).min(last);
+            self.set_view(view);
+        } else if !view.wrap && !self.is_reading() {
             view.left = view
                 .left
                 .saturating_add_signed(delta as isize)
@@ -250,6 +258,12 @@ impl Preview {
     pub fn scroll(&self, delta: i32) {
         if self.error.is_some() {
             return;
+        }
+        if let Some(picture) = self.picture() {
+            return picture.pan(0, delta);
+        }
+        if self.shows_table() {
+            return self.scroll_table(delta);
         }
         if self.is_reading() {
             return self.scroll_reading(delta);
@@ -303,6 +317,10 @@ impl Preview {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
+        if self.shows_table() {
+            self.draw_table(frame, area);
+            return vec![];
+        }
         if self.is_reading() {
             return self.draw_reading(frame, area, marks, pictures);
         }
@@ -339,7 +357,7 @@ impl Preview {
 
     /// The first and the last line behind each row of a page of that height.
     pub(super) fn lines_on_screen(&self, height: usize) -> Vec<(usize, usize)> {
-        if self.error.is_some() {
+        if self.error.is_some() || !self.shows_text() {
             return vec![];
         }
         if self.is_reading() {

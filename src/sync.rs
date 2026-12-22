@@ -5,7 +5,7 @@ use crate::{
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
     diff::{Document, scope::Scopes},
-    files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
+    files::{Known, Listing, Preview, Ready, Table, TreeWatch, Unread, Wanted},
     find,
     forge::{issues::IssueJob, pulls::PullJob},
     notes::state::NotesJob,
@@ -23,6 +23,7 @@ impl Updates {
         Self(vec![
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
+            Reader::<TableJob>::start(),
             Reader::<GitJob>::start(),
             Reader::<MarksJob>::start(),
             Reader::<NotesJob>::start(),
@@ -60,7 +61,10 @@ fn waiting(app: &App, tab: usize) -> bool {
 
 /// A part of a file or a document on screen is about to arrive.
 pub fn reads(app: &App) -> bool {
-    let reading = |i| app.file_preview(i).and_then(Preview::unread).is_some();
+    let reading = |i| {
+        let file = app.file_preview(i);
+        file.is_some_and(|f| f.unread().is_some() || f.table_wanted().is_some())
+    };
     !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i) || reading(i))
 }
 
@@ -70,6 +74,37 @@ impl App {
         if let Some(name) = self.file_preview(index).and_then(Preview::settle_anchor) {
             self.error = Some(clean(&format!("Not found · #{name}")));
         }
+    }
+}
+
+/// Reads the rows on screen of files that are shown as a table.
+struct TableJob(Vec<(usize, Wanted)>);
+
+impl Job for TableJob {
+    type Reply = Vec<(usize, Table)>;
+    const PACE: Pace = Pace::fixed(Duration::ZERO);
+
+    fn visible(app: &App) -> Option<Self> {
+        app.trees.get(app.selected)?;
+        let wanted = |(i, _)| Some((i, app.file_preview(i)?.table_wanted()?));
+        let tables: Vec<_> = panes(app).filter_map(wanted).collect();
+        (!tables.is_empty()).then_some(Self(tables))
+    }
+
+    fn read(self) -> Self::Reply {
+        let tables = self.0.into_iter();
+        tables.map(|(i, wanted)| (i, wanted.read())).collect()
+    }
+
+    fn apply(reply: Self::Reply, app: &mut App) -> bool {
+        let mut changed = false;
+        for (index, table) in reply {
+            let file = (index < app.trees.get(app.selected).map_or(0, |w| w.tabs.len()))
+                .then(|| app.file_preview(index))
+                .flatten();
+            changed |= file.is_some_and(|file| file.install_table(table));
+        }
+        changed
     }
 }
 

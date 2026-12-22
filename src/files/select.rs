@@ -64,7 +64,7 @@ impl Preview {
 
     fn spot(&self, at: Position) -> Option<Spot> {
         let area = self.area.get();
-        if !area.contains(at) || self.error.is_some() {
+        if !area.contains(at) || self.error.is_some() || !self.shows_text() {
             return None;
         }
         let n = usize::from(at.y - area.y);
@@ -140,7 +140,7 @@ impl Preview {
 
     /// Whether the text is at this place on screen.
     pub fn holds(&self, at: Position) -> bool {
-        self.error.is_none() && self.area.get().contains(at)
+        self.error.is_none() && self.shows_text() && self.area.get().contains(at)
     }
 
     /// Whether this place is inside the selection.
@@ -169,7 +169,7 @@ impl Preview {
 
     /// Select whole lines with the keyboard, beginning with the chosen line.
     pub fn select_lines(&self, delta: i32) {
-        if self.lines.is_empty() || self.error.is_some() {
+        if self.lines.is_empty() || self.error.is_some() || !self.shows_text() {
             return;
         }
         let old = self.selection.get();

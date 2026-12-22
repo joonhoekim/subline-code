@@ -150,6 +150,12 @@ pub mod general {
 
 /// In the order of the help page. An area lists its commands here.
 pub const ALL: &[&Command] = &[
+    // The keys of a picture mean something else elsewhere.
+    &files::LARGER,
+    &files::SMALLER,
+    &files::FIT,
+    &files::TOP,
+    &files::BOTTOM,
     // Before the keys of the window that a diff uses while it has them.
     &review::UP,
     &review::DOWN,

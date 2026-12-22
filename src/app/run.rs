@@ -106,6 +106,7 @@ pub fn run(
                         layout.save(&mut app)?;
                     }
                     app.notes.finish();
+                    app.pictures.clear();
                     return Ok(());
                 }
                 Err(err) => {

@@ -191,6 +191,10 @@ Click a link to follow it, or press Shift+L to choose one from a list. A link to
 
 Drag over text in a file tab to select it, or click a line number to select lines. Shift+↑ and Shift+↓ select lines from the keyboard. Press `y` or click **Copy** to copy the text, or `Y` to copy it with the file name and line numbers for a message to an agent. The same actions are in the menu of a right-click. In the reading view of a Markdown file a selection takes whole lines of the source.
 
+CSV and TSV files open as a table. The headings stay in place while the rows scroll. Shift+wheel, Ctrl+Left/Right or **‹** and **›** move by a column. Only the rows on screen are read, so a file of hundreds of megabytes opens at once. Home and End go to the first and last row. The number of rows ends with **+** until the whole file has been counted. Press `m` or click **Table** to see the text. Finding text switches to it too.
+
+PNG, JPEG, GIF, WebP and BMP files open as pictures with their format, dimensions and size. Press `+` and `-` or use the buttons to change the size, and `0` or the percentage to fit the pane. The wheel, Shift+wheel and Ctrl+Left/Right move a picture larger than the pane. Pictures need a subline-terminal window on this computer. Elsewhere the tab shows just the facts. A GIF shows its first frame.
+
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window and is meant for quick fixes:
 
 | Keys | Action |
@@ -526,6 +530,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | F2 / Del | Rename / delete the selected file in Files |
 | Shift+F10 / Menu | Actions for the selected file in Files |
 | y / Y | Copy selected text of a file / with its name and lines |
+| + / - / 0 | Picture larger / smaller / whole |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
 | , | Open Settings |
@@ -542,7 +547,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
-| Home / End | Go to the start / end of a diff |
+| Home / End | Go to the start / end of a diff or table |
 | A | Review a section, the branch or a commit |
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
@@ -550,7 +555,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | Shift+↑ / Shift+↓ | Select lines in a diff or file |
 | C / N | Add a review note / open all notes |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
-| m | Read a Markdown file or show its source |
+| m | Switch a Markdown file or table and its source |
 | Shift+L | List the links of a Markdown file |
 | Ctrl+Shift+G | Toggle word wrap in a file or diff |
 | n | Create a shell in the active worktree |

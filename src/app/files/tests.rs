@@ -154,3 +154,96 @@ fn quoted_code_gets_a_fence_that_it_does_not_contain() {
     assert_eq!(super::fenced(path, "x"), "```rs\nx\n```");
     assert_eq!(super::fenced(path, "````"), "`````rs\n````\n`````");
 }
+
+/// Do what the background reader does for the first tab.
+fn read_table(app: &mut App) {
+    while let Some(wanted) = app.file_preview(0).unwrap().table_wanted() {
+        assert!(app.file_preview(0).unwrap().install_table(wanted.read()));
+    }
+}
+
+#[test]
+fn a_table_keeps_its_heading_and_turns_into_text_for_a_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let path = root.join("a.csv");
+    let rows = |n: usize| (0..n).map(|i| format!("r{i},한글 {i}\n"));
+    fs::write(
+        &path,
+        format!("name,note\n{}", rows(900).collect::<String>()),
+    )
+    .unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Open(0)));
+    app.load().unwrap();
+    draw(&mut app, 120, 24);
+    read_table(&mut app);
+    rendered_point(&mut app, "name │ note", 120, 24);
+    rendered_point(&mut app, "900 rows · 2 columns", 120, 24);
+    key(&mut app, Key::End);
+    draw(&mut app, 120, 24);
+    read_table(&mut app);
+    rendered_point(&mut app, "name │ note", 120, 24);
+    rendered_point(&mut app, "r899 │ ", 120, 24);
+    // A shorter file takes the place of the old one.
+    fs::write(&path, "name,other\nonly,1\n").unwrap();
+    app.current_mut().files.refresh();
+    app.load().unwrap();
+    draw(&mut app, 120, 24);
+    read_table(&mut app);
+    rendered_point(&mut app, "only │ 1", 120, 24);
+    // Nothing can be selected in cells that are not the text of the file.
+    assert!(!app.file_preview(0).unwrap().shows_text());
+    click(
+        &mut app,
+        Action::Files(FileAction::Find(crate::find::Control::Show(0))),
+    );
+    assert!(app.file_preview(0).unwrap().shows_text());
+    key(&mut app, Key::Esc);
+    key(&mut app, Key::Char('m'));
+    assert!(app.file_preview(0).unwrap().shows_table());
+    for (width, height) in [(44, 10), (76, 15), (200, 60)] {
+        draw(&mut app, width, height);
+    }
+}
+
+#[test]
+fn a_picture_opens_with_its_facts_and_its_own_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let path = root.join("shot.png");
+    image::DynamicImage::new_rgb8(4000, 1000)
+        .save(&path)
+        .unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    app.current_mut().open(Page::File(path.clone()));
+    app.load().unwrap();
+    rendered_point(&mut app, "PNG · 4000×1000", 120, 24);
+    draw(&mut app, 120, 24);
+    let fitted = app.file_preview(0).unwrap().picture_on_screen().unwrap();
+    for _ in 0..20 {
+        key(&mut app, Key::Char('+'));
+        draw(&mut app, 120, 24);
+    }
+    let percent = |app: &App| app.file_preview(0).unwrap().picture().unwrap().percent();
+    let large = percent(&app);
+    assert!(large > 50);
+    // The file is written again: the same part of it stays on screen.
+    image::DynamicImage::new_rgb8(4000, 1002)
+        .save(&path)
+        .unwrap();
+    app.current_mut().files.refresh();
+    app.load().unwrap();
+    draw(&mut app, 120, 24);
+    assert_eq!(percent(&app), large);
+    click(&mut app, Action::Files(FileAction::Fit(0)));
+    draw(&mut app, 120, 24);
+    let again = app.file_preview(0).unwrap().picture_on_screen().unwrap();
+    assert!(app.file_preview(0).unwrap().picture().unwrap().is_fitted());
+    assert!(again != fitted);
+    for code in [Key::Char('m'), Key::Char('y'), Key::Down] {
+        key(&mut app, code);
+        draw(&mut app, 44, 10);
+    }
+}

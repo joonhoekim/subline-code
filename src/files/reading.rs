@@ -3,6 +3,7 @@
 use super::{
     Preview, TextView,
     markdown::{self, Document, Link, Target},
+    table,
 };
 use crate::theme;
 use crate::{
@@ -60,7 +61,7 @@ pub const READ: Setting = Setting {
 pub fn first_view(preferences: &Preferences, path: &Path) -> TextView {
     TextView {
         wrap: preferences.on(&super::WRAP),
-        rendered: preferences.on(&READ) && markdown::is(path),
+        rendered: preferences.on(&READ) && markdown::is(path) || table::is(path),
         ..Default::default()
     }
 }
@@ -124,6 +125,8 @@ impl Preview {
         self.set_view(TextView {
             rendered: !self.view().rendered,
             byte: 0,
+            // Columns of a table are not columns of the text.
+            left: if self.is_table() { 0 } else { self.view().left },
             ..self.view()
         });
     }

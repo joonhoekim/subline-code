@@ -39,6 +39,10 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: R
         // A picture would be drawn over a dialog.
         let pictures = !app.overlay.is_open() && live::supports_web();
         let root = pictures.then(|| app.current().files.root());
+        if let Some(picture) = file.picture() {
+            let shown = app.pictures.shown(&file.source());
+            return picture.draw(f, area, crate::pictures::cell(), shown);
+        }
         for (at, link) in file.draw_marked(f, area, app.find_marks(index), root) {
             layout.add(at, Action::Files(FileAction::Link(index, link)));
         }
@@ -81,7 +85,7 @@ fn draw_notes(f: &mut Frame, layout: &mut Layout, app: &App, file: &Preview) {
 pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, crumb: Rect) -> Rect {
     let compact = crumb.width < 32;
     let mut end = crumb.width;
-    let mut control = |width: u16, label, selected, action| {
+    let mut control = |width: u16, label: &str, selected, action| {
         // Every button has a key, so a narrow pane can leave some out.
         if end < width {
             return;
@@ -94,7 +98,12 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         };
         layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
     };
-    if compact || !app.show_keys() {
+    let picture = app
+        .file_preview(index)
+        .is_some_and(|f| f.picture().is_some());
+    if picture {
+        // There is no text to edit.
+    } else if compact || !app.show_keys() {
         control(5, "Edit", true, Action::Files(FileAction::Edit(index)));
     } else {
         control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
@@ -102,6 +111,16 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
     if !compact {
         let note = Action::Review(ReviewAction::Note(index));
         control(6, "Note", false, note);
+    }
+    if let Some(file) = app.file_preview(index)
+        && let Some(picture) = file.picture()
+    {
+        let percent = format!("{}%", picture.percent());
+        let fit = Action::Files(FileAction::Fit(index));
+        control(3, "+", false, Action::Files(FileAction::Zoom(index, true)));
+        control(6, &percent, picture.is_fitted(), fit);
+        control(3, "−", false, Action::Files(FileAction::Zoom(index, false)));
+        return cut(crumb, 0, end);
     }
     if let Some(file) = app.file_preview(index) {
         let (width, label) = if compact { (3, "⌕") } else { (6, "Find") };
@@ -112,6 +131,24 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
             let label = if on && !compact { "✓ Read" } else { "Read" };
             let read = Action::Files(FileAction::Read(index));
             control(if compact { 5 } else { 8 }, label, on, read);
+        }
+        if file.is_table() {
+            let on = file.shows_table();
+            let label = if on && !compact { "✓ Table" } else { "Table" };
+            let table = Action::Files(FileAction::Read(index));
+            control(if compact { 6 } else { 9 }, label, on, table);
+        }
+        if file.shows_table() {
+            if file.table_columns() > 1 {
+                control(3, "›", false, Action::Files(FileAction::Pan(index, 1)));
+                control(3, "‹", false, Action::Files(FileAction::Pan(index, -1)));
+            }
+            if let Some(status) = file.table_status().filter(|_| crumb.width >= 64) {
+                let width = status.chars().count() as u16;
+                end = end.saturating_sub(width + 2);
+                row(f, cut(crumb, end, width), 0, status.fg(theme::get().muted));
+            }
+            return cut(crumb, 0, end);
         }
         if file.is_reading() {
             return cut(crumb, 0, end);

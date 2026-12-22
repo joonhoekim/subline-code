@@ -4,9 +4,11 @@ pub mod link;
 mod listing;
 mod markdown;
 pub mod operate;
+pub mod picture;
 mod place;
 mod reading;
 pub mod select;
+mod table;
 mod text;
 
 pub(crate) use highlight::{Highlight, Ink};
@@ -17,13 +19,14 @@ pub use place::{Column, Place};
 pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};
 pub(crate) use reading::{Ready, Unread};
+pub(crate) use table::{Table, Wanted};
 pub use text::{TextView, breaks};
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashSet,
     fs::{self, File, Metadata},
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
@@ -69,7 +72,7 @@ struct Stamp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct FileStamp(Option<Stamp>);
+pub struct FileStamp(Option<Stamp>);
 
 /// What a preview holds and what it still wants, for the background reader.
 #[derive(Clone, Copy, Debug)]
@@ -129,6 +132,8 @@ pub struct Preview {
     /// Where the text was drawn last.
     area: Cell<Rect>,
     selection: Cell<Option<select::Selection>>,
+    table: RefCell<Option<Table>>,
+    picture: Option<picture::Picture>,
     /// Where a tab became spaces, as (line, byte), for columns from other tools.
     tabs: Vec<(u32, u32)>,
 }
@@ -547,6 +552,11 @@ impl Preview {
         self.want.get() > self.limit
     }
 
+    /// Whether the text itself is on screen, and not a table or a picture.
+    pub fn shows_text(&self) -> bool {
+        self.picture.is_none() && !self.shows_table()
+    }
+
     pub(crate) fn changed(path: &Path, known: Option<Known>) -> Option<Self> {
         let limit = known.map_or(PREVIEW_LIMIT, |k| k.limit.max(k.want));
         let stamp = FileStamp(
@@ -587,6 +597,8 @@ impl Preview {
             mark: Default::default(),
             area: Default::default(),
             selection: Default::default(),
+            table: Default::default(),
+            picture: None,
             tabs: vec![],
         }))
     }
@@ -607,6 +619,11 @@ impl Preview {
             ..mark
         }));
         self.keep_selection(old);
+        // Its rows stay on screen until the new ones are read.
+        self.table.replace(old.table.borrow().clone());
+        if let (Some(new), Some(old)) = (&self.picture, &old.picture) {
+            new.adopt(old);
+        }
     }
 
     pub(crate) fn set_top(&self, top: usize) {
@@ -678,9 +695,24 @@ impl Preview {
             }
         }
         let mut bytes = Vec::new();
-        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        (&file).take(64).read_to_end(&mut bytes)?;
+        let picture = match picture::format(&bytes) {
+            Some(format) => {
+                bytes.clear();
+                (&file).seek(SeekFrom::Start(0))?;
+                Some(picture::Picture::read(file, format)?)
+            }
+            None => {
+                let rest = (limit + 1 - bytes.len().min(limit)) as u64;
+                file.take(rest).read_to_end(&mut bytes)?;
+                None
+            }
+        };
         if bytes.contains(&0) {
-            return Err(io::Error::other("Binary file"));
+            return Err(io::Error::other(format!(
+                "Binary file · {}",
+                place::size(meta.len() as usize)
+            )));
         }
         let truncated = bytes.len() > limit;
         bytes.truncate(limit);
@@ -719,6 +751,8 @@ impl Preview {
             mark: Default::default(),
             area: Default::default(),
             selection: Default::default(),
+            table: Default::default(),
+            picture,
             tabs,
         })
     }

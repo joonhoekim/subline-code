@@ -3,6 +3,7 @@
 use crate::{
     App, Page,
     background::{Job, Pace},
+    files::Preview,
     theme,
     ui::{Layout, cut, paint, row},
     widgets::{Edit, TextField},
@@ -331,6 +332,16 @@ impl App {
                 self.focus_right = false;
                 let w = self.current();
                 let page = w.tabs[index].page.clone();
+                if let Some(file) = self.file_preview(index)
+                    && !file.shows_text()
+                {
+                    if file.picture().is_some() {
+                        return Ok(());
+                    }
+                    // A table is searched as the text it is made of.
+                    self.adjust_file(index, Preview::toggle_reading);
+                }
+                let w = self.current();
                 let Some(text) = page.text(self, index) else {
                     return Ok(());
                 };

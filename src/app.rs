@@ -184,6 +184,7 @@ pub struct App {
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
     pub explorer: explorer::Explorer,
+    pub pictures: crate::pictures::Pictures,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
@@ -255,6 +256,7 @@ impl App {
             jump: Default::default(),
             forge: Default::default(),
             explorer: Default::default(),
+            pictures: Default::default(),
             staging: Default::default(),
             commits: Default::default(),
             passive: Default::default(),
@@ -324,6 +326,7 @@ impl App {
         self.overlay.has(|o| o.waits())
             || self.staging.busy()
             || self.explorer.progress().is_some()
+            || self.pictures.waiting()
             || self.find_waits()
             || self.links.waiting()
             || crate::sync::reads(self)
@@ -339,6 +342,7 @@ impl App {
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_explorer()
+            || self.poll_pictures()
             || self.poll_commits()
             || self.poll_overlay()
             || !self.trees.is_empty()

@@ -18,6 +18,12 @@ pub enum FileAction {
     Find(Control),
     /// Switch between the reading view and the source of Markdown.
     Read(usize),
+    /// Show a picture larger or smaller.
+    Zoom(usize, bool),
+    /// Show all of a picture.
+    Fit(usize),
+    /// Go to the first or the last row of a table.
+    End(usize, bool),
     /// Choose from the links of the document.
     Links(usize),
     /// Select lines from the keyboard, up or down.
@@ -84,12 +90,52 @@ pub const WRAP: Command = Command {
     available: |app| source(app).is_some(),
 };
 pub const READ: Command = Command {
-    name: "Read or show source",
+    name: "Read, table or source",
     key: "m",
     bindings: &[char('m').once()],
-    help: HelpRow::Group(|_| ("m", "Read a Markdown file or show its source")),
-    action: |app| markdown(app).map(|i| Action::Files(FileAction::Read(i))),
-    available: |app| markdown(app).is_some(),
+    help: HelpRow::Group(|_| ("m", "Markdown or table / its source")),
+    action: |app| two_views(app).map(|i| Action::Files(FileAction::Read(i))),
+    available: |app| two_views(app).is_some(),
+};
+pub const LARGER: Command = Command {
+    name: "Show picture larger",
+    key: "+",
+    bindings: &[char('+'), char('=')],
+    help: HelpRow::Group(|_| ("+  -  0", "Picture larger / smaller / whole")),
+    action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, true))),
+    available: |app| picture(app).is_some(),
+};
+pub const SMALLER: Command = Command {
+    name: "Show picture smaller",
+    key: "-",
+    bindings: &[char('-')],
+    help: HelpRow::Shared,
+    action: |app| picture(app).map(|i| Action::Files(FileAction::Zoom(i, false))),
+    available: |app| picture(app).is_some(),
+};
+pub const FIT: Command = Command {
+    name: "Show whole picture",
+    key: "0",
+    bindings: &[char('0')],
+    help: HelpRow::Shared,
+    action: |app| picture(app).map(|i| Action::Files(FileAction::Fit(i))),
+    available: |app| picture(app).is_some(),
+};
+pub const TOP: Command = Command {
+    name: "First row of the table",
+    key: "Home",
+    bindings: &[Binding::new(Key::Home)],
+    help: HelpRow::Group(|_| ("Home / End", "First / last row of a table")),
+    action: |app| table(app).map(|i| Action::Files(FileAction::End(i, false))),
+    available: |app| table(app).is_some(),
+};
+pub const BOTTOM: Command = Command {
+    name: "Last row of the table",
+    key: "End",
+    bindings: &[Binding::new(Key::End)],
+    help: HelpRow::Shared,
+    action: |app| table(app).map(|i| Action::Files(FileAction::End(i, true))),
+    available: |app| table(app).is_some(),
 };
 pub const LINKS: Command = Command {
     name: "Links in file",
@@ -181,13 +227,25 @@ fn open_file(app: &App) -> Option<usize> {
         .flatten()
 }
 
+fn table(app: &App) -> Option<usize> {
+    let table = |i: &usize| app.file_preview(*i).is_some_and(Preview::shows_table);
+    open_file(app).filter(table)
+}
+
+/// The active tab, when its file can be shown in another form than its text.
+fn two_views(app: &App) -> Option<usize> {
+    let both = |file: &Preview| file.is_markdown() || file.is_table();
+    open_file(app).filter(|&i| app.file_preview(i).is_some_and(both))
+}
+
 fn markdown(app: &App) -> Option<usize> {
     open_file(app).filter(|&i| app.file_preview(i).is_some_and(Preview::is_markdown))
 }
 
 /// The active tab, when it shows a file and has the keyboard.
 fn shown(app: &App) -> Option<usize> {
-    open_file(app).filter(|&i| !app.focus_right && app.file_preview(i).is_some_and(|_| true))
+    open_file(app)
+        .filter(|&i| !app.focus_right && app.file_preview(i).is_some_and(Preview::shows_text))
 }
 
 /// The same, when text is selected in it.
@@ -203,9 +261,15 @@ fn fenced(path: &Path, code: &str) -> String {
     format!("{fence}{}\n{code}\n{fence}", clean(kind))
 }
 
+fn picture(app: &App) -> Option<usize> {
+    let picture = |i: &usize| app.file_preview(*i).is_some_and(|f| f.picture().is_some());
+    open_file(app).filter(picture)
+}
+
 /// The active tab, when it shows the lines of a file as they are.
 fn source(app: &App) -> Option<usize> {
-    open_file(app).filter(|&i| !app.file_preview(i).is_some_and(Preview::is_reading))
+    let lines = |file: &Preview| file.shows_text() && !file.is_reading();
+    open_file(app).filter(|&i| app.file_preview(i).is_none_or(lines))
 }
 
 impl FileAction {
@@ -223,6 +287,19 @@ impl FileAction {
                     app.restart_find();
                 }
             }
+            Self::Zoom(i, larger) => app.adjust_file(i, |file| {
+                if let Some(picture) = file.picture() {
+                    picture.zoom(larger);
+                }
+            }),
+            Self::End(i, last) => app.adjust_file(i, |file| {
+                file.scroll(if last { i32::MAX } else { -i32::MAX });
+            }),
+            Self::Fit(i) => app.adjust_file(i, |file| {
+                if let Some(picture) = file.picture() {
+                    picture.fit();
+                }
+            }),
             Self::Links(i) => {
                 if let Some(dialog) = links::Dialog::open(app, i) {
                     app.overlay.open(dialog);
