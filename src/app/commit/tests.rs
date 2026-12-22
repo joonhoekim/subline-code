@@ -376,3 +376,110 @@ fn a_worktree_stays_while_a_commit_runs_in_it() {
     w.app.act(remove).unwrap();
     assert!(w.app.overlay.is_open());
 }
+
+fn hand(w: &mut Window, action: HandAction) {
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, Action::Hand(action));
+}
+
+#[test]
+fn a_draft_replaces_the_message_after_a_yes_and_can_be_taken_back() {
+    let mut w = window();
+    let base = w.root.parent().unwrap().to_owned();
+    w.app.stores = crate::project_settings::Stores::at(&base);
+    w.open();
+    assert!(!w.shows("Draft"), "nothing is staged");
+    w.stage("file", "text");
+    w.ready();
+    assert!(!w.shows("Draft"), "no agent can write one");
+    w.app.hands.agents = vec![agent_script(
+        &base,
+        "claude",
+        "cat > /dev/null; echo Add 파일",
+    )];
+    w.write("mine");
+    hand(&mut w, HandAction::DraftMessage(0));
+    let root = w.root.clone();
+    let runs = move |app: &App| app.commits.desk(&root).unwrap().drafting.runs();
+    let idle = |app: &App| !runs(app);
+    w.wait(idle);
+    assert_eq!(w.message(), "mine");
+    assert!(w.shows("claude gets changes") && w.shows("Yes, draft"));
+    hand(&mut w, HandAction::DraftMessage(0));
+    w.wait(idle);
+    assert_eq!(w.message(), "Add 파일");
+    assert!(w.shows("Draft from claude"));
+    assert_eq!(
+        w.git(&["rev-list", "--all", "--count"]),
+        "0",
+        "nothing is committed"
+    );
+    assert!(w.shows("Undo draft"));
+    hand(&mut w, HandAction::DraftMessage(0));
+    assert_eq!(w.message(), "mine");
+    assert!(!w.shows("Draft from claude"));
+}
+
+/// The consent is only one when all of it can be read.
+#[test]
+fn whoever_gets_the_code_is_named_in_full_in_a_small_window() {
+    let mut w = window();
+    let base = w.root.parent().unwrap().to_owned();
+    w.app.stores = crate::project_settings::Stores::at(&base);
+    w.stage("file", "text");
+    w.open();
+    w.ready();
+    let mut agent = agent_script(&base, "claude", "cat > /dev/null; echo x");
+    agent.name = "Claude Code".into();
+    w.app.hands.agents = vec![agent];
+    hand(&mut w, HandAction::DraftMessage(0));
+    let root = w.root.clone();
+    w.wait(move |app| !app.commits.desk(&root).unwrap().drafting.runs());
+    for size in [(120, 36), (80, 24), (44, 10)] {
+        let text = screen(&mut w.app, size.0, size.1).join(" ");
+        let text = text.replace('│', " ");
+        let words: Vec<_> = text.split_whitespace().collect();
+        let text = words.join(" ");
+        for part in [
+            "Claude Code gets",
+            "Other secrets go along.",
+            "for this project.",
+        ] {
+            assert!(text.contains(part), "{part} at {size:?}\n{text}");
+        }
+        assert!(text.contains("Yes, draft"), "{text}");
+    }
+}
+
+#[test]
+fn a_refused_commit_is_handed_over_with_its_output_and_a_stopped_one_is_not() {
+    let mut w = window();
+    w.app.stores = crate::project_settings::Stores::at(w.root.parent().unwrap());
+    w.app.hands.agents = vec![crate::agents::catalog::Agent {
+        prompt: crate::agents::catalog::Prompt::Argument,
+        ..agent_named("no-such-agent")
+    }];
+    w.stage("file", "text");
+    w.hook("echo 'lint: file is wrong'; exit 3");
+    w.open();
+    assert!(!w.shows("Hand to an agent"));
+    w.write("message");
+    w.control('s').unwrap();
+    w.finish();
+    hand(&mut w, HandAction::Commit(0));
+    w.wait(|app| !app.overlay.has(|o| o.waits()));
+    let text = screen(&mut w.app, 120, 60).join("\n");
+    assert!(
+        text.contains("> lint: file is wrong") && text.contains("`git commit`"),
+        "{text}"
+    );
+    key(&mut w.app, Key::Esc);
+    w.hook("touch started; sleep 300");
+    w.control('s').unwrap();
+    let started = w.root.join("started");
+    w.wait(|_| started.exists());
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, act(CommitAction::Stop(0)));
+    w.finish();
+    assert!(!w.shows("Hand to an agent"));
+}

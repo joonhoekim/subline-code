@@ -61,6 +61,15 @@ dialogs! {
     hand_off HandOff {
         START "hand-off.start" "Start" [ctrl('s')];
     }
+    hand_comments HandComments {
+        CHECK "hand-comments.check" "Select or deselect" [char(' ')];
+        ALL "hand-comments.all" "Select all" [char('a')];
+    }
+    instructions Instructions {
+        SAVE "instructions.save" "Save" [ctrl('s')];
+        BUILT_IN "instructions.built-in" "The built-in text" [other(Key::F(2))];
+        PLACE "instructions.place" "For this project or every one" [other(Key::F(3))];
+    }
     lists Lists {
         UP "lists.up" "Up" [char('k')];
         DOWN "lists.down" "Down" [char('j')];
@@ -105,6 +114,7 @@ dialogs! {
     }
     compose Compose {
         SEND "compose.send" "Send" [ctrl('s')];
+        DRAFT "compose.draft" "Draft with an agent" [alt('d')];
     }
     send_notes SendNotes {
         ENTER "send-notes.enter" "Press Enter after the text or not" [char(' ')];

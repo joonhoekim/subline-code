@@ -54,6 +54,7 @@ impl Mode {
 }
 
 pub const SKIP: &str = "skip";
+const ASKS: &str = "ask";
 /// What every place says where an agent starts that asks nothing.
 pub const NEVER: &str = "NEVER ASKS PERMISSION";
 
@@ -79,6 +80,10 @@ pub struct Abilities {
     /// Arguments that skip the questions like the mode does, in the forms a
     /// person writes. One as `--name=value` can also be two words.
     skipping: &'static [&'static str],
+    /// Options whose value holds settings, and the settings that do the same.
+    carrying: (&'static [&'static str], &'static [&'static str]),
+    /// Other names of the options in `modes`.
+    short: &'static [(&'static str, &'static str)],
 }
 
 const NOTHING: Abilities = Abilities {
@@ -88,6 +93,8 @@ const NOTHING: Abilities = Abilities {
     modes: &[],
     models: &[],
     skipping: &[],
+    carrying: (&[], &[]),
+    short: &[],
 };
 
 const fn mode(id: &'static str, args: &'static [&'static str]) -> Mode {
@@ -107,6 +114,7 @@ const CLAUDE: Abilities = Abilities {
         mode(SKIP, &["--permission-mode=bypassPermissions"]),
     ],
     skipping: &["--dangerously-skip-permissions", "--permission-mode=bypassPermissions"],
+    carrying: (&["--settings"], &["defaultMode:bypassPermissions"]),
     ..NOTHING
 };
 #[rustfmt::skip]
@@ -121,7 +129,11 @@ const CODEX: Abilities = Abilities {
         mode(SKIP, &["--dangerously-bypass-approvals-and-sandbox"]),
     ],
     models: &["debug", "models"],
-    skipping: &["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--ask-for-approval=never", "-a=never"],
+    // Without a sandbox there is nothing left that it would ask about.
+    skipping: &["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--ask-for-approval=never", "-a=never",
+        "--sandbox=danger-full-access", "-s=danger-full-access"],
+    carrying: (&["--config", "-c"], &["approval_policy=never", "sandbox_mode=danger-full-access"]),
+    short: &[("-a", "--ask-for-approval"), ("-s", "--sandbox")],
 };
 const YOLO: &[&str] = &["--yolo", "-y", "--approval-mode=yolo"];
 #[rustfmt::skip]
@@ -231,11 +243,19 @@ impl Abilities {
     fn skipped(&self, words: &[String]) -> Vec<(usize, usize)> {
         let next = |i: usize| words.get(i + 1).map(String::as_str);
         let length = |i: usize, word: &str| {
+            let (options, settings) = self.carrying;
+            let mut carried = options.iter().filter_map(|name| value(name, word, next(i)));
+            if let Some((value, length)) = carried.next() {
+                let mut plain = value.to_owned();
+                plain.retain(|c| !c.is_whitespace() && !matches!(c, '"' | '\''));
+                return settings.iter().any(|s| plain.contains(s)).then_some(length);
+            }
             self.skipping
                 .iter()
                 .find_map(|skip| match skip.split_once('=') {
                     _ if *skip == word => Some(1),
-                    Some((name, value)) => (name == word && next(i) == Some(value)).then_some(2),
+                    Some((name, wanted)) => value(name, word, next(i))
+                        .and_then(|(value, length)| (value == wanted).then_some(length)),
                     None => None,
                 })
         };
@@ -243,6 +263,18 @@ impl Abilities {
         found
             .filter_map(|(i, w)| Some((i, length(i, w)?)))
             .collect()
+    }
+}
+
+/// The value that `word` gives to the option `name`, and how many words that
+/// takes: `--name=value`, `--name value`, and `-nvalue` for a short one.
+fn value<'a>(name: &str, word: &'a str, next: Option<&'a str>) -> Option<(&'a str, usize)> {
+    match word.strip_prefix(name)? {
+        "" => Some((next?, 2)),
+        rest => match rest.strip_prefix('=') {
+            Some(value) => Some((value, 1)),
+            None => (name.len() == 2).then_some((rest, 1)),
+        },
     }
 }
 
@@ -474,15 +506,47 @@ impl Options {
         self.skips_with(agent, &agent.resume)
     }
 
-    /// The same without what skips the questions.
+    /// The same without what skips the questions. Where nothing else is chosen
+    /// the agent is told to ask, because its own settings can say otherwise.
     pub fn asking(mut self, agent: &Agent) -> Self {
-        self.permissions.take_if(|mode| *mode == SKIP);
+        let known = abilities(agent);
+        self.permissions
+            .take_if(|mode| *mode == SKIP || mode.is_empty());
         if let Some(args) = &mut self.args {
-            for (at, length) in abilities(agent).skipped(args).into_iter().rev() {
+            for (at, length) in known.skipped(args).into_iter().rev() {
                 args.drain(at..at + length);
             }
         }
+        let Some(ask) = known.mode(ASKS).filter(|_| self.permissions.is_none()) else {
+            return self;
+        };
+        let words = || agent.command.iter().chain(self.args.iter().flatten());
+        let names = |arg: &str| {
+            let long = arg.split('=').next().unwrap_or(arg).to_owned();
+            let short = known.short.iter().find(|(_, l)| *l == long);
+            (long, short.map(|(short, _)| *short))
+        };
+        // A program can refuse an option that it gets twice.
+        let given = |arg: &str| {
+            let (long, short) = names(arg);
+            words().any(|w| {
+                w.split('=').next() == Some(&long) || short.is_some_and(|s| w.starts_with(s))
+            })
+        };
+        let missing: Vec<_> = ask.args.iter().filter(|a| !given(a)).collect();
+        if missing.len() == ask.args.len() {
+            self.permissions = Some(ASKS.into());
+        } else if !missing.is_empty() {
+            let missing: Vec<_> = missing.into_iter().map(|a| (*a).to_owned()).collect();
+            self.args.get_or_insert_default().extend(missing);
+        }
         self
+    }
+
+    /// Whether slc can tell the agent to ask. The others do what their own
+    /// settings say.
+    pub fn told(agent: &Agent) -> bool {
+        abilities(agent).mode(ASKS).is_some()
     }
 }
 
@@ -496,8 +560,10 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     settings.agent(&agent.id).launch(&agent, prompt)
 }
 
-/// The same for a start from a phone. A message is a weaker proof of the user
-/// than the keyboard, so the agent asks before it acts.
+/// The same for a start whose words are not the user's own in full: a brief
+/// with text of others in it, or a message from a phone, which is a weaker
+/// proof of the user than the keyboard. The agent asks before it acts,
+/// whatever the user chose for other starts.
 pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, String> {
     let agent = super::catalog::find(name)?;
     if !agent.installed() {
@@ -513,7 +579,7 @@ pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<La
 pub fn asks(agent: &Agent) -> Result<(), String> {
     match Options::default().skips(agent) {
         true => Err(format!(
-            "the command of {} never asks for permission, so a phone cannot start it",
+            "The command for {} never asks permission",
             agent.name
         )),
         false => Ok(()),
@@ -611,6 +677,29 @@ mod tests {
             options.set(name, Some(program::words(value))).unwrap();
         }
         options
+    }
+
+    #[test]
+    fn a_brief_with_text_of_others_never_starts_an_agent_that_does_not_ask() {
+        let temp = tempfile::tempdir().unwrap();
+        let stores = crate::project_settings::Stores::at(temp.path());
+        let skip = |o: &mut Options| o.set("permissions", Some(vec![SKIP.into()]));
+        let everywhere = crate::project_settings::Place::Everywhere;
+        stores
+            .change_agent(temp.path(), everywhere, "claude", skip)
+            .unwrap();
+        let settings = stores.load(temp.path());
+        let mut claude = agent_named("claude");
+        claude.prompt = Prompt::Argument;
+        let usual = settings.agent("claude").launch(&claude, "fix").unwrap();
+        assert!(usual.command.iter().any(|w| w.contains("bypass")));
+        // Its own settings may turn the questions off, so it is told to ask.
+        let asking = settings.agent("claude").asking(&claude);
+        let asking = asking.launch(&claude, "fix").unwrap().command;
+        assert_eq!(asking[1..], ["--permission-mode=manual", "--", "fix"]);
+        assert!(asks(&claude).is_ok());
+        claude.command.push("--dangerously-skip-permissions".into());
+        assert!(asks(&claude).is_err());
     }
 
     #[test]
@@ -714,6 +803,16 @@ mod tests {
             ("claude", "--dangerously-skip-permissions -v", "-v"),
             ("claude", "a --permission-mode bypassPermissions b", "a b"),
             ("codex", "-a never --search", "--search"),
+            ("codex", "-anever --search", "--search"),
+            ("codex", "-c 'approval_policy = \"never\"' -v", "-v"),
+            ("codex", "--config=approval_policy=never -v", "-v"),
+            ("codex", "-csandbox_mode=danger-full-access -v", "-v"),
+            ("codex", "-s danger-full-access -v", "-v"),
+            (
+                "claude",
+                r#"--settings '{"permissions": {"defaultMode": "bypassPermissions"}}' -v"#,
+                "-v",
+            ),
             ("gemini", "-y", ""),
         ] {
             let agent = agent_named(id);
@@ -722,7 +821,11 @@ mod tests {
             assert!(by_args.skips(&agent), "{args}");
             assert!(by_args.summary(&agent).starts_with(NEVER));
             let asking = chosen.asking(&agent);
-            assert!(!asking.skips(&agent) && asking.permissions.is_none());
+            assert!(!asking.skips(&agent));
+            assert_eq!(asking.permissions.as_deref(), Some(ASKS), "{args}");
+            // Nor is it what an agent is refused to choose for another one.
+            assert!(by_args.adds_skipping(&Options::default(), &agent));
+            assert!(!asking.adds_skipping(&Options::default(), &agent));
             assert_eq!(asking.text("args").as_deref(), Some(left));
         }
         let mut own = agent_named("claude");
@@ -730,6 +833,21 @@ mod tests {
         assert!(Options::default().skips(&own));
         let plan = options(&[("args", "--permission-mode plan")]);
         assert!(!plan.skips(&agent_named("claude")));
+        // What the user chose instead stays, and no option is there twice.
+        let claude = agent_named("claude");
+        assert_eq!(plan.clone().asking(&claude), plan);
+        let edits = options(&[("permissions", "edits")]);
+        assert_eq!(edits.clone().asking(&claude), edits);
+        let half = options(&[("args", "-s read-only")]).asking(&agent_named("codex"));
+        let args = half.text("args").unwrap();
+        assert_eq!(args, "-s read-only --ask-for-approval=on-request");
+        assert!(Options::told(&claude) && !Options::told(&agent_named("other")));
+        for args in ["-c model=x", "-c", "--settings a.json", "--config"] {
+            for id in ["codex", "claude"] {
+                let agent = agent_named(id);
+                assert!(!options(&[("args", args)]).skips(&agent), "{id} {args}");
+            }
+        }
     }
 
     #[test]

@@ -76,7 +76,10 @@ impl Client {
         limits: run::Limits,
         end: bool,
     ) -> Result<run::Output, Problem> {
-        let shape = run::Shape { input: None, end };
+        let shape = run::Shape {
+            end,
+            ..Default::default()
+        };
         let output = run::run_with(&mut self.command(args), limits, shape)
             .map_err(|e| Problem::of_run(e, &self.repo))?;
         if output.success {
@@ -114,7 +117,7 @@ impl Client {
         }
         let shape = run::Shape {
             input: body.as_deref().map(str::as_bytes),
-            end: false,
+            ..Default::default()
         };
         let output = match run::run_with(&mut self.command(&args), run::REQUEST, shape) {
             Ok(output) => output,

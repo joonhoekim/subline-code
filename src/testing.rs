@@ -138,6 +138,19 @@ pub fn agent_named(name: &str) -> crate::agents::catalog::Agent {
     }
 }
 
+/// An agent in `dir` that is only this shell script.
+pub fn agent_script(dir: &Path, name: &str, script: &str) -> crate::agents::catalog::Agent {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::agents::catalog::Agent {
+        command: vec![path.to_str().unwrap().into()],
+        prompt: crate::agents::catalog::Prompt::Argument,
+        ..agent_named(name)
+    }
+}
+
 pub fn session_row(id: u64, parent: Option<u64>, root: &Path) -> Session {
     Session {
         id,

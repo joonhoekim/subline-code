@@ -229,3 +229,48 @@ fn a_search_replaces_the_query_and_a_link_is_stored_from_the_page() {
     click(&mut app, Action::Forge(ForgeAction::Unlink(0)));
     assert!(links::read(&root).unwrap().is_empty());
 }
+
+#[test]
+fn an_issue_is_handed_over_by_its_address_and_the_form_keeps_the_brief() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let mut app = project(&root);
+    app.stores = crate::project_settings::Stores::at(temp.path());
+    app.show_forge(Page::Issue(2)).unwrap();
+    assert!(!screen(&mut app, 120, 24).contains("Hand to an agent"));
+    let of = (app.current().tree.project.clone(), 2);
+    let update = IssueUpdate::One(of, Box::new(Ok((repo(), issue(2)))));
+    assert!(IssueJob::apply(update, &mut app));
+    app.hands.agents = vec![crate::agents::catalog::Agent {
+        prompt: crate::agents::catalog::Prompt::Argument,
+        ..agent_named("no-such-agent")
+    }];
+    screen(&mut app, 120, 24);
+    click(&mut app, Action::Hand(HandAction::Issue(2)));
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.overlay.has(|o| o.waits()) {
+        assert!(Instant::now() < end);
+        app.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let text = screen(&mut app, 120, 40);
+    assert!(text.contains("https://github.com/o/r/issues/2"), "{text}");
+    assert!(!text.contains("line 1"), "arguments are public: {text}");
+    let mut form = add::Form::new(app.current().tree.clone(), app.stores.clone());
+    form.hand(app.hands.agents[0].clone(), "First line\nsecond".into());
+    assert!(form.request.asks);
+    app.overlay.open(form);
+    let text = screen(&mut app, 120, 40);
+    assert!(
+        text.contains("Task      First line") && text.contains("no-such-agen"),
+        "{text}"
+    );
+    // A service that does not answer costs nobody the brief.
+    let agent = app.hands.agents[0].clone();
+    app.start_on_issue(2, agent, "First line\nsecond".into());
+    let escape = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc);
+    app.handle(Event::Key(escape)).unwrap();
+    let form = app.overlay.get::<add::Form>().unwrap();
+    assert_eq!(form.brief.as_deref(), Some("First line\nsecond"));
+}

@@ -8,6 +8,7 @@ use super::{
 use crate::{
     Action, App,
     app::{BranchAction, RequestAction},
+    instructions::draft::{self, Drafting, Run},
     keys,
     overlay::{Flow, Overlay},
     sessions::{clean, reorders},
@@ -46,6 +47,9 @@ pub enum Field {
     Body,
 }
 
+/// The title and the description exactly as they stand there.
+pub type Written = (String, String);
+
 pub struct Composer {
     what: What,
     place: Place,
@@ -64,6 +68,11 @@ pub struct Composer {
     body: TextArea<'static>,
     focus: Field,
     error: Option<String>,
+    drafting: Drafting,
+    /// The branch to merge into when the draft began.
+    against: String,
+    /// Title and description before a draft took their place, and that draft.
+    replaced: Option<(Written, Written)>,
 }
 
 impl Composer {
@@ -119,6 +128,9 @@ impl Composer {
             focus: if creates { Field::Title } else { Field::Body },
             error: sent.then(|| "This was sent, but no answer came. Look for it first".into()),
             what,
+            drafting: Drafting::Off,
+            against: String::new(),
+            replaced: None,
         }
     }
 
@@ -133,6 +145,80 @@ impl Composer {
             draft: self.draft,
             body: self.body.lines().join("\n").trim_end().to_owned(),
         }
+    }
+
+    /// Title and description, as a draft has them.
+    fn both(&self) -> String {
+        let text = self.text();
+        format!("{}\n\n{}", text.title, text.body)
+    }
+
+    fn show(&mut self, title: &str, body: &str) {
+        self.title = clean(title).as_str().into();
+        let mut area = TextArea::from(body.split('\n'));
+        area.set_wrap_mode(WrapMode::WordOrGlyph);
+        area.set_cursor_line_style(Style::default());
+        area.set_placeholder_text("Markdown");
+        self.body = area;
+    }
+
+    pub fn written(&self) -> Written {
+        (self.title.to_string(), self.body.lines().join("\n"))
+    }
+
+    fn place(&mut self, draft: &str) {
+        let before = self.written();
+        let (title, body) = draft::title_and_body(draft);
+        self.show(&title, &body);
+        self.replaced = Some((before, self.written()));
+    }
+
+    /// The text the user had, while the draft stands there unchanged.
+    fn before(&self) -> Option<&Written> {
+        let (before, draft) = self.replaced.as_ref()?;
+        (*draft == self.written()).then_some(before)
+    }
+
+    /// Start a draft, agree to one, stop it, use it or take it back.
+    pub fn draft(&mut self, app: &App) {
+        let (What::Create(proposal), Place::New(root)) = (&self.what, &self.place) else {
+            return;
+        };
+        self.error = None;
+        if self.drafting.runs() {
+            self.drafting = Drafting::Off;
+            return;
+        }
+        if let Some(before) = self.before().cloned() {
+            self.show(&before.0, &before.1);
+            (self.replaced, self.drafting) = (None, Drafting::Off);
+            return;
+        }
+        if let Some(text) = self.drafting.take() {
+            return self.place(&text);
+        }
+        let trees = app.trees.iter();
+        let mut project = trees
+            .filter(|w| w.tree.root == *root)
+            .map(|w| &w.tree.project);
+        let project = project.next().unwrap_or(root).clone();
+        let written = self.both();
+        self.against = self.base.trim().to_owned();
+        let repo = &proposal.client.repo;
+        let run = Run::start(draft::Order {
+            root: root.clone(),
+            project,
+            stores: app.stores.clone(),
+            agents: app.hands.agents.clone(),
+            agreed: self.drafting.agreed(),
+            what: draft::What::Pull {
+                host: repo.host.clone(),
+                path: repo.path.clone(),
+                base: self.against.clone(),
+                written: written.clone(),
+            },
+        });
+        self.drafting = Drafting::Runs(run, written);
     }
 
     /// Keep the text for the next time. One that was sent before stays marked
@@ -198,6 +284,9 @@ impl Composer {
             body: mem::take(&mut self.body),
             focus: self.focus,
             error: None,
+            drafting: mem::take(&mut self.drafting),
+            against: mem::take(&mut self.against),
+            replaced: self.replaced.take(),
         }
     }
 
@@ -253,6 +342,10 @@ impl Composer {
         }
     }
 
+    fn drafts(&self, app: &App) -> bool {
+        self.creates() && app.hands.drafts()
+    }
+
     fn turn(&mut self, delta: usize) {
         let all = [Field::Title, Field::Base, Field::Draft, Field::Body];
         if self.creates() {
@@ -269,6 +362,7 @@ impl Composer {
                 return Flow::Close;
             }
             _ if keys::compose::SEND.pressed(&key) => return self.send(app),
+            _ if keys::compose::DRAFT.pressed(&key) && self.drafts(app) => self.draft(app),
             (Key::Tab, _) => self.turn(1),
             (Key::BackTab, _) => self.turn(3),
             (Key::Enter, Field::Title | Field::Base) => self.turn(1),
@@ -314,10 +408,12 @@ impl Composer {
     }
 }
 
+/// The only choice of the dialog.
+const DRAFT: Action = Action::Choice(0);
 const FIELD: fn(Field) -> Action = |f| Action::Request(RequestAction::Field(f));
 
 impl Overlay for Composer {
-    fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
         let p = theme::get();
         let a = f.area();
         layout.targets.clear();
@@ -388,8 +484,35 @@ impl Overlay for Composer {
             ));
         }
         let notice = strip(area, area.height - 2);
+        let says = self.drafting.says();
+        if let Some((text, good)) = says.as_ref().filter(|_| self.error.is_none()) {
+            let ink = match good {
+                Some(true) => p.mint,
+                Some(false) => p.red,
+                None => p.gold,
+            };
+            let lines = ui::wrap(text, usize::from(area.width).max(1));
+            // It covers the end of the text only as far as it needs to. The
+            // question whom to give the code has to be there in full.
+            let room = match self.drafting {
+                Drafting::Told { .. } => area.height - 2,
+                _ => body.height + 1,
+            };
+            let count = (lines.len() as u16).min(room);
+            let place = Rect {
+                y: notice.bottom() - count,
+                height: count,
+                ..notice
+            };
+            f.render_widget(ClearOverlay, place);
+            ui::paint(f, place, p.side);
+            for (line, text) in place.rows().zip(lines) {
+                row(f, line, 0, text.fg(ink));
+            }
+        }
         match &self.error {
             Some(error) => row(f, notice, 0, clean(error).fg(p.red)),
+            None if says.is_some() => {}
             None => row(f, notice, 0, "Esc keeps the text for later".fg(p.muted)),
         }
         let bar = strip(area, area.height - 1);
@@ -399,6 +522,16 @@ impl Overlay for Composer {
         let size = (label.width() + hint.width()) as u16 + 4;
         let send = cut(bar, bar.width.saturating_sub(size), size);
         layout.shortcut(f, send, &hint, label, true, Action::Submit);
+        if self.drafts(app) {
+            let title = match self.before() {
+                Some(_) => "Undo draft",
+                None => self.drafting.button(),
+            };
+            let hint = keys::compose::DRAFT.key();
+            let hint = if bar.width >= 60 { hint.as_str() } else { "" };
+            let size = (title.width() + hint.width()) as u16 + 4;
+            layout.shortcut(f, cut(bar, 12, size), hint, title, false, DRAFT);
+        }
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
@@ -413,6 +546,7 @@ impl Overlay for Composer {
                             return Ok(Flow::Close);
                         }
                         Some(Action::Submit) => return Ok(self.send(app)),
+                        Some(DRAFT) => self.draft(app),
                         Some(Action::Request(RequestAction::Field(field))) => {
                             self.focus = field;
                             self.draft ^= field == Field::Draft;
@@ -429,6 +563,26 @@ impl Overlay for Composer {
         Ok(Flow::Stay)
     }
 
+    fn poll(&mut self, _: &mut App) -> Option<Flow> {
+        if !self.drafting.runs() {
+            return None;
+        }
+        if self.base.trim() != self.against {
+            let text = "The branch to merge into is another one now. Draft again";
+            self.drafting = Drafting::Failed(text.into());
+            return Some(Flow::Stay);
+        }
+        let now = self.both();
+        if let Some(text) = self.drafting.poll(&now)? {
+            self.place(&text);
+        }
+        Some(Flow::Stay)
+    }
+
+    fn waits(&self) -> bool {
+        self.drafting.runs()
+    }
+
     fn outlives_session(&self) -> bool {
         true
     }
@@ -443,10 +597,12 @@ pub struct Preparing {
     root: PathBuf,
     job: mpsc::Receiver<Result<Proposal, Hurdle>>,
     failed: Option<Hurdle>,
+    /// Begin with a draft.
+    draft: bool,
 }
 
 impl Preparing {
-    pub fn new(root: &Path, programs: Programs) -> Self {
+    pub fn new(root: &Path, programs: Programs, draft: bool) -> Self {
         let (send, job) = mpsc::channel();
         let from = root.to_owned();
         thread::spawn(move || {
@@ -456,6 +612,7 @@ impl Preparing {
             root: root.to_owned(),
             job,
             failed: None,
+            draft,
         }
     }
 }
@@ -504,6 +661,7 @@ impl Overlay for Preparing {
         match answer {
             Ok(proposal) => {
                 let place = Place::New(self.root.clone());
+                let draft = self.draft;
                 Some(Flow::then(move |app| {
                     let repo = &proposal.client.repo;
                     let word = repo.kind.pull();
@@ -512,7 +670,11 @@ impl Overlay for Preparing {
                     let subject = Subject::default();
                     let notes = proposal.notes.clone();
                     let what = What::Create(Box::new(proposal));
-                    let form = Composer::new(app, what, place, (client, subject), heading, notes);
+                    let mut form =
+                        Composer::new(app, what, place, (client, subject), heading, notes);
+                    if draft {
+                        form.draft(app);
+                    }
                     app.overlay.open(form);
                     Ok(true)
                 }))

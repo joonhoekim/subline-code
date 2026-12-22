@@ -5,11 +5,12 @@ use crate::app::command;
 use crate::{
     Action, App, Worktree,
     app::{
-        CommitAction,
+        CommitAction, HandAction,
         commit::{Desk, Report, root},
         staging::files,
     },
     changes::commit::{Snapshot, State},
+    instructions::draft::Drafting,
     sessions::clean,
     theme, tree,
     ui::{Layout, cut, label, paint, row, strip},
@@ -115,7 +116,8 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
     let space = a.height - 2;
     let height = if a.height <= 8 {
         // What a commit says is more important here than its message.
-        let says = busy || desk.report.is_some() || desk.amend.is_some();
+        let drafts = desk.drafting.says().is_some();
+        let says = busy || drafts || desk.report.is_some() || desk.amend.is_some();
         let below = if says { 4 } else { 2 };
         space.saturating_sub(below).max(1)
     } else if busy || !desk.output.is_empty() {
@@ -130,6 +132,7 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
     layout.add(field, act(CommitAction::Write));
 
     let bar = strip(a, 1 + height);
+    let hand = |action: fn(usize) -> HandAction| Action::Hand(action(index));
     let mut x = 0;
     let mut button = |f: &mut Frame, key: &str, title: &str, on: bool, action| {
         let key = if app.show_keys() && a.width >= 50 {
@@ -172,13 +175,36 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
         if desk.report.is_some() {
             button(f, "", "Dismiss", false, act(CommitAction::Dismiss));
         }
+        if failed {
+            if desk.refused().is_some() && app.hands.takes_work() {
+                let wide = a.width >= 60;
+                let title = if wide {
+                    "Hand to an agent…"
+                } else {
+                    "Fix…"
+                };
+                button(f, "", title, false, hand(HandAction::Commit));
+            }
+        } else if desk.drafts() && app.hands.drafts() {
+            let title = match desk.placed() {
+                true => "Undo draft",
+                false => desk.drafting.button(),
+            };
+            button(f, "", title, false, hand(HandAction::DraftMessage));
+        }
     }
 
     let mut rest = Rect::new(a.x, bar.y + 1, a.width, a.height - height - 2);
     let mut say = |f: &mut Frame, text: &str, ink: Color| {
         let text = Paragraph::new(text.fg(ink)).wrap(Wrap { trim: true });
         // Leave a row for the list where there is more than one.
-        let most = if rest.height > 1 { rest.height - 1 } else { 1 };
+        // A question whom to give the code has to be there in full.
+        let asks = matches!(desk.drafting, Drafting::Told { .. });
+        let most = if rest.height > 1 && !asks {
+            rest.height - 1
+        } else {
+            rest.height
+        };
         let height = (text.line_count(rest.width) as u16)
             .min(most)
             .min(rest.height);
@@ -198,6 +224,13 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
             let text = "Signing may open a window for a passphrase. If none appears, cancel and unlock the key in a shell.";
             say(f, text, p.muted);
         }
+    } else if let Some((text, good)) = desk.drafting.says() {
+        let ink = match good {
+            Some(true) => p.mint,
+            Some(false) => p.red,
+            None => p.gold,
+        };
+        say(f, &text, ink);
     } else if let Some(report) = &desk.report {
         match report {
             Report::Done { text, note } => {

@@ -131,12 +131,7 @@ impl RequestAction {
                 list.list.select(at);
             }
             Self::Search => app.search_requests(),
-            Self::Create => {
-                let root = app.current().tree.root.clone();
-                app.forge.requests.free(&Place::New(root.clone()))?;
-                app.overlay
-                    .open(Preparing::new(&root, app.forge.requests.programs.clone()));
-            }
+            Self::Create => app.create_request(false)?,
             Self::Step(tab, delta) => request::step(app, tab, delta),
             Self::Field(_) => {}
             Self::Dismiss(tab) => {
@@ -264,6 +259,16 @@ impl RequestAction {
 }
 
 impl App {
+    /// Open the dialog for a new pull request, perhaps with a draft on its way.
+    pub fn create_request(&mut self, draft: bool) -> Result<(), String> {
+        let root = self.current().tree.root.clone();
+        self.forge.requests.free(&Place::New(root.clone()))?;
+        self.hands.look();
+        let programs = self.forge.requests.programs.clone();
+        self.overlay.open(Preparing::new(&root, programs, draft));
+        Ok(())
+    }
+
     /// What a tab sends its changes about.
     pub fn place(&self, tab: usize) -> Place {
         match self.request_at(tab) {
@@ -273,7 +278,7 @@ impl App {
     }
 
     /// The pull request of a tab, once the service has described it.
-    fn known(&self, tab: usize) -> Result<(Address, Pull), String> {
+    pub fn known(&self, tab: usize) -> Result<(Address, Pull), String> {
         let address = self.request_at(tab).ok_or("No pull request here")?;
         let pull = self.forge.requests.pull(&address).cloned();
         let pull = pull.ok_or("Still asking the service. Try again in a moment")?;

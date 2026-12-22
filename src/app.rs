@@ -15,6 +15,7 @@ pub mod forge;
 pub mod history;
 pub mod incoming;
 mod input;
+pub mod instructions;
 pub mod links;
 pub mod listing;
 pub mod past;
@@ -49,6 +50,7 @@ pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use history::HistoryAction;
 pub use incoming::IncomingAction;
+pub use instructions::HandAction;
 pub use listing::ListingAction;
 pub use past::PastAction;
 pub use projects::ProjectAction;
@@ -73,8 +75,8 @@ pub mod command {
     pub use super::commands::general;
     pub use super::{
         agents, automations, before, blame, branch, commit, explorer, files, forge, history,
-        listing, projects, quick, resources, review, room, search, selection, sessions, tabs,
-        tools, transcript, view, worktrees,
+        instructions, listing, projects, quick, resources, review, room, search, selection,
+        sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -118,6 +120,7 @@ pub enum Action {
     Selection(SelectionAction),
     Staging(StagingAction),
     Commit(CommitAction),
+    Hand(HandAction),
     Branch(BranchAction),
     Search(SearchAction),
     History(HistoryAction),
@@ -169,6 +172,7 @@ impl Action {
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
             Action::Commit(a) => a.keeps_terminal(),
+            Action::Hand(a) => matches!(a, HandAction::DraftMessage(_)),
             Action::Branch(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
@@ -261,6 +265,7 @@ pub struct App {
     pub sent_to: Option<String>,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
+    pub hands: instructions::Hands,
     pub branches: branch::Branches,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
@@ -349,6 +354,7 @@ impl App {
             sent_to: None,
             staging: Default::default(),
             commits: Default::default(),
+            hands: Default::default(),
             branches: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
@@ -391,6 +397,7 @@ impl App {
             Action::Selection(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
+            Action::Hand(a) => a.run(self)?,
             Action::Branch(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
             Action::History(a) => a.run(self)?,
@@ -463,6 +470,7 @@ impl App {
             || self.poll_explorer()
             || self.poll_pictures()
             || self.poll_commits()
+            || self.poll_hands()
             || self.poll_branches()
             || self.poll_resources()
             || self.poll_overlay()

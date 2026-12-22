@@ -71,7 +71,10 @@ pub fn read(item: &Item, shared: bool) -> (Options, Vec<Wrong>) {
     (options, wrong)
 }
 
-fn child<'a>(table: &'a mut dyn TableLike, name: &str) -> Result<&'a mut dyn TableLike, String> {
+pub(super) fn child<'a>(
+    table: &'a mut dyn TableLike,
+    name: &str,
+) -> Result<&'a mut dyn TableLike, String> {
     if table.get(name).is_none() {
         let mut new = Table::new();
         // Its own heading would be an empty line about nothing.

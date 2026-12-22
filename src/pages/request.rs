@@ -3,7 +3,7 @@
 use super::{Page, issues::ago};
 use crate::{
     Action, App,
-    app::{ForgeAction, RequestAction, WorktreeAction, forge::Target},
+    app::{ForgeAction, HandAction, RequestAction, WorktreeAction, forge::Target},
     forge::requests::{Detail, Place, tag},
     sessions::clean,
     ui::{
@@ -156,6 +156,8 @@ struct Writer<'a> {
     text: Document,
     detail: &'a Detail,
     index: usize,
+    /// Whether an agent can get the failed checks, and the comments.
+    hands: (bool, bool),
 }
 
 impl Writer<'_> {
@@ -259,6 +261,10 @@ impl Writer<'_> {
             self.text
                 .buttons(2, &[("Run all failed jobs again…", false, again)]);
         }
+        if self.hands.0 {
+            let hand = Action::Hand(HandAction::Checks(self.index));
+            self.text.buttons(2, &[("Hand to an agent…", false, hand)]);
+        }
         if !passed.is_empty() {
             let open = self.turned(PASSED);
             self.fold(&format!("{} passed", passed.len()), PASSED, open);
@@ -334,6 +340,11 @@ impl Writer<'_> {
         if pull.more_threads {
             self.text
                 .add("Older threads are only in the browser", Ink::Warning);
+        }
+        if self.hands.1 {
+            let hand = Action::Hand(HandAction::Comments(self.index));
+            let title = "Hand comments to an agent…";
+            self.text.buttons(0, &[(title, false, hand)]);
         }
         for thread in open {
             self.thread(thread);
@@ -473,7 +484,11 @@ fn write(app: &App, index: usize, width: u16) -> Document {
             let branch = clean(&tree.branch);
             text.add(&format!("No pull request for {branch}"), Ink::Text);
             let create = act(RequestAction::Create);
-            text.buttons(0, &[("Create a pull request…", true, create)]);
+            let mut buttons = vec![("Create a pull request…", true, create)];
+            if (crate::app::command::instructions::DRAFT_PULL.available)(app) {
+                buttons.push(("Draft it…", false, Action::Hand(HandAction::DraftPull)));
+            }
+            text.buttons(0, &buttons);
         }
         (None, None) if problem.is_none() => text.add("Asking the service…", Ink::Muted),
         (None, None) => {}
@@ -515,6 +530,7 @@ fn write(app: &App, index: usize, width: u16) -> Document {
             text,
             detail,
             index,
+            hands: (app.can_hand_checks(index), app.can_hand_comments(index)),
         };
         page.text.blank();
         if pull.change.state.is_open() {

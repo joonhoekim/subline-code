@@ -62,7 +62,9 @@ places! {
     Lists "Lists of settings, automations and matches",
     Settings "Settings",
     Setup "Setup",
-    HandOff "Handing off a conversation",
+    HandOff "Handing work to an agent",
+    HandComments "Choosing comments for an agent",
+    Instructions "Instructions for agents",
     Keys "This page",
     ProjectSettings "Project settings",
     Automations "Automations",
@@ -114,6 +116,7 @@ impl Place {
                 | Self::Search
                 | Self::Past
                 | Self::HandOff
+                | Self::Instructions
                 | Self::Keys
                 | Self::NoteForm
                 | Self::Compose

@@ -1,7 +1,7 @@
 //! The log of a job. It opens at the failure, with the rest one press away.
 use crate::{
     Action, App,
-    app::RequestAction,
+    app::{HandAction, RequestAction},
     forge::requests::{Address, JobLog},
     theme,
     ui::{Layout, cut, inset, paint, row, strip},
@@ -40,6 +40,22 @@ pub fn controls(
     (address, id): (&Address, &str),
     crumb: Rect,
 ) -> Rect {
+    let crumb = match app.can_hand_log(index) {
+        true => {
+            let wide = crumb.width >= 48;
+            let title = if wide {
+                "Hand to an agent…"
+            } else {
+                "Fix…"
+            };
+            let width = title.chars().count() as u16 + 2;
+            let start = crumb.width.saturating_sub(width);
+            let action = Action::Hand(HandAction::Log(index));
+            layout.button(f, cut(crumb, start, width), title, false, action);
+            cut(crumb, 0, start)
+        }
+        false => crumb,
+    };
     let Some(view) = view(app, address, id) else {
         return crumb;
     };

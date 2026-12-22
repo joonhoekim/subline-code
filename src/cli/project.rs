@@ -2,6 +2,7 @@
 use super::{Command, terminal};
 use crate::{
     discovery,
+    instructions::Work,
     project_settings::{self as settings, KEYS, Settings, Source, Stores, Value},
     registry,
     sessions::clean,
@@ -27,7 +28,8 @@ slc project settings approve KEY [--repo FOLDER] [--text TEXT]",
     notes: "project settings list names every key with its value, source and meaning.
 Values go to your own file. --shared writes .slc.toml in the main checkout,
 which a team can commit. Your own values win. A variable is env.NAME.
-Commands and variables in .slc.toml wait until you approve their exact text.",
+Commands, variables and instructions.NAME in .slc.toml wait until you approve
+their exact text.",
     own_help: false,
     claims: |args| args[0] == "project",
     run,
@@ -115,9 +117,11 @@ fn settings_command(args: &[OsString]) -> Result<()> {
             .change(&project, shared, name, None)
             .map_err(Error::msg),
         ["approve", name] => {
+            let instruction = name.strip_prefix("instructions.");
             ensure!(
-                matches!(name, "setup" | "archive" | "env"),
-                "Only setup, archive and env need approval"
+                matches!(name, "setup" | "archive" | "env")
+                    || instruction.is_some_and(|n| Work::find(n).is_some()),
+                "Only setup, archive, env and instructions.NAME need approval"
             );
             match stores.load(&project).unapproved(name) {
                 Some(waiting) => settle(&stores, &project, name, &waiting, text),
