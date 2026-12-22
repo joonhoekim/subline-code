@@ -43,6 +43,7 @@ pub struct Event {
     pub run: Option<i64>,
     pub question: Option<i64>,
     pub stall: Option<Stall>,
+    pub message: Option<i64>,
 }
 
 /// Which events a reader wants.
@@ -76,11 +77,11 @@ impl Store {
             .transpose()?;
         let mut stmt = self.0.prepare_cached(
             "SELECT e.seq,e.kind,e.task,e.run,e.question,
-                    s.kind,s.reason,s.screen,s.raised_ms
+                    s.kind,s.reason,s.screen,s.raised_ms,e.message
              FROM task_events e LEFT JOIN run_stalls s ON s.id=e.stall
              WHERE e.seq > ?1 AND (?2 IS NULL OR EXISTS (
                SELECT 1 FROM tasks t WHERE t.id=e.task AND t.root=?2
-             )) AND (NOT ?4 OR e.kind IN ('ask','review','stall','ready'))
+             )) AND (NOT ?4 OR e.kind IN ('ask','review','stall','unread','ready'))
              ORDER BY e.seq LIMIT ?3",
         )?;
         let rows = stmt.query_map(
@@ -102,6 +103,7 @@ impl Store {
                         }),
                         None => None,
                     },
+                    message: row.get(9)?,
                 })
             },
         )?;

@@ -4,8 +4,8 @@ use crate::{
     sessions::clean,
     tasks::{
         Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, id, is_worker,
-        observe, place, preview, print_card, print_inbox, process_note, roster, state_dir, watch,
-        worktree,
+        observe, place, preview, print_card, print_inbox, process_note, roster, state_dir, tell,
+        watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -30,6 +30,7 @@ slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
+slc task tell RUN TEXT
 slc task accept RUN NOTE
 slc task stop RUN REASON
 
@@ -40,6 +41,7 @@ slc children [--timeout SECONDS]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
+slc instructions
 slc browser open URL | url | close
 slc browser fill SELECTOR TEXT | click SELECTOR | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
@@ -61,7 +63,11 @@ Inbox and watch cover the task database unless --repo selects one worktree.
 Workers lists the runs started from this session with their process and activity,
 those that need the lead first. --all lists every lead's runs.
 Watch reads one batch of events after a sequence number. The default wait is zero.
---attention returns only questions, reports, stalls and tasks that became ready.
+Tell records an instruction for a running worker and types one fixed line into its
+session when that is safe. The worker reads the text with instructions, context or
+wait. Workers and show say whether it was read. Unread for 5 minutes is an event.
+--attention returns only questions, reports, stalls, unread instructions and
+tasks that became ready.
 Workers, inbox and watch look at the worker sessions and record a stall when a run
 ended, waits for a permission, failed or rests without a report. Nothing looks
 between those commands. SUBLINE_CODE_IDLE_SECONDS sets how long rest may last (120).
@@ -88,6 +94,7 @@ const LEAD: &[(&str, usize)] = &[
     ("accept", 2),
     ("stop", 2),
     ("reply", 2),
+    ("tell", 2),
 ];
 
 pub(super) fn handles(args: &[OsString]) -> bool {
@@ -299,6 +306,10 @@ fn run(args: &[OsString]) -> Result<()> {
         "reply" => {
             options.done()?;
             println!("Q{}", db.reply(id(&pos[1], 'Q')?, &pos[2], &key)?)
+        }
+        "tell" => {
+            options.done()?;
+            tell::run(&mut db, id(&pos[1], 'R')?, &pos[2], &key)?
         }
         "accept" | "stop" => {
             options.done()?;

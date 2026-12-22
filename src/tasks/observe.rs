@@ -1,6 +1,6 @@
 //! What each worker's session shows right now. Nothing in slc runs all the time,
 //! so the lead's commands look when they run and record the stalls they find.
-use super::place;
+use super::{place, tell};
 use crate::{ports::Process, sessions::clean};
 use anyhow::Result;
 use std::{
@@ -84,9 +84,14 @@ fn told_by_launcher(s: &SessionInfo) -> bool {
         })
 }
 
+/// Whether the agent itself reports what it does.
+pub(super) fn hooked(s: &SessionInfo) -> bool {
+    s.status.is_some() && s.told.is_some_and(|t| t.by != Teller::Command)
+}
+
 /// A worker's supervisor is the session's program, so the daemon cannot name the
 /// agent below it. The recorded program stands in for it.
-fn doing(s: &SessionInfo, program: &str, now: u64) -> (Doing, u64) {
+pub(super) fn doing(s: &SessionInfo, program: &str, now: u64) -> (Doing, u64) {
     let mut s = s.clone();
     s.parent = None;
     if told_by_launcher(&s) {
@@ -269,6 +274,12 @@ pub(super) fn pass(db: &mut Store, scope: &Scope) -> Result<(Vec<(Assigned, Seen
         }
         rows.push((run, seen));
     }
+    db.raise_unread(now as i64)?;
+    let untyped = db.untyped()?;
+    for (run, _) in rows.iter().filter(|(run, _)| untyped.contains(&run.run)) {
+        // It stays in the store either way and is tried again at the next look.
+        let _ = tell::point(db, &mut observer, run);
+    }
     Ok((rows, now))
 }
 
@@ -417,6 +428,8 @@ mod tests {
             last_event: None,
             question: None,
             unconfirmed_reply: None,
+            unread: 0,
+            unread_since_ms: None,
             stall: None,
             open_children: 0,
         }

@@ -2,7 +2,9 @@
 use crate::{
     launch,
     sessions::clean,
-    tasks::{Binding, Options, bridge, brief, browser, card, dispatch, handoff, id, print_card},
+    tasks::{
+        Binding, Options, bridge, brief, browser, card, dispatch, handoff, id, print_card, tell,
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -20,6 +22,7 @@ pub(super) const COMMANDS: &[(&str, usize)] = &[
     ("ask", 1),
     ("wait", 1),
     ("ack", 1),
+    ("instructions", 0),
     ("finish", 1),
     ("browser", 1),
     ("delegate", 1),
@@ -64,7 +67,18 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
             };
             println!("{}", brief(&t, m.run, &prefix, binding.local_only));
             handoff(db, &t)?;
-            print_card(card(t, false, dir))
+            // Only what this card shows. One that arrives meanwhile stays unread.
+            let current = t.runs.iter().find(|r| r.id == m.run);
+            let shown = current.map_or_else(Vec::new, |r| r.messages.clone());
+            print_card(card(t, false, dir));
+            std::io::stdout().flush()?;
+            db.read(&m, &shown)?;
+        }
+        "instructions" => {
+            options.done()?;
+            if tell::deliver(db, &m, &mut std::io::stdout().lock())? == 0 {
+                println!("No unread instructions.");
+            }
         }
         "delegate" => {
             let parent = db.context(&m)?;
@@ -144,6 +158,8 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
             let start = Instant::now();
             let q = id(&pos[1], 'Q')?;
             loop {
+                // Apart from the answer, which a script may capture.
+                tell::deliver(db, &m, &mut std::io::stderr().lock())?;
                 if let Some(answer) = db.receive(&m, q)? {
                     let mut out = std::io::stdout().lock();
                     writeln!(out, "{answer}")?;
@@ -184,6 +200,9 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
     }
     if matches!(op, "ask" | "ack" | "wait" | "finish") {
         let _ = binding.publish(db);
+    }
+    if !matches!(op, "context" | "instructions" | "wait") {
+        tell::remind(db, &m);
     }
     Ok(())
 }

@@ -8,6 +8,7 @@ CREATE TABLE task_events (
   run INTEGER REFERENCES runs(id),
   question INTEGER REFERENCES questions(id),
   stall INTEGER REFERENCES run_stalls(id),
+  message INTEGER REFERENCES run_messages(id),
   -- NULL for events recorded before times were kept.
   at_ms INTEGER DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER))
 );
@@ -71,7 +72,24 @@ END;
 -- A command of the worker shows that it works. A decision or a new attempt
 -- settles whatever the earlier one was stuck on.
 CREATE TRIGGER event_ends_stall AFTER INSERT ON task_events
-WHEN NEW.kind IN ('start','register','ask','delivery','ack','review','accepted','stopped') BEGIN
+WHEN NEW.kind IN ('start','register','ask','delivery','ack','read','review','accepted','stopped') BEGIN
   UPDATE run_stalls SET cleared_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
   WHERE cleared_ms IS NULL AND run IN (SELECT id FROM runs WHERE task=NEW.task);
+END;
+
+CREATE TRIGGER event_tell AFTER INSERT ON run_messages BEGIN
+  INSERT INTO task_events(kind,task,run,message)
+  SELECT 'tell',task,NEW.run,NEW.id FROM runs WHERE id=NEW.run;
+END;
+
+CREATE TRIGGER event_read AFTER UPDATE OF read_ms ON run_messages
+WHEN OLD.read_ms IS NULL AND NEW.read_ms IS NOT NULL BEGIN
+  INSERT INTO task_events(kind,task,run,message)
+  SELECT 'read',task,NEW.run,NEW.id FROM runs WHERE id=NEW.run;
+END;
+
+CREATE TRIGGER event_unread AFTER UPDATE OF overdue ON run_messages
+WHEN OLD.overdue=0 AND NEW.overdue=1 BEGIN
+  INSERT INTO task_events(kind,task,run,message)
+  SELECT 'unread',task,NEW.run,NEW.id FROM runs WHERE id=NEW.run;
 END;

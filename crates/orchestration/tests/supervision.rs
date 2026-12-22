@@ -210,3 +210,48 @@ fn stopping_a_parent_leaves_no_stall_of_its_children() {
     db.decide(run, false, "wrong way", "stop").unwrap();
     assert!(db.inbox(None).unwrap().is_empty());
 }
+
+#[test]
+fn an_unread_instruction_is_raised_once_and_only_while_the_run_lives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut db = Store::open(&root.join("state")).unwrap();
+    let (run, token) = launch(&mut db, root, "one");
+    let worker = Worker {
+        run,
+        session: "5",
+        token: &token,
+    };
+    let unread = |db: &Store| -> usize {
+        let items = db.inbox(None).unwrap().into_iter();
+        items
+            .filter(|i| matches!(i.kind, InboxKind::Unread(_)))
+            .count()
+    };
+    db.tell(run, "first", "m1").unwrap();
+    assert!(db.claim_line(run).unwrap());
+    assert!(!db.claim_line(run).unwrap(), "one line for each batch");
+    db.tell(run, "second", "m2").unwrap();
+    assert_eq!(db.untyped().unwrap(), [run]);
+    let sent = db.unread(&worker).unwrap()[1].sent_ms;
+    db.raise_unread(sent).unwrap();
+    assert_eq!(unread(&db), 0);
+    for _ in 0..2 {
+        db.raise_unread(sent + subline_core::UNREAD_MS).unwrap();
+    }
+    assert_eq!(unread(&db), 2);
+    let events = db.events(0, None).unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "unread").count(), 2);
+
+    let messages = db.unread(&worker).unwrap();
+    db.read(&worker, &messages[..1]).unwrap();
+    assert_eq!(unread(&db), 1);
+    assert!(
+        db.finish(&worker, "done", "checks", "early").is_err(),
+        "the second one could change the result"
+    );
+    db.decide(run, false, "enough", "stop").unwrap();
+    assert_eq!(unread(&db), 0);
+    assert!(db.untyped().unwrap().is_empty());
+    assert!(db.tell(run, "late", "m3").is_err());
+}

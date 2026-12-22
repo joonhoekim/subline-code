@@ -18,11 +18,13 @@ mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;
 pub mod events;
+mod messages;
 mod preview;
 mod read;
 mod stalls;
 mod supervision;
 pub use dependencies::Dependency;
+pub use messages::{Message, UNREAD_MS};
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 pub use stalls::Stall;
@@ -486,6 +488,10 @@ impl Store {
         };
         self.write(Some(m), key, payload, |tx| {
             m.active(tx)?;
+            ensure!(
+                messages::unread(tx, m.run)? == 0,
+                "the lead sent an instruction. Read it with the instructions command before finish"
+            );
             let n = tx.execute(
                 "UPDATE runs SET state='review',result=?,evidence=? WHERE id=?
             AND NOT EXISTS(SELECT 1 FROM questions WHERE run=? AND acknowledged=0)",

@@ -95,6 +95,9 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
                     "seq": e.seq, "kind": e.kind, "task": e.task,
                     "run": e.run, "question": e.question,
                 });
+                if let Some(message) = e.message {
+                    event["message"] = json!(message);
+                }
                 if let Some(stall) = &e.stall {
                     event["stall"] = json!({
                         "kind": stall.kind, "reason": stall.reason,
@@ -114,6 +117,9 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
             }
             if let Some(question) = event.question {
                 write!(out, "  Q{question}")?;
+            }
+            if let Some(message) = event.message {
+                write!(out, "  M{message}")?;
             }
             writeln!(out)?;
             if let Some(stall) = &event.stall {

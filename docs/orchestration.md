@@ -22,6 +22,7 @@ Use `slc task inbox` and [follow events](#following-events) to find pending work
 | Review | Check the worktree, evidence and tests. A shared checkout may include changes from other workers. Use `slc task accept R1 'NOTE'` after verification or `slc task stop R1 'REASON'` to request corrections. |
 | Preview | Check the destination with `slc task preview R1` before using `--open`. See [web links](#browser-previews) and [live tabs](#handing-off-a-live-tab). |
 | Stalled run | Read the reason and the last lines of its screen. See [stalled workers](#stalled-workers). |
+| Unread instruction | Check the session. The worker is stuck, or never runs its commands. |
 | Undelivered or unconfirmed reply | Check the previous process before reassigning. The notice leaves the inbox on reassignment and stays in task history. |
 
 ## Lead commands
@@ -84,6 +85,20 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 
 `waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
 
+## Instructions to a running worker
+
+`slc task tell R1 'Leave the menu as it is'` changes the course of a run without stopping it. The instruction is recorded with the run and prints its ID, such as `M1`. The worker reads it with `instructions`, sees it while it runs `wait`, and finds all of them in `context`. Its other commands remind it. `finish` is refused while an instruction is unread.
+
+An agent deep in its work runs none of those commands for a while. So `tell` also types one fixed line into the worker's session, which says to read the instruction and holds none of its text. The line is typed only when all of this holds:
+
+- The session belongs to this run, and a known agent runs there or the agent reports through the slt hook.
+- It does not wait for a permission or an answer, and its input holds no text a person typed.
+- Its program takes pasted text, and the line shows on the screen before Enter goes in. Otherwise the line is taken back.
+
+`tell` says whether the line was typed, or why not. When the session was not ready, the next `task workers`, `task inbox` or `task watch` tries again. Each instruction is typed at most once, and several together share one line. `task workers` counts unread instructions, and `task show T1` has the state of each. One that stays unread for five minutes appears in the inbox and once as an `unread` event. A worker launched by an slc from before this command cannot read instructions, and shows up there.
+
+Use `task reply` for an answer to a question. Use `task stop` when the work so far is of no use.
+
 ## Following events
 
 An event tells the lead what changed while it was away. The inbox shows what still needs attention. To use both, take a cursor before reading the inbox. A change during the read may appear in both. Check the current task before acting.
@@ -96,7 +111,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread` and `ready`. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -123,10 +138,11 @@ Use the command prefix provided in the first prompt. It includes an absolute exe
 "$SUBLINE_CODE_BIN" ask 'Which tab should retain focus?' --request focus-1
 "$SUBLINE_CODE_BIN" wait Q1 --timeout 60
 "$SUBLINE_CODE_BIN" ack Q1
+"$SUBLINE_CODE_BIN" instructions
 "$SUBLINE_CODE_BIN" finish 'Preserved selection' --evidence 'Added and ran the tab focus regression test' --request final
 ```
 
-Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. There is no automatic wake-up or terminal input injection.
+Use `ask` for a free-form question to the lead. Include the decision needed, relevant constraints and any recommendation. A reply stays in SQLite until read and remains available for repeated reads. The worker must call `wait` to receive it. Repeat after a timeout. The CLI records delivery after writing the answer to stdout. Use `ack` after reading it. Every question must be acknowledged before `finish` can submit the result for review. A reply is never typed into the session. Only [instructions](#instructions-to-a-running-worker) type a line that points to them.
 
 ## Delegating from a worker
 

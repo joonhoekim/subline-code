@@ -204,3 +204,163 @@ fn an_end_without_a_report_reaches_the_inbox_with_the_last_lines() {
     assert!(ok(root, &["task", "inbox"]).is_empty());
     fs::write(root.join("done-3"), "").unwrap();
 }
+
+/// A worker that keeps its prompt. Its commands run beside it, through the
+/// socket in its brief, like the shell tool of an agent.
+fn start_agent(root: &Path, deaf: bool) {
+    let script = format!(
+        "printf '%s' \"$SUBLINE_CODE_TOKEN\" > token; {}",
+        agent("1", deaf)
+    );
+    let task = ok(root, &["task", "new", "agent"]);
+    ok(root, &["task", "start", &task, "--", "sh", "-c", &script]);
+    until(|| root.join("up-1").exists());
+}
+
+fn as_worker(root: &Path, args: &[&str]) -> std::process::Output {
+    let id = session(root, "slc-worker-R1").id.to_string();
+    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_RUN", "1")
+        .env("SUBLINE_TERMINAL_ID", id)
+        .env(
+            "SUBLINE_CODE_TOKEN",
+            fs::read_to_string(root.join("token")).unwrap(),
+        )
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn an_instruction_is_pointed_to_once_read_by_command_and_seen_as_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    tell(root, "slc-worker-R1", Activity::Busy);
+    let slc = env!("CARGO_BIN_EXE_subline-code");
+    let told = isolated(root, slc)
+        .args([
+            "task",
+            "tell",
+            "R1",
+            "Leave the menu alone\x1b[2J",
+            "--request",
+            "one",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(text(&told.stdout), "M1\n");
+    assert!(text(&told.stderr).contains("points R1 to it"), "{told:?}");
+    until(|| typed(root, "1").len() == 1);
+    assert!(typed(root, "1")[0].contains("Read it with the instructions command."));
+    assert!(
+        !typed(root, "1")[0].contains("menu"),
+        "never the lead's words"
+    );
+    // Neither a retry nor another look types it again.
+    assert_eq!(
+        ok(
+            root,
+            &[
+                "task",
+                "tell",
+                "R1",
+                "Leave the menu alone\x1b[2J",
+                "--request",
+                "one"
+            ]
+        ),
+        "M1"
+    );
+    assert_eq!(worker(root, 1)["unread"], 1);
+    assert_eq!(typed(root, "1").len(), 1);
+
+    let early = as_worker(root, &["finish", "done", "--evidence", "none"]);
+    assert!(!early.status.success());
+    assert!(text(&early.stderr).contains("instructions command before finish"));
+    let read = as_worker(root, &["instructions"]);
+    assert_eq!(
+        text(&read.stdout),
+        "Instruction M1 from the lead\n  Leave the menu alone[2J\n"
+    );
+    assert_eq!(
+        text(&as_worker(root, &["instructions"]).stdout),
+        "No unread instructions.\n"
+    );
+    assert_eq!(worker(root, 1)["unread"], 0);
+    assert!(ok(root, &["task", "show", "T1"]).contains("M1  instruction · read"));
+
+    // Waiting for an answer shows a new instruction beside the answer.
+    assert!(as_worker(root, &["ask", "Which?"]).status.success());
+    ok(root, &["task", "tell", "R1", "Second"]);
+    ok(root, &["task", "reply", "Q1", "this one"]);
+    let wait = as_worker(root, &["wait", "Q1", "--timeout", "5"]);
+    assert_eq!(text(&wait.stdout), "this one\n");
+    assert!(text(&wait.stderr).contains("M2 from the lead\n  Second"));
+    assert!(as_worker(root, &["ack", "Q1"]).status.success());
+    ok(root, &["task", "tell", "R1", "Third"]);
+    assert!(text(&as_worker(root, &["children"]).stderr).contains("1 unread"));
+    assert!(text(&as_worker(root, &["context"]).stdout).contains("Third"));
+    assert!(
+        as_worker(root, &["finish", "done", "--evidence", "none"])
+            .status
+            .success()
+    );
+    let late = cli(root, &["task", "tell", "R1", "Too late"]);
+    assert!(!late.status.success() && text(&late.stderr).contains("not running"));
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn nothing_is_typed_into_a_draft_or_a_permission_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    tell(root, "slc-worker-R1", Activity::Waiting);
+    let send = |body: &str| -> String {
+        let out = cli(root, &["task", "tell", "R1", body]);
+        assert!(out.status.success());
+        text(&out.stderr)
+    };
+    assert!(send("one").contains("waits for a permission"));
+    tell(root, "slc-worker-R1", Activity::Busy);
+    let mut person = person(root, "slc-worker-R1");
+    let key = |bytes: &[u8]| subline_terminal_proto::Request::Input(bytes.to_vec());
+    subline_terminal_proto::write(&mut person, &key(b"half a tho")).unwrap();
+    until(|| send("two").contains("unsent text"));
+    assert!(typed(root, "1").is_empty(), "the draft was not sent");
+    // Once the person sent it, the next look delivers the line.
+    subline_terminal_proto::write(&mut person, &key(b"\r")).unwrap();
+    until(|| {
+        workers(root);
+        typed(root, "1").len() == 2
+    });
+    assert_eq!(typed(root, "1")[0], "half a tho");
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_line_the_session_does_not_show_is_never_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, true);
+    tell(root, "slc-worker-R1", Activity::Busy);
+    let out = cli(root, &["task", "tell", "R1", "hidden"]);
+    assert!(
+        text(&out.stderr).contains("did not show the line"),
+        "{out:?}"
+    );
+    workers(root);
+    assert!(typed(root, "1").is_empty());
+    fs::write(root.join("done-1"), "").unwrap();
+}

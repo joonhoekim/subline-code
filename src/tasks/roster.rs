@@ -23,7 +23,7 @@ struct Row {
     needs: Vec<Need>,
 }
 
-fn needs(run: &Assigned) -> Vec<Need> {
+fn needs(run: &Assigned, now: u64) -> Vec<Need> {
     let mut needs = Vec::new();
     let mut need = |kind: &str, text: String, command: String| {
         needs.push(Need {
@@ -43,6 +43,16 @@ fn needs(run: &Assigned) -> Vec<Need> {
     }
     if let Some((kind, reason)) = &run.stall {
         need(kind, clean(reason), advice(run, kind));
+    }
+    if let Some(since) = run.unread_since_ms.filter(|_| is_open(run)) {
+        let ago = now.saturating_sub(since.max(0) as u64);
+        if ago >= subline_core::UNREAD_MS as u64 {
+            need(
+                "unread",
+                format!("has not read your instruction for {}", age(ago)),
+                format!("slc task show T{}", run.task),
+            );
+        }
     }
     if run.state == "review" {
         need(
@@ -112,7 +122,7 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     let mut rows: Vec<_> = seen
         .into_iter()
         .map(|(run, seen)| {
-            let needs = needs(&run);
+            let needs = needs(&run, now);
             Row { run, seen, needs }
         })
         .collect();
@@ -197,6 +207,9 @@ fn print(out: &mut impl Write, row: &Row, now: u64) -> io::Result<()> {
             write!(out, " {} ago", age(ms))?;
         }
     }
+    if run.unread > 0 {
+        write!(out, "  {} unread", run.unread)?;
+    }
     if let Some(parent) = run.parent_run {
         write!(out, "  under R{parent}")?;
     }
@@ -215,6 +228,7 @@ fn to_json(row: &Row, now: u64) -> serde_json::Value {
         "run": run.run, "task": run.task, "state": run.state,
         "worktree": run.root, "owner": run.owner, "goal": run.goal,
         "parent_run": run.parent_run, "session": run.session,
+        "unread": run.unread,
         "process": seen.life.word(),
         "activity": seen.doing.map(Doing::word),
         "activity_seconds": seconds(seen.since_ms),

@@ -1,4 +1,4 @@
-use super::{Dependency, Result, Stall, Store, Worker, dependencies};
+use super::{Dependency, Message, Result, Stall, Store, Worker, dependencies, messages};
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ pub enum InboxKind {
         answer: String,
         delivered: bool,
     },
+    /// An instruction the worker has not read for a while.
+    Unread(Message),
     /// No progress, and nothing of the above says why.
     Stalled(Stall),
 }
@@ -61,6 +63,7 @@ pub struct Run {
     pub tab: Option<String>,
     pub decision: Option<String>,
     pub questions: Vec<Question>,
+    pub messages: Vec<Message>,
     /// The latest stall, open or not.
     pub stall: Option<Stall>,
     pub children: Vec<i64>,
@@ -157,6 +160,7 @@ impl Store {
                 .position(|i| !matches!(i.kind, InboxKind::Question { .. }))
                 .unwrap_or(items.len());
             items.splice(at..at, stalled(&tx, roots.as_deref())?);
+            items.extend(overdue(&tx, roots.as_deref())?);
         }
         Ok(items)
     }
@@ -227,6 +231,33 @@ fn stalled(db: &Connection, roots: Option<&str>) -> Result<Vec<InboxItem>> {
                 reason: r.get(6)?,
                 screen: r.get(7)?,
                 raised_ms: r.get(8)?,
+            }),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn overdue(db: &Connection, roots: Option<&str>) -> Result<Vec<InboxItem>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT t.id,r.id,t.root,t.goal,t.owner,m.id,m.body,m.sent_ms,m.typed_ms IS NOT NULL
+         FROM run_messages m JOIN runs r ON r.id=m.run JOIN tasks t ON t.current_run=r.id
+         WHERE m.overdue=1 AND m.read_ms IS NULL AND r.state IN ('starting','running')
+           AND (?1 IS NULL OR t.root IN (SELECT value FROM json_each(?1)))
+         ORDER BY m.id",
+    )?;
+    let rows = stmt.query_map([roots], |r| {
+        Ok(InboxItem {
+            task: r.get(0)?,
+            run: r.get(1)?,
+            root: PathBuf::from(r.get::<_, String>(2)?),
+            goal: r.get(3)?,
+            owner: r.get(4)?,
+            kind: InboxKind::Unread(Message {
+                id: r.get(5)?,
+                body: r.get(6)?,
+                sent_ms: r.get(7)?,
+                typed: r.get(8)?,
+                read: false,
             }),
         })
     })?;
@@ -305,6 +336,7 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                     .get::<_, Option<String>>(8)?
                     .map(|worker| super::hash(&format!("process:{worker}"))),
                 questions: vec![],
+                messages: vec![],
                 stall: None,
                 children: vec![],
             })
@@ -330,6 +362,7 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
              WHERE run=? ORDER BY id DESC LIMIT 1",
         )?;
         for run in &mut task.runs {
+            run.messages = messages::of_run(db, run.id)?;
             run.stall = stalls
                 .query_row([run.id], |r| {
                     Ok(Stall {

@@ -149,3 +149,41 @@ pub fn shell(root: &Path, name: &str, command: &[&str]) {
         Some(Notice::Attached { .. })
     ));
 }
+
+/// Something like an agent at its prompt. It takes pasted text, shows it, and
+/// writes what Enter sends to the file `typed-NAME`. It ends with the file
+/// `done-NAME`. A `deaf` one shows nothing of what it gets.
+pub fn agent(name: &str, deaf: bool) -> String {
+    let echo = if deaf { ":" } else { "printf '%s' \"$key\"" };
+    format!(
+        "stty raw -echo; printf '\\033[?2004h> '; touch up-{name}
+cr=$(printf '\\r'); clear=$(printf '\\025'); text=
+while [ ! -e done-{name} ]; do
+  key=$(dd bs=512 count=1 2>/dev/null)
+  case $key in
+    \"$cr\") printf '%s\\n' \"$text\" >> typed-{name}; text=; printf '\\r\\n> ' ;;
+    \"$clear\") text=; printf '\\r\\033[K> ' ;;
+    *) text=$text$key; {echo} ;;
+  esac
+done"
+    )
+}
+
+pub fn typed(root: &Path, name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join(format!("typed-{name}"))).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// Keys of a person at a window that shows the session.
+pub fn person(root: &Path, name: &str) -> wire::Stream {
+    let mut socket = connect(root);
+    let size = wire::Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let name = name.to_owned();
+    wire::write(&mut socket, &Request::Attach { name, size }).unwrap();
+    socket
+}

@@ -45,6 +45,9 @@ pub struct Assigned {
     pub question: Option<(i64, String)>,
     /// A reply the worker has not read or acknowledged.
     pub unconfirmed_reply: Option<i64>,
+    /// Instructions the worker has not read, and when the oldest was sent.
+    pub unread: u32,
+    pub unread_since_ms: Option<i64>,
     /// The kind and reason of a stall that is still open.
     pub stall: Option<(String, String)>,
     /// Delegated tasks that still run or await review.
@@ -107,7 +110,9 @@ impl Store {
                 (SELECT count(*) FROM delegations c JOIN tasks ct ON ct.id=c.task
                  JOIN runs cr ON cr.id=ct.current_run
                  WHERE c.parent_run=r.id AND cr.state IN ('starting','running','review')),
-                s.kind,s.reason
+                s.kind,s.reason,
+                (SELECT count(*) FROM run_messages WHERE run=r.id AND read_ms IS NULL),
+                (SELECT min(sent_ms) FROM run_messages WHERE run=r.id AND read_ms IS NULL)
              FROM tasks t JOIN runs r ON r.id=t.current_run
              JOIN run_roots rr ON rr.run=r.id
              LEFT JOIN run_leads l ON l.root_run=rr.root
@@ -157,6 +162,8 @@ impl Store {
                     .transpose()?,
                 unconfirmed_reply: r.get(17)?,
                 open_children: r.get(18)?,
+                unread: r.get(21)?,
+                unread_since_ms: r.get(22)?,
                 stall: stall
                     .map(|kind| r.get(20).map(|reason| (kind, reason)))
                     .transpose()?,

@@ -129,6 +129,7 @@ fn old_clients_record_only_commits_after_installation() {
             run: Some(3),
             question: Some(1),
             stall: None,
+            message: None,
         }]
     );
 }

@@ -18,6 +18,7 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Sending
 
 - Text reaches a session's input only when the user sends it, or when the user turned on a feature that names the session and says what it sends. Text the user is typing there is never submitted along with it.
+- An instruction from a lead to its worker types one fixed line that names the command to read it, never the instruction itself. It goes only to the session proven to belong to that run, and not while that session asks a question.
 - Waking a lead when a worker reports is off until the lead asks for it. It types one fixed line that names the inbox, never a worker's words.
 - An answer to an agent's permission request goes through that agent's own reply channel. The workbench shows the request it answers and refuses when the request is no longer current.
 - Messages to a phone or a chat service go only to destinations the user configured. They carry the session name, its state and the text the sender chose. Terminal contents and file contents are not added.
