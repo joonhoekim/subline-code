@@ -18,7 +18,7 @@ Give agents general tools and let them choose how to reach the user's goal. Avoi
 
 ## Agent coordination
 
-The lead owns coordination and quality. Assign independent work, monitor `slc task inbox` and `slc task watch`, resolve routine questions, check evidence and request corrections before acceptance. Keep the lead running while workers wait for decisions.
+The lead owns coordination and quality. Assign independent work, follow `slc task workers` and `slc task inbox`, resolve routine questions, check evidence and request corrections before acceptance. Keep the lead running while workers wait for decisions.
 
 - A worker may use `delegate` for an independent part of its own assignment when that improves quality or saves time. Keep edits separate. Check `children` for shared capacity and integrate the accepted results before reporting. Only the lead can answer questions, review work and retry stopped assignments at any depth.
 - Workers send questions, blockers and results to the lead through the task commands. Keep questions free-form. Include enough context for the lead to decide.

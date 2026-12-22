@@ -24,6 +24,9 @@ mod platform {
     pub fn listeners(_: &[Process]) -> io::Result<HashMap<u32, Vec<u16>>> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub fn name(_: u32) -> Option<String> {
+        None
+    }
     pub fn children(_: u32) -> io::Result<Vec<u32>> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -49,6 +52,28 @@ impl Process {
     pub fn identity(self) -> Option<String> {
         let boot = boot()?;
         Some(format!("{}:{boot}:{}", self.pid, self.start))
+    }
+
+    /// Whether the process with this [`Self::identity`] still runs. None when the
+    /// system does not say. A reused PID or an earlier boot counts as ended.
+    pub fn runs(identity: &str) -> Option<bool> {
+        boot()?;
+        let pid = identity.split(':').next()?.parse().ok()?;
+        Some(Self::read(pid).and_then(Self::identity).as_deref() == Some(identity))
+    }
+
+    pub fn pid(self) -> u32 {
+        self.pid
+    }
+
+    /// Whether it still runs, also under another parent.
+    pub fn alive(self) -> bool {
+        Self::read(self.pid).is_some_and(|p| p.start == self.start)
+    }
+
+    /// The name the system lists it under.
+    pub fn name(self) -> Option<String> {
+        platform::name(self.pid)
     }
 
     pub fn current(self) -> bool {
@@ -96,6 +121,14 @@ fn descendants(root: Process) -> io::Result<Vec<Process>> {
         i += 1;
     }
     Ok(tree)
+}
+
+/// A process and what it started that is still below it, itself first.
+pub(crate) fn tree(pid: u32) -> Vec<Process> {
+    let Some(root) = Process::read(pid) else {
+        return Vec::new();
+    };
+    descendants(root).unwrap_or_else(|_| vec![root])
 }
 
 /// Only publish results for the same live process and parent chain.
@@ -157,6 +190,8 @@ mod tests {
             Process::read(process.pid).unwrap().identity()
         );
         assert_ne!(process.identity(), stale.identity());
+        assert_eq!(Process::runs(&process.identity().unwrap()), Some(true));
+        assert_eq!(Process::runs(&stale.identity().unwrap()), Some(false));
         assert!(scan(&Roots::from([(7, stale)])).is_empty());
     }
 }
