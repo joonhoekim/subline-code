@@ -3,7 +3,7 @@ use super::past::narrow;
 use crate::{
     Action, App,
     app::PastAction,
-    history::{
+    past::{
         query::Sum,
         state::{By, Counted, arrange, total, unpriced},
     },

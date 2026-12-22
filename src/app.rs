@@ -204,7 +204,7 @@ pub struct App {
     pub closed: HashSet<u64>,
     /// The loaded parts of the records in open tabs.
     pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
-    pub past: crate::history::state::Past,
+    pub past: crate::past::state::Past,
     /// Text on its way into a session.
     pub sending: Option<Receiver<Result<(), String>>>,
     /// Opens as a tab before the pending one does.

@@ -74,7 +74,9 @@ fn a_brief_names_the_goal_the_state_the_files_and_the_record() {
     assert!(!brief.contains("Begun") && brief.len() < 10_000);
     // The path is one word for a shell.
     let quoted = crate::shell::quote(path.to_str().unwrap());
-    assert!(quoted.starts_with('\'') && brief.contains(&format!("`slc history read {quoted}`")));
+    assert!(
+        quoted.starts_with('\'') && brief.contains(&format!("`slc conversations read {quoted}`"))
+    );
     // One request is not told twice.
     let path = record(&root, &[asks("Only this")]);
     let brief = draft(&path, Kind::Claude, None, &root).unwrap();

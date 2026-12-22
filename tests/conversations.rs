@@ -1,4 +1,4 @@
-//! `slc history` over made-up records in a home of its own.
+//! `slc conversations` over made-up records in a home of its own.
 mod support;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -15,7 +15,7 @@ fn slc(home: &Path, args: &[&str]) -> std::process::Output {
     ] {
         all.env_remove(name);
     }
-    all.arg("history").args(args).output().unwrap()
+    all.arg("conversations").args(args).output().unwrap()
 }
 
 fn text(home: &Path, args: &[&str]) -> String {

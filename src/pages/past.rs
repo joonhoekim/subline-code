@@ -2,7 +2,7 @@
 use crate::{
     Action, App,
     app::PastAction,
-    history::{
+    past::{
         WORDS,
         query::{Conversation, Found, Hit, day},
         scan::Who,

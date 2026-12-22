@@ -1,7 +1,8 @@
 //! Past conversations of all agents for scripts and for agents.
 use super::Command;
 use crate::{
-    history::{
+    pages::short,
+    past::{
         self, WORDS,
         files::Roots,
         price::Prices,
@@ -11,7 +12,6 @@ use crate::{
         store::{self, Store},
         update::{self, Outcome, Progress, TEXT},
     },
-    pages::short,
     settings::Preferences,
     transcript::{
         Kind,
@@ -31,25 +31,25 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
-    usage: "slc history search [--json] WORD...\nslc history read RECORD [--at N]\nslc history tokens [--json] [--by day|project|agent|model]\nslc history prices\nslc history clear",
-    notes: "history finds words in the conversations agents had on this machine and counts their tokens. See slc history --help.",
+    usage: "slc conversations search [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
+    notes: "conversations finds words in the conversations agents had on this machine and counts their tokens. See slc conversations --help.",
     own_help: true,
-    claims: |args| args[0] == "history",
+    claims: |args| args[0] == "conversations",
     run,
 };
 
-const HELP: &str = "Usage: slc history search [OPTIONS] [--] WORD...
-       slc history read RECORD [--at N] [--turns N]
-       slc history tokens [--by day|project|agent|model] [OPTIONS]
-       slc history prices
-       slc history clear
+const HELP: &str = "Usage: slc conversations search [OPTIONS] [--] WORD...
+       slc conversations read RECORD [--at N] [--turns N]
+       slc conversations tokens [--by day|project|agent|model] [OPTIONS]
+       slc conversations prices
+       slc conversations clear
 
 Past conversations of Claude Code, Codex, Gemini CLI and OpenCode on this machine.
 
 search  Messages of the user or an agent that have all of the words, newest first.
         A word also finds longer ones that start with it. Quote words that belong
-        together: slc history search '\"file lock\" daemon'. Without words it lists
-        conversations. Each match names the record and the place in it.
+        together: slc conversations search '\"file lock\" daemon'. Without words it
+        lists conversations. Each match names the record and the place in it.
 read    Print the messages of a record that search named, with the tools between
         them as one line each. It starts at a place, or shows the last turns.
 tokens  Tokens and their cost by list prices, by day unless told otherwise. A
@@ -75,8 +75,8 @@ The first use reads every record, which can take a while. Later ones read what i
 new. The index stays in a private folder on this machine and nothing is sent.";
 
 fn run(args: &[OsString]) -> Result<()> {
-    let mut options =
-        super::words(&args[1..]).map_err(|_| anyhow!("Expected text, see slc history --help"))?;
+    let mut options = super::words(&args[1..])
+        .map_err(|_| anyhow!("Expected text, see slc conversations --help"))?;
     let plain = options.0.iter().position(|w| w == "--");
     let mut rest = plain.map_or(vec![], |i| options.0.split_off(i));
     if options.flag("--help") || options.flag("-h") {
@@ -91,13 +91,13 @@ fn run(args: &[OsString]) -> Result<()> {
     if command == "read" {
         ensure!(
             limit.is_none() && by.is_none() && !json,
-            "Unexpected arguments, see slc history --help"
+            "Unexpected arguments, see slc conversations --help"
         );
         return read(options, rest);
     }
     let filter = filter(&mut options)?;
     if let Some(unknown) = options.0.iter().find(|w| w.starts_with('-') && w.len() > 1) {
-        bail!("Unknown option {unknown}, see slc history --help");
+        bail!("Unknown option {unknown}, see slc conversations --help");
     }
     let mut words = options.0;
     words.extend(rest.drain(..).skip(1));
@@ -121,13 +121,13 @@ fn run(args: &[OsString]) -> Result<()> {
             print(&(serde_json::to_string_pretty(&prices)? + "\n"))
         }
         "clear" if words.is_empty() => {
-            let freed = store::clear(&history::dir()?)?;
+            let freed = store::clear(&past::dir()?)?;
             print(&match freed {
                 0 => "There is no index of conversations\n".into(),
                 n => format!("Deleted the index of conversations, {}B\n", short(n)),
             })
         }
-        _ => bail!("Unexpected arguments, see slc history --help"),
+        _ => bail!("Unexpected arguments, see slc conversations --help"),
     }
 }
 
@@ -146,7 +146,7 @@ fn read(mut options: crate::tasks::Options, rest: Vec<String>) -> Result<()> {
     let mut names = options.0;
     names.extend(rest.into_iter().skip(1));
     let [name] = &names[..] else {
-        bail!("Name one record, see slc history --help");
+        bail!("Name one record, see slc conversations --help");
     };
     let path = std::path::absolute(name)?;
     let (path, kind) = Kind::of(None, path.to_str())
@@ -256,7 +256,7 @@ fn start(day: &str, after: i64) -> Result<u64> {
 
 /// The index with everything the records have now.
 fn current(words: bool) -> Result<Store> {
-    let dir = history::dir()?;
+    let dir = past::dir()?;
     if !words && store::has_words(&dir) {
         store::clear(&dir)?;
     }

@@ -6,8 +6,8 @@ mod ask;
 mod auto;
 mod browser;
 mod context;
+mod conversations;
 mod forge;
-mod history;
 mod issue;
 mod logs;
 mod notes;
@@ -66,7 +66,7 @@ const COMMANDS: &[Command] = &[
     telegram::COMMAND,
     notify::COMMAND,
     usage::COMMAND,
-    history::COMMAND,
+    conversations::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
     pull::COMMAND,

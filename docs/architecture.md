@@ -48,7 +48,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/agents/` | The known agents, the dialog for a new session and resuming a conversation |
 | `src/quick.rs`, `src/quick/`, `src/shell.rs` | Quick commands, their approval and quoting |
 | `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
-| `src/history.rs`, `src/history/` | The index of all conversations, searching it, tokens and prices |
+| `src/past.rs`, `src/past/` | The index of all conversations, searching it, tokens and prices |
 | `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/resources.rs`, `src/resources/` | Processor, memory and disk use, ending processes and the alert for a shortage |

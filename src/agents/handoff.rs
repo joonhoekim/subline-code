@@ -107,7 +107,7 @@ pub fn draft(path: &Path, kind: Kind, folder: Option<&str>, root: &Path) -> Resu
     }
     let place = crate::shell::quote(&path.to_string_lossy());
     brief += &format!(
-        "\n## Open points\n\n- \n\n## Record\n\n`slc history read {place}` prints the last \
+        "\n## Open points\n\n- \n\n## Record\n\n`slc conversations read {place}` prints the last \
         turns, and with `--at 0` the first ones.\n"
     );
     if let Some(folder) = folder.filter(|f| !Path::new(f).starts_with(root)) {

@@ -19,7 +19,7 @@ pub const DECLARED: &[&Setting] = &[
     &crate::resources::alert::DISK,
     &crate::files::READ,
     &crate::before::SCREENS,
-    &crate::history::WORDS,
+    &crate::past::WORDS,
     &crate::files::WRAP,
     &crate::diff::SPLIT,
 ];

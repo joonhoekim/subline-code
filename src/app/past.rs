@@ -3,7 +3,7 @@
 use super::*;
 
 use crate::{
-    history::{
+    past::{
         query::Conversation,
         state::{By, Part},
     },
