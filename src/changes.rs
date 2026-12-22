@@ -104,14 +104,14 @@ impl Change {
     }
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub items: Vec<Change>,
     pub groups: Vec<Group>,
     pub error: Option<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub dir: PathBuf,
     pub range: std::ops::Range<usize>,

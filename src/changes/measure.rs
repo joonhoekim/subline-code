@@ -29,7 +29,8 @@ thread_local! {
 }
 
 impl Report {
-    /// Slow in a large working tree. Runs on the reader's thread.
+    /// Slow with a large changed file. Runs on a thread of its own, so that
+    /// the list and the diffs never wait for it.
     pub fn measure(&mut self, root: &Path) {
         if self.groups.is_empty() {
             return measure(root, Path::new(""), &mut self.items);
@@ -40,12 +41,18 @@ impl Report {
         }
     }
 
-    /// Keep the numbers of an older report until the files are counted again.
-    pub fn keep_counts(&mut self, old: &Self) {
-        let known: HashMap<_, _> = old.items.iter().map(|c| (&c.key, c.lines)).collect();
+    /// Take the numbers of another report for the files that both have.
+    /// Returns whether any differs.
+    pub fn take_counts(&mut self, from: &Self) -> bool {
+        let known: HashMap<_, _> = from.items.iter().map(|c| (&c.key, c.lines)).collect();
+        let mut changed = false;
         for item in &mut self.items {
-            item.lines = known.get(&item.key).copied().flatten();
+            if let Some(&lines) = known.get(&item.key) {
+                changed |= item.lines != lines;
+                item.lines = lines;
+            }
         }
+        changed
     }
 }
 

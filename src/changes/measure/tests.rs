@@ -53,6 +53,6 @@ fn every_section_counts_its_own_lines_and_edits_are_counted_again() {
     let mut report = scan(&root, None);
     let mut old = scan(&root, None);
     old.measure(&root);
-    report.keep_counts(&old);
+    assert!(report.take_counts(&old));
     assert_eq!(total(&report.items), (3, 3));
 }

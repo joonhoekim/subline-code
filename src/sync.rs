@@ -30,6 +30,7 @@ impl Updates {
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<CountJob>::start(),
             Reader::<NotesJob>::start(),
             Reader::<HistoryJob>::start(),
             Reader::<BlameJob>::start(),
@@ -309,8 +310,7 @@ impl Job for GitJob {
     }
 
     fn read(self) -> GitUpdate {
-        let mut changes = changes::scan(&self.root, self.children.as_deref());
-        changes.measure(&self.root);
+        let changes = changes::scan(&self.root, self.children.as_deref());
         let diffs = self
             .diffs
             .into_iter()
@@ -366,10 +366,53 @@ impl GitUpdate {
     }
 }
 
-/// Run the Git reader once and wait for it.
+/// Counts the lines of the files in the Changes panel. Git reads the changed
+/// files in full for that, which takes seconds when one is very large.
+struct CountJob {
+    root: PathBuf,
+    changes: changes::Report,
+}
+
+impl Job for CountJob {
+    type Reply = Self;
+    const PACE: Pace = Pace::fixed(Duration::from_secs(3));
+
+    fn urgent(app: &App) -> bool {
+        let tree = app.trees.get(app.selected);
+        tree.is_some_and(|w| w.counts_requested)
+    }
+
+    fn visible(app: &App) -> Option<Self> {
+        let w = app.trees.get(app.selected)?;
+        let shown = visible(app, Panel::Changes) && !w.changes.items.is_empty();
+        shown.then(|| Self {
+            root: w.tree.root.clone(),
+            changes: w.changes.clone(),
+        })
+    }
+
+    fn read(mut self) -> Self {
+        self.changes.measure(&self.root);
+        self
+    }
+
+    fn apply(reply: Self, app: &mut App) -> bool {
+        let mut trees = app.trees.iter_mut();
+        let Some(w) = trees.find(|w| w.tree.root == reply.root) else {
+            return false;
+        };
+        // A file that came meanwhile is counted next.
+        let counted = reply.changes.items.iter().map(|c| &c.key);
+        w.counts_requested = !w.changes.items.iter().map(|c| &c.key).eq(counted);
+        w.changes.take_counts(&reply.changes)
+    }
+}
+
+/// Run the Git readers once and wait for them.
 #[cfg(test)]
 pub fn read_git(app: &mut App) -> bool {
-    GitJob::visible(app).is_some_and(|job| job.read().apply(app))
+    let changed = GitJob::visible(app).is_some_and(|job| job.read().apply(app));
+    changed | CountJob::visible(app).is_some_and(|job| CountJob::apply(job.read(), app))
 }
 
 #[cfg(test)]
@@ -505,5 +548,39 @@ mod tests {
         app.layout.geometry.panes.clear();
         assert!(!stale.apply(&mut app));
         assert!(GitJob::visible(&app).is_none());
+    }
+
+    #[test]
+    fn the_list_and_the_diffs_do_not_wait_for_the_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        crate::testing::git(&root, &["init", "-q"]);
+        fs::write(root.join("a"), "one\n").unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        app.current_mut().panel = Panel::Changes;
+        app.layout.right = Rect::new(0, 0, 40, 12);
+        let lines = |app: &App| {
+            let items = app.current().changes.items.iter();
+            items.map(|c| c.lines).collect::<Vec<_>>()
+        };
+        assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert_eq!(lines(&app), [None]);
+        assert!(CountJob::urgent(&app));
+        let count = CountJob::visible(&app).unwrap();
+        // A file that comes meanwhile is counted at once, not at the next pace.
+        fs::write(root.join("b"), "one\ntwo\n").unwrap();
+        assert!(GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert!(CountJob::apply(count.read(), &mut app));
+        assert_eq!(lines(&app), [Some((1, 0)), None]);
+        assert!(CountJob::urgent(&app));
+        assert!(CountJob::apply(
+            CountJob::visible(&app).unwrap().read(),
+            &mut app
+        ));
+        assert_eq!(lines(&app), [Some((1, 0)), Some((2, 0))]);
+        assert!(!CountJob::urgent(&app));
+        // A list that is the same leaves the numbers and draws nothing.
+        assert!(!GitJob::visible(&app).unwrap().read().apply(&mut app));
+        assert_eq!(lines(&app), [Some((1, 0)), Some((2, 0))]);
     }
 }

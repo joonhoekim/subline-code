@@ -90,6 +90,8 @@ pub struct Worktree {
     pub change_rows: std::cell::OnceCell<changes::view::Rows>,
     pub change: usize,
     pub changes_requested: bool,
+    /// The list has changed since its lines were counted.
+    pub counts_requested: bool,
 }
 
 impl Worktree {
@@ -141,6 +143,7 @@ impl Worktree {
             change_rows: Default::default(),
             change: 0,
             changes_requested: false,
+            counts_requested: false,
         }
     }
     pub fn page(&self) -> Option<&Page> {
@@ -461,16 +464,14 @@ impl Worktree {
     pub fn refresh_changes(&mut self) {
         // A folder can have many checkouts. Let the Git worker scan them.
         if self.tree.git {
-            let mut report = changes::scan(&self.tree.root, None);
-            report.keep_counts(&self.changes);
-            self.set_changes(report);
-            // The Git worker counts the lines.
-            self.changes_requested = !self.changes.items.is_empty();
+            self.set_changes(changes::scan(&self.tree.root, None));
         } else {
             self.changes_requested = true;
         }
     }
-    pub fn set_changes(&mut self, report: changes::Report) -> bool {
+    pub fn set_changes(&mut self, mut report: changes::Report) -> bool {
+        // The old numbers stay until the files are counted again.
+        report.take_counts(&self.changes);
         let requested = std::mem::take(&mut self.changes_requested);
         if self.changes == report {
             return requested;
@@ -489,6 +490,7 @@ impl Worktree {
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
         self.change_rows.take();
         self.changes = report;
+        self.counts_requested = true;
         self.select_shown();
         true
     }
