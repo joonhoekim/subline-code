@@ -611,7 +611,8 @@ fn a_tick_starts_what_is_due_and_tells_of_a_failure() {
     desk.ok(&["tick"]);
     assert_eq!(desk.last("x")["result"], "not-needed");
     fs::write(desk.base.join("repo/go"), "").unwrap();
-    desk.due("x", 5);
+    // Another time than before, because one time never starts two runs.
+    desk.due("x", 3);
     // There is no daemon, and a private socket never starts one.
     assert!(errors(&desk.auto(&["tick"])).contains("run 2 of x failed"));
     assert_eq!(desk.last("x")["result"], "failed");
