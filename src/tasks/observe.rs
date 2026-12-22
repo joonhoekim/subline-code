@@ -463,7 +463,7 @@ pub(super) fn judge(
             Stall::Idle,
             match &seen.background {
                 Some(work) => format!(
-                    "at rest for {} and no report, while this still runs: {work}",
+                    "at rest for {} and no report, after it left this running: {work}",
                     age(lasted)
                 ),
                 None => format!("at rest for {} and no report{after}", age(lasted)),
@@ -563,7 +563,7 @@ mod tests {
         let Verdict::Stalled(Stall::Idle, why) = judge(&run, &waits(long), None, NOW, IDLE) else {
             panic!("expected a stall")
         };
-        assert!(why.contains("still runs: make"), "{why}");
+        assert!(why.contains("left this running: make"), "{why}");
     }
 
     fn kind(run: &Assigned, seen: Seen, open: Option<&str>) -> Option<Stall> {
