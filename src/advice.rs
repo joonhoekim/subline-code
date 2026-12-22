@@ -4,10 +4,12 @@ use std::path::Path;
 /// A sentence to put behind `error`, where one helps.
 pub fn on(error: &str) -> Option<&'static str> {
     let has = |parts: &[&str]| parts.iter().any(|part| error.contains(part));
-    // SQLite reports a full disk as a failure of its shared memory, 4874, when
-    // it opens a database.
-    if has(&["os error 28)", "disk is full", "Error code 4874:"]) {
-        Some("The disk is full. Free some space and try again")
+    if has(&["os error 28)", "disk is full"]) {
+        Some("Free some space and try again")
+    } else if has(&["Error code 4874:"]) {
+        // SQLite reports a full disk as a failure of its shared memory when it
+        // opens a database.
+        Some("The disk may be full")
     } else if has(&["os error 122)"]) {
         Some("Your quota on this disk is used up. Free some space and try again")
     } else if has(&[
@@ -16,7 +18,7 @@ pub fn on(error: &str) -> Option<&'static str> {
         "unable to open database file",
         "attempt to write a readonly database",
     ]) {
-        Some("slc may not write there. slc doctor shows its folders and their rights")
+        Some("Check the rights there. slc doctor checks the folders of slc")
     } else {
         None
     }
@@ -54,7 +56,7 @@ mod tests {
             assert!(text.starts_with(&error) && text.contains(says), "{text}");
         }
         let database = "disk I/O error: Error code 4874: disk I/O error";
-        assert!(with(database).contains("disk is full"));
+        assert!(with(database).contains("disk may be full"));
         assert_eq!(with("No such pull request"), "No such pull request");
     }
 }

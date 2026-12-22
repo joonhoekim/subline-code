@@ -204,8 +204,13 @@ impl Store {
             .create(dir)?;
         let meta = dir.symlink_metadata()?;
         ensure!(
-            meta.is_dir() && meta.mode() & 0o077 == 0,
-            "use a private state directory (mode 0700): {}",
+            meta.is_dir(),
+            "{} is not a folder of its own",
+            dir.display()
+        );
+        ensure!(
+            meta.mode() & 0o077 == 0,
+            "Other users can enter {0}. Run chmod 700 {0}",
             dir.display()
         );
         let mut db = Connection::open_with_flags(

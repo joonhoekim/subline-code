@@ -36,9 +36,10 @@ impl Directory {
             .create(path)?;
         let dir = open(path)?;
         if dir.handle.metadata()?.mode() & 0o077 != 0 {
-            return Err(io::Error::other(
-                "Use a private state directory (mode 0700)",
-            ));
+            return Err(io::Error::other(format!(
+                "Other users can enter {0}. Run chmod 700 {0}",
+                path.display()
+            )));
         }
         Ok(dir)
     }

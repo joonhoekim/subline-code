@@ -473,7 +473,8 @@ fn automations() -> Vec<Check> {
     }
 }
 
-/// Whether others can enter a folder that has to be private.
+/// Whether slc can use a folder that has to be private, and others cannot
+/// enter it.
 fn private(name: &str, path: &Path) -> Option<Check> {
     let meta = fs::symlink_metadata(path).ok()?;
     let at = path.display();
@@ -487,6 +488,10 @@ fn private(name: &str, path: &Path) -> Option<Check> {
     } else if meta.mode() & 0o077 != 0 {
         let quoted = crate::shell::quote(&path.to_string_lossy());
         check(State::Bad, format!("Other users can enter it · {at}"))
+            .with(format!("chmod 700 {quoted}"))
+    } else if meta.mode() & 0o700 != 0o700 {
+        let quoted = crate::shell::quote(&path.to_string_lossy());
+        check(State::Bad, format!("slc may not write there · {at}"))
             .with(format!("chmod 700 {quoted}"))
     } else {
         check(State::Good, format!("Private · {at}"))
@@ -606,6 +611,14 @@ mod tests {
         let check = private("state", &dir).unwrap();
         assert_eq!(check.state, State::Bad);
         let expected = format!("chmod 700 '{}'", dir.display());
+        assert_eq!(check.command.unwrap(), expected);
+        mode(0o500);
+        let check = private("state", &dir).unwrap();
+        assert!(
+            check.text.starts_with("slc may not write"),
+            "{}",
+            check.text
+        );
         assert_eq!(check.command.unwrap(), expected);
         mode(0o700);
         assert_eq!(private("state", &dir).unwrap().state, State::Good);
