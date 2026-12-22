@@ -231,7 +231,10 @@ type Found = (Subject, read::Source);
 
 impl Job for BlameJob {
     type Reply = (PathBuf, Vec<Found>);
-    const PACE: Pace = Pace::fixed(Duration::from_secs(3));
+    const PACE: Pace = Pace {
+        least: Duration::from_secs(3),
+        most: Duration::from_secs(12),
+    };
 
     fn urgent(app: &App) -> bool {
         let w = app.trees.get(app.selected);
@@ -260,6 +263,8 @@ impl Job for BlameJob {
     }
 
     fn apply((root, found): Self::Reply, app: &mut App) -> bool {
+        // Look again soon while the file changes. Lines fill in by `poll`.
+        let changed = !found.is_empty();
         let mut trees = app.trees.iter_mut();
         let Some(w) = trees.find(|w| w.tree.root == root) else {
             return false;
@@ -275,7 +280,7 @@ impl Job for BlameJob {
                 }));
             }
         }
-        false
+        changed
     }
 }
 
