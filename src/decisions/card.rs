@@ -1,6 +1,7 @@
 //! The card on which the user decides. It opens only on request and sends
 //! nothing before a choice was made and confirmed.
 use super::{Item, Part, Reply, Verdict};
+use crate::keys::decision;
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
@@ -166,9 +167,10 @@ impl Card {
             Key::Char(c @ '1'..='9') => {
                 return Ok(Some(Action::Choice(OPTION + c as usize - '1' as usize)));
             }
-            Key::Char('w') => return Ok(Some(Action::Choice(WRITE))),
-            Key::Char('x') => return Ok(Some(Action::Choice(REFUSE))),
-            Key::Char('n') | Key::Tab => return Ok(Some(Action::Choice(NEXT))),
+            _ if decision::WRITE.pressed(&k) => return Ok(Some(Action::Choice(WRITE))),
+            _ if decision::REFUSE.pressed(&k) => return Ok(Some(Action::Choice(REFUSE))),
+            Key::Tab => return Ok(Some(Action::Choice(NEXT))),
+            _ if decision::NEXT.pressed(&k) => return Ok(Some(Action::Choice(NEXT))),
             _ => {}
         }
         Ok(None)

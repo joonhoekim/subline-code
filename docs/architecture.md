@@ -46,6 +46,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/agents/` | The known agents, the dialog for a new session and resuming a conversation |
+| `src/keys.rs`, `src/keys/` | The table of keys with the place where each is heard, `keys.json` and the page that changes them |
 | `src/quick.rs`, `src/quick/`, `src/shell.rs` | Quick commands, their approval and quoting |
 | `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
 | `src/past.rs`, `src/past/` | The index of all conversations, searching it, tokens and prices |
@@ -73,7 +74,8 @@ A feature lives in its own module. It joins the workbench with a line in each li
 | A command line command | A `cli::Command` with its usage, notes and `run`, in a file under `src/cli/` | `COMMANDS` in `src/cli.rs`, which is also the top-level help | `src/cli/ports.rs` |
 | State of the window | A struct in the feature's module | One field of `App` in `src/app.rs` | `app::tools::Tools` |
 | An action | An action enum with `run` and `keeps_terminal`, in a file under `src/app/` | One variant of `Action` and its arms in `src/app.rs` | `FileAction::Wrap` in `src/app/files.rs` |
-| A command a person can choose | An `app::Command` constant with its name, key, action and `available` | `ALL` in `src/app/commands.rs`. Keys and the help page follow. Menus and buttons use the constant's name and key. | `files::WRAP` in `src/app/files.rs` |
+| A command a person can choose | An `app::Command` constant with its id, name, place, bindings, help row, action and `available` | `ALL` in `src/app/commands.rs`. Keys, the help page and the page of keys follow. Menus and buttons use the constant's `name` and `key()`. | `files::WRAP` in `src/app/files.rs` |
+| A key of a dialog, or of a page with keys of its own | A line in `src/keys/dialogs.rs` with its id, name and bindings | The code that hears it asks `keys::notes::SEND.pressed(&key)`, and a button prints `keys::notes::SEND.key()` | `notes::SEND` |
 | A dialog | A type that implements `overlay::Overlay`. Open it with `app.overlay.open`. | Nothing else | `usage::Details`, and `catalog::ask_to_remove` for a confirmation |
 | A tab kind | A file under `src/pages/` | A variant of `Page` and one line in each match in `src/pages.rs`. To survive a restart, also a kind in `src/pages/saved.rs`. | `src/pages/diff.rs` |
 | A setting | A `settings::Setting` constant in the feature's module | `DECLARED` in `src/settings/declared.rs`. The settings page and file follow. | `files::WRAP` in `src/files.rs` |
@@ -82,7 +84,7 @@ A feature lives in its own module. It joins the workbench with a line in each li
 
 Use the text field, list, filterable list and confirmation in `src/widgets.rs`. Never read a file, run a program or wait on the input thread. Use a background reader.
 
-Two commands can share a key on different screens. A command whose `action` returns None leaves the key to the next one in `ALL`. `available` decides whether to offer a command. Its key can still explain what is missing.
+Users can change every key of the table, so never compare a letter or print one beside it. A test looks for that. The `place` of a command says where its key is heard. Two commands of one place cannot have the same key, and another test checks the defaults. The list with the focus hears a key before the page in front, and the page before the window. A command whose `action` returns None leaves the key to the next one. Leave `bindings` empty for a command without a key, and a user can still give it one. A new kind of page or dialog gets a line in `places!`, and in `typing` when characters go into a text there. The id is what `keys.json` stores, so keep it when the name changes. Enter, Esc, Tab, the arrows, Ctrl+C and F6 are the same everywhere and stay as written, as do Space on a selected row and the keys that edit text. `available` decides whether to offer a command. Its key can still explain what is missing.
 
 Put tests in `tests.rs` beside the module and start them with `use crate::testing::*`. It has a window to draw into, keys, clicks and sessions.
 

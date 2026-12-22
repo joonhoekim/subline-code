@@ -9,6 +9,7 @@ use super::{
     store::Store,
     supervise,
 };
+use crate::keys::{automations as keys, lists};
 use crate::{
     Action, App, editor,
     overlay::{Flow, Overlay},
@@ -394,18 +395,20 @@ impl Overlay for Page {
                 }
                 Key::Esc if self.past.take().is_some() => self.error = None,
                 Key::Esc => return Ok(Flow::Close),
-                Key::Up | Key::Char('k') => self.step(-1),
-                Key::Down | Key::Char('j') => self.step(1),
+                Key::Up => self.step(-1),
+                Key::Down => self.step(1),
+                _ if lists::UP.pressed(&k) => self.step(-1),
+                _ if lists::DOWN.pressed(&k) => self.step(1),
                 Key::PageUp => self.step(-5),
                 Key::PageDown => self.step(5),
                 // These change something, so a held key counts once.
                 _ if k.kind == KeyEventKind::Repeat => {}
                 Key::Enter => self.enter(),
-                Key::Char(' ') => return Ok(self.choose(SWITCH)),
-                Key::Char('n') => return Ok(self.choose(RUN)),
-                Key::Char('o') => return Ok(self.choose(OPEN)),
-                Key::Char('e') => return Ok(self.choose(FILE)),
-                Key::Char('s') => return Ok(self.choose(STOP)),
+                _ if keys::SWITCH.pressed(&k) => return Ok(self.choose(SWITCH)),
+                _ if keys::RUN.pressed(&k) => return Ok(self.choose(RUN)),
+                _ if keys::OPEN.pressed(&k) => return Ok(self.choose(OPEN)),
+                _ if keys::FILE.pressed(&k) => return Ok(self.choose(FILE)),
+                _ if keys::STOP.pressed(&k) => return Ok(self.choose(STOP)),
                 _ => {}
             },
             Event::Mouse(m) => match (m.kind, hit) {

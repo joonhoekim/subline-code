@@ -12,12 +12,15 @@ pub(crate) struct Help {
 }
 
 impl Overlay for Help {
-    fn draw(&self, f: &mut Frame, _: &mut Layout, app: &App) {
+    fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
         let palette = theme::get();
         let a = f.area();
         let rows: Vec<_> = crate::app::help(app).collect();
-        let w = a.width.min(61);
-        let h = a.height.min(rows.len() as u16 + 4);
+        // Long keys need a wider column, but leave the text its room.
+        let widest = rows.iter().map(|(key, _)| key.width()).max();
+        let column = widest.unwrap_or(0).clamp(13, 23) + 2;
+        let w = a.width.min(46 + column as u16);
+        let h = a.height.min(rows.len() as u16 + 6);
         let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
         f.render_widget(ClearOverlay, r);
         f.render_widget(
@@ -28,7 +31,7 @@ impl Overlay for Help {
         );
         let inner = inset(r, 2, 1);
         row(f, inner, 0, "Keyboard shortcuts".fg(palette.mint).bold());
-        let room = usize::from(inner.height.saturating_sub(2));
+        let room = usize::from(inner.height.saturating_sub(4));
         self.last.set(rows.len().saturating_sub(room));
         let first = self.first.min(self.last.get());
         for (i, (key, text)) in rows.into_iter().skip(first).take(room).enumerate() {
@@ -37,15 +40,19 @@ impl Overlay for Help {
                 inner,
                 i as u16 + 2,
                 Line::from(vec![
-                    keycap(key),
-                    " ".repeat(15usize.saturating_sub(key.width())).into(),
+                    keycap(&key),
+                    " ".repeat(column.saturating_sub(key.width()).max(1)).into(),
                     text.fg(palette.text),
                 ]),
             )
         }
+        layout.targets.clear();
+        let change = cut(strip(inner, inner.height - 1), 0, 14);
+        let command = &crate::app::command::general::KEYS;
+        layout.button(f, change, command.name, true, Action::Keys);
     }
 
-    fn event(&mut self, _: &mut App, event: Event) -> Result<Flow, String> {
+    fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
         let close = match event {
             Event::Key(_) => true,
             Event::Mouse(m) => match m.kind {
@@ -56,6 +63,11 @@ impl Overlay for Help {
                 MouseEventKind::ScrollUp => {
                     self.first = self.first.saturating_sub(3);
                     false
+                }
+                MouseEventKind::Down(_)
+                    if app.layout.hit((m.column, m.row).into()) == Some(Action::Keys) =>
+                {
+                    return Ok(Flow::then(|app| app.act(Action::Keys)));
                 }
                 kind => matches!(kind, MouseEventKind::Down(_)),
             },

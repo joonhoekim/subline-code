@@ -1,6 +1,6 @@
 //! Window-local previews. Only Apply writes the defaults for future windows.
 use crate::{
-    Action, App, clean, config_dir,
+    Action, App, clean, config_dir, keys,
     overlay::{Flow, Overlay},
     setting,
     state_file::{Directory, StateFile},
@@ -264,6 +264,8 @@ pub enum Control {
     Effect(TextEffect),
     Back,
     Defaults,
+    /// Open the page of keys. It comes back here.
+    Keys,
     Cancel,
     Apply,
 }
@@ -276,6 +278,7 @@ pub struct Dialog {
     pub error: Option<String>,
     pub picker: Option<ThemePicker>,
     pub styles: Option<usize>,
+    pub keys: Option<keys::Page>,
 }
 
 impl Dialog {
@@ -355,6 +358,7 @@ impl App {
             error: None,
             picker: None,
             styles: None,
+            keys: None,
         });
     }
 }
@@ -427,7 +431,8 @@ impl Dialog {
                 Key::End => Jump(Field::last()),
                 Key::Esc => Cancel,
                 Key::Enter => Apply,
-                Key::Char('r') => Defaults,
+                _ if keys::settings::DEFAULTS.pressed(&k) => Defaults,
+                _ if keys::settings::KEYS.pressed(&k) => Keys,
                 Key::Up | Key::Down | Key::Tab | Key::BackTab => {
                     let fields: Vec<_> = Field::visible(&app.preferences).collect();
                     let len = fields.len();
@@ -505,6 +510,10 @@ impl Dialog {
                 }
                 return Flow::Stay;
             }
+            Keys => {
+                self.keys = Some(keys::Page::new());
+                return Flow::Stay;
+            }
             Cancel => {
                 self.dismissed(app);
                 return Flow::Close;
@@ -549,7 +558,10 @@ impl Dialog {
 
 impl Overlay for Dialog {
     fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App) {
-        ui::settings::draw(f, layout, app, self);
+        match &self.keys {
+            Some(page) => page.paint(f, layout),
+            None => ui::settings::draw(f, layout, app, self),
+        }
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
@@ -558,6 +570,12 @@ impl Overlay for Dialog {
         if (screen.width < 44 || screen.height < 10)
             && !matches!(&event, Event::Key(k) if k.code == Key::Esc)
         {
+            return Ok(Flow::Stay);
+        }
+        if let Some(page) = &mut self.keys {
+            if page.handle(&app.layout, &event) {
+                self.keys = None;
+            }
             return Ok(Flow::Stay);
         }
         Ok(self.handle(app, event))

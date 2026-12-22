@@ -12,7 +12,7 @@ pub(crate) fn tint(base: Color, ink: Color, percent: u16) -> Option<Color> {
     Some(Color::Rgb(mix(r, x), mix(g, y), mix(b, z)))
 }
 
-pub(super) fn keycap(key: &str) -> Span<'static> {
+pub(crate) fn keycap(key: &str) -> Span<'static> {
     let p = theme::get();
     let bg = tint(p.base, p.blue, 17).unwrap_or(p.selected);
     key.to_owned().fg(p.blue).bg(bg).bold()

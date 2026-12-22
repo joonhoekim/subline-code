@@ -27,6 +27,7 @@ mod forge;
 mod history;
 mod include;
 mod jump;
+mod keys;
 mod launch;
 mod layout_store;
 mod links;
@@ -111,6 +112,15 @@ fn start() -> io::Result<()> {
     if let Err(e) = theme::init(app.preferences.theme.preset()) {
         app.failed("Theme", &e);
     }
+    let keys = keys::load();
+    if let Some(problem) = keys.problems.first().filter(|_| app.error.is_none()) {
+        let more = match keys.problems.len() {
+            1 => String::new(),
+            n => format!(" · {} more under Keys in Settings", n - 1),
+        };
+        app.error = Some(format!("{problem}{more}"));
+    }
+    keys::install(keys);
     let layout = startup.layout.as_ref().and_then(|key| key.name());
     match channel::server::Server::start(layout.map(str::to_owned)) {
         Ok(server) => app.incoming.server = Some(server),
