@@ -337,7 +337,7 @@ impl Watch {
                     changed = true;
                 }
                 Err(e) => {
-                    app.error = Some(clean(&e.to_string()));
+                    app.failed("Projects", &e.to_string());
                     changed = true
                 }
                 Ok(None) => (),

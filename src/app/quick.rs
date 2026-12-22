@@ -5,6 +5,7 @@ use crate::quick::{
     self, Quick, Run, Values,
     dialog::{Dialog, Place},
 };
+use crate::typing::{self, To};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum QuickAction {
@@ -59,7 +60,7 @@ impl App {
                 branch: w.tree.git.then(|| w.tree.branch.clone()),
                 file: w.active.into_iter().chain(panes).find_map(file),
             },
-            session: session.map(|s| (s.id, s.agent_program.is_some())),
+            session: session.map(To::from),
         }
     }
 
@@ -71,20 +72,21 @@ impl App {
             });
             return;
         }
-        let Some((id, agent)) = place.session else {
+        let Some(to) = place.session.clone() else {
             return;
         };
         // The text was filled in for an agent or for a shell. A shell would run
         // what is in a branch name that an agent only reads.
+        let id = to.id();
         let now = self.reports.iter().find(|s| s.id == id);
-        if now.is_none_or(|s| s.agent_program.is_some() != agent) {
+        if now.is_none_or(|s| s.agent_program.is_some() != to.agent()) {
             self.error = Some("The session's program changed. Choose the command again".into());
             return;
         }
         let enter = quick.run == Run::Send;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(quick::send(id, &text, enter));
+            let _ = tx.send(typing::command(&to, &text, enter).map(drop));
         });
         self.sending = Some(rx);
         if self.terminal() == Some(id) {

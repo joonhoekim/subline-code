@@ -107,7 +107,7 @@ impl App {
             }
             // A form shows the error itself and keeps the text.
             Err(_) if self.overlay.is::<super::form::Form>() => {}
-            Err(error) => self.error = Some(clean(&format!("Notes not saved · {error}"))),
+            Err(error) => self.failed("Notes not saved", &error.to_string()),
         }
         true
     }

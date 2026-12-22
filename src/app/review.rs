@@ -119,7 +119,7 @@ pub const SELECT_UP: Command = step(Key::Up, KeyModifiers::SHIFT, |app| {
     act(app, ReviewAction::Step(-1, true))
 });
 pub const SELECT_DOWN: Command = Command {
-    help: HelpRow::Group(|_| ("Shift+↑ ↓", "Select lines in a diff")),
+    help: HelpRow::Group(|_| ("Shift+↑ ↓", "Select lines in a file or diff")),
     ..step(Key::Down, KeyModifiers::SHIFT, |app| {
         act(app, ReviewAction::Step(1, true))
     })
@@ -722,7 +722,13 @@ impl App {
         } else if at.is_none_or(|row| row.line(Side::New).is_some()) {
             add(NOTE.name, Note(tab));
             add("Copy lines", Copy(tab));
+            // The smallest window has no room for one more in the whole menu.
+            if row.is_some() || self.layout.screen.height > 10 {
+                let send = Action::Selection(SelectionAction::Send(tab));
+                items.push((selection::SEND.name, send));
+            }
         }
+        let mut add = |name, action| items.push((name, Action::Review(action)));
         add(NOTES.name, AllNotes);
         if view.single() {
             add("Review whole section", All(tab));

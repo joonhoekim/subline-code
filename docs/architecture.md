@@ -49,6 +49,8 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/transcript.rs`, `src/transcript/` | Reading a conversation record as turns |
 | `src/before.rs`, `src/before/` | Sessions that were open before their daemon ended, and opening them again |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
+| `src/resources.rs`, `src/resources/` | Processor, memory and disk use, ending processes and the alert for a shortage |
+| `src/logs.rs` | Failures and the place of a panic, in the log format of the protocol crate. A message about the user's own input may quote it and is not logged. |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
@@ -90,7 +92,7 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 - Different repositories can contain the same relative paths, and one file can have staged, unstaged and committed edits. Selections and diff tabs use both the section and the path relative to the selected root. The Git worker runs inside each direct child checkout of a non-Git folder and discards results when membership changes. A failed status query affects only that checkout. Committed patches use the merge base and head object IDs from the same comparison that produced the listing.
 - Diffs used to be lines of text with a row number as the position. An agent that edited files while the user read made the text jump. `changes::patch` now parses the output of Git into files, hunks and lines, and `diff` keeps the reading position, the cursor and folds by content. The Git worker parses and highlights, then the window draws only the visible rows. Row heights are measured only near the viewport, so 50,000 lines scroll like 50. When the output is the same as before, the worker stops there.
 - Review notes live in the state directory, in a private folder for each worktree. Windows and `slc notes` change the file under a lock, starting from what is saved. A note on the new side is looked up in the working file by its code and the lines around it. A note on removed lines quotes history, so it stays as written. The same code in another place is not taken for it: a note moves only with a nearby line that tells the place apart, or when its code never had a copy. Otherwise a note on `return None;` would jump to the next function when its own line is deleted.
-- Sending notes holds the session's input, checks that the same program still runs there and does not wait for an answer, pastes the text, waits until the program shows it, checks again and only then sends Enter. Session numbers start over with the daemon, so the process decides, or the name for a daemon on another machine. The daemon refuses the hold when the user has a draft there. A program that does not mark pastes would take each line as a command, so it gets nothing.
+- Everything the workbench types into a session goes through `src/typing.rs`: notes, selections, quick commands, a lead's line to a worker and the line that wakes a lead. It holds the session's input, checks that the same process still runs there and asks nothing, and pastes the text. Before Enter it waits until the text shows on the screen with nothing in front of it, and checks the session again. Session numbers start over with the daemon, so the process decides, or the name for a daemon on another machine. The daemon refuses the hold when the user has a draft there. It forgets a draft when it restarts, so the screen has to show that there is none. An agent folds a long paste into a line such as `[Pasted text #1 +20 lines]`, which counts as showing it. When an input box shows only the end of a long text, a draft in front of it cannot be seen there. A program that does not mark pastes would take each line as a command, so it gets nothing. Only a quick command chosen for a shell runs there. The shell's prompt stands in front of it, so any output after the text counts as showing it, and a password prompt, which shows nothing, gets no Enter. The daemon counts only what the user typed as a draft, so text that a program put into a shell before is not noticed. A shell that does not mark pastes gets a single line, or several when Enter follows. A fixed line that cannot be sent is taken back. What the user chose to send stays in the input, and the message says so.
 - Agents change a repository while its list is on screen. Staging sends paths and sections to one thread, which reads the status again and skips entries that no longer apply. It uses `update-index` and `checkout-index` with NUL-separated paths, because a pathspec for a deleted file also matches a new folder of that name. These commands run without a terminal, so a filter or credential helper cannot draw a prompt over the workbench. A question that comes up while a terminal has the keyboard waits in the panel.
 - Git reads the index again after a pre-commit hook, so files staged by an agent in those minutes join the commit. The commit tab compares the index with the list on screen before it starts Git, and compares the new commit with that list afterwards. A copy of the index through `GIT_INDEX_FILE` would keep such files out, but it was given up. Its absolute path reaches every program a hook starts, and a test that ran `git reset` in a repository of its own emptied the copy, so the commit deleted all files. A killed window would also leave the changes of hooks out of the real index. A commit runs in its own session without a terminal, and cancelling ends that process group. Drafts are kept by checkout path in `commit-drafts.json` in the state directory, where the newest edit wins.
 - The daemon owns the lifetime and screen of each terminal. All attachments share input, output and PTY size. The first click focuses a terminal. Attach after layout so the PTY gets the current pane dimensions. Pause input if the selected project or session disappears.
@@ -185,6 +187,24 @@ A branch from a fork gets another local name when a remote has a branch of that 
 Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
 
 `slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
+
+## Selecting text
+
+A selection in a file is a pair of positions in the shown text, as a search result is, so it survives scrolling, wrapping and a new width. Drawing records where each part of a line went, and the pointer is looked up there. A new version of the file or the other view of a document has other positions and drops the selection.
+
+Notes and selections share the list of sessions, the preview and the sending. A selection never has Enter typed after it. It is only the subject of an instruction that the user still has to write.
+
+## Resources
+
+Each process counts for one owner. The tree of a session ends where a program with a row of its own begins, so a workbench or a daemon started in a session is not counted twice. Processor time needs two looks. The meter keeps the times of the last one and waits a moment only when it has none.
+
+Linux shows PSS because resident memory counts a shared library once for each process, and the sum over a tree would be too high. The kernel gives PSS only for processes the user may trace. Others show their resident memory and the page says so.
+
+A process is named by its number, start time and boot, and on Linux signalled through a handle taken before that name is checked. A number used again by another program is never signalled.
+
+The first program of a worker is its session and ends only through its lead. A shell that this window runs in is refused too, because the window would end with it.
+
+The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day.
 
 ## File views and editing
 
