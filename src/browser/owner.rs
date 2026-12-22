@@ -1,5 +1,5 @@
 use super::{
-    About, Action, Answer, DEADLINE, Owned, Reply, Request, Start, Wait,
+    About, Action, Answer, DEADLINE, Owned, PLACE, Reply, Request, Start, Wait,
     driver::{Browser, Report, quote},
     receive, reply, send, socket_dir,
     users::Users,
@@ -12,12 +12,12 @@ use std::{
     os::{
         fd::{AsRawFd, OwnedFd},
         unix::{
-            fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt},
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
             net::{UnixListener, UnixStream},
             process::CommandExt,
         },
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -73,12 +73,24 @@ impl SocketDir {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
             result => result?,
         }
+        Self::take(path)
+    }
+
+    /// Hold the folder that is there and empty it.
+    fn take(path: PathBuf) -> Result<Self> {
         let lock = fs::File::options()
             .read(true)
             .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
             .open(&path)?;
         super::private(lock.metadata()?)?;
         lock.try_lock().context(TAKEN)?;
+        // The one before removes its folder and then lets go of it.
+        let held = lock.metadata()?;
+        ensure!(
+            path.symlink_metadata()
+                .is_ok_and(|now| (now.dev(), now.ino()) == (held.dev(), held.ino())),
+            TAKEN
+        );
         // Only an interrupted owner can leave these behind without holding the lock.
         for entry in fs::read_dir(&path)? {
             let entry = entry?;
@@ -91,6 +103,20 @@ impl SocketDir {
             }
         }
         Ok(Self(path, lock))
+    }
+}
+
+/// Remove what owners left that were killed, with the cookies of their pages.
+/// One that runs holds its folder.
+fn sweep(place: &Path) {
+    for entry in fs::read_dir(place).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(b"slc-tab-")
+        {
+            drop(SocketDir::take(entry.path()));
+        }
     }
 }
 
@@ -498,6 +524,7 @@ pub(crate) fn serve() -> Result<()> {
     };
     send(io::stdout().lock(), &Reply::Ok(said(place)))?;
     ensure!(receive::<bool>(io::stdin().lock(), 16)?, "launch cancelled");
+    sweep(Path::new(PLACE));
     owner.run()
 }
 
@@ -523,6 +550,27 @@ mod tests {
         assert_eq!(fs::read_dir(&path)?.count(), 0);
         drop(replacement);
         assert!(!path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_killed_owner_left_goes_and_a_running_one_stays() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = |name: &str| tmp.path().join(name);
+        let running = SocketDir::claim(path("slc-tab-running"))?;
+        fs::create_dir(path("slc-tab-running/slc-browser-a"))?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path("slc-tab-killed"))?;
+        fs::create_dir_all(path("slc-tab-killed/slc-browser-b/Default"))?;
+        drop(UnixListener::bind(path("slc-tab-killed/control"))?);
+        fs::create_dir(path("other"))?;
+        std::os::unix::fs::symlink(path("other"), path("slc-tab-link"))?;
+        sweep(tmp.path());
+        assert!(path("slc-tab-running/slc-browser-a").exists());
+        assert!(!path("slc-tab-killed").exists());
+        assert!(path("other").exists() && path("slc-tab-link").exists());
+        drop(running);
         Ok(())
     }
 }

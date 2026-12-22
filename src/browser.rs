@@ -186,12 +186,15 @@ fn reply(stream: &UnixStream) -> Result<Answer> {
     receive::<Reply>(stream, 64 << 20)?.map_err(anyhow::Error::msg)
 }
 
+/// Where the folders of all owners are.
+const PLACE: &str = "/tmp";
+
 fn socket_dir(registration: &str) -> Result<PathBuf> {
     ensure!(
         registration.len() == 64 && registration.bytes().all(|c| c.is_ascii_hexdigit()),
         "invalid registration"
     );
-    Ok(Path::new("/tmp").join(format!("slc-tab-{registration}")))
+    Ok(Path::new(PLACE).join(format!("slc-tab-{registration}")))
 }
 
 fn private(meta: std::fs::Metadata) -> Result<()> {
@@ -473,7 +476,7 @@ impl Running {
 /// Every managed browser of this user and state directory.
 pub(crate) fn running(dir: &Path) -> Result<Vec<Running>> {
     let mut all = Vec::new();
-    for entry in std::fs::read_dir("/tmp")? {
+    for entry in std::fs::read_dir(PLACE)? {
         let name = entry?.file_name();
         let Some(key) = name.to_str().and_then(|n| n.strip_prefix("slc-tab-")) else {
             continue;

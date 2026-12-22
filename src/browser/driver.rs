@@ -563,7 +563,8 @@ impl Drop for Browser {
         if !matches!(self.child.try_wait(), Ok(None)) {
             return;
         }
-        let deadline = Instant::now() + Duration::from_millis(750);
+        // One that is killed leaves its folder of sockets behind.
+        let deadline = Instant::now() + Duration::from_secs(3);
         let _ = self.whole("Browser.close", json!({}), deadline);
         while Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
