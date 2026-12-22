@@ -65,7 +65,7 @@ fn run(args: &[OsString]) -> Result<()> {
                 notes.push("in use");
             }
             if !account.valid {
-                notes.push("login refused");
+                notes.push("login failed");
             }
             println!("Account     {}  {}", account.name, notes.join(", "));
         }

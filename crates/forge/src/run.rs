@@ -43,7 +43,7 @@ impl Programs {
             ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"),
             ("GH_SPINNER_DISABLED", "1"),
             ("GH_PAGER", "cat"),
-            ("NO_PROMPT", "1"),
+            ("GLAB_NO_PROMPT", "1"),
             ("GLAB_CHECK_UPDATE", "false"),
             ("NO_COLOR", "1"),
         ] {

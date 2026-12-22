@@ -1,6 +1,6 @@
 //! GitHub through `gh`.
 use crate::{
-    Answers, Client, Item, Problem, Reference, Want,
+    Answers, Client, Item, Kind, Problem, Reference, Want,
     change::{Change, Check, Checks, Outcome, Review, State},
     clock,
     issue::{Comment, Issue, Query, Which},
@@ -40,6 +40,9 @@ impl Client {
         let kind = self.repo.kind;
         let mut command = self.programs.command(kind);
         command.args(args);
+        if kind == Kind::GitLab {
+            command.env("GITLAB_HOST", &self.repo.host);
+        }
         let output =
             run::run(&mut command, run::REQUEST).map_err(|e| Problem::of_run(e, &self.repo))?;
         let parsed = serde_json::from_slice::<Value>(&output.stdout);
@@ -68,11 +71,20 @@ impl Client {
     }
 
     pub(crate) fn graphql(&self, query: String) -> Result<Value, Problem> {
-        let host = self.repo.host.clone();
-        let args = ["api", "graphql", "--hostname", &host, "-f"].map(str::to_owned);
-        let mut args = args.to_vec();
-        args.push(format!("query={query}"));
+        let mut args = self.api("graphql");
+        args.extend(["-f".into(), format!("query={query}")]);
         self.ask(&args, true)
+    }
+
+    /// The arguments for `place` on the host. glab refuses a host with a port
+    /// here and takes it only from the variable that `ask` sets.
+    pub(crate) fn api(&self, place: &str) -> Vec<String> {
+        let mut args = vec!["api".to_owned()];
+        if self.repo.kind == Kind::GitHub || !self.repo.host.contains(':') {
+            args.extend(["--hostname".into(), self.repo.host.clone()]);
+        }
+        args.push(place.to_owned());
+        args
     }
 
     /// `owner:"o",name:"r"` for a path.

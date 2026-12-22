@@ -98,6 +98,19 @@ pub enum Head {
 /// Hosts that answered to one of the programs.
 static SERVICES: LazyLock<Mutex<HashMap<String, Kind>>> = LazyLock::new(Default::default);
 
+/// Whether `auth status` lists an account. It fails without a network and when
+/// one of several logins is no longer valid, which says nothing about the host.
+fn knows(output: &run::Output) -> bool {
+    let said = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        output.stderr
+    );
+    let said = said.to_lowercase();
+    let listed = ["logged in to ", " log in to ", "api call failed"];
+    output.success || listed.iter().any(|words| said.contains(words))
+}
+
 /// Which service runs on `host`. A program that is logged in there knows.
 pub fn identify(host: &str, programs: &Programs) -> Result<Kind, Problem> {
     if let Some(kind) = Kind::of_host(host) {
@@ -113,7 +126,7 @@ pub fn identify(host: &str, programs: &Programs) -> Result<Kind, Problem> {
     for kind in [Kind::GitHub, Kind::GitLab] {
         let mut command = programs.command(kind);
         command.args(["auth", "status", "--hostname", &host]);
-        if run::run(&mut command, run::REQUEST).is_ok_and(|o| o.success) {
+        if run::run(&mut command, run::REQUEST).is_ok_and(|o| knows(&o)) {
             SERVICES.lock().unwrap().insert(host, kind);
             return Ok(kind);
         }

@@ -23,13 +23,8 @@ fn encode(text: &str) -> String {
 }
 
 fn rest(client: &Client, place: &str) -> Result<Value, Problem> {
-    let args = [
-        "api".to_owned(),
-        "--hostname".into(),
-        client.repo.host.clone(),
-        format!("projects/{}{place}", encode(&client.repo.path)),
-    ];
-    client.ask(&args, false)
+    let place = format!("projects/{}{place}", encode(&client.repo.path));
+    client.ask(&client.api(&place), false)
 }
 
 pub fn parent(client: &Client) -> Result<Option<String>, Problem> {
@@ -183,7 +178,7 @@ pub fn changes(client: &Client, wants: &[Want]) -> Result<Answers, Problem> {
     let client = client.clone().settle()?;
     let mut answers = Answers {
         changes: vec![vec![]; wants.len()],
-        remaining: None,
+        ..Answers::default()
     };
     let branches: Vec<&str> = wants
         .iter()

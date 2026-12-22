@@ -213,7 +213,9 @@ impl Problem {
         said.push_str(&String::from_utf8_lossy(
             &output.stdout[..output.stdout.len().min(4096)],
         ));
-        let low = said.to_lowercase();
+        // glab wraps its messages at the width of a terminal.
+        let words: Vec<_> = said.split_whitespace().collect();
+        let low = words.join(" ").to_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
         let (kind, host) = (repo.kind, repo.host.clone());
         if has(&["rate limit", "rate_limit", "http 429", "too many requests"]) {
@@ -293,12 +295,30 @@ impl Problem {
         ]) {
             return Self::Network { host };
         }
-        let first = output.stderr.lines().find(|line| !line.trim().is_empty());
-        let mut detail = text::line(first.unwrap_or("no message"));
+        let mut detail = text::line(&reason(&output.stderr));
         if let Some((cut, _)) = detail.char_indices().nth(300) {
             detail.truncate(cut);
         }
         Self::Other(format!("{} failed: {detail}", kind.tool()))
+    }
+}
+
+/// The line that says what went wrong. glab puts warnings about its own
+/// settings and a heading before it, and wraps it.
+fn reason(stderr: &str) -> String {
+    let mut lines = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("DEPRECATION WARNING"))
+        .skip_while(|l| l.is_empty());
+    match lines.next() {
+        None => "no message".into(),
+        Some("ERROR") => {
+            let message = lines.skip_while(|l| l.is_empty());
+            let message: Vec<_> = message.take_while(|l| !l.is_empty()).collect();
+            message.join(" ")
+        }
+        Some(line) => line.to_owned(),
     }
 }
 
@@ -435,6 +455,23 @@ mod tests {
         }
         let other = read(GitHub, 1, "\n\x1b[31mstrange\x1b[0m\nmore");
         assert_eq!(other.to_string(), "gh failed: [31mstrange[0m");
+        // As glab 1.138 prints it.
+        let said = |message: &str| {
+            format!(
+                "DEPRECATION WARNING: The environment variable NO_PROMPT has been \
+                 deprecated\n          \n   ERROR  \n          \n  {message}  \n\n"
+            )
+        };
+        let wrapped = said(
+            "Get \"https://example.org/api/v4\": dial tcp: lookup example.org: no \n  such host.",
+        );
+        assert_eq!(read(GitLab, 1, &wrapped).code(), "network");
+        let unknown = said(
+            "example.org has not been authenticated with glab; run `glab auth \n  login --hostname example.org`",
+        );
+        assert_eq!(read(GitLab, 1, &unknown).code(), "not_logged_in");
+        let other = read(GitLab, 1, &said("the server is on \n  fire."));
+        assert_eq!(other.to_string(), "glab failed: the server is on fire.");
     }
 
     #[test]

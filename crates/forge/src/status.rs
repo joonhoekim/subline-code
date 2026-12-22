@@ -36,7 +36,8 @@ fn accounts(said: &str) -> Vec<Account> {
             words.get(at + 1).map(|w| text::line(w))
         };
         let valid = line.contains("Logged in to ");
-        if valid || line.contains("Failed to log in to ") {
+        // "Failed to log in to" or "Timeout trying to log in to".
+        if valid || line.contains(" log in to ") {
             if let Some(name) = after("account").or_else(|| after("as")) {
                 found.push(Account {
                     name,
@@ -156,6 +157,8 @@ mod tests {
         let failed = "github.com\n  X Failed to log in to github.com account home (keyring)\n  \
                       - Active account: true\n  - The token in keyring is invalid.";
         assert_eq!(accounts(failed), [account("home", true, false)]);
+        let late = "github.com\n  X Timeout trying to log in to github.com account home (keyring)";
+        assert_eq!(accounts(late), [account("home", true, false)]);
         let glab = "gitlab.com\n  ✓ Logged in to gitlab.com as ann (/home/x/config.yml)\n  \
                     ✓ Token found: ****";
         assert_eq!(accounts(glab), [account("ann", true, true)]);

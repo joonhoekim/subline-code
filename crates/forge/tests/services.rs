@@ -426,6 +426,20 @@ fn gitlab_conversations_leave_out_what_the_system_wrote() {
 }
 
 #[test]
+fn gitlab_on_a_port_is_reached_through_the_variable() {
+    let fake = Fake::new();
+    // glab refuses --hostname with a port.
+    fake.script(
+        "glab",
+        "case \"$*\" in *--hostname*) echo 'error parsing --hostname: invalid hostname.' >&2; exit 1;; esac
+         [ \"$GITLAB_HOST\" = git.example.net:8443 ] && echo '[]'",
+    );
+    let mut client = fake.client(Kind::GitLab, "g/r");
+    client.repo.host = "git.example.net:8443".into();
+    assert_eq!(client.issues(&Query::default()).unwrap(), []);
+}
+
+#[test]
 fn a_fork_stands_for_its_parent_and_status_explains_a_wrong_account() {
     let fake = Fake::new();
     let root = tempfile::tempdir().unwrap();
@@ -472,7 +486,15 @@ fn a_private_host_is_recognised_by_the_program_that_is_logged_in() {
         "origin",
         "https://code.example.net/g/s/r.git",
     ]);
-    fake.script("glab", "exit 0");
+    // The real words of glab without a network, then of gh about a stranger.
+    fake.script(
+        "glab",
+        "echo '  x code.example.net: API call failed: dial tcp: no such host' >&2; exit 1",
+    );
+    fake.script(
+        "gh",
+        "echo 'You are not logged into any accounts on code.example.net' >&2; exit 1",
+    );
     let client = Client::open(root.path(), &fake.programs()).unwrap();
     assert_eq!(client.repo.kind, Kind::GitLab);
     assert_eq!(client.repo.to_string(), "code.example.net/g/s/r");
