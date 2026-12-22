@@ -72,6 +72,50 @@ fn each_problem_is_named_with_the_command_that_puts_it_right() {
 }
 
 #[test]
+fn a_hook_that_was_never_set_is_no_problem_and_a_broken_one_is() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = &temp.path().canonicalize().unwrap();
+    program(root, "claude", "echo 1");
+    let hook = |said: &str, to: &str| {
+        let script = format!(
+            "case \"$*\" in \"hook claude --check\") echo '{said}' {to}; exit 1 ;; *) exit 0 ;; esac"
+        );
+        program(root, "subline-terminal", &script);
+        named(&doctor(root).1, "Claude Code hook").clone()
+    };
+    for never in [
+        "/x: hook claude is not set (subline-terminal hook claude --install adds it)",
+        "/x: No such file or directory (os error 2): no hook is set (subline-terminal hook)",
+    ] {
+        let check = hook(never, "");
+        assert_eq!(check["state"], "note", "{check}");
+        assert_eq!(check["command"], "subline-terminal hook claude --install");
+    }
+    for (broken, to, text) in [
+        ("/x: hook claude is not set for A, B (y)", "", "2 events"),
+        (
+            "/x: hook claude is not set for A (y)\n/x: hook claude calls /old/subline-terminal, which is not there (y)",
+            "",
+            "Calls /old/subline-terminal, which is not there",
+        ),
+        (
+            "subline-terminal: /x: line 2: a : was expected",
+            ">&2",
+            "line 2",
+        ),
+        (
+            "/x: hook claude is set for every event\n/x: features.daemon_auto_start is not false: y",
+            "",
+            "daemon_auto_start",
+        ),
+    ] {
+        let check = hook(broken, to);
+        assert_eq!(check["state"], "problem", "{check}");
+        assert!(check["text"].as_str().unwrap().contains(text), "{check}");
+    }
+}
+
+#[test]
 fn a_skill_from_another_version_is_named_and_replaced_on_request() {
     let temp = tempfile::tempdir().unwrap();
     let root = &temp.path().canonicalize().unwrap();

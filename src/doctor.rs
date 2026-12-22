@@ -218,6 +218,41 @@ fn agent(agent: &catalog::Agent) -> Vec<Check> {
     checks
 }
 
+/// What is wrong with a hook that is not all there. One that was never set is
+/// a choice, and one that no longer works is a problem.
+fn lacking(out: &Output) -> (State, String) {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let never = [" is not set (", ": no hook is set ("];
+    if text.lines().any(|l| never.iter().any(|n| l.contains(n))) {
+        let text = "Not set, so what it does is only guessed";
+        return (State::Note, text.into());
+    }
+    // `PATH: hook NAME calls PROGRAM, which is not there (what to run)`
+    let stray = text.lines().find_map(|l| l.split_once(" calls "));
+    if let Some((_, rest)) = stray {
+        let what = rest.split(" (").next().unwrap_or(rest);
+        return (State::Bad, format!("Calls {}", sessions::clean(what)));
+    }
+    // `PATH: hook NAME is not set for A, B (what to run)`
+    let missing = text.lines().find_map(|l| {
+        let (_, events) = l.split_once(" is not set for ")?;
+        Some(events.split(" (").next()?.split(", ").count())
+    });
+    let text = match missing {
+        Some(1) => "Not set for 1 event, so what it does is partly guessed".into(),
+        Some(n) => format!("Not set for {n} events, so what it does is partly guessed"),
+        None => {
+            // The lines before it can say what is right.
+            let line = text
+                .lines()
+                .rfind(|l| !l.contains(" is set for every event"));
+            let line = line.map_or_else(|| first_line(out), sessions::clean);
+            format!("Does not work · {line}")
+        }
+    };
+    (State::Bad, text)
+}
+
 fn hook(id: &str, name: &str) -> Option<Check> {
     let out = match ask(&format!("{TERMINAL} hook {id} --check")) {
         Err(Failure::Missing) => return None,
@@ -241,19 +276,13 @@ fn hook(id: &str, name: &str) -> Option<Check> {
         Some(0) => check(State::Good, "Set. Its sessions show what it does")
             .offers(change("Remove", "--remove")),
         Some(1) => {
-            let line = String::from_utf8_lossy(&out.stdout);
-            // `PATH: hook NAME is not set for A, B (what to run)`
-            let missing = line.lines().find_map(|l| {
-                let (_, events) = l.split_once(" is not set for ")?;
-                Some(events.split(" (").next()?.split(", ").count())
-            });
-            let what = match missing {
-                None => "Not set".into(),
-                Some(1) => "Not set for 1 event".into(),
-                Some(n) => format!("Not set for {n} events"),
-            };
-            let text = format!("{what}, so what it does is only guessed");
-            check(State::Bad, &text)
+            let (state, text) = lacking(&out);
+            let check = check(state, &text);
+            // Settings that cannot be read are the user's to put right.
+            if out.stdout.is_empty() {
+                return Some(check);
+            }
+            check
                 .with(format!("{TERMINAL} hook {id} --install"))
                 .offers(change("Install", "--install"))
         }
@@ -336,6 +365,13 @@ fn terminal_skill() -> Vec<Check> {
                     State::Good,
                     format!("As in its version · {at}"),
                 );
+            }
+            if let Some((_, link)) = line.split_once("is a link to ") {
+                let text = format!(
+                    "Differs, and is a link · {at} leads to {}",
+                    sessions::clean(link)
+                );
+                return Check::new(SKILLS, TERMINAL, State::Note, text);
             }
             let update = format!("{TERMINAL} skill update");
             let text = format!("Differs from its version's · {at}");
