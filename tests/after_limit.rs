@@ -103,3 +103,21 @@ fn nothing_goes_in_before_the_reset_or_once_it_is_not_wanted() {
     end(root);
     until(|| state(root).is_empty());
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_daemon_that_restarts_meanwhile_gets_the_line_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = &temp.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    // Due a few seconds from now, five minutes after the reset.
+    limited(root, now() - 295);
+    ok(root, &["continue", "on", "work"]);
+    assert!(state(root).contains("continues"));
+    hot_restart(root);
+    until(|| state(root).contains("continued"));
+    let lock = fs::File::open(root.join("state/after-limit/helper.lock")).unwrap();
+    until(|| lock.try_lock().is_ok());
+    assert_eq!(typed(root, "a").len(), 1);
+    end(root);
+}
