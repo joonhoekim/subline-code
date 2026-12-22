@@ -19,7 +19,7 @@ fn url(item: &InboxItem) -> Result<&str> {
     Ok(url)
 }
 
-pub(super) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
+pub(crate) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
     let open = options.flag("--open");
     let screenshot = options.take("--screenshot")?;
     ensure!(

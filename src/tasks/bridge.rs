@@ -97,7 +97,7 @@ impl Bridge {
     }
 }
 
-pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
+pub(crate) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
     let stream = UnixStream::connect(path).context("worker supervisor unavailable")?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut bytes = Vec::new();
@@ -130,7 +130,7 @@ pub(super) fn connect(path: &str) -> Result<(PathBuf, Binding)> {
     ))
 }
 
-pub(super) fn prefix(path: &Path) -> Result<String> {
+pub(crate) fn prefix(path: &Path) -> Result<String> {
     let exe = env::current_exe()?;
     let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\"'\"'"));
     Ok(format!("{} --via {}", quote(&exe), quote(path)))

@@ -119,7 +119,7 @@ fn current(db: &Store, worker: &Worker<'_>) -> Result<Run> {
         .context("run replaced")
 }
 
-pub(super) fn command(
+pub(crate) fn command(
     dir: &Path,
     db: &Store,
     binding: &super::Binding,
@@ -158,7 +158,7 @@ pub(super) fn command(
     Ok(())
 }
 
-pub(super) fn finish(
+pub(crate) fn finish(
     db: &mut Store,
     worker: &Worker<'_>,
     result: &str,
@@ -182,7 +182,7 @@ pub(super) fn finish(
     submitted
 }
 
-pub(super) fn review(db: &Store, id: i64, instance: &str, screenshot: Option<&str>) -> Result<()> {
+pub(crate) fn review(db: &Store, id: i64, instance: &str, screenshot: Option<&str>) -> Result<()> {
     let task = db.task_for_run(id)?;
     let run = task
         .runs
@@ -204,4 +204,4 @@ pub(super) fn review(db: &Store, id: i64, instance: &str, screenshot: Option<&st
     Ok(())
 }
 
-pub(super) use owner::serve;
+pub(crate) use owner::serve;

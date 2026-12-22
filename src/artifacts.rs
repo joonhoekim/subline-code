@@ -1,29 +1,16 @@
-use crate::{cli, projects::Tree, sessions::clean, tasks};
+use crate::{cli::artifact::HELP, projects::Tree, sessions::clean, tasks};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     env,
     ffi::OsString,
     fs::OpenOptions,
-    io::{self, IsTerminal, Read, Write},
+    io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     process::{Command, Stdio},
 };
 use subline_core::artifacts::{Entry, Library, New};
-
-const HELP: &str = "Usage: slc artifact save FILE [--kind html|png|text|json] [--title TEXT] [--note TEXT] [--parent ID]
-       slc artifact list [QUERY]
-       slc artifact show ID
-       slc artifact read ID
-       slc artifact open ID
-       slc artifact ask ID [--timeout SECONDS] [--inline]
-       slc artifact remove ID --yes
-
-Use - for stdin. Saves accept up to 8 MiB. List searches titles and notes in
-this project. Read writes original bytes. Open displays a snapshot. Ask opens
-saved HTML and returns the submitted JSON, saving it as a child artifact.
-SUBLINE_CODE_ARTIFACT_BYTES sets the total storage quota in bytes.";
 
 pub fn library() -> Result<Library> {
     let mut lib = Library::open(&tasks::state_dir()?.join("artifacts"))?;
@@ -38,7 +25,7 @@ pub fn library() -> Result<Library> {
     Ok(lib)
 }
 
-fn metadata(e: &Entry) -> Value {
+pub(crate) fn metadata(e: &Entry) -> Value {
     json!({
         "id": e.id, "parent": e.parent, "sha256": e.sha256, "size": e.size,
         "title": e.title, "kind": e.kind, "note": e.note, "created": e.created,
@@ -116,7 +103,7 @@ fn check_png(bytes: &[u8]) -> Result<()> {
     bail!("incomplete PNG")
 }
 
-fn validate(kind: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate(kind: &str, bytes: &[u8]) -> Result<()> {
     match kind {
         "png" => check_png(bytes)?,
         "json" => {
@@ -132,7 +119,7 @@ fn validate(kind: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn save(
+pub(crate) fn save(
     lib: &mut Library,
     tree: &Tree,
     kind: &str,
@@ -169,11 +156,11 @@ fn save(
     )
 }
 
-fn string(arg: &OsString) -> Result<&str> {
+pub(crate) fn string(arg: &OsString) -> Result<&str> {
     arg.to_str().context("expected UTF-8 argument")
 }
 
-fn id(arg: &OsString) -> Result<i64> {
+pub(crate) fn id(arg: &OsString) -> Result<i64> {
     string(arg)?
         .parse()
         .ok()
@@ -237,7 +224,7 @@ pub fn viewer() -> Command {
     Command::new(bin)
 }
 
-fn terminal(entry: &Entry, bytes: &[u8], ask: Option<&[OsString]>) -> Result<Vec<u8>> {
+pub(crate) fn terminal(entry: &Entry, bytes: &[u8], ask: Option<&[OsString]>) -> Result<Vec<u8>> {
     let mut command = viewer();
     if entry.kind == "png" {
         command.arg("image");
@@ -287,11 +274,11 @@ fn terminal(entry: &Entry, bytes: &[u8], ask: Option<&[OsString]>) -> Result<Vec
     Ok(reply?.unwrap_or_default())
 }
 
-fn printable(c: char) -> bool {
+pub(crate) fn printable(c: char) -> bool {
     !c.is_control() || matches!(c, '\n' | '\t')
 }
 
-fn output(bytes: &[u8], tty: bool, mut out: impl Write) -> Result<()> {
+pub(crate) fn output(bytes: &[u8], tty: bool, mut out: impl Write) -> Result<()> {
     if tty {
         ensure!(
             std::str::from_utf8(bytes).is_ok_and(|s| s.chars().all(printable)),
@@ -299,60 +286,6 @@ fn output(bytes: &[u8], tty: bool, mut out: impl Write) -> Result<()> {
         );
     }
     out.write_all(bytes)?;
-    Ok(())
-}
-
-pub fn run(args: &[OsString]) -> Result<()> {
-    if args.is_empty() || args.iter().take(2).any(|s| s == "--help" || s == "-h") {
-        println!("{HELP}");
-        return Ok(());
-    }
-    let (active, trees) = cli::discover(Path::new("."))?;
-    let tree = &trees[active];
-    let project = &tree.project;
-    let mut lib = library()?;
-    match args {
-        [cmd, file, rest @ ..] if cmd == "save" => println!(
-            "{}",
-            metadata(&import(&mut lib, tree, Path::new(file), rest)?)
-        ),
-        [cmd, rest @ ..] if cmd == "list" && rest.len() <= 1 => {
-            let query = rest.first().map(string).transpose()?.unwrap_or("");
-            let entries = lib.list(project, query, usize::MAX)?;
-            println!("{}", Value::Array(entries.iter().map(metadata).collect()));
-        }
-        [cmd, key] if cmd == "show" => println!("{}", metadata(&lib.get(project, id(key)?)?)),
-        [cmd, key, yes] if cmd == "remove" && yes == "--yes" => lib.remove(project, id(key)?)?,
-        [cmd, key] if cmd == "read" => output(
-            &lib.read(project, id(key)?)?,
-            io::stdout().is_terminal(),
-            io::stdout().lock(),
-        )?,
-        [cmd, key, rest @ ..] if cmd == "ask" || (cmd == "open" && rest.is_empty()) => {
-            let entry = lib.get(project, id(key)?)?;
-            let bytes = lib.read(project, entry.id)?;
-            validate(&entry.kind, &bytes)?;
-            if cmd == "ask" {
-                ensure!(entry.kind == "html", "ask requires an HTML artifact");
-                let reply = terminal(&entry, &bytes, Some(rest))?;
-                validate("json", &reply)?;
-                let title = format!("Response to {}", entry.title);
-                if let Err(err) = save(&mut lib, tree, "json", &title, "", Some(entry.id), &reply) {
-                    eprintln!("Warning: response was not saved: {err:#}");
-                }
-                io::stdout().write_all(&reply)?;
-            } else if matches!(entry.kind.as_str(), "html" | "png") {
-                terminal(&entry, &bytes, None)?;
-            } else {
-                let text: String = std::str::from_utf8(&bytes)?
-                    .chars()
-                    .filter(|&c| printable(c))
-                    .collect();
-                io::stdout().write_all(text.as_bytes())?;
-            }
-        }
-        _ => bail!(HELP),
-    }
     Ok(())
 }
 

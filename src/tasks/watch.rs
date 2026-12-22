@@ -8,7 +8,7 @@ use std::{
 };
 use subline_core::{Store, events::Event};
 
-pub(super) fn run(db: &Store, mut options: Options) -> Result<()> {
+pub(crate) fn run(db: &Store, mut options: Options) -> Result<()> {
     let after = options.take("--after")?;
     let timeout = Duration::from_secs(
         options
