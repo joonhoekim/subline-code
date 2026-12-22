@@ -2,6 +2,7 @@
 //! on the input thread and never remove a lock another command holds.
 use super::{Checkout, Key, Report, checkout};
 use std::{
+    collections::HashSet,
     io::{self, Write},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -59,7 +60,17 @@ impl Report {
     }
 
     /// The checkouts that hold these entries, with paths relative to each.
-    pub fn split(&self, folder: &Path, keys: Vec<Key>) -> Vec<(Repo, Vec<Key>)> {
+    pub fn split(&self, folder: &Path, mut keys: Vec<Key>) -> Vec<(Repo, Vec<Key>)> {
+        // A rename is one row here and two paths in the index.
+        let named: HashSet<_> = keys.iter().collect();
+        let renamed = self.items.iter().filter(|c| c.from.is_some());
+        let chosen: Vec<_> = renamed.filter(|c| named.contains(&c.key)).collect();
+        keys.extend(chosen.into_iter().filter_map(|c| {
+            Some(Key {
+                path: c.from.clone()?,
+                kind: c.key.kind,
+            })
+        }));
         if self.groups.is_empty() {
             return vec![(self.repo(folder, None), keys)];
         }
@@ -159,10 +170,15 @@ fn finish(mut command: Command, input: Option<&[u8]>) -> io::Result<Output> {
 }
 
 pub fn read(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    read_with(root, args, None)
+}
+
+/// Like `read`, for a command that takes its arguments from a list.
+pub fn read_with(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let mut command = command(root);
     command.args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
     command.args(args);
-    let out = finish(command, None).map_err(|e| format!("Could not run git: {e}"))?;
+    let out = finish(command, input).map_err(|e| format!("Could not run git: {e}"))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {

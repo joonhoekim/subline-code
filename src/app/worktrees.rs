@@ -124,6 +124,9 @@ impl WorktreeAction {
                 {
                     return Err("A commit runs in this worktree. Wait for it or cancel it".into());
                 }
+                if app.branches.runs(&tree.root) {
+                    return Err("Git is running in this worktree. Wait for it or cancel it".into());
+                }
                 let dialog = remove::dialog::Dialog::new(tree, app.stores.clone());
                 app.overlay.open(dialog);
             }

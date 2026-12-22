@@ -130,7 +130,7 @@ fn step(app: &App, delta: i32) -> Action {
         return Action::View(ViewAction::Move(delta));
     }
     let page = app.trees.get(app.selected).and_then(Worktree::page);
-    if let Some(action) = page.and_then(|page| page.step(delta)) {
+    if let Some(action) = page.and_then(|page| page.step(app, delta)) {
         return action;
     }
     let next = app.selected.saturating_add_signed(delta as isize);
@@ -251,9 +251,10 @@ impl App {
             }
             Panel::Changes => {
                 let i = row.unwrap_or(w.change);
-                if let Some(line) = w.change_rows().selected(i)
-                    && w.change_rows().lines[line].folded
-                {
+                let Some(line) = w.change_rows().selected(i) else {
+                    return Ok(());
+                };
+                if w.change_rows().lines[line].folded {
                     w.toggle_changes(line);
                     w.change_view.follow();
                     return Ok(());

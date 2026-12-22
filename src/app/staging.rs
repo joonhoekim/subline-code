@@ -154,7 +154,7 @@ impl Staging {
         self.notice.as_ref().filter(|n| n.folder == folder)
     }
 
-    fn send(&mut self, folder: PathBuf, request: Request) {
+    pub fn send(&mut self, folder: PathBuf, request: Request) {
         self.notice = None;
         self.waiting.push((request.verb, request.count()));
         let trash = self.trash.clone();
@@ -236,17 +236,22 @@ impl App {
         Some(item.key.clone())
     }
 
-    /// The marked files that the list still has. A refresh or another program
-    /// may have taken some away.
+    /// The marked files that the list still shows. A refresh, another program
+    /// or the filter may have taken some away, and no action may reach a file
+    /// that is out of sight.
     pub fn marks(&self) -> Vec<changes::Key> {
         if self.trees.is_empty() || self.staging.marked_in != self.current().tree.root {
             return vec![];
         }
-        let items = self.current().changes.items.iter();
+        if self.staging.marks.is_empty() {
+            return vec![];
+        }
+        let w = self.current();
+        let rows = w.change_rows();
+        let items = w.changes.items.iter().enumerate();
         items
-            .map(|c| &c.key)
-            .filter(|key| self.staging.marks.contains(key))
-            .cloned()
+            .filter(|(i, c)| self.staging.marks.contains(&c.key) && rows.selected(*i).is_some())
+            .map(|(_, c)| c.key.clone())
             .collect()
     }
 
@@ -386,7 +391,7 @@ impl App {
         let trash = self.staging.trash.is_some();
         // A section can have thousands of files.
         let status: HashMap<_, _> = (w.changes.items.iter())
-            .map(|c| (&c.key, c.status.as_str()))
+            .map(|c| (&c.key, (c.status.as_str(), &c.from)))
             .collect();
         let restores = |path: &Path| {
             let (path, kind) = (path.to_owned(), Kind::Staged);
@@ -396,12 +401,17 @@ impl App {
         let items = keys
             .iter()
             .map(|key| {
-                let status = status.get(key).copied().unwrap_or_default();
-                let name = key.path.to_string_lossy();
+                let (status, from) = status.get(key).copied().unwrap_or(("", &None));
+                let mut name = key.path.to_string_lossy().into_owned();
+                if let Some(from) = from {
+                    // Both names change on disk.
+                    name = format!("{} → {name}", from.to_string_lossy());
+                }
                 lost |= status != "D";
                 let what = match status {
                     "??" | "A" => "new",
                     "D" => "deleted",
+                    "R" => "renamed",
                     _ if restores(&key.path) => "back to staged",
                     _ => "edited",
                 };
@@ -558,15 +568,15 @@ impl Worktree {
             None => all,
         };
         if let Node::Repo(_) = row.node {
-            return self.changes.items[range]
-                .iter()
-                .map(|c| c.key.clone())
+            return range
+                .filter(|&i| rows.selected(i).is_some())
+                .map(|i| self.changes.items[i].key.clone())
                 .collect();
         }
         let own = &self.changes.items[row.index].key;
-        self.changes.items[range]
-            .iter()
-            .map(|c| &c.key)
+        let shown = range.filter(|&i| rows.selected(i).is_some());
+        shown
+            .map(|i| &self.changes.items[i].key)
             .filter(|key| match &row.node {
                 Node::File => *key == own,
                 Node::Directory(dir) => key.kind == own.kind && key.path.starts_with(dir),

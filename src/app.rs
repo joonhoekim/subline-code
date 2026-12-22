@@ -3,12 +3,15 @@
 pub mod agents;
 pub mod automations;
 pub mod before;
+pub mod blame;
+pub mod branch;
 mod changes;
 pub mod commands;
 pub mod commit;
 pub mod decisions;
 pub mod files;
 pub mod forge;
+pub mod history;
 pub mod incoming;
 mod input;
 pub mod links;
@@ -30,12 +33,15 @@ pub mod worktrees;
 pub use crate::jump::JumpAction;
 pub use agents::AgentAction;
 pub use before::BeforeAction;
+pub use blame::BlameAction;
+pub use branch::BranchAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use decisions::DecisionAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
+pub use history::HistoryAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
@@ -56,8 +62,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, commit, files, forge, projects, quick, resources, review,
-        search, selection, sessions, tabs, tools, transcript, view, worktrees,
+        agents, automations, before, blame, branch, commit, files, forge, history, projects, quick,
+        resources, review, search, selection, sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -98,7 +104,10 @@ pub enum Action {
     Selection(SelectionAction),
     Staging(StagingAction),
     Commit(CommitAction),
+    Branch(BranchAction),
     Search(SearchAction),
+    History(HistoryAction),
+    Blame(BlameAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -140,6 +149,7 @@ impl Action {
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
             Action::Commit(a) => a.keeps_terminal(),
+            Action::Branch(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Incoming(a) => a == IncomingAction::Dismiss,
@@ -219,6 +229,7 @@ pub struct App {
     pub sent_to: Option<String>,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
+    pub branches: branch::Branches,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -299,6 +310,7 @@ impl App {
             sent_to: None,
             staging: Default::default(),
             commits: Default::default(),
+            branches: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -339,7 +351,10 @@ impl App {
             Action::Selection(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
+            Action::Branch(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
+            Action::History(a) => a.run(self)?,
+            Action::Blame(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -381,10 +396,11 @@ impl App {
             || crate::sync::reads(self)
             || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+            || self.reads_past()
     }
 
     pub fn tick(&mut self) -> bool {
-        let searched = self.poll_search();
+        let searched = self.poll_search() | self.poll_histories() | self.poll_blames();
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
@@ -394,6 +410,7 @@ impl App {
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()
+            || self.poll_branches()
             || self.poll_resources()
             || self.poll_overlay()
             || !self.trees.is_empty()

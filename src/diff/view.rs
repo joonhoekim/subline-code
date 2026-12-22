@@ -9,17 +9,35 @@ use crate::{
     changes::{
         follow,
         load::MISSING,
-        patch::{Change, File},
+        patch::{
+            Change, File, Line,
+            shape::{Shape, Unfolded},
+        },
     },
     notes::{Book, Place, Side},
 };
 use std::{
     cell::{Cell, Ref, RefCell},
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+/// Lines that one step unfolds.
+pub const STEP: u32 = 20;
+/// A gap of this size opens as a whole.
+pub const SMALL: u32 = 30;
+
+/// Which of the unchanged lines above a hunk to show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    /// The lines next to this hunk.
+    Up,
+    /// The lines next to the hunk before.
+    Down,
+    All,
+}
 
 /// What the rows were built from.
 #[derive(Default)]
@@ -36,6 +54,7 @@ pub struct View {
     document: Option<Document>,
     error: Option<String>,
     folded: HashSet<PathBuf>,
+    unfolded: BTreeMap<PathBuf, Unfolded>,
     /// Folded because they are marked as viewed.
     viewed: HashSet<PathBuf>,
     /// The place in the first visible row and the rows of it above the pane.
@@ -58,6 +77,7 @@ impl View {
             document: None,
             error: None,
             folded: HashSet::new(),
+            unfolded: BTreeMap::new(),
             viewed: HashSet::new(),
             top: Cell::new((Spot::File(0), 0)),
             cursor: Cell::new(Spot::File(0)),
@@ -79,6 +99,52 @@ impl View {
 
     pub fn error(&self) -> Option<&String> {
         self.error.as_ref()
+    }
+
+    /// How the text should be read, also when it is not there yet.
+    pub fn shape(&self, hide_space: bool) -> Shape {
+        Shape {
+            hide_space,
+            unfolded: self.unfolded.clone(),
+        }
+    }
+
+    /// Ask for unchanged lines above a hunk, or below the last one with the
+    /// number that follows it. The next read brings them.
+    pub fn unfold(&mut self, file: usize, hunk: usize, reach: Reach) {
+        let Some(f) = self.document.as_ref().and_then(|d| d.files().get(file)) else {
+            return;
+        };
+        let from = end_before(f, hunk);
+        let to = f.hunks.get(hunk).map_or(u32::MAX, |h| h.span().start);
+        let range = match reach {
+            _ if to.saturating_sub(from) <= SMALL => from..to,
+            Reach::All => from..to,
+            Reach::Up => to.saturating_sub(STEP)..to,
+            Reach::Down => from..from.saturating_add(STEP),
+        };
+        let shown = self.unfolded.entry(f.path.clone());
+        match shown.or_insert(Unfolded::Lines(vec![])) {
+            Unfolded::All => {}
+            Unfolded::Lines(ranges) => ranges.push(range),
+        }
+    }
+
+    /// Show a whole file, or only its changes again.
+    pub fn toggle_whole(&mut self, file: usize) {
+        let Some(f) = self.document.as_ref().and_then(|d| d.files().get(file)) else {
+            return;
+        };
+        if self.unfolded.get(&f.path) == Some(&Unfolded::All) {
+            self.unfolded.remove(&f.path);
+        } else if f.unfolds() {
+            self.unfolded.insert(f.path.clone(), Unfolded::All);
+        }
+    }
+
+    pub fn is_whole(&self, file: usize) -> bool {
+        let file = self.document.as_ref().and_then(|d| d.files().get(file));
+        file.is_some_and(|f| self.unfolded.get(&f.path) == Some(&Unfolded::All))
     }
 
     pub fn raw(&self) -> Option<u64> {
@@ -617,7 +683,7 @@ impl View {
             .filter(|&l| f.lines[l].change != side.hides())
             .collect();
         let first = shown.iter().position(|l| *l == lines[0])?;
-        let text: Vec<_> = shown.iter().map(|&l| f.lines[l].code()).collect();
+        let text: Vec<_> = shown.iter().map(|&l| f.lines[l].on(side)).collect();
         let path = match (side, &f.from) {
             (Side::Old, Some(from)) => from,
             _ => &f.path,
@@ -667,7 +733,12 @@ impl Carry<'_> {
         let there = &new.files()[to];
         let mut line = |l: usize| {
             if from.hash == there.hash {
-                return Some(l);
+                // The same changes, perhaps with other lines around them.
+                return if from.hunks == there.hunks {
+                    Some(l)
+                } else {
+                    same_number(from, there, l)
+                };
             }
             if self.file.as_ref().is_none_or(|(f, ..)| *f != file) {
                 let before = from.lines.iter().map(|l| &*l.text).collect();
@@ -679,6 +750,12 @@ impl Carry<'_> {
         };
         match spot {
             Spot::Line(_, l) => line(l).map_or(Spot::File(to), |l| Spot::Line(to, l)),
+            // Where a gap was, its first line is news.
+            Spot::Hunk(_, h) if opened(from, there, h) => Spot::Line(to, after(from, there, h)),
+            Spot::Below(_) if opened(from, there, from.hunks.len()) => {
+                Spot::Line(to, after(from, there, from.hunks.len()))
+            }
+            Spot::Below(_) => Spot::Below(to),
             Spot::Hunk(_, h) => {
                 let first = from.hunks.get(h).map_or(0, |h| h.lines.start);
                 line(first)
@@ -690,4 +767,51 @@ impl Carry<'_> {
             Spot::File(_) | Spot::End => Spot::File(to),
         }
     }
+}
+
+/// The line with the same number in another view of the same changes, or the
+/// next one that is still shown.
+fn same_number(from: &File, there: &File, line: usize) -> Option<usize> {
+    let line = from.lines.get(line)?;
+    let number = |l: &Line| if line.old.is_some() { l.old } else { l.new };
+    let wanted = number(line);
+    let found = there
+        .lines
+        .iter()
+        .position(|l| number(l) >= wanted && number(l).is_some());
+    found.or(there.lines.len().checked_sub(1))
+}
+
+/// One past the last old line of the hunk before this one.
+fn end_before(file: &File, hunk: usize) -> u32 {
+    let before = hunk.checked_sub(1).and_then(|h| file.hunks.get(h));
+    before.map_or(1, |h| h.span().end)
+}
+
+/// Whether a refresh showed all lines above a hunk, or any below the last.
+fn opened(from: &File, there: &File, hunk: usize) -> bool {
+    if from.hash != there.hash {
+        return false;
+    }
+    match from.hunks.get(hunk) {
+        Some(h) => {
+            let (start, end) = (h.span().start, end_before(from, hunk));
+            let mut now = there.hunks.iter().map(|h| h.span());
+            from.above(hunk) > 0 && now.any(|h| h.contains(&start) && h.start <= end)
+        }
+        None => {
+            let end = |f: &File| f.hunks.last().map(|h| h.span().end);
+            end(there) > end(from)
+        }
+    }
+}
+
+/// The first line behind the hunk before this one.
+fn after(from: &File, there: &File, hunk: usize) -> usize {
+    let end = end_before(from, hunk);
+    let found = there
+        .lines
+        .iter()
+        .position(|l| l.old.is_some_and(|n| n >= end));
+    found.unwrap_or(there.lines.len().saturating_sub(1))
 }

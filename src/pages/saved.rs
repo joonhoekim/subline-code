@@ -23,6 +23,8 @@ pub enum Saved {
     Pull {},
     /// The folder of the checkout, or empty for the worktree itself.
     Commit(PathBuf),
+    History(PathBuf),
+    Branch(PathBuf),
     /// A kind this version does not have, retired or newer. It is kept as it
     /// was for worktrees that are not listed now.
     #[serde(untagged)]
@@ -42,10 +44,12 @@ enum Known {
     Issue { number: u64 },
     Pull {},
     Commit(PathBuf),
+    Branch(PathBuf),
+    History(PathBuf),
 }
 
-const KNOWN: [&str; 8] = [
-    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Commit",
+const KNOWN: [&str; 10] = [
+    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Commit", "Branch", "History",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -69,6 +73,8 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Issue { number } => Self::Issue { number },
                 Known::Pull {} => Self::Pull {},
                 Known::Commit(dir) => Self::Commit(dir),
+                Known::History(dir) => Self::History(dir),
+                Known::Branch(dir) => Self::Branch(dir),
             },
         )
     }
@@ -88,6 +94,8 @@ mod tests {
         for text in [
             r#"{"File":"src/a.rs"}"#,
             r#"{"Commit":""}"#,
+            r#"{"History":"sub"}"#,
+            r#"{"Branch":"a"}"#,
             r#"{"Diff":{"path":"a","section":"Staged"}}"#,
             r#"{"Review":{"dir":"","set":"Branch"}}"#,
             r#"{"Review":{"dir":"a","set":{"Commit":"0123abcd"}}}"#,

@@ -563,3 +563,30 @@ fn a_command_waits_for_a_writer_that_a_view_does_not() {
         assert_eq!(command.join().unwrap().unwrap(), id);
     });
 }
+
+#[test]
+fn marking_instructions_as_read_waits_for_another_command_that_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("state");
+    let mut db = Store::open(&dir).unwrap();
+    let task = new_task(&mut db, tmp.path(), "told");
+    let (id, token) = run(&mut db, task, "start", "1");
+    db.tell(id, "Check small windows", "tell").unwrap();
+    let writer = rusqlite::Connection::open(dir.join("tasks.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let worker = Worker {
+        run: id,
+        session: "1",
+        token: &token,
+    };
+    thread::scope(|s| {
+        let read = s.spawn(|| {
+            let messages = db.unread(&worker)?;
+            db.read(&worker, &messages)?;
+            db.unread(&worker)
+        });
+        thread::sleep(std::time::Duration::from_millis(300));
+        writer.execute_batch("COMMIT").unwrap();
+        assert_eq!(read.join().unwrap().unwrap(), []);
+    });
+}

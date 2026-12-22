@@ -2,6 +2,7 @@
 //! screen before Git starts. Git reads the index again after its hooks, so
 //! the commit is compared once more when it is made.
 use super::{
+    child,
     output::Output,
     repo::{self, Repo},
 };
@@ -10,17 +11,16 @@ use std::{
     ffi::OsStr,
     fs::File,
     hash::{Hash, Hasher},
-    io::{self, Read, Write},
+    io::Read,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -330,33 +330,8 @@ fn commit(order: &Order, stop: &AtomicBool, output: &Arc<Mutex<Output>>) -> Resu
     if order.amend {
         command.arg("--amend");
     }
-    let failed = |e: io::Error| format!("Could not run git: {e}");
-    let (mut reader, writer) = io::pipe().map_err(failed)?;
-    command
-        .stdin(Stdio::piped())
-        .stdout(writer.try_clone().map_err(failed)?)
-        .stderr(writer);
-    let mut child = command.spawn().map_err(failed)?;
-    // The parent's copies of the pipe would keep the reader waiting.
-    drop(command);
-    if let Some(mut stdin) = child.stdin.take() {
-        // Git reads it after the first hook, so a long message has to wait. A
-        // failure shows in what Git prints.
-        let message = order.message.clone();
-        thread::spawn(move || drop(stdin.write_all(message.as_bytes())));
-    }
-    let (closed, drained) = mpsc::channel::<()>();
-    let sink = output.clone();
-    thread::spawn(move || {
-        let _closed = closed;
-        let mut buffer = [0; 8192];
-        while let Ok(n @ 1..) = reader.read(&mut buffer) {
-            sink.lock().unwrap().push(&buffer[..n]);
-        }
-    });
-    let status = wait(&mut child, stop).map_err(failed)?;
-    // A program a hook left behind can hold the pipe open for ever.
-    let _ = drained.recv_timeout(Duration::from_secs(1));
+    let status = child::run(command, Some(order.message.clone()), stop, output)
+        .map_err(|e| format!("Could not run git: {e}"))?;
 
     let commit = made(&root)?;
     let moved = commit.as_ref().map(|c| &c.id) != shown.head.as_ref();
@@ -457,49 +432,6 @@ fn recorded(root: &Path, before: Option<&str>, commit: &str) -> Result<Vec<Stage
     args.extend(RAW);
     args.extend([before, commit]);
     Ok(staged(&repo::read(root, &args)?)?.0)
-}
-
-/// Stopping asks Git and its hooks to end, then ends what is left of them.
-/// Git removes its locks when it is asked.
-fn wait(child: &mut Child, stop: &AtomicBool) -> io::Result<std::process::ExitStatus> {
-    let group = child.id() as nix::libc::pid_t;
-    // SAFETY: a signal to the group this child leads. It is not reaped yet, so
-    // no other process can have its number.
-    let signal = |kind| unsafe { nix::libc::killpg(group, kind) };
-    let mut asked: Option<Instant> = None;
-    loop {
-        let ended = exited(group)?;
-        match asked {
-            None if stop.load(Ordering::Relaxed) && !ended => {
-                signal(nix::libc::SIGTERM);
-                asked = Some(Instant::now());
-            }
-            Some(at) => {
-                let grace = Duration::from_millis(if ended { 1000 } else { 5000 });
-                if at.elapsed() >= grace {
-                    signal(nix::libc::SIGKILL);
-                    return child.wait();
-                }
-            }
-            None if ended => return child.wait(),
-            None => {}
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Whether the child ended, without reaping it.
-fn exited(pid: nix::libc::pid_t) -> io::Result<bool> {
-    use nix::libc::{P_PID, WEXITED, WNOHANG, WNOWAIT, siginfo_t, waitid};
-    // SAFETY: waitid fills the zeroed structure, which stays zero while the
-    // child runs.
-    unsafe {
-        let mut info: siginfo_t = std::mem::zeroed();
-        if waitid(P_PID, pid as _, &mut info, WEXITED | WNOHANG | WNOWAIT) == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(info.si_pid() != 0)
-    }
 }
 
 /// What to do about failures whose own message does not help here.
