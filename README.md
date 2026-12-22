@@ -211,7 +211,7 @@ A quick command is a named text, such as a build, a test or a prompt. Press `E`,
 - **Insert** puts it into the open session without Enter.
 - **Insert + Enter** also sends it. If you have unsent text in that session, nothing is typed.
 
-`{worktree}`, `{branch}` and `{file}` stand for the worktree's folder, its branch and the open file. They are quoted for a shell, so write them outside quotes. In a session with an agent in front, they are inserted as they are. `${branch}` stays a shell variable.
+`{worktree}`, `{branch}` and `{file}` stand for the worktree's folder, its branch and the open file. They are quoted for sh, bash, zsh and fish, so write them outside quotes. In a session with an agent in front, they are inserted as they are. If that agent ends while the list is open, nothing is typed. `${branch}` stays a shell variable.
 
 Your commands are in `~/.config/slc/quick.json`. A repository can offer its own in `.slc.toml` in the main checkout:
 

@@ -205,6 +205,7 @@ fn a_placeholder_the_shell_would_look_into_is_refused() {
         "echo \\{branch}",
         "cat <<E\n{branch}\nE",
         "ls # {branch}",
+        "echo 'it\\'s {branch}'",
     ] {
         assert!(expand(text, &values, true).is_err(), "{text}");
         assert!(expand(text, &values, false).is_ok(), "{text}");
@@ -215,8 +216,32 @@ fn a_placeholder_the_shell_would_look_into_is_refused() {
         "echo $(cat {branch})",
         "# don't\necho {branch}",
         "echo it\\'s a#b {branch}{worktree}",
+        "tr / '\\\\' < {branch}",
     ] {
         let text = expand(text, &values, true).unwrap();
         assert!(text.contains("'$(touch${IFS}x)'"), "{text}");
     }
+}
+
+/// Without its agent the session is a shell, which would run what a branch
+/// name holds.
+#[test]
+fn a_text_for_an_agent_never_reaches_the_shell_it_left() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = window(root.path(), vec![]);
+    let mut row = session_row(4, None, root.path());
+    row.agent_program = Some("claude".into());
+    app.update(Ok(vec![row.clone()]));
+    let place = Place {
+        root: root.path().into(),
+        project: root.path().into(),
+        values: values(),
+        session: Some((4, true)),
+    };
+    let review = quick("Review", "Review {branch}", Run::Send);
+    row.agent_program = None;
+    app.update(Ok(vec![row]));
+    app.run_quick(&place, &review, "Review $(x)".into());
+    assert!(app.sending.is_none());
+    assert!(app.error.unwrap().contains("changed"));
 }

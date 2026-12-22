@@ -71,7 +71,16 @@ impl App {
             });
             return;
         }
-        let Some((id, _)) = place.session else { return };
+        let Some((id, agent)) = place.session else {
+            return;
+        };
+        // The text was filled in for an agent or for a shell. A shell would run
+        // what is in a branch name that an agent only reads.
+        let now = self.reports.iter().find(|s| s.id == id);
+        if now.is_none_or(|s| s.agent_program.is_some() != agent) {
+            self.error = Some("The session's program changed. Choose the command again".into());
+            return;
+        }
         let enter = quick.run == Run::Send;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {

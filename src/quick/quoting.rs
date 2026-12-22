@@ -8,6 +8,8 @@ pub struct Quoting {
     comment: bool,
     document: bool,
     last: Option<char>,
+    /// An odd number of backslashes stands before this place in '...'.
+    slash: bool,
 }
 
 impl Quoting {
@@ -21,7 +23,12 @@ impl Quoting {
             } else if c == '\\' && self.quote != Some('\'') {
                 self.escaped = true;
             } else if let Some(quote) = self.quote {
+                let slash = self.slash;
+                self.slash = c == '\\' && !slash;
                 if c == quote || c == '\'' && quote == '$' {
+                    // fish does not end the quote here, the others do.
+                    self.document |= quote == '\'' && slash;
+                    self.slash = false;
                     self.quote = None;
                 }
             } else if c == '\'' && last == Some('$') {
