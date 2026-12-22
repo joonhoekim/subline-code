@@ -119,6 +119,7 @@ impl Entry {
             });
         };
         let settings = stores.load(&self.project);
+        settings.readable()?;
         let (agent, launch, note) = if let Some(wanted) = self.wanted() {
             // Two agents on one conversation would overwrite each other.
             if resume::alive(running, &wanted).is_some() {

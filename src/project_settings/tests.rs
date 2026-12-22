@@ -198,7 +198,7 @@ fn an_agents_options_come_from_the_nearest_file_that_has_them() {
     let options = settings.agent("claude");
     assert_eq!(
         options.summary(&agent_named("claude")),
-        "b · high · NEVER ASKS PERMISSION · $A"
+        "NEVER ASKS PERMISSION · b · high · $A"
     );
     assert_eq!(
         settings.agent_source("claude", "model"),
@@ -206,6 +206,25 @@ fn an_agents_options_come_from_the_nearest_file_that_has_them() {
     );
     assert_eq!(settings.agent_source("claude", "args"), None);
     assert!(settings.agent("codex").is_empty());
+}
+
+#[test]
+fn an_agent_does_not_start_past_a_file_of_the_user_that_cannot_be_read() {
+    let (_temp, project, stores) = fixture();
+    let set = |o: &mut Options| o.set("permissions", Some(vec!["plan".into()]));
+    stores
+        .change_agent(&project, Place::Everywhere, "claude", set)
+        .unwrap();
+    assert_eq!(stores.load(&project).readable(), Ok(()));
+    // The rest of the settings applies, and `plan` would be lost unseen.
+    let file = stores.defaults().unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{text}model = \n")).unwrap();
+    let error = stores.load(&project).readable().unwrap_err();
+    assert!(error.contains("defaults.toml:"), "{error}");
+    fs::write(&file, text).unwrap();
+    share(&project, "x = = 1");
+    assert_eq!(stores.load(&project).readable(), Ok(()), "not the user's");
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! The page of automations and of the runs of one.
 use super::*;
+use crate::agents::options::NEVER;
 use crate::automation::{
     page::{FILE, OPEN, Page, ROWS, RUN, Row, STOP, SWITCH},
     runs::{Outcome, Run},
@@ -252,6 +253,9 @@ fn notes_of(page: &Page) -> Vec<Line<'static>> {
             let mut what = clean(&d.summary());
             if !prompt.is_empty() {
                 what = format!("{what}: {}", clean(&prompt));
+            }
+            if item.skips {
+                lines.push(NEVER.fg(p.red).into());
             }
             lines.push(what.fg(p.text).into());
             let mut place = clean(&d.folder.to_string_lossy());

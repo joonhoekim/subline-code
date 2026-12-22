@@ -331,7 +331,7 @@ impl Claim {
     }
 }
 
-fn tree(folder: &Path) -> Tree {
+pub(super) fn tree(folder: &Path) -> Tree {
     let trees = projects::direct(&[folder.to_owned()]);
     let inside = trees.into_iter().filter(|t| folder.starts_with(&t.root));
     let nearest = inside.max_by_key(|t| t.root.components().count());

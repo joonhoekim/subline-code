@@ -418,6 +418,14 @@ impl Settings {
             .over(&of(&self.defaults))
     }
 
+    /// An error when a file of the user's cannot be read at all. An agent that
+    /// started then would lose what the file says it may do.
+    pub fn readable(&self) -> Result<(), String> {
+        let mut own = [&self.private, &self.defaults].into_iter();
+        let whole = own.find_map(|c| c.problems.iter().find(|p| p.key.is_none()));
+        whole.map_or(Ok(()), |problem| Err(problem.to_string()))
+    }
+
     /// Where the value of an option comes from.
     pub fn agent_source(&self, id: &str, option: &str) -> Option<Place> {
         [

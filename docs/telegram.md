@@ -33,7 +33,7 @@ Allow each project on the computer first, with the agent that is started there:
 slc telegram projects add ~/work/shop --agent claude
 ```
 
-The agent is one of `slc agent list` that takes a first instruction. It starts with the model, effort and permissions you set for it (`slc agent defaults`), except for the mode that never asks for permission. That one counts only for agents you start at the computer. Arguments you added yourself still apply.
+The agent is one of `slc agent list` that takes a first instruction. It starts with the model, effort and permissions you set for it (`slc agent defaults`), except for the mode that never asks for permission and the arguments that do the same. Those count only for agents you start at the computer. Other arguments still apply, and so does the command you wrote for an agent in `agents.json`.
 
 ## Permission requests
 

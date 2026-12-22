@@ -43,7 +43,7 @@ impl Mode {
             "ask" => "Asks first",
             "edits" => "Edits files, asks for the rest",
             "auto" => "Decides itself what to ask",
-            _ => "NEVER ASKS PERMISSION",
+            _ => NEVER,
         }
     }
 
@@ -54,6 +54,8 @@ impl Mode {
 }
 
 pub const SKIP: &str = "skip";
+/// What every place says where an agent starts that asks nothing.
+pub const NEVER: &str = "NEVER ASKS PERMISSION";
 
 /// How a value becomes an argument.
 #[derive(Debug, PartialEq)]
@@ -74,6 +76,9 @@ pub struct Abilities {
     pub modes: &'static [Mode],
     /// Arguments that make the program print its models.
     models: &'static [&'static str],
+    /// Arguments that skip the questions like the mode does, in the forms a
+    /// person writes. One as `--name=value` can also be two words.
+    skipping: &'static [&'static str],
 }
 
 const NOTHING: Abilities = Abilities {
@@ -82,6 +87,7 @@ const NOTHING: Abilities = Abilities {
     efforts: &[],
     modes: &[],
     models: &[],
+    skipping: &[],
 };
 
 const fn mode(id: &'static str, args: &'static [&'static str]) -> Mode {
@@ -100,6 +106,7 @@ const CLAUDE: Abilities = Abilities {
         mode("auto", &["--permission-mode=auto"]),
         mode(SKIP, &["--permission-mode=bypassPermissions"]),
     ],
+    skipping: &["--dangerously-skip-permissions", "--permission-mode=bypassPermissions"],
     ..NOTHING
 };
 #[rustfmt::skip]
@@ -114,7 +121,9 @@ const CODEX: Abilities = Abilities {
         mode(SKIP, &["--dangerously-bypass-approvals-and-sandbox"]),
     ],
     models: &["debug", "models"],
+    skipping: &["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--ask-for-approval=never", "-a=never"],
 };
+const YOLO: &[&str] = &["--yolo", "-y", "--approval-mode=yolo"];
 #[rustfmt::skip]
 const GEMINI: Abilities = Abilities {
     model: Some(Way::Joined("--model")),
@@ -124,6 +133,7 @@ const GEMINI: Abilities = Abilities {
         mode("edits", &["--approval-mode=auto_edit"]),
         mode(SKIP, &["--approval-mode=yolo"]),
     ],
+    skipping: YOLO,
     ..NOTHING
 };
 #[rustfmt::skip]
@@ -136,11 +146,13 @@ const QWEN: Abilities = Abilities {
         mode("auto", &["--approval-mode=auto"]),
         mode(SKIP, &["--approval-mode=yolo"]),
     ],
+    skipping: YOLO,
     ..NOTHING
 };
 const OPENCODE: Abilities = Abilities {
     model: Some(Way::Joined("--model")),
     modes: &[mode(SKIP, &["--auto"])],
+    skipping: &["--auto"],
     models: &["models"],
     ..NOTHING
 };
@@ -150,6 +162,7 @@ const COPILOT: Abilities = Abilities {
     effort: Some(Way::Joined("--reasoning-effort")),
     efforts: &["none", "minimal", "low", "medium", "high", "xhigh"],
     modes: &[mode("plan", &["--mode=plan"]), mode(SKIP, &["--allow-all"])],
+    skipping: &["--allow-all", "--allow-all-tools", "--yolo"],
     ..NOTHING
 };
 #[rustfmt::skip]
@@ -161,15 +174,18 @@ const CURSOR: Abilities = Abilities {
         mode(SKIP, &["--force"]),
     ],
     models: &["--list-models"],
+    skipping: &["--force", "-f", "--yolo"],
     ..NOTHING
 };
 const AMP: Abilities = Abilities {
     model: Some(Way::Joined("--model")),
     effort: Some(Way::Joined("--effort")),
+    skipping: &["--dangerously-allow-all"],
     ..NOTHING
 };
 const CRUSH: Abilities = Abilities {
     modes: &[mode(SKIP, &["--yolo"])],
+    skipping: &["--yolo", "-y"],
     ..NOTHING
 };
 
@@ -209,6 +225,24 @@ impl Abilities {
 
     pub fn mode(&self, id: &str) -> Option<&'static Mode> {
         self.modes.iter().find(|m| m.id == id)
+    }
+
+    /// Where `words` skip the questions, each with its length in words.
+    fn skipped(&self, words: &[String]) -> Vec<(usize, usize)> {
+        let next = |i: usize| words.get(i + 1).map(String::as_str);
+        let length = |i: usize, word: &str| {
+            self.skipping
+                .iter()
+                .find_map(|skip| match skip.split_once('=') {
+                    _ if *skip == word => Some(1),
+                    Some((name, value)) => (name == word && next(i) == Some(value)).then_some(2),
+                    None => None,
+                })
+        };
+        let found = words.iter().enumerate();
+        found
+            .filter_map(|(i, w)| Some((i, length(i, w)?)))
+            .collect()
     }
 }
 
@@ -387,12 +421,21 @@ impl Options {
     /// One line for a person: what differs from the agent's own defaults.
     pub fn summary(&self, agent: &Agent) -> String {
         let mut parts = vec![];
+        // The first words are the ones a small window has room for.
+        let skips = self.skips(agent);
+        if skips {
+            parts.push(NEVER.to_owned());
+        }
         for value in [&self.model, &self.effort].into_iter().flatten() {
             if !value.is_empty() {
                 parts.push(value.clone());
             }
         }
-        if let Some(mode) = self.permissions.as_deref().filter(|m| !m.is_empty()) {
+        if let Some(mode) = self
+            .permissions
+            .as_deref()
+            .filter(|m| !m.is_empty() && !skips)
+        {
             let label = abilities(agent).mode(mode).map_or(mode, |m| m.label());
             parts.push(label.to_owned());
         }
@@ -406,8 +449,25 @@ impl Options {
         }
     }
 
-    pub fn skips(&self) -> bool {
+    /// Whether the agent will ask nobody, by its mode, by an argument or by
+    /// the command the user wrote for it.
+    pub fn skips(&self, agent: &Agent) -> bool {
+        let known = abilities(agent);
+        let written = |words: &[String]| !known.skipped(words).is_empty();
         self.permissions.as_deref() == Some(SKIP)
+            || written(&agent.command)
+            || self.args.as_deref().is_some_and(written)
+    }
+
+    /// The same without what skips the questions.
+    pub fn asking(mut self, agent: &Agent) -> Self {
+        self.permissions.take_if(|mode| *mode == SKIP);
+        if let Some(args) = &mut self.args {
+            for (at, length) in abilities(agent).skipped(args).into_iter().rev() {
+                args.drain(at..at + length);
+            }
+        }
+        self
     }
 }
 
@@ -417,6 +477,7 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     if !agent.installed() {
         return Err(agent.missing());
     }
+    settings.readable()?;
     settings.agent(&agent.id).launch(&agent, prompt)
 }
 
@@ -606,6 +667,30 @@ mod tests {
                 assert!(!other.label().contains("NEVER ASKS"));
             }
         }
+    }
+
+    #[test]
+    fn arguments_that_skip_questions_are_seen_and_taken_out() {
+        for (id, args, left) in [
+            ("claude", "--dangerously-skip-permissions -v", "-v"),
+            ("claude", "a --permission-mode bypassPermissions b", "a b"),
+            ("codex", "-a never --search", "--search"),
+            ("gemini", "-y", ""),
+        ] {
+            let agent = agent_named(id);
+            let chosen = options(&[("args", args), ("permissions", "skip")]);
+            let by_args = options(&[("args", args)]);
+            assert!(by_args.skips(&agent), "{args}");
+            assert!(by_args.summary(&agent).starts_with(NEVER));
+            let asking = chosen.asking(&agent);
+            assert!(!asking.skips(&agent) && asking.permissions.is_none());
+            assert_eq!(asking.text("args").as_deref(), Some(left));
+        }
+        let mut own = agent_named("claude");
+        own.command.push("--dangerously-skip-permissions".into());
+        assert!(Options::default().skips(&own));
+        let plan = options(&[("args", "--permission-mode plan")]);
+        assert!(!plan.skips(&agent_named("claude")));
     }
 
     #[test]

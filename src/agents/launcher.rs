@@ -145,9 +145,10 @@ impl Launcher {
         std::thread::spawn(move || {
             let (agents, problem) = catalog::all();
             let settings = Stores::user().load(&project);
+            // Without a key it is about a whole file.
             let about = |key: &String| key.starts_with("agents");
             let mut wrong = settings.problems.iter();
-            let wrong = wrong.find(|p| p.key.as_ref().is_some_and(about));
+            let wrong = wrong.find(|p| p.key.as_ref().is_none_or(about));
             let problem = problem.or_else(|| wrong.map(|p| p.short()));
             let _ = tx.send(Found {
                 agents: agents.into_iter().filter(Agent::installed).collect(),
@@ -350,7 +351,12 @@ impl Launcher {
     fn hint(&self) -> String {
         match self.agent() {
             None => "Opens your shell in this worktree.".into(),
-            Some(agent) if !self.options(agent).is_empty() => self.options(agent).summary(agent),
+            Some(agent)
+                if self.options(agent) != Options::default()
+                    || self.options(agent).skips(agent) =>
+            {
+                self.options(agent).summary(agent)
+            }
             Some(agent) if agent.prompt == Prompt::None => {
                 format!("{} takes its first prompt once it runs.", agent.name)
             }
@@ -464,7 +470,7 @@ impl Overlay for Launcher {
         let (note, ink) = match &self.message {
             Some(message) => (clean(message), p.red),
             None => {
-                let skips = self.agent().is_some_and(|a| self.options(a).skips());
+                let skips = self.agent().is_some_and(|a| self.options(a).skips(a));
                 (self.hint(), if skips { p.red } else { p.muted })
             }
         };

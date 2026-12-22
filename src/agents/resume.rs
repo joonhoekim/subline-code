@@ -168,8 +168,9 @@ pub fn start(record: &Record, tree: &Tree, rows: &[Session]) -> Result<u64, Stri
         seen: before::now(),
         gone: None,
     };
-    let options = Stores::user().load(&tree.project).agent(&agent.id);
-    let launch = options.resume(agent, command)?;
+    let settings = Stores::user().load(&tree.project);
+    settings.readable()?;
+    let launch = settings.agent(&agent.id).resume(agent, command)?;
     let start = || super::launcher::start(agent, &tree.project, folder, launch);
     match before::once(&entry, rows, start)? {
         Once::Started(id) | Once::Runs(id) => Ok(id),

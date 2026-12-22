@@ -4,7 +4,7 @@ use super::Command;
 use crate::{
     agents::{
         catalog, launcher,
-        options::{self, NAMES, Options},
+        options::{self, NAMES, NEVER, Options},
     },
     project_settings::{Place, Settings, Stores},
     sessions::clean,
@@ -141,6 +141,7 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
         );
     };
     let settings = Stores::user().load(&tree.project);
+    settings.readable().map_err(|e| anyhow!(clean(&e)))?;
     let options = chosen.over(&settings.agent(&agent.id));
     let launch = options
         .launch(agent, prompt.unwrap_or_default())
@@ -148,6 +149,9 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
     let id =
         launcher::start(agent, &tree.project, &root, launch).map_err(|e| anyhow!(clean(&e)))?;
     println!("#{id}");
+    if options.skips(agent) {
+        eprintln!("{} {NEVER}", clean(&agent.name));
+    }
     Ok(())
 }
 
@@ -324,7 +328,11 @@ fn change(args: &[OsString], set: bool) -> Result<()> {
         if let Some(value) = options.text(option).filter(|_| option != "args") {
             one.set(option, Some(vec![value]))?;
         }
-        one.check(&agent)
+        one.check(&agent)?;
+        if options.skips(&agent) {
+            eprintln!("{} {NEVER} with this", clean(&agent.name));
+        }
+        Ok(())
     });
     changed.map_err(|e| anyhow!(clean(&e)))
 }

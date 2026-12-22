@@ -616,12 +616,11 @@ fn start(project: &Project, text: &str) -> Result<String> {
     let trees = projects::direct(std::slice::from_ref(&project.root));
     let tree = trees.iter().find(|t| t.root == project.root);
     let main = tree.map_or(&project.root, |t| &t.project);
-    let mut options = Stores::user().load(main).agent(&agent.id);
+    let settings = Stores::user().load(main);
+    settings.readable().map_err(anyhow::Error::msg)?;
     // A message is a weaker proof of the user than the keyboard, so an agent
     // started by one asks before it acts.
-    if options.skips() {
-        options.permissions = None;
-    }
+    let options = settings.agent(&agent.id).asking(&agent);
     let launch = options.launch(&agent, text).map_err(anyhow::Error::msg)?;
     let id = launcher::start(&agent, main, &project.root, launch).map_err(anyhow::Error::msg)?;
     Ok(format!(
