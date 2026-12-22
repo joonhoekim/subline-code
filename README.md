@@ -260,6 +260,7 @@ Sessions that you closed are not offered. slc has to be running to see that, so 
 
 For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
 
+- Answers look like Markdown files do. The web addresses of their links follow below the text.
 - Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
 - `{` and `}` go to your previous and next message. `y` copies the turn on screen, and **Copy** beside a message copies that turn.
 - **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.

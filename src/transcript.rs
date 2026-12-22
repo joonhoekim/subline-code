@@ -11,6 +11,7 @@ mod reader;
 pub mod view;
 
 use crate::agents::resume;
+pub(crate) use layout::wrap;
 use serde_json::Value;
 use std::sync::Arc;
 
