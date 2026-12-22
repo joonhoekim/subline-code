@@ -189,6 +189,7 @@ pub const ALL: &[&Command] = &[
     &explorer::SHELL,
     &explorer::COPY_RELATIVE,
     &files::COPY_PLACE,
+    &explorer::STOP,
     &explorer::MENU,
     &explorer::HIDDEN,
     &explorer::IGNORED,

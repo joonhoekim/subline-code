@@ -6,14 +6,14 @@ use super::*;
 use crate::{
     files::{
         Filter,
-        operate::{self, Failure, Operation},
+        operate::{self, Failure, Operation, Progress},
     },
     overlay::Flow,
     settings::{Kind, Setting},
     setup,
     widgets::{Confirm, Prompt, TextField},
 };
-use std::{path::Path, time::SystemTime};
+use std::{path::Path, sync::Arc, time::SystemTime};
 
 pub const HIDDEN_FILES: Setting = Setting {
     key: "show_hidden_files",
@@ -65,6 +65,8 @@ pub enum ExplorerAction {
     New,
     /// Show the file of a tab in the tree.
     Reveal(usize),
+    /// End a copy that is being made.
+    Stop,
 }
 
 type Answer = (PathBuf, Operation, Result<(), Failure>);
@@ -74,12 +76,48 @@ pub struct Explorer {
     /// What this window shows, where it differs from the preferences.
     hidden: Option<bool>,
     ignored: Option<bool>,
-    work: Option<(&'static str, Receiver<Answer>)>,
+    work: Option<Work>,
+}
+
+/// A change to the files on its thread.
+struct Work {
+    name: &'static str,
+    stops: bool,
+    progress: Arc<Progress>,
+    answer: Receiver<Answer>,
+}
+
+/// A window that ends in the middle of a copy waits until the thread has
+/// removed what it wrote, but not for a disk that hangs.
+impl Drop for Work {
+    fn drop(&mut self) {
+        if self.stops {
+            self.progress.stop();
+            let _ = self.answer.recv_timeout(Duration::from_secs(3));
+        }
+    }
 }
 
 impl Explorer {
-    pub fn progress(&self) -> Option<&'static str> {
-        self.work.as_ref().map(|(text, _)| *text)
+    pub fn progress(&self) -> Option<String> {
+        let work = self.work.as_ref()?;
+        Some(match work.progress.copied() {
+            0 => work.name.into(),
+            bytes => format!("{} {}", work.name, size(bytes)),
+        })
+    }
+
+    /// Whether what runs now can be stopped.
+    pub fn stops(&self) -> bool {
+        self.work.as_ref().is_some_and(|work| work.stops)
+    }
+}
+
+fn size(bytes: u64) -> String {
+    match bytes >> 20 {
+        0 => "< 1 MiB".into(),
+        mib @ 1..1024 => format!("{mib} MiB"),
+        mib => format!("{:.1} GiB", mib as f64 / 1024.0),
     }
 }
 
@@ -155,6 +193,14 @@ pub const REVEAL: Command = Command {
     })
 };
 
+pub const STOP: Command = Command {
+    available: |app| app.explorer.stops(),
+    ..command("Stop copying files", "", &[], |app| {
+        let stops = app.explorer.stops();
+        stops.then_some(Action::Explorer(ExplorerAction::Stop))
+    })
+};
+
 fn shown_file(app: &App) -> Option<usize> {
     let w = app.trees.get(app.selected)?;
     w.active
@@ -172,7 +218,7 @@ impl Verb {
 
 impl ExplorerAction {
     pub fn keeps_terminal(self) -> bool {
-        self == Self::New
+        matches!(self, Self::New | Self::Stop)
     }
 
     pub fn run(self, app: &mut App) -> Result<(), String> {
@@ -195,6 +241,11 @@ impl ExplorerAction {
                 let mut targets = app.layout.targets.iter();
                 if let Some((area, _)) = targets.rfind(|(_, action)| *action == wanted) {
                     app.open_menu(area.as_position());
+                }
+            }
+            Self::Stop => {
+                if let Some(work) = app.explorer.work.as_ref().filter(|w| w.stops) {
+                    work.progress.stop();
                 }
             }
             Self::Reveal(tab) => {
@@ -387,6 +438,10 @@ impl App {
                     "Rename",
                     own.unwrap_or_default(),
                     move |name| {
+                        // Unchanged text keeps a name with spaces at its ends.
+                        if from.file_name().and_then(|own| own.to_str()) == Some(name) {
+                            return Ok(None);
+                        }
                         let to = operate::target(&own_folder, name)?;
                         let from = from.clone();
                         Ok((to != from).then_some(Operation::Rename { from, to }))
@@ -445,6 +500,8 @@ impl App {
             (None, true) => "It goes to the trash.".into(),
             (None, false) => "No trash found. It is lost for good.".into(),
         };
+        let mut items = vec![name(self, path)];
+        items.extend(self.warnings(path, directory));
         self.overlay.open(Confirm {
             title: if trash {
                 format!("Delete this {what}?")
@@ -452,7 +509,7 @@ impl App {
                 format!("Delete this {what} for good?")
             },
             note,
-            items: vec![name(self, path)],
+            items,
             button: "Delete",
             run: Box::new(move |app| {
                 if let Some(operation) = operation.take() {
@@ -463,6 +520,24 @@ impl App {
         });
     }
 
+    /// What a deleted file or folder takes along that Git could not bring back.
+    fn warnings(&self, path: &Path, directory: bool) -> Vec<String> {
+        let w = self.current();
+        let short = path.strip_prefix(w.files.root()).unwrap_or(path);
+        let mut found = vec![];
+        if w.marks().get(short).is_some() {
+            found.push("Has changes that are not committed".into());
+        }
+        if directory && let Some(repository) = operate::repository(path) {
+            found.push(if repository == path {
+                "Is a Git repository of its own, with its history".into()
+            } else {
+                format!("Holds the Git repository {}", name(self, &repository))
+            });
+        }
+        found
+    }
+
     fn operate(&mut self, operation: Operation) -> Result<(), String> {
         if self.explorer.work.is_some() {
             return Err("Another change to the files is still running".into());
@@ -470,12 +545,19 @@ impl App {
         let root = self.current().files.root().to_owned();
         let trash = self.staging.trash.clone();
         let (send, answer) = mpsc::channel();
-        let progress = operation.progress();
+        let (name, stops) = (operation.progress(), operation.stops());
+        let progress = Arc::new(Progress::default());
+        let shared = progress.clone();
         std::thread::spawn(move || {
-            let result = operation.run(trash.as_ref());
+            let result = operation.run(trash.as_ref(), &shared);
             let _ = send.send((root, operation, result));
         });
-        self.explorer.work = Some((progress, answer));
+        self.explorer.work = Some(Work {
+            name,
+            stops,
+            progress,
+            answer,
+        });
         Ok(())
     }
 
@@ -511,7 +593,11 @@ impl App {
             ));
             changed = true;
         }
-        let answer = self.explorer.work.as_ref().map(|(_, work)| work.try_recv());
+        let answer = self
+            .explorer
+            .work
+            .as_ref()
+            .map(|work| work.answer.try_recv());
         match answer {
             None | Some(Err(mpsc::TryRecvError::Empty)) => return changed,
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
@@ -600,6 +686,10 @@ impl App {
                 Failure::Trash(reason),
             ) if here => {
                 return self.ask_to_delete(path, *directory, Some(&reason));
+            }
+            (_, Failure::Stopped) => {
+                self.error = Some("Stopped. Nothing was copied".into());
+                return;
             }
             (_, Failure::Trash(reason) | Failure::Other(reason)) => clean(&reason),
         };

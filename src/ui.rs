@@ -225,12 +225,18 @@ pub(crate) use help::Help;
 
 /// Buttons beside the title of the Files panel. Returns what is left for the
 /// title, nothing when it would be cut.
-fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
+fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect, copying: bool) -> Rect {
+    // Only one change runs at a time, so a new file has to wait anyway.
+    let (label, action) = if copying {
+        ("Stop", ExplorerAction::Stop)
+    } else {
+        ("New", ExplorerAction::New)
+    };
     let mut end = line.width.saturating_sub(4);
     for (label, action) in [
         ("Search", Action::Search(SearchAction::Show)),
         ("Open", Action::Files(FileAction::Open)),
-        ("New", Action::Explorer(ExplorerAction::New)),
+        (label, Action::Explorer(action)),
     ] {
         let width = label.len() as u16 + 2;
         end = end.saturating_sub(width);
@@ -278,10 +284,10 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     } else {
         let mut line = strip(a, 1);
         let title = if w.panel == Panel::Files {
-            line = files_toolbar(f, layout, line);
-            app.explorer.progress().unwrap_or("EXPLORER")
+            line = files_toolbar(f, layout, line, app.explorer.stops());
+            app.explorer.progress().unwrap_or("EXPLORER".into())
         } else {
-            "CONVERSATIONS"
+            "CONVERSATIONS".into()
         };
         row(
             f,

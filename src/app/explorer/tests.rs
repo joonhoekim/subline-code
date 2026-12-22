@@ -267,3 +267,51 @@ fn a_worktree_in_the_list_is_not_deleted_as_a_folder() {
     let error = w.app.explore(Verb::Delete, &root, true).unwrap_err();
     assert!(error.contains("Workspace"));
 }
+
+#[test]
+fn a_question_before_deleting_names_what_git_cannot_bring_back() {
+    let mut w = window(&["src/a", "lib/inner/file"]);
+    w.trash("exit 1");
+    git(&w.root.join("lib/inner"), &["init", "-q"]);
+    let changed = w.root.join("src/a");
+    w.wait(|app| app.current().marks().get(Path::new("src/a")).is_some());
+    assert!(changed.exists());
+    let mut asked = |path: &str, directory| {
+        w.explore(Verb::Delete, path, directory);
+        let items = w.app.overlay.get::<Confirm>().unwrap().items.join("|");
+        key(&mut w.app, Key::Esc);
+        items
+    };
+    assert!(asked("src/a", false).contains("not committed"));
+    assert!(asked("src", true).contains("not committed"));
+    assert!(asked("lib", true).contains("Git repository lib/inner"));
+    assert!(asked("lib/inner", true).contains("repository of its own"));
+}
+
+#[test]
+fn a_running_copy_has_a_button_that_ends_it() {
+    let mut w = window(&["a/file"]);
+    // Large enough to be still running, and without any blocks of its own.
+    let big = fs::File::create(w.root.join("a/big")).unwrap();
+    big.set_len(1 << 40).unwrap();
+    w.explore(Verb::Duplicate, "a", true);
+    let prompt = w.app.overlay.get_mut::<Prompt>().unwrap();
+    prompt.field = TextField::from("b");
+    key(&mut w.app, Key::Enter);
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, Action::Explorer(ExplorerAction::Stop));
+    w.settle();
+    assert_eq!(w.app.error.as_deref(), Some("Stopped. Nothing was copied"));
+    assert!(!w.app.overlay.is_open());
+    let names = fs::read_dir(&w.root).unwrap().count();
+    assert_eq!(names, 2, ".git and a");
+}
+
+#[test]
+fn a_name_that_was_not_changed_stays_as_it_is() {
+    let mut w = window(&["a "]);
+    w.explore(Verb::Rename, "a ", false);
+    key(&mut w.app, Key::Enter);
+    w.settle();
+    assert!(w.root.join("a ").exists() && !w.app.overlay.is_open());
+}

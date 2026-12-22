@@ -165,8 +165,8 @@ Click a directory to expand or fold it, or click a file to preview it. In **File
 
 Click **New** above the tree to make a file or a folder in the selected folder. Right-click a row, or press Shift+F10 or the Menu key, for everything that can be done with it:
 
-- **Rename…** (F2) and **Duplicate** never replace an existing file. The dialog names the problem and keeps what you typed. Open tabs and review notes follow a renamed file or folder.
-- **Delete…** (Del) asks first and moves the file or folder to the system trash. Without a trash program it says so and offers to delete for good.
+- **Rename…** (F2) and **Duplicate** never replace an existing file. The dialog names the problem and keeps what you typed. Open tabs and review notes follow a renamed file or folder. While a large copy runs, the panel shows how much is done and **New** becomes **Stop**, which leaves nothing behind.
+- **Delete…** (Del) asks first and moves the file or folder to the system trash. The question says when it has changes that are not committed or holds a Git repository. Without a trash program it says so and offers to delete for good.
 - **New shell here** starts a shell in that folder.
 - **Copy path** and **Copy relative path** copy where it is. The menu of a line in an open file has **Copy path and line** for `src/a.rs:12`.
 - **Show hidden files** and **Show ignored files** are in the menu of the free space below the tree and in the list of commands (F12). They change this window. Settings hold the starting choice.
