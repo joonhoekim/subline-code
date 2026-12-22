@@ -21,6 +21,9 @@ pub enum Drag {
     Row {
         root: PathBuf,
         project: bool,
+        /// Where the button went down.
+        from: Position,
+        /// Where the pointer is, once it left that line.
         at: Option<Position>,
     },
     Border(Divider),
@@ -95,6 +98,7 @@ impl App {
                         self.drag = Some(Drag::Row {
                             root,
                             project: false,
+                            from: p,
                             at: None,
                         });
                         return Ok(open);
@@ -103,6 +107,7 @@ impl App {
                         self.drag = Some(Drag::Row {
                             root: self.roots[index].clone(),
                             project: true,
+                            from: p,
                             at: None,
                         });
                     } else if let Action::Commit(CommitAction::Write(tab)) = action {
@@ -201,11 +206,24 @@ impl App {
                         };
                         self.widths[*i] = Some(size.clamp(if *i == 0 { 15 } else { 23 }, 70));
                     }
-                    Drag::Row { root, project, .. } if release => {
+                    Drag::Row {
+                        root,
+                        project,
+                        from: start,
+                        ..
+                    } if release => {
                         let from = self.roots.iter().position(|r| r == root);
                         let (Some(from), project) = (from, *project) else {
                             return Ok(true);
                         };
+                        // The rows can move below a pointer that did not.
+                        // That is a click and moves nothing.
+                        if p.y == start.y {
+                            return match project {
+                                true => self.act(Action::Projects(ProjectAction::Fold(from))),
+                                false => Ok(true),
+                            };
+                        }
                         return match self.row_at(p) {
                             Some((to, _)) if to != from => {
                                 self.move_row(from, to, project).map(|()| true)
@@ -216,7 +234,7 @@ impl App {
                             _ => Ok(true),
                         };
                     }
-                    Drag::Row { at, .. } => *at = Some(p),
+                    Drag::Row { from, at, .. } => *at = (p.y != from.y).then_some(p),
                     Drag::Tab { index, at } => {
                         let index = *index;
                         if release {

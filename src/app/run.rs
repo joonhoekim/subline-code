@@ -4,6 +4,9 @@ use super::*;
 use crate::{layout_store, sessions::Feed, sync};
 use crossterm::event;
 
+/// Events taken at once before the window looks at anything else.
+const PENDING: usize = 64;
+
 pub fn run(
     terminal: &mut ratatui::DefaultTerminal,
     mut app: App,
@@ -21,6 +24,16 @@ pub fn run(
     app.board.watch = Some(crate::decisions::requests::Watch::start());
     let mut dirty = true;
     loop {
+        // A press belongs to the frame it was made on. Take what came
+        // meanwhile before news from sessions moves the rows below it.
+        for _ in 0..PENDING {
+            if dirty || !event::poll(Duration::ZERO)? {
+                break;
+            }
+            if !input(&mut app, &mut store, &mut dirty)? {
+                return Ok(());
+            }
+        }
         if let Some(request) = app.edit.take() {
             let result = editor::run(terminal, request);
             // Draw everything again. `clear` would wait for the terminal to tell
@@ -100,26 +113,36 @@ pub fn run(
         if let Some(deadline) = app.layout.next_frame {
             timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
         }
-        if event::poll(timeout)? {
-            let e = event::read()?;
-            let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
-            dirty |= app.redraw_for_input(&e);
-            match app.handle(e) {
-                Ok(false) => {
-                    if let Some(layout) = &mut store {
-                        layout.save(&mut app)?;
-                    }
-                    app.notes.finish();
-                    app.labels.finish().map_err(io::Error::other)?;
-                    app.pictures.clear();
-                    return Ok(());
-                }
-                Err(err) => {
-                    app.error = Some(clean(&err));
-                    dirty = true
-                }
-                _ => dirty |= app.redraw_after_input() && !motion,
-            }
+        if event::poll(timeout)? && !input(&mut app, &mut store, &mut dirty)? {
+            return Ok(());
         }
     }
+}
+
+/// Handle the next event. False when the window closes.
+fn input(
+    app: &mut App,
+    store: &mut Option<layout_store::Store>,
+    dirty: &mut bool,
+) -> io::Result<bool> {
+    let e = event::read()?;
+    let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
+    *dirty |= app.redraw_for_input(&e);
+    match app.handle(e) {
+        Ok(false) => {
+            if let Some(layout) = store {
+                layout.save(app)?;
+            }
+            app.notes.finish();
+            app.labels.finish().map_err(io::Error::other)?;
+            app.pictures.clear();
+            return Ok(false);
+        }
+        Err(err) => {
+            app.error = Some(clean(&err));
+            *dirty = true
+        }
+        _ => *dirty |= app.redraw_after_input() && !motion,
+    }
+    Ok(true)
 }

@@ -274,6 +274,25 @@ fn dragging_a_row_gives_it_the_place_of_another_and_a_click_still_opens() {
 }
 
 #[test]
+fn rows_that_move_below_a_resting_pointer_make_no_drag_of_a_click() {
+    let mut f = fixture();
+    draw(&mut f.app, 120, 24);
+    let zeta = f.index("zeta");
+    let point = row_of(&f.app, zeta);
+    pointer_event(&mut f.app, point, MouseEventKind::Down(MouseButton::Left));
+    // An agent starts in the worktree above before the button is released.
+    f.agent("beta", State::Working);
+    draw(&mut f.app, 120, 24);
+    assert_ne!(f.app.row_at(point.into()), Some((zeta, false)));
+    pointer_event(&mut f.app, point, MouseEventKind::Up(MouseButton::Left));
+    assert_eq!(f.names(), ["birch", "atlas", "beta", "zeta"]);
+    assert!(
+        f.app.labels.of(&f.root("zeta")).is_none(),
+        "no order is kept"
+    );
+}
+
+#[test]
 fn a_row_stays_in_its_project_and_other_orders_say_why_it_does_not_move() {
     let mut f = fixture();
     let (birch, beta) = (f.index("birch"), f.index("beta"));

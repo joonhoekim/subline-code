@@ -119,7 +119,7 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 
 ## The list of worktrees
 
-An order that follows what agents do would move a row under the pointer. `src/listing.rs` therefore keeps the rows as they were last placed and makes a new order only when the pointer is outside the list, no dialog or filter is open and the last input is two seconds old. A choice of the user applies at once. A new worktree joins its project without moving the others, and one that is gone leaves. The line with details is there before anything is known, so an answer of Git never moves a row.
+An order that follows what agents do would move a row under the pointer. `src/listing.rs` therefore keeps the rows as they were last placed and makes a new order only when the pointer is outside the list, no dialog or filter is open and the last input is two seconds old. A choice of the user applies at once. Rows of sessions still come and go. The event loop therefore handles waiting input before it takes news from sessions, so a press meets the frame it was made on, and a press and release on one line is a click even when another row is there by then. A new worktree joins its project without moving the others, and one that is gone leaves. The line with details is there before anything is known, so an answer of Git never moves a row.
 
 A finished session counts as a new result until its terminal was in front in this window or somebody used it. The daemon alone cannot tell, because it keeps the state until input. Plain output is no result, or every running program would leave a mark.
 

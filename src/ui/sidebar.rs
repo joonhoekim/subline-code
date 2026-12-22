@@ -357,6 +357,7 @@ fn takes_drop(app: &App, i: usize, r: Rect, heading: bool) -> bool {
         root,
         project,
         at: Some(at),
+        ..
     }) = &app.drag
     else {
         return false;
