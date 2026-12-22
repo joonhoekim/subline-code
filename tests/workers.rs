@@ -917,6 +917,52 @@ fn worker_ended(root: &Path) -> bool {
     all["workers"][0]["process"] == "ended"
 }
 
+/// The end of a record of Claude Code at a usage limit.
+fn limit(path: &Path, resets: u64) {
+    let line = serde_json::json!({"type": "assistant", "isApiErrorMessage": true,
+        "error": "rate_limit", "quotaLimits": {"status": "rejected", "resetsAt": resets},
+        "message": {"model": "<synthetic>"}});
+    fs::write(path, format!("{line}\n")).unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_worker_that_lost_its_task_does_not_go_on_after_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root, "claude");
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let folder = root.join("projects/-w");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.jsonl"));
+    let now = seconds();
+    limit(&path, now + 3600);
+    let resume = format!("claude --resume {id}");
+    tell_agent(root, "slc-worker-R1", Activity::Error, &path, &resume);
+    let number = format!("#{}", session(root, "slc-worker-R1").id);
+    ok(root, &["continue", "on", &number]);
+    let list = root.join("state/after-limit/sessions.json");
+    let entries = || fs::read_to_string(&list).unwrap();
+    assert!(entries().contains("claude"));
+    // Its session goes on without the task.
+    ok(root, &["task", "stop", "R1", "other work"]);
+    limit(&path, now - 400);
+    // A record of the same length counts as unchanged.
+    let longer = fs::read_to_string(&path).unwrap() + "\n";
+    fs::write(&path, longer).unwrap();
+    until(|| entries() == "[]" || !typed(root, "1").is_empty());
+    assert!(typed(root, "1").is_empty());
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+fn seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
 fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
@@ -928,16 +974,8 @@ fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
     let folder = root.join("projects/-w");
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(format!("{id}.jsonl"));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let limited = |resets: u64| {
-        let line = serde_json::json!({"type": "assistant", "isApiErrorMessage": true,
-            "error": "rate_limit", "quotaLimits": {"status": "rejected", "resetsAt": resets},
-            "message": {"model": "<synthetic>"}});
-        fs::write(&path, format!("{line}\n")).unwrap();
-    };
+    let now = seconds();
+    let limited = |resets| limit(&path, resets);
     limited(now + 3600);
     let resume = format!("claude --resume {id}");
     tell_agent(root, "slc-worker-R1", Activity::Error, &path, &resume);

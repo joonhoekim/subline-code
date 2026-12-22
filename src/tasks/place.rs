@@ -49,14 +49,18 @@ pub(crate) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a 
     })
 }
 
-/// The agent of the run whose supervisor is there.
-pub(crate) fn worker_program(state: &Path, place: &Place) -> Option<String> {
-    let runs = Store::reader(state).ok()??.assigned(&Scope::default());
-    let run = runs.ok()?.into_iter().find(|run| {
+/// The agent of the run whose supervisor is there. None once that run reported
+/// or was stopped, also while its session goes on.
+pub(crate) fn worker_program(state: &Path, place: &Place) -> Result<Option<String>> {
+    let Some(db) = Store::reader(state)? else {
+        return Ok(None);
+    };
+    let run = db.assigned(&Scope::default())?.into_iter().find(|run| {
         run.place.as_ref() == Some(place) && matches!(run.state.as_str(), "running" | "starting")
-    })?;
-    run.program
-        .filter(|name| subline_terminal_proto::activity::agent(name))
+    });
+    Ok(run
+        .and_then(|run| run.program)
+        .filter(|name| subline_terminal_proto::activity::agent(name)))
 }
 
 /// The place of the supervisor, which is the program its session started.

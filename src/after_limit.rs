@@ -170,6 +170,14 @@ impl Store {
         self.edit(|all| all.iter_mut().find(|e| e.process == process).map(change))
     }
 
+    /// Whether the entry still has its work, which only a worker can lose.
+    fn assigned(&self, entry: &Entry) -> anyhow::Result<bool> {
+        let state = self.0.parent().filter(|_| entry.worker);
+        state.map_or(Ok(true), |state| {
+            Ok(place::worker_program(state, &entry.place())?.is_some())
+        })
+    }
+
     pub fn off(&self, process: &str) -> Result<bool, String> {
         self.edit(|all| {
             let before = all.len();
@@ -212,7 +220,7 @@ impl Store {
         };
         let front = s.program.clone().filter(|p| activity::agent(p));
         let state = self.0.parent();
-        let worker = || place::worker_program(state?, &entry.place());
+        let worker = || place::worker_program(state?, &entry.place()).ok()?;
         let found = match front {
             Some(program) => (program, false),
             None => worker()
@@ -374,6 +382,13 @@ fn step(store: &Store, entry: &Entry, seen: &mut Seen) -> Result<(), String> {
     let Some(info) = place::session(&list, &place) else {
         return Ok(());
     };
+    match store.assigned(entry) {
+        Ok(true) => {}
+        // Its agent can go on after the task was taken from it.
+        Ok(false) => return store.off(&entry.process).map(drop),
+        // The store is busy for a moment.
+        Err(_) => return Ok(()),
+    }
     let Some((path, kind)) = info.agents.first().and_then(record) else {
         return Ok(());
     };
@@ -413,7 +428,7 @@ fn step(store: &Store, entry: &Entry, seen: &mut Seen) -> Result<(), String> {
     let typed = into::offer(&place, entry.who(), LINE, || {
         // The user may have gone on or turned it off until here.
         let end = last::read(&path, kind, None)?;
-        if end.and_then(|(_, end)| end.resets) != Some(at) {
+        if end.and_then(|(_, end)| end.resets) != Some(at) || !store.assigned(entry)? {
             return Ok(false);
         }
         let set = store.set(&entry.process, |e| {
