@@ -1,9 +1,11 @@
 pub mod act;
+pub mod base;
+pub mod child;
 pub mod commit;
 mod committed;
 pub mod follow;
 pub mod load;
-mod output;
+pub mod output;
 pub mod patch;
 pub mod path;
 pub mod repo;

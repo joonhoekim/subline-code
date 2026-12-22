@@ -172,6 +172,8 @@ pub fn create(
         ]))
         .map_err(|e| format!("Cannot resolve starting commit {base:?}: {e}"))?;
         add.args(["-b", branch, "--"]).arg(target).arg(commit);
+        run(&mut add)?;
+        crate::changes::base::remember(root, branch, base);
     } else {
         run(git(root).args([
             "show-ref",
@@ -181,8 +183,8 @@ pub fn create(
         ]))
         .map_err(|e| format!("Cannot find local branch {branch:?}: {e}"))?;
         add.arg("--").arg(target).arg(branch);
+        run(&mut add)?;
     }
-    run(&mut add)?;
     Ok(target.canonicalize().unwrap_or_else(|_| target.to_owned()))
 }
 
