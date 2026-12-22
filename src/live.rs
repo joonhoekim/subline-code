@@ -193,6 +193,13 @@ pub fn web_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link:
     }
 }
 
+/// A picture on this machine that slt can show beside its name.
+pub fn image_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link: &str) {
+    if wire::local_image_url(link).is_some() {
+        linked_cell(out, symbol, width, link);
+    }
+}
+
 /// A diff can start or end anywhere in a label. Each cell carries the validated link.
 fn linked_cell(out: &mut ratatui::buffer::Cell, symbol: &str, width: u16, link: &str) {
     if let Some(width) = std::num::NonZeroU16::new(width) {

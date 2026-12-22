@@ -119,7 +119,7 @@ pub const HOME: Command = Command {
             .trees
             .get(app.selected)
             .is_some_and(|w| !w.marked.is_empty());
-        (!marked).then_some(Action::View(ViewAction::Home))
+        (!marked && !staging::clears_marks(app)).then_some(Action::View(ViewAction::Home))
     },
     available: |_| true,
 };
@@ -205,7 +205,7 @@ impl App {
     pub fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
-        let wrap = self.preferences.on(&crate::files::WRAP);
+        let preferences = self.preferences;
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
@@ -243,7 +243,11 @@ impl App {
                 Page::Diff(c.key.clone())
             }
         };
-        w.open_with_wrap(page, wrap);
+        let view = match &page {
+            Page::File(path) => crate::files::first_view(&preferences, path),
+            _ => Default::default(),
+        };
+        w.open_as(page, view);
         self.load()
     }
 

@@ -3,13 +3,14 @@ use super::*;
 
 use crate::{
     config_dir,
-    tools::{Running, Tool, discover},
+    tools::{OPENER, Running, Tool, discover},
 };
 
-#[derive(Default)]
 pub struct Tools {
     pub list: Vec<Tool>,
     running: Running,
+    /// The program that shows web pages.
+    pub opener: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +38,7 @@ impl Tools {
                 .map(|dir| discover(&dir.join("tools")))
                 .unwrap_or_default(),
             running: Running::default(),
+            opener: OPENER.into(),
         }
     }
 }
@@ -51,6 +53,17 @@ impl ToolAction {
 }
 
 impl App {
+    /// Show a web page in the default browser, because the user chose its link.
+    pub fn browse(&mut self, url: &str) -> Result<(), String> {
+        if crate::launch::local_only() {
+            subline_core::browser_origin(url, true).map_err(|e| e.to_string())?;
+        }
+        let Tools {
+            running, opener, ..
+        } = &mut self.tools;
+        running.browse(opener, url)
+    }
+
     pub fn poll_tools(&mut self) -> bool {
         let Some(error) = self.tools.running.poll() else {
             return false;

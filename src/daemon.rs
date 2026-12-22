@@ -2,7 +2,7 @@
 //! can hot restart a running daemon, which the workbench must leave alone.
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, File, TryLockError},
     io,
     os::unix::{
@@ -14,7 +14,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use subline_terminal_proto::{Stream, paths};
+use subline_terminal_proto::Stream;
+#[cfg(not(test))]
+use subline_terminal_proto::paths;
 
 // Without an absolute state or home directory the protocol's fallback is relative
 // to the checkout. Only use a relative socket when the caller explicitly chose it.
@@ -28,18 +30,34 @@ fn socket_path(explicit: Option<&OsStr>, path: PathBuf) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// The socket the caller chose, if any, and the one to use.
+#[cfg(not(test))]
+fn socket() -> (Option<OsString>, PathBuf) {
+    (
+        env::var_os("SUBLINE_TERMINAL_SOCKET"),
+        paths::local_socket_path(),
+    )
+}
+
+/// A unit test has no session service. It must never reach the user's.
+#[cfg(test)]
+fn socket() -> (Option<OsString>, PathBuf) {
+    let path = env::temp_dir().join("slc-unit-tests-have-no-daemon/daemon.sock");
+    (Some(path.clone().into()), path)
+}
+
 pub(crate) fn connect_existing() -> io::Result<Stream> {
-    let socket = env::var_os("SUBLINE_TERMINAL_SOCKET");
-    Stream::connect(socket_path(socket.as_deref(), paths::local_socket_path())?)
+    let (explicit, path) = socket();
+    Stream::connect(socket_path(explicit.as_deref(), path)?)
 }
 
 pub(crate) fn connect_or_start() -> io::Result<Stream> {
-    let socket = env::var_os("SUBLINE_TERMINAL_SOCKET");
+    let (explicit, path) = socket();
     let enabled = autostart(
-        socket.as_deref(),
+        explicit.as_deref(),
         env::var_os("SLC_NO_AUTOSTART").as_deref(),
     );
-    let path = socket_path(socket.as_deref(), paths::local_socket_path())?;
+    let path = socket_path(explicit.as_deref(), path)?;
     connect(&path, enabled, || Stream::connect(&path), start)
 }
 

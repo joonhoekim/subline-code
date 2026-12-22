@@ -324,7 +324,8 @@ fn a_conversation_that_cannot_resume_says_why() {
         cwd: Some(cwd.into()),
         at: 0,
     };
-    let start = |r| crate::agents::resume::start(&r, temp.path()).unwrap_err();
+    let tree = app.current().tree.clone();
+    let start = |r| crate::agents::resume::start(&r, &tree).unwrap_err();
     assert!(start(record("claude", "/gone/away")).contains("folder is gone"));
     assert!(start(record("unheard-of", "/")).contains("No agent named"));
     let mut unknown = record("claude", "/");

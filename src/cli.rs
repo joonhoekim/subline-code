@@ -8,6 +8,7 @@ mod ports;
 mod project;
 mod quick;
 mod task;
+mod terminal;
 mod usage;
 mod worker;
 mod worktree;

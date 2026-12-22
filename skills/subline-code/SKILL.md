@@ -1,6 +1,6 @@
 ---
 name: subline-code
-description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, retries and handoffs.
+description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, stalled workers, retries and handoffs.
 ---
 
 # Coordinate tasks with slc
@@ -29,7 +29,19 @@ and reuse it only to retry identical input after an uncertain response.
    command with separate file scopes. Check `children --timeout 30` until
    the lead accepts all children. Ask the lead about stopped or unconfirmed
    runs. Verify and integrate accepted results.
-4. Acknowledge all replies before submitting
+4. Run `instructions` when a line in your session or a command says the lead
+   sent some, and follow them. They can change the assignment.
+5. Acknowledge all replies and read all instructions before submitting
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the original live tab from `browser open URL`.
+
+## Worktrees
+
+- `slc worktree add BRANCH --repo FOLDER` prepares a checkout by the project's
+  settings and prints its path. Add `-- PROGRAM ARGS` to start a program there.
+- When a command says that the user has not approved a text from `.slc.toml`,
+  show it to the user and let them decide. Never pass `--approve-setup`,
+  `--approve-env`, `--approve-archive` or `--text` on your own.
+- Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
+  `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.

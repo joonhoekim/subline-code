@@ -201,6 +201,26 @@ pub fn catalog() -> Vec<Agent> {
     agents.into_iter().filter(Agent::installed).collect()
 }
 
+/// The names `command` takes, for messages.
+pub fn names() -> String {
+    let (agents, _) = all();
+    let names: Vec<_> = agents.iter().map(|a| a.id.as_str()).collect();
+    names.join(", ")
+}
+
+/// The command that starts the agent of that name with a first prompt.
+pub fn command(name: &str, prompt: &str) -> Result<Vec<String>, String> {
+    let (agents, _) = all();
+    let agent = agents
+        .iter()
+        .find(|a| a.id == name)
+        .ok_or_else(|| format!("Unknown agent {name:?}. Use one of {}", names()))?;
+    if !agent.installed() {
+        return Err(agent.missing());
+    }
+    agent.start(prompt)
+}
+
 /// Where the user's file is, for messages.
 pub fn file() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FILE))

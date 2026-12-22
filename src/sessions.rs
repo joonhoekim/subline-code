@@ -93,7 +93,14 @@ fn work_title(s: &wire::SessionInfo) -> String {
 }
 
 pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    let harmful = |c: &char| c.is_control() || reorders(*c);
+    s.chars().filter(|c| !harmful(c)).collect()
+}
+
+/// Characters that make a terminal show what follows in another order, so that
+/// a name reads as another one. Right-to-left scripts do not need them.
+pub fn reorders(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(crate) fn connect() -> io::Result<Stream> {
@@ -649,10 +656,7 @@ mod tests {
         reported: Option<wire::Activity>,
     ) -> wire::SessionInfo {
         wire::SessionInfo {
-            id: wire::SessionId(id),
-            name: format!("job-{id}"),
             parent: parent.map(wire::SessionId),
-            title: String::new(),
             program: program.map(str::to_owned),
             status: reported.map(|state| wire::Status {
                 state,
@@ -660,23 +664,7 @@ mod tests {
                 since_ms: 100,
             }),
             active_ms: 1000,
-            used_ms: 0,
-            notified_ms: 0,
-            attached: 0,
-            ended: None,
-            unseen: false,
-            bell: false,
-            cwd: None,
-            progress: None,
-            tail: vec![],
-            folded: false,
-            pid: None,
-            dir: None,
-            said_ms: None,
-            told: None,
-            hook_ms: None,
-            agents: vec![],
-            locks: vec![],
+            ..wire::SessionInfo::named(wire::SessionId(id), format!("job-{id}"))
         }
     }
 

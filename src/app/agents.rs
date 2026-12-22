@@ -123,9 +123,9 @@ impl App {
             }
             return SessionAction::Open(id).run(self);
         }
-        let root = self.current().tree.root.clone();
+        let tree = self.current().tree.clone();
         let shown = format!("{} {}", wanted.program, wanted.id);
-        self.start_session(shown, move || resume::start(&record, &root));
+        self.start_session(shown, move || resume::start(&record, &tree));
         Ok(())
     }
 

@@ -115,7 +115,7 @@ fn start(name: &str, folder: &Path) -> Result<()> {
     if entry.source == (Source::Repository { approved: false }) {
         approve(&tree.project, &entry.quick)?;
     }
-    let id = quick::start(&tree.root, name, text).map_err(|e| anyhow!(clean(&e)))?;
+    let id = quick::start(&tree.project, &tree.root, name, text).map_err(|e| anyhow!(clean(&e)))?;
     println!("#{id}");
     Ok(())
 }

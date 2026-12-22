@@ -11,6 +11,7 @@ pub use send::send;
 use crate::{
     config::setting,
     config_dir,
+    project_settings::environment,
     sessions::{self, Start, clean},
     state_file::{Directory, StateFile},
 };
@@ -71,17 +72,20 @@ pub struct Quick {
 
 impl Quick {
     pub fn check(&self) -> Result<(), String> {
-        let control = |c: char| c.is_control() && c != '\n' && c != '\t';
+        // The user reads the text before agreeing to it.
+        let hidden = |c: char| crate::project_settings::hidden(c);
+        let control = |c: char| c.is_control() && c != '\n' && c != '\t' || hidden(c);
         Err(if self.name.trim().is_empty() {
             "Enter a name"
-        } else if self.name.len() > 200 || self.name.contains(char::is_control) {
+        } else if self.name.len() > 200 || self.name.contains(|c: char| c.is_control() || hidden(c))
+        {
             "Use a name of up to 200 bytes on one line"
         } else if self.text.trim().is_empty() {
             "Enter the text"
         } else if self.text.len() > TEXT_LIMIT {
             "Use a text of up to 64 KB"
         } else if self.text.contains(control) {
-            "Use text without control characters"
+            "Use text without control or invisible characters"
         } else if self.project.as_ref().is_some_and(|p| p.to_str().is_none()) {
             "The project's path is not UTF-8. Offer it in all projects"
         } else {
@@ -304,7 +308,7 @@ exec "${SHELL:-/bin/sh}"
 "#;
 
 /// Run an expanded text in a session of its own.
-pub fn start(root: &Path, name: &str, text: String) -> Result<u64, String> {
+pub fn start(project: &Path, root: &Path, name: &str, text: String) -> Result<u64, String> {
     let name: String = name
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { '-' })
@@ -320,7 +324,7 @@ pub fn start(root: &Path, name: &str, text: String) -> Result<u64, String> {
             "slc-quick".into(),
             text,
         ],
-        vars: &[],
+        vars: &environment(project),
     };
     sessions::start(root, start).map_err(|e| e.to_string())
 }

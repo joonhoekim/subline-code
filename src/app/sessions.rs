@@ -1,7 +1,7 @@
 //! Terminals, the sessions behind them and keyboard focus.
 use super::*;
 
-use crate::sessions;
+use crate::{sessions, setup};
 use subline_terminal_proto::{SessionId, web_wait};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,6 +53,7 @@ impl Action {
         matches!(
             self,
             Action::Sessions(SessionAction::New | SessionAction::NewIn(_))
+                | Action::Worktrees(WorktreeAction::Setup(_))
         )
     }
 }
@@ -109,9 +110,10 @@ impl SessionAction {
                 return Self::New.run(app);
             }
             Self::New => {
-                let root = app.current().tree.root.clone();
+                let tree = app.current().tree.clone();
+                let stores = app.stores.clone();
                 app.start_session(String::new(), move || {
-                    sessions::start(&root, Default::default()).map_err(|e| e.to_string())
+                    setup::program_in(&tree.root, &stores.load(&tree.project), vec![])
                 });
             }
         }
@@ -271,7 +273,7 @@ impl App {
                 match result {
                     Ok(Ok(id)) => {
                         self.launches.started(id);
-                        self.pending = Some((id, Instant::now()));
+                        self.open_started(id, None);
                     }
                     Ok(Err(e)) => self.error = Some(clean(&e)),
                     Err(_) => self.error = Some("Session launcher unavailable".into()),
@@ -284,6 +286,11 @@ impl App {
             if self.reports.iter().any(|s| s.id == id) {
                 self.pending = None;
                 self.remember();
+                if let Some(other) = self.beside.take()
+                    && self.reports.iter().any(|s| s.id == other)
+                {
+                    self.current_mut().open(Page::Terminal(other));
+                }
                 self.current_mut().open(Page::Terminal(id));
                 self.regroup();
                 self.focus_right = false;
@@ -301,6 +308,13 @@ impl App {
             }
         }
         false
+    }
+
+    /// Open the tabs of sessions that were just started, as soon as they are
+    /// listed. The first gets the keyboard.
+    pub fn open_started(&mut self, id: u64, beside: Option<u64>) {
+        self.beside = beside.filter(|other| *other != id);
+        self.pending = Some((id, Instant::now()));
     }
 
     pub fn poll_reply(&mut self) -> bool {

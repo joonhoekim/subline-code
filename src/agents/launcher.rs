@@ -91,14 +91,19 @@ pub struct Launcher {
 }
 
 /// Start `agent` in `root`. Called away from the input thread.
-pub fn start(agent: &Agent, root: &Path, command: Vec<String>) -> Result<u64, String> {
+pub fn start(
+    agent: &Agent,
+    project: &Path,
+    root: &Path,
+    command: Vec<String>,
+) -> Result<u64, String> {
     if !agent.installed() {
         return Err(agent.missing());
     }
     let start = Start {
         name: Some(agent.id.clone()),
         command,
-        vars: &[],
+        vars: &crate::project_settings::environment(project),
     };
     sessions::start(root, start).map_err(|e| e.to_string())
 }
@@ -197,7 +202,7 @@ impl Launcher {
         Flow::then(move |app| {
             app.start_session(shown(&command), move || {
                 remember(&project, &agent.id);
-                start(&agent, &root, command)
+                start(&agent, &project, &root, command)
             });
             Ok(true)
         })

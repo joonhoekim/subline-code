@@ -2,7 +2,7 @@
 //! continues it. A report names a command line and a record's path. Neither
 //! runs: they only select a known agent and the number to give it.
 use super::catalog::{Agent, ID, conversation_id};
-use crate::{sessions::Session, workspace::Record};
+use crate::{projects::Tree, sessions::Session, workspace::Record};
 use std::path::Path;
 use subline_terminal_proto::Agent as Report;
 
@@ -126,20 +126,20 @@ impl Record {
 
 /// Start the agent again in the conversation's folder. Reads the disk, so
 /// call it away from the input thread.
-pub fn start(record: &Record, root: &Path) -> Result<u64, String> {
+pub fn start(record: &Record, tree: &Tree) -> Result<u64, String> {
     let wanted = record
         .conversation()
         .ok_or("The report does not say which conversation this was")?;
     let (agents, _) = super::catalog::all();
     let (agent, command) = command(&agents, &wanted)?;
-    let folder = record.cwd.as_deref().map_or(root, Path::new);
+    let folder = record.cwd.as_deref().map_or(&*tree.root, Path::new);
     if !folder.is_dir() {
         return Err(format!(
             "The conversation's folder is gone: {}",
             folder.display()
         ));
     }
-    super::launcher::start(agent, folder, command)
+    super::launcher::start(agent, &tree.project, folder, command)
 }
 
 #[cfg(test)]

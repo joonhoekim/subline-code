@@ -24,8 +24,8 @@ pub enum QuickAction {
 
 pub const QUICK: Command = Command {
     name: "Quick commands",
-    key: "c",
-    bindings: &[char('c')],
+    key: "C",
+    bindings: &[char('C')],
     help: HelpRow::Own,
     action: |_| Some(Action::Quick(QuickAction::Open)),
     available: |_| true,
@@ -65,8 +65,10 @@ impl App {
 
     pub fn run_quick(&mut self, place: &Place, quick: &Quick, text: String) {
         if quick.run == Run::Tab {
-            let (root, name) = (place.root.clone(), quick.name.clone());
-            self.start_session(String::new(), move || quick::start(&root, &name, text));
+            let (place, name) = (place.clone(), quick.name.clone());
+            self.start_session(String::new(), move || {
+                quick::start(&place.project, &place.root, &name, text)
+            });
             return;
         }
         let Some((id, _)) = place.session else { return };

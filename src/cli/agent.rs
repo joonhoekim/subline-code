@@ -82,6 +82,8 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
     let root = folder
         .canonicalize()
         .with_context(|| format!("Folder unavailable: {}", folder.display()))?;
+    let (active, mut trees) = super::discover(&root)?;
+    let tree = trees.swap_remove(active);
     let (agents, problem) = catalog::all();
     let Some(agent) = agents.iter().find(|a| Some(a.id.as_str()) == name.to_str()) else {
         let names: Vec<_> = agents.iter().map(|a| a.id.as_str()).collect();
@@ -96,7 +98,8 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
     let command = agent
         .start(prompt.unwrap_or_default())
         .map_err(|e| anyhow!(e))?;
-    let id = launcher::start(agent, &root, command).map_err(|e| anyhow!(clean(&e)))?;
+    let id =
+        launcher::start(agent, &tree.project, &root, command).map_err(|e| anyhow!(clean(&e)))?;
     println!("#{id}");
     Ok(())
 }

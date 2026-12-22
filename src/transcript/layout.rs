@@ -14,7 +14,7 @@ pub fn plain(text: &str) -> String {
     for c in text.chars() {
         match c {
             '\t' => all.push_str("    "),
-            c if c.is_control() => {}
+            c if c.is_control() || crate::sessions::reorders(c) => {}
             c => all.push(c),
         }
     }

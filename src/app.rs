@@ -3,12 +3,15 @@
 pub mod agents;
 mod changes;
 mod commands;
+pub mod commit;
 pub mod files;
 mod input;
 pub mod projects;
 pub mod quick;
 mod run;
+pub mod search;
 pub mod sessions;
+pub mod staging;
 pub mod tabs;
 pub mod tools;
 pub mod transcript;
@@ -18,11 +21,14 @@ pub mod worktrees;
 pub use agents::AgentAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
+pub use commit::CommitAction;
 pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
 pub use run::run;
+pub use search::SearchAction;
 pub use sessions::SessionAction;
+pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
 pub use transcript::ReadAction;
@@ -33,14 +39,17 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, files, projects, quick, sessions, tabs, tools, transcript, view, worktrees,
+        agents, commit, files, projects, quick, search, sessions, tabs, tools, transcript, view,
+        worktrees,
     };
 }
 
 use crate::{
-    add, catalog, context_menu, dock, editor,
+    add, catalog, context_menu, dock, editor, find,
     live::{self, Live},
-    overlay, panes, picker, pointer, registry, saved,
+    overlay, panes, picker, pointer,
+    project_settings::Stores,
+    quick_open, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -67,6 +76,9 @@ pub enum Action {
     Read(ReadAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Staging(StagingAction),
+    Commit(CommitAction),
+    Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -80,6 +92,7 @@ pub enum Action {
     Preference(settings::Control),
     Browse(saved::Choice),
     Picker(picker::Command),
+    QuickOpen(quick_open::Choice),
     Input(add::Field),
     Existing(bool),
     /// One of the choices a dialog offers, by position.
@@ -98,6 +111,8 @@ impl Action {
             Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
+            Action::Staging(a) => a.keeps_terminal(),
+            Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
@@ -117,7 +132,9 @@ pub struct App {
     pub preferences: settings::Preferences,
     pub usage: usage::Usage,
     pub edit: Option<editor::Request>,
+    pub find: Option<find::Find>,
     pub shared: bool,
+    pub stores: Stores,
     pub interrupted: bool,
     pub interrupted_session: Option<u64>,
     pub focus_session: Option<u64>,
@@ -144,6 +161,8 @@ pub struct App {
     pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
     /// Text on its way into a session.
     pub sending: Option<Receiver<Result<(), String>>>,
+    /// Opens as a tab before the pending one does.
+    pub beside: Option<u64>,
     pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diff: Vec<String>,
@@ -151,6 +170,8 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub staging: staging::Staging,
+    pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -182,7 +203,9 @@ impl App {
             usage: usage::Usage::default(),
             preferences: Default::default(),
             edit: None,
+            find: None,
             shared,
+            stores: Stores::user(),
             interrupted: false,
             interrupted_session: None,
             focus_session: None,
@@ -207,6 +230,7 @@ impl App {
             launches: Default::default(),
             transcripts: Default::default(),
             sending: None,
+            beside: None,
             starting: None,
             preview_at: Instant::now(),
             diff: vec![],
@@ -214,6 +238,8 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            staging: Default::default(),
+            commits: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -249,6 +275,9 @@ impl App {
             Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Staging(a) => a.run(self)?,
+            Action::Commit(a) => a.run(self)?,
+            Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -261,10 +290,11 @@ impl App {
             }
             Action::Help => self.overlay.open(ui::Help::default()),
             Action::Theme => theme::toggle(),
-            Action::Quit => return Ok(false),
+            Action::Quit => return Ok(self.quit()),
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
+            | Action::QuickOpen(_)
             | Action::Input(_)
             | Action::Existing(_)
             | Action::Choice(_)
@@ -274,11 +304,24 @@ impl App {
         Ok(true)
     }
 
+    /// Whether a thread is about to answer something the user asked for.
+    pub fn waits(&self) -> bool {
+        self.overlay.has(|o| o.waits())
+            || self.staging.busy()
+            || self.find_waits()
+            || crate::sync::reads(self)
+            || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+    }
+
     pub fn tick(&mut self) -> bool {
+        let searched = self.poll_search();
         self.poll_tools()
             || self.poll_sending()
+            || self.poll_staging()
+            || self.poll_commits()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
+            || searched
     }
 }
