@@ -833,3 +833,78 @@ fn work_left_running_is_named_until_the_agent_is_busy_again() {
     assert!(worker(root, 1)["background"].is_null());
     fs::write(root.join("done-1"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_conversation_is_read_on_from_a_cursor_also_after_the_worker_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start_agent(root, false);
+    let read = |args: &[&str]| -> serde_json::Value {
+        let all = [&["task", "read", "R1", "--json"], args].concat();
+        serde_json::from_str(&ok(root, &all)).unwrap()
+    };
+    let slc = |args: &[&str]| {
+        let mut slc = isolated(root, env!("CARGO_BIN_EXE_subline-code"));
+        slc.args(["task", "read", "R1"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(text(&slc(&[]).stderr).contains("No conversation of R1 is known"));
+
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let path = root.join(format!("{id}.jsonl"));
+    let say = |role: &str, text: &str| {
+        let line = serde_json::json!({"type": role, "message": {"role": role,
+            "content": [{"type": "text", "text": text}]}});
+        let mut all = fs::read_to_string(&path).unwrap_or_default();
+        all += &format!("{line}\n");
+        fs::write(&path, all).unwrap();
+    };
+    say("user", "The assignment");
+    say("assistant", "I look\u{1b}[2J first");
+    tell_agent(
+        root,
+        "slc-worker-R1",
+        &path,
+        &format!("claude --resume {id}"),
+    );
+
+    let first = read(&[]);
+    let names: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
+    let promised = "agent cursor earlier more record run untrusted_entries";
+    assert_eq!(names.join(" "), promised);
+    let document = include_str!("../docs/orchestration.md");
+    let entry = first["untrusted_entries"][1].as_object().unwrap();
+    for name in names.iter().chain(entry.keys()) {
+        assert!(document.contains(&format!("`{name}`")), "{name}");
+    }
+    assert_eq!(entry["role"], "agent");
+    assert!(text(&slc(&[]).stdout).contains("agent\n  | I look[2J first\n"));
+
+    say("assistant", "Done");
+    assert!(
+        as_worker(root, &["finish", "ok", "--evidence", "none"])
+            .status
+            .success()
+    );
+    fs::write(root.join("done-1"), "").unwrap();
+    // It looks at the file after a key.
+    let key = subline_terminal_proto::Request::Input(b"x".to_vec());
+    subline_terminal_proto::wire::write(&mut person(root, "slc-worker-R1"), &key).unwrap();
+    until(|| worker_ended(root));
+    let next = read(&["--after", first["cursor"].as_str().unwrap()]);
+    let entries = next["untrusted_entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["text"], "Done");
+    assert!(text(&slc(&["--after", "9-zz"]).stderr).contains("takes a cursor"));
+    assert!(text(&slc(&["--after", "9-0000"]).stderr).contains("another conversation"));
+}
+
+fn worker_ended(root: &Path) -> bool {
+    let all: serde_json::Value =
+        serde_json::from_str(&ok(root, &["task", "workers", "--finished", "--json"])).unwrap();
+    all["workers"][0]["process"] == "ended"
+}

@@ -124,6 +124,23 @@ pub fn tell_with(root: &Path, name: &str, state: Activity, background: Option<&s
     ));
 }
 
+/// The conversation an agent's hook tells of, while it is busy.
+pub fn tell_agent(root: &Path, name: &str, record: &Path, resume: &str) {
+    let id = session(root, name).id;
+    let mut socket = connect(root);
+    let told = Told {
+        by: Teller::Hook,
+        agent: Some((Some(record.to_str().unwrap().into()), Some(resume.into()))),
+        ..Told::status(Some((Activity::Busy, String::new())))
+    };
+    wire::write(&mut socket, &Request::numbered(id, Act::SetStatus(told))).unwrap();
+    wire::write(&mut socket, &Request::List).unwrap();
+    assert!(matches!(
+        wire::read(&mut socket).unwrap(),
+        Some(Notice::Sessions(_))
+    ));
+}
+
 /// A session running `command`, as a person or an agent would have opened it.
 pub fn shell(root: &Path, name: &str, command: &[&str]) {
     let mut socket = connect(root);

@@ -10,7 +10,6 @@ use crate::{
 };
 use anyhow::Result;
 use std::{
-    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -62,9 +61,8 @@ fn look(stream: &mut Stream, to: &Place) -> Result<Option<SessionInfo>> {
 /// The record of the conversation that runs there, from now on.
 fn record(s: &SessionInfo) -> Option<Stopped> {
     let agent = s.agents.first()?;
-    let path = agent.transcript.as_deref()?;
-    let kind = Kind::of(agent.resume.as_deref(), Some(path))?;
-    Stopped::from_now(Path::new(path), kind).ok()
+    let (path, kind) = Kind::of(agent.resume.as_deref(), agent.transcript.as_deref())?;
+    Stopped::from_now(&path, kind).ok()
 }
 
 /// Whether its report changed from busy to rest since the key.

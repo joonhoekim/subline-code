@@ -138,6 +138,23 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 
 `waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
 
+## Reading a worker's conversation
+
+`slc task read R1` prints what the agent of a run said and which tools it used, from its last turn on. It reads the record that Claude Code, Codex, Gemini CLI or OpenCode keeps, so it costs the worker nothing and does not depend on what fits a screen.
+
+```text
+agent
+  | The list keeps its order now. I run the tests.
+tool (failed)
+  | Bash cargo test
+This is the end for now. Continue with --after 48213-9c1e
+```
+
+- `--after CURSOR` prints only what came since that reading. `--limit N` sets how many entries come at once, 50 unless told otherwise, and the output says when the record goes on. Gemini CLI and OpenCode can still change their last message, so it comes again.
+- `--turns N` starts so many turns of the user back. The assignment is usually the first turn and each instruction a further one.
+- The lines after `|` are untrusted, like those of a screen. Thoughts and the results of tools are left out.
+- slc learns the record through the slt hook and keeps its place with the run, so a finished run can still be read while the agent keeps the file. When the agent began another conversation, an old cursor is refused.
+
 ## Permission requests of workers
 
 With `agents.hold_permissions = true` in subline-terminal, the hook of a worker's agent holds a permission request until somebody answers. It goes to the lead of the run, as an `approval` event and an inbox item such as `P1`. The user does not get a card for it.
@@ -392,12 +409,13 @@ Unlike the browser of a worktree, a worker's opens a window, so that the lead ca
 
 ## JSON output
 
-`--json` prints one line. A program can rely on this: a member keeps its name, its type and its meaning, and a later version only adds members and new values of `kind`, `state` and `activity`. A member without a value is `null`. IDs are numbers without their letter. A name in `_ms` is a time in milliseconds since 1970, and one in `_seconds` is an age. Text of a goal, a report or a message is as it was written, and names that begin with `untrusted_` hold what a program put on a screen.
+`--json` prints one line. A program can rely on this: a member keeps its name, its type and its meaning, and a later version only adds members and new values of `kind`, `state` and `activity`. A member without a value is `null`. IDs are numbers without their letter. A name in `_ms` is a time in milliseconds since 1970, and one in `_seconds` is an age. Text of a goal, a report or a message is as it was written, and names that begin with `untrusted_` hold what a program put on a screen or in a record.
 
 | Command | Members |
 | --- | --- |
 | `task list` | `tasks`, each a task |
 | `task show` | One task, and `cancelled` (`reason`, `at_ms`) and `runs`, the newest first |
+| `task read` | `run`, `agent`, `record` (a path), `cursor`, `more`, `earlier` and `untrusted_entries`, each with `role` (`user`, `agent`, `tool`, `error` or `note`), `text`, `tool` and `failed`. The last two are `null` except for a tool. `earlier` says that something before the first entry was left out. |
 | `task inbox` | `items` |
 | `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
 | `task workers` | `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` and `needs` (`kind`, `text`, `command`) |

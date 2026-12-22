@@ -1,6 +1,6 @@
 //! What each worker's session shows right now. Nothing in slc runs all the time,
 //! so the lead's commands look when they run and record the stalls they find.
-use super::{approvals, place, tell};
+use super::{approvals, conversation, place, tell};
 use crate::{ports::Process, sessions::clean};
 use anyhow::Result;
 use std::{
@@ -269,6 +269,11 @@ pub(super) fn pass(db: &mut Store, scope: &Scope) -> Result<(Vec<(Assigned, Seen
             && let Some(place) = &run.place
         {
             approvals::record(db, &mut observer, run.run, place)?;
+            if let Some((_, list)) = observer.daemon(&place.daemon)
+                && let Some(session) = place::session(list, place)
+            {
+                conversation::keep(db, run.run, session)?;
+            }
             run.approval = db.oldest_approval(run.run)?;
         }
         let open = run.stall.as_ref().map(|(kind, _)| kind.as_str());

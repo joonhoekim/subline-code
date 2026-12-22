@@ -1,31 +1,42 @@
 //! Whether a turn was interrupted, by what its record says.
-use super::{Event, Kind, reader::Record};
+use super::{Event, Kind, excerpt};
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// A record from its present end on.
+/// A record from its present last line on.
 pub struct Stopped {
     path: PathBuf,
     kind: Kind,
     from: u64,
+    /// So many interruptions were there already.
+    before: usize,
 }
 
 impl Stopped {
     pub fn from_now(path: &Path, kind: Kind) -> io::Result<Self> {
-        Ok(Self {
+        let (lines, _) = excerpt::last(path, kind, 1)?;
+        let mut stopped = Self {
             path: path.to_owned(),
             kind,
-            from: Record::open(path)?.complete()?,
-        })
+            from: lines.last().map_or(0, |line| line.at),
+            before: 0,
+        };
+        stopped.before = stopped.count()?;
+        Ok(stopped)
+    }
+
+    fn count(&self) -> io::Result<usize> {
+        let (lines, _) = excerpt::from(&self.path, self.kind, self.from, 1000)?;
+        let events = lines.iter().flat_map(|line| line.events.iter().flatten());
+        let stop = |event: &&Event| matches!(event, Event::Note(note) if note == "Interrupted");
+        Ok(events.filter(stop).count())
     }
 
     /// Whether the agent wrote since then that its turn was interrupted.
     pub fn seen(&self) -> io::Result<bool> {
-        let (_, lines) = Record::open(&self.path)?.newer(self.from, self.kind.format())?;
-        let mut events = lines.iter().flat_map(|line| line.events.iter().flatten());
-        Ok(events.any(|event| matches!(event, Event::Note(note) if note == "Interrupted")))
+        Ok(self.count()? > self.before)
     }
 }
 

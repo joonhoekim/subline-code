@@ -3,8 +3,8 @@ use crate::{
     browser, launch, notify,
     sessions::clean,
     tasks::{
-        Binding, Options, bridge, brief, card, dispatch, files, handoff, id, json, print_card,
-        tell, wake,
+        Binding, Options, bridge, brief, card, conversation, dispatch, files, handoff, id, json,
+        print_card, tell, wake,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -257,6 +257,10 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
     }
     if matches!(op, "ask" | "ack" | "wait" | "finish") {
         let _ = binding.publish(db);
+    }
+    if op == "finish" {
+        // The session forgets it once the agent ends.
+        let _ = conversation::keep_own(db, m.run, &binding.daemon, &binding.session);
     }
     if matches!(op, "ask" | "notify" | "finish") {
         wake::kick(db, dir, m.run);

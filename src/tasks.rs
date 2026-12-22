@@ -1,6 +1,7 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod approvals;
 pub(crate) mod bridge;
+pub(crate) mod conversation;
 pub(crate) mod end;
 pub(crate) mod files;
 mod into;
