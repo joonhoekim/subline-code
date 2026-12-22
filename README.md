@@ -27,7 +27,7 @@ Click what you see, or use the keys. Press F6 first when you type in a terminal,
 3. **Answer it.** **1 for you** in the status bar counts what waits. Press `W` from any page to go there.
 4. **Read the change.** Press `3` for **Changes** and Enter on a file. A second Enter goes into the diff. `C` writes a note on a line, and `N` lists the notes and sends them to the agent.
 5. **Commit it.** `S` stages the selected file and `c` opens the commit. **Draft** has an agent write the message.
-6. **Publish it.** `B` shows the branch, where `p` pushes. `R` shows the pull request, with its checks and a button that hands a failed one to an agent.
+6. **Publish it.** In **Changes**, `b` shows the branch, and `p` there pushes it. `R` shows the pull request, with its checks and a button that hands a failed one to an agent.
 7. **Clean up.** After the merge the same page offers **Remove worktree…**.
 
 `?` lists the keys and F12 finds every place and command by name. Quit with `q`. The agents go on, and `slc` brings you back to them.
