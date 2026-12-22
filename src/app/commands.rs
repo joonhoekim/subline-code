@@ -78,7 +78,7 @@ pub const fn ctrl(c: char) -> Binding {
 }
 
 /// A line of the help page about the pointer or a key outside the table.
-const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
+pub const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
     Command {
         name: "",
         key: "",
@@ -150,6 +150,12 @@ pub mod general {
 
 /// In the order of the help page. An area lists its commands here.
 pub const ALL: &[&Command] = &[
+    // The keys of a picture mean something else elsewhere.
+    &files::LARGER,
+    &files::SMALLER,
+    &files::FIT,
+    &files::TOP,
+    &files::BOTTOM,
     // Before the keys of the window that a diff uses while it has them.
     &review::UP,
     &review::DOWN,
@@ -187,6 +193,19 @@ pub const ALL: &[&Command] = &[
     &sessions::TEAMS,
     &changes::TREE,
     &changes::FOLD_PARENT,
+    &explorer::NEW_FILE,
+    &explorer::NEW_FOLDER,
+    &explorer::RENAME,
+    &explorer::DUPLICATE,
+    &explorer::DELETE,
+    &explorer::SHELL,
+    &explorer::COPY_RELATIVE,
+    &files::COPY_PLACE,
+    &explorer::STOP,
+    &explorer::MENU,
+    &explorer::HIDDEN,
+    &explorer::IGNORED,
+    &explorer::REVEAL,
     &review::ENTER,
     &staging::TOGGLE,
     &staging::DISCARD,
@@ -194,6 +213,7 @@ pub const ALL: &[&Command] = &[
     &staging::EXTEND_UP,
     &staging::EXTEND_DOWN,
     &staging::CLEAR_MARKS,
+    &changes::UNFILTER,
     &commit::OPEN,
     &commit::WRITE,
     &commit::COMMIT,
@@ -233,6 +253,7 @@ pub const ALL: &[&Command] = &[
     &search::SHOW,
     &search::NEXT,
     &search::PREVIOUS,
+    &changes::FILTER,
     &files::FIND,
     &files::FIND_NEXT,
     &files::FIND_PREVIOUS,
@@ -251,6 +272,11 @@ pub const ALL: &[&Command] = &[
     &selection::COPY,
     &selection::SEND,
     &review::CHOOSE,
+    &history::SHOW,
+    &history::FILE,
+    &history::KEYS,
+    &history::MORE,
+    &blame::SHOW,
     &review::NEXT_FILE,
     &review::PREVIOUS_FILE,
     &review::NEXT_CHANGE,
@@ -262,6 +288,8 @@ pub const ALL: &[&Command] = &[
     &review::FOLD,
     &review::VIEWED,
     &review::SPLIT,
+    &review::SPACE,
+    &review::WHOLE,
     &review::WRAP,
     &review::PAN_LEFT,
     &review::PAN_RIGHT,

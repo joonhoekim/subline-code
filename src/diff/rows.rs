@@ -21,6 +21,8 @@ pub enum Spot {
     About(usize),
     /// Above the first line of a hunk.
     Hunk(usize, usize),
+    /// Unchanged lines that can follow the last hunk.
+    Below(usize),
     Line(usize, usize),
     Note(usize, u64),
     /// More changes than are read.
@@ -30,8 +32,8 @@ pub enum Spot {
 impl Spot {
     pub fn file(self) -> Option<usize> {
         match self {
-            Self::File(f) | Self::About(f) | Self::Hunk(f, _) | Self::Line(f, _) => Some(f),
-            Self::Note(f, _) => Some(f),
+            Self::File(f) | Self::About(f) | Self::Below(f) => Some(f),
+            Self::Hunk(f, _) | Self::Line(f, _) | Self::Note(f, _) => Some(f),
             Self::End => None,
         }
     }
@@ -143,7 +145,7 @@ impl<'a> Shown<'a> {
         let lines: Vec<_> = (0..file.lines.len())
             .filter(|&i| file.lines[i].change != side.hides())
             .collect();
-        let text = Text::new(lines.iter().map(|&i| file.lines[i].code()).collect());
+        let text = Text::new(lines.iter().map(|&i| file.lines[i].on(side)).collect());
         Self { lines, text }
     }
 
@@ -238,6 +240,11 @@ impl Rows {
                         rows.list.push(Row::Spot(Spot::Note(f, *id)));
                     }
                 }
+            }
+            // Of a patch that is cut off, the last file is not whole either.
+            let cut = document.patch.truncated && f + 1 == document.files().len();
+            if file.below() != Some(0) && !cut {
+                rows.list.push(Row::Spot(Spot::Below(f)));
             }
         }
         rows.files.push(rows.list.len());

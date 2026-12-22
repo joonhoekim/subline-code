@@ -98,6 +98,28 @@ impl Preview {
         self.selecting.chosen.get().filter(|c| c.version == version)
     }
 
+    /// Every part of a line that was drawn: where, and which bytes.
+    pub(super) fn each_piece(&self, mut look: impl FnMut(Rect, usize, usize, usize)) {
+        for piece in self.selecting.pieces.borrow().iter() {
+            look(piece.area, piece.line, piece.start, piece.end);
+        }
+    }
+
+    /// The line of the file that was clicked last.
+    pub(super) fn clicked(&self) -> Option<usize> {
+        let (point, version) = self.selecting.pressed.get()?;
+        (version == Text::version(self)).then(|| self.source_line(point.line, point.start))
+    }
+
+    /// Whether a position of the screen is inside the selection.
+    pub(super) fn selects(&self, at: Position) -> bool {
+        let Some((chosen, point)) = self.chosen().zip(self.point(at)) else {
+            return false;
+        };
+        let (from, to) = chosen.range();
+        from <= (point.line, point.start) && (point.line, point.end) <= to
+    }
+
     pub fn has_selection(&self) -> bool {
         self.chosen().is_some()
     }
@@ -267,10 +289,7 @@ impl Preview {
                 false => self.with_tabs(line, shown, range),
             });
         }
-        let source = |(line, byte)| match self.reading() {
-            Some(document) => document.source_line(line, byte),
-            None => line,
-        };
+        let source = |(line, byte)| self.source_line(line, byte);
         // The end of the last text can be on a later line of its source.
         let last = source((to.0, to.1.saturating_sub(1)));
         Some(Selected {

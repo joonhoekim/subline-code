@@ -3,6 +3,7 @@
 use crate::{
     App, Page,
     background::{Job, Pace},
+    files::Preview,
     theme,
     ui::{Layout, cut, paint, row},
     widgets::{Edit, TextField},
@@ -13,7 +14,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 const QUERY: usize = 1024;
 /// Enough to mark and count. More matches show as this many and a plus.
-const LIMIT: usize = 10_000;
+pub const LIMIT: usize = 10_000;
 
 /// A match, in bytes of a line of the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -157,7 +158,7 @@ impl Find {
 }
 
 /// Matches of one line may not overlap. `fold` gives the comparable form.
-fn search(lines: &[String], query: &str, case: bool) -> (Vec<Hit>, bool) {
+pub fn search(lines: &[String], query: &str, case: bool, limit: usize) -> (Vec<Hit>, bool) {
     let needle = if case {
         query.to_owned()
     } else {
@@ -188,7 +189,7 @@ fn search(lines: &[String], query: &str, case: bool) -> (Vec<Hit>, bool) {
             &folded
         };
         for (start, _) in haystack.match_indices(&needle) {
-            if hits.len() == LIMIT {
+            if hits.len() == limit {
                 return (hits, true);
             }
             let mut end = start + needle.len();
@@ -225,7 +226,7 @@ impl Job for Request {
     }
 
     fn read(self) -> Self::Reply {
-        let (hits, more) = search(&self.lines, &self.question.text, self.question.case);
+        let (hits, more) = search(&self.lines, &self.question.text, self.question.case, LIMIT);
         (Asked(self.question), hits, more)
     }
 
@@ -331,6 +332,16 @@ impl App {
                 self.focus_right = false;
                 let w = self.current();
                 let page = w.tabs[index].page.clone();
+                if let Some(file) = self.file_preview(index)
+                    && !file.shows_text()
+                {
+                    if file.picture().is_some() {
+                        return Ok(());
+                    }
+                    // A table is searched as the text it is made of.
+                    self.adjust_file(index, Preview::toggle_reading);
+                }
+                let w = self.current();
                 let Some(text) = page.text(self, index) else {
                     return Ok(());
                 };

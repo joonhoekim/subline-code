@@ -46,7 +46,7 @@ fn end(root: &Path, session: &str) {
     fs::write(root.join("done-one"), "").unwrap();
     // The agent looks for the file after each key.
     let mut keys = person(root, session);
-    wire::write(&mut keys, &Request::Input(b"x".to_vec())).unwrap();
+    wire::write(&mut keys, &Request::Input(b"\r".to_vec())).unwrap();
     // The shell is there once it shows a prompt of its own.
     until(|| {
         let pid = support::session(root, session).pid.unwrap();
