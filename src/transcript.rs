@@ -76,7 +76,7 @@ pub trait Format: Sync {
     fn decode(&self, record: &Value) -> Decoded;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Claude,
     Codex,
@@ -242,3 +242,4 @@ fn arguments(input: &Value) -> Arc<str> {
 
 #[cfg(test)]
 mod tests;
+pub mod turns;

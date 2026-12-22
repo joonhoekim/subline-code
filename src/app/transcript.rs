@@ -1,8 +1,26 @@
 //! Reading the record of a conversation.
 use super::*;
 
-use crate::transcript::{Kind, find::Find, view::View};
+use crate::{
+    changes::load::Target,
+    diff::Go,
+    transcript::{Kind, find::Find, view::View},
+};
 use std::path::PathBuf;
+
+type Key = (u64, u32);
+
+/// What of an entry is copied.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Part {
+    Turn,
+    Message,
+    /// A block of code by its place in the message.
+    Code(usize),
+    Input,
+    Output,
+    Edit,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ReadAction {
@@ -15,9 +33,13 @@ pub enum ReadAction {
     Find(bool),
     /// The user's message before or after the first row.
     User(bool),
-    Copy,
-    CopyTurn(usize, (u64, u32)),
-    Fold(usize, (u64, u32)),
+    /// A part of an entry of a tab, or the turn on screen.
+    Copy(Option<(usize, Key, Part)>),
+    Fold(usize, Key),
+    /// The edits of a turn as a diff, perhaps at one of the files.
+    Edits(Option<(usize, Key, Option<usize>)>),
+    /// Nothing for a click. It says where a menu opens.
+    Row(usize, Key),
     FoldAll,
     Latest(usize),
 }
@@ -74,7 +96,7 @@ pub const COPY: Command = Command {
     key: "y",
     bindings: &[char('y')],
     help: HelpRow::Shared,
-    action: |app| reading(app).then_some(Action::Read(ReadAction::Copy)),
+    action: |app| reading(app).then_some(Action::Read(ReadAction::Copy(None))),
     available: reading,
 };
 pub const UNFOLD: Command = Command {
@@ -86,6 +108,14 @@ pub const UNFOLD: Command = Command {
     available: reading,
 };
 
+pub const EDITS: Command = Command {
+    name: "Changes of this turn",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| reading(app).then_some(Action::Read(ReadAction::Edits(None))),
+    available: reading,
+};
 impl ReadAction {
     pub fn run(self, app: &mut App) -> Result<(), String> {
         match self {
@@ -105,14 +135,16 @@ impl ReadAction {
                     app.overlay.open(find);
                 }
             }
-            Self::Copy => app.copy_turn(app.current().active, None)?,
-            Self::CopyTurn(i, key) => app.copy_turn(Some(i), Some(key))?,
+            Self::Copy(None) => app.copy_part(app.current().active, None)?,
+            Self::Copy(Some((i, key, part))) => app.copy_part(Some(i), Some((key, part)))?,
+            Self::Edits(None) => app.open_edits(app.current().active, None, None)?,
+            Self::Edits(Some((i, key, file))) => app.open_edits(Some(i), Some(key), file)?,
             Self::User(back) => app.with_view(None, |view| view.user(back)),
             Self::FoldAll => app.with_view(None, View::fold_all),
             Self::Fold(i, key) => app.with_view(Some(i), |view| view.fold(key)),
             Self::Latest(i) => app.with_view(Some(i), View::latest),
             // The search line handles its buttons.
-            Self::Find(_) => {}
+            Self::Find(_) | Self::Row(..) => {}
         }
         Ok(())
     }
@@ -154,14 +186,44 @@ impl App {
         }
     }
 
-    fn copy_turn(&mut self, index: Option<usize>, key: Option<(u64, u32)>) -> Result<(), String> {
+    fn open_edits(
+        &mut self,
+        index: Option<usize>,
+        key: Option<Key>,
+        file: Option<usize>,
+    ) -> Result<(), String> {
+        let page = index.and_then(|i| self.current().tabs.get(i));
+        let Some(Page::Conversation(record)) = page.map(|t| &t.page) else {
+            return Ok(());
+        };
+        let from = record.readable();
+        let from = from.ok_or("slc cannot read the record of this conversation")?;
+        let Some(view) = self.transcripts.get(&from.0) else {
+            return Ok(());
+        };
+        let (turn, file) = view.edits(key, file, from)?;
+        if let Some(path) = file {
+            let root = &self.current().tree.root;
+            let path = path.strip_prefix(root).map(Into::into).unwrap_or(path);
+            self.diffs.go = Some((Target::Turn(turn.clone()), Go::File(path)));
+        }
+        self.remember();
+        self.open_page(Page::Turn(turn));
+        self.focus_right = false;
+        self.load()
+    }
+
+    fn copy_part(&mut self, index: Option<usize>, part: Option<(Key, Part)>) -> Result<(), String> {
         let path = index.and_then(|i| self.record_at(i));
         let Some(view) = path.and_then(|path| self.transcripts.get_mut(&path)) else {
             return Ok(());
         };
-        let text = view.turn(key)?;
+        let (text, name) = match part {
+            Some((key, part)) => view.part(key, part)?,
+            None => (view.turn(None)?, "the turn"),
+        };
         crate::context_menu::copy_bytes(text.as_bytes())?;
-        view.note = Some("Copied the turn".into());
+        view.note = Some(format!("Copied {name}"));
         Ok(())
     }
 }

@@ -164,8 +164,9 @@ fn a_conversation_of_opencode_is_read_from_its_database() {
         matches!(&all[2], Body::Tool { name, diff, result: Some(text), .. }
         if name == "edit" && &**text == "done" && files(diff) == [("a.rs".into(), 2)])
     );
+    assert!(matches!(&all[3], Body::Changed(files) if files[0].path == "a.rs"));
     assert_eq!(
-        all[3],
+        all[4],
         Body::Total {
             model: Some("model-o".into()),
             read: 99,

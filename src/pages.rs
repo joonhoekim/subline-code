@@ -28,6 +28,7 @@ use crate::{
     find::Text,
     panes::Passive,
     sessions::Session,
+    transcript::turns::Turn,
     ui::Layout,
     workspace::Tab,
 };
@@ -44,6 +45,8 @@ pub enum Page {
     /// All changed files of a section.
     Review(Scope),
     Conversation(Record),
+    /// The edits of one turn of a conversation.
+    Turn(Turn),
     /// The issues of the project.
     Issues,
     Issue(u64),
@@ -65,6 +68,7 @@ impl Page {
         match self {
             Self::Diff(key) => Some(Target::File(key.clone())),
             Self::Review(scope) => Some(Target::All(scope.clone())),
+            Self::Turn(turn) => Some(Target::Turn(turn.clone())),
             Self::File(_)
             | Self::Terminal(_)
             | Self::Conversation(_)
@@ -85,6 +89,7 @@ impl Page {
             Self::Terminal(id) => terminal::title(w, *id),
             Self::Diff(key) => diff::title(w, key),
             Self::Review(scope) => diff::review_title(scope),
+            Self::Turn(_) => "± Turn".into(),
             Self::Commit(dir) => commit::title(dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
@@ -103,6 +108,7 @@ impl Page {
             Self::Terminal(id) => terminal::heading(w, *id),
             Self::Diff(key) => diff::heading(key),
             Self::Review(scope) => diff::review_heading(w, scope),
+            Self::Turn(turn) => format!("Edits of one turn · {}", turn.kind.name()),
             Self::Commit(dir) => commit::heading(w, dir),
             Self::Conversation(record) => conversation::title(record),
             Self::Issues => "Issues".into(),
@@ -128,7 +134,9 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
-            Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
+            Self::Diff(_) | Self::Review(_) | Self::Turn(_) => {
+                diff::controls(f, layout, app, index, line)
+            }
             Self::Commit(_) | Self::Search => line,
             Self::Past => past::controls(f, layout, line),
             Self::Tokens => tokens::controls(f, layout, line),
@@ -144,7 +152,9 @@ impl Page {
         match self {
             Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
-            Self::Diff(_) | Self::Review(_) => diff::draw(f, layout, app, index, area),
+            Self::Diff(_) | Self::Review(_) | Self::Turn(_) => {
+                diff::draw(f, layout, app, index, area)
+            }
             Self::Conversation(record) => conversation::draw(f, layout, app, index, record, area),
             Self::Commit(dir) => commit::draw(f, layout, app, index, dir, area),
             Self::Issues => issues::draw(f, layout, app, area),
@@ -161,7 +171,7 @@ impl Page {
     pub fn show(&self, app: &mut App, index: usize) -> Result<(), String> {
         match self {
             Self::File(path) => file::show(app, index, path),
-            Self::Diff(_) | Self::Review(_) => diff::show(app),
+            Self::Diff(_) | Self::Review(_) | Self::Turn(_) => diff::show(app),
             Self::Commit(dir) => {
                 app.show_commit(dir);
                 Ok(())
@@ -180,6 +190,7 @@ impl Page {
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(_)
             | Self::Review(_)
+            | Self::Turn(_)
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search
@@ -198,6 +209,7 @@ impl Page {
             Self::Terminal(_)
             | Self::Diff(_)
             | Self::Review(_)
+            | Self::Turn(_)
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Past
@@ -212,7 +224,7 @@ impl Page {
         match self {
             Self::File(_) => file::scroll(app, index, delta),
             Self::Terminal(_) => terminal::scroll(app, index, delta),
-            Self::Diff(_) | Self::Review(_) => diff::scroll(app, index, delta),
+            Self::Diff(_) | Self::Review(_) | Self::Turn(_) => diff::scroll(app, index, delta),
             Self::Conversation(record) => conversation::scroll(app, record, delta),
             Self::Commit(dir) => commit::scroll(app, dir, delta),
             Self::Issues => issues::scroll(app, delta),
@@ -232,7 +244,7 @@ impl Page {
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
-            Self::Conversation(_) | Self::Search => None,
+            Self::Conversation(_) | Self::Turn(_) | Self::Search => None,
             Self::Past => Some(Saved::Past {}),
             Self::Tokens => Some(Saved::Tokens {}),
             Self::Issues => Some(Saved::Issues {}),

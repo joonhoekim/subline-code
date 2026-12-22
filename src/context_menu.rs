@@ -253,7 +253,7 @@ impl App {
                     pages.push(w.agent_page(i)?);
                     add("Open conversation", Run(Action::View(ViewAction::Open(i))));
                     let live = w.sessions.get(i).and_then(|s| s.record());
-                    if live.is_some_and(|r| r.readable().is_some()) {
+                    if live.as_ref().is_some_and(|r| r.readable().is_some()) {
                         add(
                             command::transcript::READ.name,
                             Run(Action::Read(ReadAction::OpenRow(i))),
@@ -271,6 +271,22 @@ impl App {
                     );
                 }
             },
+            Some(Action::Read(
+                ReadAction::Row(tab, key)
+                | ReadAction::Fold(tab, key)
+                | ReadAction::Copy(Some((tab, key, _)))
+                | ReadAction::Edits(Some((tab, key, _))),
+            )) => {
+                let page = &w.tabs.get(tab)?.page;
+                let Page::Conversation(record) = page else {
+                    return None;
+                };
+                let view = self.transcripts.get(&record.readable()?.0)?;
+                pages.push(page.clone());
+                for (label, action) in view.menu(tab, key) {
+                    add(label, Run(Action::Read(action)));
+                }
+            }
             Some(Action::Review(action)) => {
                 let (tab, row) = match action {
                     ReviewAction::Point(tab, row, _) => (tab, Some(row)),

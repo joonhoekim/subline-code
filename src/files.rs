@@ -7,7 +7,7 @@ mod reading;
 mod text;
 
 pub(crate) use highlight::Highlight;
-pub(crate) use markdown::lines as markdown_lines;
+pub(crate) use markdown::{code as markdown_code, lines as markdown_lines};
 pub use place::{Column, Place};
 pub use reading::{READ, first_view};
 pub(crate) use reading::{Ready, Unread};

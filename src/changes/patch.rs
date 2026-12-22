@@ -283,6 +283,26 @@ impl File {
         self.finish(raw);
     }
 
+    /// Take the hunks of a later change of the same file.
+    pub fn append(&mut self, new: Self) {
+        let base = self.lines.len();
+        if new.status == Status::Deleted {
+            self.status = new.status;
+        }
+        self.added += new.added;
+        self.removed += new.removed;
+        let mut lines = new.lines;
+        for line in &mut lines {
+            line.pair = line.pair.map(|at| at + base as u32);
+        }
+        self.lines.extend(lines);
+        self.hunks.extend(new.hunks.into_iter().map(|hunk| Hunk {
+            lines: hunk.lines.start + base..hunk.lines.end + base,
+            ..hunk
+        }));
+        self.hash = Hash(self.hash).add(&new.hash.to_le_bytes()).finish();
+    }
+
     fn finish(&mut self, raw: &[u8]) {
         let mut hash = Hash::default();
         let mode = |m: &Option<(String, String)>| m.as_ref().map(|(a, b)| format!("{a} {b}"));

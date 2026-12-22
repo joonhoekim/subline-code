@@ -181,6 +181,8 @@ An update compares the records by device, inode and size and goes on where it st
 
 The same pass collects the tokens of each request. Agents copy earlier lines into the record of a resumed or split conversation, some with new times and session names, so a request is stored under what stays equal in a copy: the message and request number of Claude Code, the turn with the counter of Codex, the message number of Gemini CLI. OpenCode gives copies new numbers but keeps their time, which lies before the start of the conversation they are in. With searching turned off the database holds only these counts.
 
+The edits of a turn become a diff tab of their own kind. The record is read again from the line that starts the turn, because the page keeps only a part of a long record. Hunks of one file are joined in the order of the edits: applying them to each other would need the file as it was, which most records do not have.
+
 ## Issues and pull requests
 
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.

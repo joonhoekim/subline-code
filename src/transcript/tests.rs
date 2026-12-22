@@ -8,6 +8,8 @@ use crate::{app::ReadAction, background::Job, testing::*};
 use serde_json::{Value, json};
 use std::{fs::File, io::Write, path::PathBuf};
 
+mod turns;
+
 const ID1: &str = "0b1c2d3e-0000-4000-8000-000000000001";
 
 fn asks(text: &str) -> Value {
@@ -73,7 +75,8 @@ fn a_tool_call_gets_its_result_and_its_edit() {
     assert_eq!(text.as_deref(), Some("done"));
     let patch = "diff --git a/file b/file\n@@ -1,1 +1,1 @@\n-old\n+new\n";
     assert_eq!(&**diff, patch);
-    assert_eq!(all.len(), 3);
+    assert!(matches!(&all[3], Body::Changed(files) if files.len() == 1));
+    assert_eq!(all.len(), 4);
     // Its call can be in a part that is not loaded.
     let alone = bodies(Kind::Claude, &[result]);
     assert!(matches!(&alone[0], Body::Tool { name, .. } if name == "Result"));

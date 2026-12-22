@@ -44,7 +44,7 @@ pub use sessions::SessionAction;
 pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
-pub use transcript::ReadAction;
+pub use transcript::{Part, ReadAction};
 pub use view::ViewAction;
 pub use worktrees::WorktreeAction;
 

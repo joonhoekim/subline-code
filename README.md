@@ -285,7 +285,9 @@ For Claude Code, Codex, Gemini CLI and OpenCode, a past conversation opens as it
 
 - Answers look like Markdown files do. The web addresses of their links follow below the text.
 - Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
-- `{` and `}` go to your previous and next message. `y` copies the turn on screen, and **Copy** beside a message copies that turn.
+- `{` and `}` go to your previous and next message.
+- **Copy** beside a message, a block of code or an unfolded result copies just that, as it was written. `y` or **Copy** above the page copies your message and the answers of the turn on screen. Right-click a row for the same and for the input or the patch of a tool call. Very long results are cut at 64 KB.
+- Under each turn that edited files, a row such as **3 files changed +12 −4** names them. Click it for the list. **Diff**, or a click on a file, opens the edits of the turn as a [diff](#changes) with all of its controls. It shows what the agent wrote then, with several edits of one file below one another, and not what became of the file since. Changes made by commands are not in it.
 - **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.
 - At the end the view follows new messages. After scrolling up it stays where it is, and **↓ Latest** goes to the end.
 

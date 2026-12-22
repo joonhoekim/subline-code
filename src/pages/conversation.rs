@@ -47,7 +47,7 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
         for (title, act) in [
             ("›", ReadAction::User(false)),
             ("‹", ReadAction::User(true)),
-            ("Copy", ReadAction::Copy),
+            ("Copy", ReadAction::Copy(None)),
             ("Find", ReadAction::Search),
         ] {
             // These act on the active tab.
@@ -55,6 +55,9 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, lin
                 break;
             }
             let width = title.chars().count() as u16 + 2;
+            if end < width + 12 {
+                break;
+            }
             end = end.saturating_sub(width);
             layout.button(f, cut(line, end, width), title, false, Action::Read(act));
         }
