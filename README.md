@@ -222,6 +222,10 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
   exec < <(tee >(slc usage claude))
   ```
 
+### Automations
+
+`slc auto` keeps agents and programs that start at set times, such as a nightly update in a worktree of its own. `slc auto service install` turns the schedule on once, with a timer of yours in systemd or launchd. Press `J` in the workbench to see what runs next, how the last run went and what it printed. See [automations](docs/automations.md).
+
 ### Changes
 
 Open **Changes** and choose **List** for relative paths or **Tree** for folders. Click a section heading or a folder to fold or expand it. Each section remembers its own folders. Click a file to open its diff. Switching views preserves the selected file and open diffs. Deleted files appear under their original folders.

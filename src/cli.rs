@@ -1,6 +1,7 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
+mod auto;
 mod browser;
 mod context;
 mod forge;
@@ -51,6 +52,7 @@ const COMMANDS: &[Command] = &[
     pull::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
+    auto::COMMAND,
 ];
 
 fn help() -> String {

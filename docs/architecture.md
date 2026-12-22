@@ -41,6 +41,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
 | `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
