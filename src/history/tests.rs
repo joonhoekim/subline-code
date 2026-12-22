@@ -128,6 +128,9 @@ fn a_search_finds_messages_authors_paths_and_ids() {
     let all = list(&root, true, "");
     let id = &all.commits[3].id;
     assert_eq!(found(&id[..8]), ["Rename it", "Add the first file"]);
+    // A word of these letters is a word, also when it could name a commit.
+    run(&root, &["branch", "added"]);
+    assert!(found("added").is_empty());
     assert!(found("feedbeef").is_empty());
 }
 

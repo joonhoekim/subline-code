@@ -67,7 +67,10 @@ impl Terms {
     /// What can be the start of a commit ID.
     fn hash(&self) -> Option<&str> {
         let [word] = &self.words[..] else { return None };
+        // "added" and "dead" are words, though a commit can begin with them.
+        let telling = word.len() >= 7 || word.bytes().any(|b| b.is_ascii_digit());
         let hex = (4..=64).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_hexdigit());
+        let hex = hex && telling;
         (hex && self.author.is_none() && self.path.is_none()).then_some(word)
     }
 }
