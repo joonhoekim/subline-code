@@ -35,10 +35,11 @@ fn run(args: &[OsString]) -> io::Result<()> {
             _ => return Err(invalid()),
         }
     }
-    if wire::remote::host().is_some() {
-        return Err(io::Error::other(
-            "TCP listener discovery unavailable for remote sessions",
-        ));
+    if let Some(host) = wire::remote::host() {
+        return Err(io::Error::other(format!(
+            "slc lists the ports of this machine's sessions: \
+             `subline-terminal remote {host} --ports` lists those of {host}"
+        )));
     }
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Err(io::Error::other(
