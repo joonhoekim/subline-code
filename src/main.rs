@@ -17,6 +17,7 @@ mod files;
 mod find;
 mod launch;
 mod layout_store;
+mod links;
 mod live;
 mod overlay;
 mod pages;

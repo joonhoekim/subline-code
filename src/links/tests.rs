@@ -1,0 +1,188 @@
+use super::*;
+use crate::{Page, files::READ, find::Control, testing::*};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+const GUIDE: &str = "# Guide\n\n[next](more.md#part-two) [line](code.rs#L40) \
+                     [web](https://example.org/a) [bad](../../etc/x) [down](#end)\n";
+
+struct Window {
+    app: App,
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Window {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let guide = format!(
+            "{GUIDE}{}\n## End\nlast\n",
+            (0..60).map(|i| format!("\ntext {i}\n")).collect::<String>()
+        );
+        fs::write(root.join("guide.md"), guide).unwrap();
+        let more = format!(
+            "# More\n{}\n## Part two\n{}",
+            "\na\n".repeat(50),
+            "\nb\n".repeat(50)
+        );
+        fs::write(root.join("more.md"), more).unwrap();
+        fs::write(root.join("code.rs"), "// line\n".repeat(90)).unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        app.open_file(&root.join("guide.md"), None).unwrap();
+        draw(&mut app, 120, 24);
+        Self {
+            app,
+            _dir: dir,
+            root,
+        }
+    }
+
+    fn page(&self) -> &Page {
+        self.app.current().page().unwrap()
+    }
+
+    fn top(&self) -> usize {
+        self.app.current().files.top()
+    }
+}
+
+fn link(tab: usize, link: usize) -> Action {
+    Action::Files(FileAction::Link(tab, link))
+}
+
+#[test]
+fn a_click_follows_a_link_to_a_heading_a_line_or_a_place_below() {
+    let mut w = Window::new();
+    click(&mut w.app, link(0, 0));
+    assert_eq!(w.page(), &Page::File(w.root.join("more.md")));
+    draw(&mut w.app, 120, 24);
+    assert_eq!(w.top(), 102, "the heading is the first row");
+    w.app.open_file(&w.root.join("guide.md"), None).unwrap();
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, link(0, 1));
+    draw(&mut w.app, 120, 24);
+    assert_eq!(w.page(), &Page::File(w.root.join("code.rs")));
+    assert!((w.top()..w.top() + 22).contains(&39));
+    w.app.open_file(&w.root.join("guide.md"), None).unwrap();
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, link(0, 4));
+    draw(&mut w.app, 120, 24);
+    assert!(w.top() > 80);
+    let error = w.app.act(link(0, 3)).unwrap_err();
+    assert_eq!(error, "This link leaves the worktree");
+    assert_eq!(w.app.current().tabs.len(), 3);
+}
+
+#[test]
+fn a_web_link_goes_to_the_browser_and_its_failure_is_shown() {
+    let mut w = Window::new();
+    let opener = w.root.join("opener");
+    let script = "#!/bin/sh\nprintf %s \"$*\" > \"$0.out\"\nexit 3\n";
+    fs::write(&opener, script).unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    w.app.tools.opener = opener;
+    // Another test may be starting a program while the script is still open.
+    while let Err(e) = w.app.act(link(0, 2)) {
+        assert!(e.contains("busy"), "{e}");
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !w.app.poll_tools() {
+        assert!(std::time::Instant::now() < end, "timed out");
+        std::thread::yield_now();
+    }
+    let given = fs::read_to_string(w.root.join("opener.out")).unwrap();
+    assert_eq!(given, "https://example.org/a");
+    assert!(w.app.error.as_deref().unwrap().contains("exit status: 3"));
+}
+
+#[test]
+fn the_keyboard_chooses_a_link_from_a_list() {
+    let mut w = Window::new();
+    key(&mut w.app, Key::Char('L'));
+    assert!(w.app.overlay.is::<Dialog>());
+    for c in "more".chars() {
+        key(&mut w.app, Key::Char(c));
+    }
+    draw(&mut w.app, 44, 10);
+    key(&mut w.app, Key::Enter);
+    assert_eq!(w.page(), &Page::File(w.root.join("more.md")));
+}
+
+#[test]
+fn both_views_share_the_place_the_find_bar_and_the_tab() {
+    let mut w = Window::new();
+    w.app.scroll(40);
+    draw(&mut w.app, 120, 24);
+    let top = w.top();
+    assert!(top > 30);
+    click(&mut w.app, Action::Files(FileAction::Read(0)));
+    draw(&mut w.app, 120, 24);
+    let view = w.app.current().tabs[0].text_view;
+    assert_eq!((w.top(), view.rendered), (top, false));
+    assert!(
+        w.app
+            .layout
+            .targets
+            .iter()
+            .all(|(_, a)| !matches!(a, Action::Files(FileAction::Link(..))))
+    );
+    key(&mut w.app, Key::Char('m'));
+    draw(&mut w.app, 120, 24);
+    assert_eq!(w.top(), top);
+
+    // Markup is not part of what can be found while reading.
+    use crate::background::Reader;
+    let mut finder = Reader::<crate::find::Request>::start();
+    w.app.run_find(Control::Show(0)).unwrap();
+    w.app.handle(Event::Paste("## End".into())).unwrap();
+    let mut settle = |app: &mut App| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.find_waits() {
+            finder.tick(app);
+            assert!(std::time::Instant::now() < end, "timed out");
+            std::thread::yield_now();
+        }
+    };
+    settle(&mut w.app);
+    assert_eq!(w.app.find_marks(0).hits.len(), 0);
+    w.app.act(Action::Files(FileAction::Read(0))).unwrap();
+    draw(&mut w.app, 120, 24);
+    settle(&mut w.app);
+    assert_eq!(w.app.find_marks(0).hits.len(), 1);
+    draw(&mut w.app, 120, 24);
+    assert!(w.top() > top, "the match is on screen");
+}
+
+#[test]
+fn the_setting_decides_how_a_new_tab_starts_and_only_for_markdown() {
+    let mut w = Window::new();
+    assert!(w.app.current().tabs[0].text_view.rendered);
+    w.app.open_file(&w.root.join("code.rs"), None).unwrap();
+    assert!(!w.app.current().tabs[1].text_view.rendered);
+    draw(&mut w.app, 120, 24);
+    key(&mut w.app, Key::Char('L'));
+    assert!(!w.app.overlay.is_open());
+    w.app.preferences.choose(&READ, 0);
+    w.app.open_file(&w.root.join("more.md"), None).unwrap();
+    assert!(!w.app.current().tabs[2].text_view.rendered);
+    w.app.open_file(&w.root.join("guide.md"), None).unwrap();
+    assert!(w.app.current().tabs[0].text_view.rendered);
+}
+
+#[test]
+fn a_document_that_is_being_written_keeps_the_reading_place() {
+    let mut w = Window::new();
+    w.app.scroll(40);
+    draw(&mut w.app, 60, 24);
+    let path = w.root.join("guide.md");
+    let old = w.app.current().files.preview().unwrap();
+    let (top, known) = (old.top(), old.known());
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("# New\n\nintro\n\n{text}\nmore\n")).unwrap();
+    let new = crate::files::Preview::changed(&path, Some(known)).unwrap();
+    new.adopt(old);
+    w.app.current_mut().files.install_preview(new);
+    draw(&mut w.app, 60, 24);
+    assert_eq!(w.top(), top + 4);
+    assert!(w.app.current().files.preview().unwrap().is_reading());
+}

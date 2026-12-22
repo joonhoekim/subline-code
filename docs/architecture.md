@@ -157,6 +157,10 @@ Searching contents belongs to `rg` and `git grep`, which know ignore rules, enco
 
 Finding text in a page is separate from the kind of page. A page lends its lines through `find::Text`, with a number that changes whenever they do, and shows a position when asked. The bar, the count and the search on a thread belong to `src/find.rs`. Matches are positions in one version of the text, so marks of an older version are never drawn over newer text. A page of another kind joins by implementing the trait and drawing the marks it is given.
 
+A Markdown file is read and shown as rows of the terminal, with no intermediate HTML. `src/files/markdown/parse.rs` turns the events of the parser into blocks of text once for each version of the file. `layout.rs` arranges them for one width. The parser receives the same cleaned lines the source view shows, so a line has one number in both views. Every row knows the first and last line of the source it shows, which keeps the place when the view, the width or the file changes. Text from the parser is cleaned again, because an entity such as `&#27;` becomes a control character only there. The find bar searches the text of the blocks, so a match can cross a row and never includes markup.
+
+A document is data. Following a link needs a click or a choice from the list, and `src/files/link.rs` allows files of the worktree and addresses of the web only.
+
 A place in a file is a request until the pane is drawn. Only then are the height and the wrapping known, and the part of a long file that holds the line may still have to be read. The background file reader takes the larger limit from the preview and carries the request over to the new contents. A reload compares the old lines with the new ones and moves the first visible line with the text around it.
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.

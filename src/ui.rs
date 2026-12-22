@@ -218,7 +218,7 @@ pub(crate) use help::Help;
 /// Buttons beside the title of the Files panel. Returns what is left for the
 /// title, nothing when it would be cut.
 fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
-    let mut end = line.width - 4;
+    let mut end = line.width.saturating_sub(4);
     for (label, action) in [
         ("Search", Action::Search(SearchAction::Show)),
         ("Open", Action::Files(FileAction::Open)),

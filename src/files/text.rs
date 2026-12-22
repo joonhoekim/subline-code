@@ -1,8 +1,11 @@
 //! File positions use source lines and bytes. Only scrolling and drawing use visual rows.
-use super::{Preview, place};
+use super::{Preview, markdown::Target, place};
 use crate::{find::Marks, theme};
 use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    path::Path,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -12,12 +15,15 @@ pub struct TextView {
     pub wrap: bool,
     /// An anchor inside the first visible source line. Never used directly as a slice index.
     pub byte: usize,
+    /// Show Markdown for reading instead of its source.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rendered: bool,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Layout {
     view: Cell<TextView>,
-    width: Cell<usize>,
+    pub(super) width: Cell<usize>,
     columns: OnceCell<Columns>,
     rows: RefCell<Rows>,
 }
@@ -92,32 +98,7 @@ impl Rows {
         self.starts.clear();
         for (line, text) in lines.iter().enumerate() {
             self.starts.push((line, 0));
-            if text.len() <= width {
-                continue;
-            }
-            let mut used = 0;
-            let mut word = None;
-            let mut has_text = false;
-            for (byte, glyph) in text.grapheme_indices(true) {
-                let size = usize::from(glyph.cell_width());
-                let space = glyph.trim().is_empty();
-                // A separator after an exactly full row belongs to that row.
-                // Keep indentation and split overlong words only between graphemes.
-                if used > 0 && used + size > width && !(space && has_text && used == width) {
-                    let (start, advance) = word.take().filter(|_| !space).unwrap_or((byte, used));
-                    self.starts.push((line, start));
-                    used -= advance;
-                    has_text = false;
-                }
-                if space {
-                    if has_text {
-                        word = Some((byte + glyph.len(), used + size));
-                    }
-                } else {
-                    has_text = true;
-                }
-                used += size;
-            }
+            breaks(text, width, |byte| self.starts.push((line, byte)));
         }
     }
 
@@ -125,6 +106,36 @@ impl Rows {
         self.starts
             .partition_point(|&p| p <= (line, byte))
             .saturating_sub(1)
+    }
+}
+
+/// Call `row` with the byte at which each row after the first begins.
+pub(super) fn breaks(text: &str, width: usize, mut row: impl FnMut(usize)) {
+    if text.len() <= width {
+        return;
+    }
+    let mut used = 0;
+    let mut word = None;
+    let mut has_text = false;
+    for (byte, glyph) in text.grapheme_indices(true) {
+        let size = usize::from(glyph.cell_width());
+        let space = glyph.trim().is_empty();
+        // A separator after an exactly full row belongs to that row.
+        // Keep indentation and split overlong words only between graphemes.
+        if used > 0 && used + size > width && !(space && has_text && used == width) {
+            let (start, advance) = word.take().filter(|_| !space).unwrap_or((byte, used));
+            row(start);
+            used -= advance;
+            has_text = false;
+        }
+        if space {
+            if has_text {
+                word = Some((byte + glyph.len(), used + size));
+            }
+        } else {
+            has_text = true;
+        }
+        used += size;
     }
 }
 
@@ -162,6 +173,9 @@ impl Preview {
     pub(super) fn reveal(&self, line: usize, byte: usize) {
         let height = self.height.get();
         let above = height / 3;
+        if self.reading().is_some() {
+            return self.reveal_reading(line);
+        }
         let mut view = self.view();
         if view.wrap {
             let mut rows = self.layout.rows.borrow_mut();
@@ -201,7 +215,7 @@ impl Preview {
     }
 
     pub fn max_left(&self) -> usize {
-        if self.view().wrap {
+        if self.view().wrap || self.reading().is_some() {
             0
         } else {
             self.columns()
@@ -212,7 +226,7 @@ impl Preview {
 
     pub fn scroll_x(&self, delta: i32) {
         let mut view = self.view();
-        if !view.wrap {
+        if !view.wrap && self.reading().is_none() {
             view.left = view
                 .left
                 .saturating_add_signed(delta as isize)
@@ -224,6 +238,9 @@ impl Preview {
     pub fn scroll(&self, delta: i32) {
         if self.error.is_some() {
             return;
+        }
+        if self.reading().is_some() {
+            return self.scroll_reading(delta);
         }
         let move_by = |from: usize, count: usize| {
             let total = count + usize::from(self.truncated);
@@ -262,10 +279,31 @@ impl Preview {
 
     #[cfg(test)]
     pub fn draw(&self, frame: &mut Frame, area: Rect) {
-        self.draw_marked(frame, area, Marks::default());
+        self.draw_marked(frame, area, Marks::default(), None);
     }
 
-    pub fn draw_marked(&self, frame: &mut Frame, area: Rect, marks: Marks) {
+    /// Draw and return the links on screen. Pictures inside `pictures` are
+    /// offered to the terminal.
+    pub fn draw_marked(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        marks: Marks,
+        pictures: Option<&Path>,
+    ) -> Vec<Target> {
+        if self.reading().is_some() {
+            return self.draw_reading(frame, area, marks, pictures);
+        }
+        self.draw_source(frame, area, marks);
+        vec![]
+    }
+
+    pub(super) fn draw_limit(&self, frame: &mut Frame, row: Rect) {
+        let text = format!("  … Preview limited to {}", place::size(self.limit));
+        frame.render_widget(Line::styled(text, theme::get().muted), row);
+    }
+
+    fn draw_source(&self, frame: &mut Frame, area: Rect, marks: Marks) {
         if area.is_empty() {
             return;
         }
@@ -299,13 +337,7 @@ impl Preview {
             };
             let Some(text) = self.lines.get(index) else {
                 if self.truncated {
-                    frame.render_widget(
-                        Line::styled(
-                            format!("  … Preview limited to {}", place::size(self.limit)),
-                            Style::new().fg(theme.muted),
-                        ),
-                        row,
-                    );
+                    self.draw_limit(frame, row);
                 }
                 break;
             };
@@ -449,6 +481,7 @@ mod tests {
             wrap: true,
             left: usize::MAX,
             byte: usize::MAX,
+            ..Default::default()
         });
         p.set_top(usize::MAX);
         assert!(row(&draw(&p, 9, 1), 0).contains("end"));

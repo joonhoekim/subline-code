@@ -55,8 +55,8 @@ pub(super) fn expand(line: &str) -> (String, Vec<u32>) {
     (text, tabs)
 }
 
-/// Where a line of the old text is in the new one. A line inside the part that
-/// changed keeps its number.
+/// Where a line of the old text is in the new one. Inside the part that changed
+/// it is the line whose surroundings agree most, or the one of the same number.
 pub(super) fn follow(old: &[String], new: &[String], line: usize) -> usize {
     let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     if line < same {
@@ -72,6 +72,22 @@ pub(super) fn follow(old: &[String], new: &[String], line: usize) -> usize {
         .count();
     if line < old.len() && line >= old.len() - tail {
         line + new.len() - old.len()
+    } else if line < old.len() {
+        let middle = same..new.len() - tail;
+        let agree = |&at: &usize| {
+            let after = old[line..].iter().zip(&new[at..]);
+            let before = old[..line].iter().rev().zip(new[..at].iter().rev());
+            let count = |pairs: &mut dyn Iterator<Item = (&String, &String)>| {
+                pairs.take(8).take_while(|(a, b)| a == b).count()
+            };
+            let here = count(&mut { after });
+            (here > 0).then(|| here + count(&mut { before }))
+        };
+        // Of two that agree as much, the nearer one.
+        middle
+            .filter_map(|at| Some((agree(&at)?, std::cmp::Reverse(at.abs_diff(line)), at)))
+            .max()
+            .map_or(line, |(_, _, at)| at)
     } else {
         line
     }

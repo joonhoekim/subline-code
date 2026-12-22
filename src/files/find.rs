@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 impl Text for Preview {
     fn lines(&self) -> Arc<Vec<String>> {
-        self.lines.clone()
+        self.reading()
+            .map_or_else(|| self.lines.clone(), |d| d.strings.clone())
     }
 
     fn version(&self) -> u64 {
-        self.version
+        self.reading().map_or(self.version, |d| d.version)
     }
 
     fn load_all(&self) {
@@ -25,10 +26,18 @@ impl Text for Preview {
     }
 
     fn top(&self) -> usize {
-        Preview::top(self)
+        if self.is_reading() {
+            self.text_on_top()
+        } else {
+            Preview::top(self)
+        }
     }
 
     fn reveal(&self, hit: Hit) {
-        Preview::reveal(self, hit.line, hit.start);
+        if self.is_reading() {
+            self.reveal_text(hit.line, hit.start);
+        } else {
+            Preview::reveal(self, hit.line, hit.start);
+        }
     }
 }

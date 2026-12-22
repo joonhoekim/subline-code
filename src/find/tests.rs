@@ -137,7 +137,13 @@ fn the_pointer_reaches_every_control_and_the_page_takes_its_keys_back() {
     key(&mut w.app, Key::Esc);
     key(&mut w.app, Key::F(3));
     assert!(w.app.find.is_some());
-    draw(&mut w.app, 44, 10);
+    w.settle();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(44, 10)).unwrap();
+    terminal
+        .draw(|f| w.app.layout = ui::draw(f, &w.app))
+        .unwrap();
+    let screen = format!("{}", terminal.backend());
+    assert!(screen.contains("/2 "), "the count has room: {screen}");
     click(&mut w.app, act(Control::Close));
     assert!(w.app.find.is_none());
 }

@@ -111,6 +111,10 @@ Results appear by file as they are found, up to 5,000 lines. Use the arrow keys 
 
 Click **Find** beside the file name or press Ctrl+F to find text in the open file. The bar shows the number of the current match and how many there are, up to 10,000. Press Enter or Shift+Enter, F3 or Shift+F3, or click **‹** and **›** to move between them. **Aa** (Alt+C) matches case. Finding covers the whole file, not only the part shown first. For a file over 8 MiB the bar says that it covered the first 8 MiB. Click the page to use its keys while the matches stay marked, and press Esc to close the bar.
 
+Markdown files open for reading, with headings, lists, tables, quotes, footnotes and coloured code. Click **Read** or press `m` to switch between this view and the source at the same place. Tables fit the width of the pane. Their cells wrap, and in a very narrow pane each row becomes a list of names and values. A file that is being written keeps the place you are reading. HTML is not interpreted beyond a few tags that change letters, such as `<b>`, `<kbd>` and `<br>`. The rest shows as text.
+
+Click a link to follow it, or press Shift+L to choose one from a list. A link to a file opens it in a tab, at the heading or line it names. Links outside the worktree stay closed. A web link opens in the default browser. Images show as **▧** and their description. In a subline-terminal window, a local image inside the worktree also gets a thumbnail where the terminal has room for one. Click the name to follow it like any other link. Nothing is fetched from the web to draw a document.
+
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
@@ -280,6 +284,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Working text** defaults to Highlight. Colour travels across working session names and tab titles. In Overview and Agents it follows the session’s report, or the state label when there is no report. Folder searches, imports and worktree creation use the same effect.
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
+- **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
@@ -340,6 +345,8 @@ gold=215
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
 | Ctrl+Left / Right | Scroll a file horizontally |
+| m | Read a Markdown file or show its source |
+| Shift+L | List the links of a Markdown file |
 | Ctrl+Shift+G | Toggle word wrap in a file preview |
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |

@@ -309,6 +309,19 @@ impl App {
         }
     }
 
+    /// The page shows the same text in another form, so positions start over.
+    pub fn restart_find(&mut self) {
+        let Some((_, text)) = self.finding() else {
+            return;
+        };
+        let from = text.top();
+        if let Some(find) = &mut self.find {
+            find.from = from;
+            find.answer = Answer::default();
+            find.current = None;
+        }
+    }
+
     pub fn run_find(&mut self, control: Control) -> Result<(), String> {
         match control {
             Control::Show(index) => {
@@ -436,26 +449,28 @@ impl App {
         paint(f, bar, p.rule);
         layout.add(bar, action(Control::Show(index)));
         let mut end = bar.width;
+        let status = find.status(text);
+        let count = status.chars().count() as u16 + 1;
         for (label, width, on, control) in [
             ("×", 3, false, Control::Close),
             ("›", 3, false, Control::Step(1)),
             ("‹", 3, false, Control::Step(-1)),
             ("Aa", 4, find.case, Control::Case),
         ] {
-            // Closing comes first when there is no room for all.
-            if end < width + 8 {
+            // Closing comes first when there is no room for all, and the count
+            // before the switch, which has a key.
+            let rest = if label == "Aa" { count } else { 0 };
+            if end < width + rest + 8 {
                 break;
             }
             end -= width;
             layout.button(f, cut(bar, end, width), label, on, action(control));
         }
-        let status = find.status(text);
-        let width = status.chars().count() as u16 + 1;
-        if end >= width + 10 {
-            end -= width;
+        if end >= count + 7 {
+            end -= count;
             let none = status.starts_with("None");
             let ink = if none { p.red } else { p.muted };
-            row(f, cut(bar, end, width), 0, status.fg(ink));
+            row(f, cut(bar, end, count), 0, status.fg(ink));
         }
         let typing = find.typing && !self.focus_right && !self.overlay.is_open();
         row(f, bar, 0, "⌕".fg(if typing { p.mint } else { p.muted }));

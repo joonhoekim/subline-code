@@ -113,9 +113,10 @@ impl Worktree {
         self.active.map(|i| &self.tabs[i].page)
     }
     pub fn open(&mut self, page: Page) {
-        self.open_with_wrap(page, false)
+        self.open_as(page, Default::default())
     }
-    pub fn open_with_wrap(&mut self, page: Page, wrap_files: bool) {
+    /// Show a page. `text_view` is the first view of a file in a new tab.
+    pub fn open_as(&mut self, page: Page, text_view: crate::files::TextView) {
         if let Page::Terminal(id) = page {
             self.disconnected.remove(&id);
         }
@@ -128,14 +129,10 @@ impl Worktree {
                     .active
                     .or_else(|| self.dock.as_ref().map(Dock::first))
                     .unwrap_or(0);
-                let wrap = wrap_files && matches!(page, Page::File(_));
                 self.tabs.push(Tab {
                     page,
                     top: 0,
-                    text_view: crate::files::TextView {
-                        wrap,
-                        ..Default::default()
-                    },
+                    text_view,
                     group,
                     view: Default::default(),
                 });

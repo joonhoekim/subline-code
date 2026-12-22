@@ -5,6 +5,7 @@ use crate::{
     app::{FileAction, command},
     files::Preview,
     find::{Control, Text},
+    live,
     panes::Passive,
     sessions::clean,
     theme,
@@ -34,7 +35,12 @@ pub fn text(app: &App, index: usize) -> Option<&dyn Text> {
 pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: Rect) {
     let area = app.draw_find(f, layout, index, area);
     if let Some(file) = app.file_preview(index) {
-        file.draw_marked(f, area, app.find_marks(index));
+        // A picture would be drawn over a dialog.
+        let pictures = !app.overlay.is_open() && live::supports_web();
+        let root = pictures.then(|| app.current().files.root());
+        for (at, link) in file.draw_marked(f, area, app.find_marks(index), root) {
+            layout.add(at, Action::Files(FileAction::Link(index, link)));
+        }
     } else {
         app.current().files.draw_file(f, area)
     }
@@ -65,6 +71,15 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
         let (width, label) = if compact { (3, "⌕") } else { (6, "Find") };
         let show = Action::Files(FileAction::Find(Control::Show(index)));
         control(width, label, false, show);
+        if file.is_markdown() {
+            let on = file.is_reading();
+            let label = if on && !compact { "✓ Read" } else { "Read" };
+            let read = Action::Files(FileAction::Read(index));
+            control(if compact { 5 } else { 8 }, label, on, read);
+        }
+        if file.is_reading() {
+            return cut(crumb, 0, end);
+        }
         let wrap = file.view().wrap;
         control(
             if compact { 5 } else { 8 },

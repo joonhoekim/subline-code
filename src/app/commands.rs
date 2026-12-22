@@ -186,6 +186,8 @@ pub const ALL: &[&Command] = &[
     &files::EDIT,
     &files::PAN_LEFT,
     &files::PAN_RIGHT,
+    &files::READ,
+    &files::LINKS,
     &files::WRAP,
     &SETTINGS,
     &THEME,

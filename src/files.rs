@@ -1,13 +1,17 @@
 mod find;
 mod highlight;
+pub mod link;
+mod markdown;
 mod place;
+mod reading;
 mod text;
 
 pub use place::{Column, Place};
+pub use reading::{READ, first_view};
 pub use text::TextView;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::HashSet,
     fs::{self, File, Metadata},
     io::{self, Read},
@@ -75,6 +79,8 @@ pub(crate) struct Known {
     /// The width of wrapped text, so that a long file is laid out off the
     /// input thread.
     wrap: Option<usize>,
+    /// The same for a document that is shown for reading.
+    reading: Option<usize>,
 }
 
 impl Stamp {
@@ -165,6 +171,7 @@ pub struct Preview {
     error: Option<String>,
     limit: usize,
     want: Cell<usize>,
+    document: OnceCell<markdown::Document>,
     /// Where to go once the size of the pane and that part of the file are known.
     goal: Cell<Option<Place>>,
     mark: Cell<Option<place::Mark>>,
@@ -444,6 +451,7 @@ impl Preview {
             limit: self.limit,
             want: self.want.get(),
             wrap: self.wrap_width(),
+            reading: self.reading_width(),
         }
     }
 
@@ -467,6 +475,9 @@ impl Preview {
             if limit > PREVIEW_LIMIT {
                 preview.prepare(known.and_then(|k| k.wrap));
             }
+            if let Some(width) = known.and_then(|k| k.reading) {
+                preview.prepare_reading(width);
+            }
         });
         Some(read.unwrap_or_else(|error| Self {
             path: path.to_owned(),
@@ -481,6 +492,7 @@ impl Preview {
             error: Some(format!("Cannot reload file · {error}")),
             limit,
             want: Cell::new(limit),
+            document: OnceCell::new(),
             goal: Default::default(),
             mark: Default::default(),
             tabs: vec![],
@@ -514,6 +526,10 @@ impl Preview {
             preview.go(Place::line(top));
         }
         Ok(preview)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn top(&self) -> usize {
@@ -644,6 +660,7 @@ impl Preview {
             error: None,
             limit,
             want: Cell::new(limit),
+            document: OnceCell::new(),
             goal: Default::default(),
             mark: Default::default(),
             tabs,
