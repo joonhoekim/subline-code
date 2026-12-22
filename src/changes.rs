@@ -1,5 +1,7 @@
 pub mod act;
+pub mod commit;
 mod committed;
+mod output;
 pub mod repo;
 pub mod view;
 

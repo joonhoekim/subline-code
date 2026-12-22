@@ -191,7 +191,7 @@ impl StagingAction {
     }
 
     pub fn run(self, app: &mut App) -> Result<(), String> {
-        if !app.attached {
+        if !app.attached && !app.is_writing() {
             app.focus_right = true;
         }
         match self {
@@ -479,11 +479,7 @@ impl App {
 
     fn finish_staging(&mut self, job: Job, result: Result<Vec<String>, Problem>) {
         let Job { folder, request } = job;
-        if let Some(w) = self.trees.iter_mut().find(|w| w.tree.root == folder) {
-            // A reader may have looked before the change. Its answer is late.
-            w.files.outdate();
-            w.changes_requested = true;
-        }
+        self.repository_changed(&folder);
         let (text, next) = match result {
             Ok(notes) if notes.is_empty() => return,
             Ok(notes) => {

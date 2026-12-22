@@ -1,6 +1,7 @@
 //! Keep the files, folders and Git results on screen current.
 use crate::{
     App, Page, Panel,
+    app::commit::{CommitJob, drafts::SaveJob},
     background::{Job, Pace, Reader, Source},
     changes,
     files::{FileStamp, Listing, Preview, TreeWatch},
@@ -15,7 +16,12 @@ pub struct Updates(Vec<Box<dyn Source>>);
 
 impl Updates {
     pub fn start() -> Self {
-        Self(vec![Reader::<FileJob>::start(), Reader::<GitJob>::start()])
+        Self(vec![
+            Reader::<FileJob>::start(),
+            Reader::<GitJob>::start(),
+            Reader::<CommitJob>::start(),
+            Reader::<SaveJob>::start(),
+        ])
     }
 
     pub fn tick(&mut self, app: &mut App) -> bool {
@@ -31,7 +37,7 @@ fn visible(app: &App, panel: Panel) -> bool {
     !app.layout.right.is_empty() && app.current().panel == panel
 }
 
-fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
+pub fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
     app.layout.geometry.panes.iter().filter_map(|pane| {
         let tab = app.current().tabs.get(pane.tab)?;
         Some((pane.tab, &tab.page))

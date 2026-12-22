@@ -2,6 +2,7 @@
 //! actions, its commands and what they do.
 mod changes;
 mod commands;
+pub mod commit;
 pub mod files;
 mod input;
 pub mod projects;
@@ -15,6 +16,7 @@ pub mod worktrees;
 
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
+pub use commit::CommitAction;
 pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use run::run;
@@ -28,7 +30,7 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{commit, files, projects, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
@@ -59,6 +61,7 @@ pub enum Action {
     Files(FileAction),
     Changes(ChangeAction),
     Staging(StagingAction),
+    Commit(CommitAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -88,6 +91,7 @@ impl Action {
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
+            Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
@@ -136,6 +140,7 @@ pub struct App {
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
     pub staging: staging::Staging,
+    pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -197,6 +202,7 @@ impl App {
             drag: None,
             tools: tools::Tools::load(),
             staging: Default::default(),
+            commits: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -230,6 +236,7 @@ impl App {
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Staging(a) => a.run(self)?,
+            Action::Commit(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -242,7 +249,7 @@ impl App {
             }
             Action::Help => self.overlay.open(ui::Help::default()),
             Action::Theme => theme::toggle(),
-            Action::Quit => return Ok(false),
+            Action::Quit => return Ok(self.quit()),
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
@@ -257,6 +264,7 @@ impl App {
     pub fn tick(&mut self) -> bool {
         self.poll_tools()
             || self.poll_staging()
+            || self.poll_commits()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

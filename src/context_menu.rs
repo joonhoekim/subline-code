@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction, ViewAction,
-    WorktreeAction, command,
+    ChangeAction, CommitAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction,
+    ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -259,6 +259,10 @@ impl App {
                 );
                 for (label, action) in self.staging_menu(line) {
                     add(&label, Run(action));
+                }
+                if let Some(group) = w.change_rows().repo(line) {
+                    let open = CommitAction::Open(Some(group));
+                    add("Write a commit", Run(Action::Commit(open)));
                 }
                 add(
                     if w.change_tree {

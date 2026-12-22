@@ -15,6 +15,7 @@ pub fn run(
     let mut catalog = app.shared.then(catalog::Watch::start);
     let mut updates = sync::Updates::start();
     app.staging.trash = crate::changes::act::Trash::find();
+    app.commits.store = crate::tasks::state_dir().ok();
     let mut dirty = true;
     loop {
         if let Some(request) = app.edit.take() {
@@ -84,7 +85,7 @@ pub fn run(
         if !app.trees.is_empty() {
             previews.schedule(&mut app);
         }
-        let wait = if app.attached || app.staging.busy() {
+        let wait = if app.attached || app.staging.busy() || app.commits.running() {
             25
         } else {
             160

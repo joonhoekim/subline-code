@@ -20,6 +20,15 @@ pub struct Repo {
 }
 
 impl Repo {
+    /// A checkout known by name only, from a saved layout.
+    pub fn below(folder: &Path, dir: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            dir: dir.to_owned(),
+            id: None,
+        }
+    }
+
     pub fn root(&self) -> PathBuf {
         if self.dir.as_os_str().is_empty() {
             self.folder.clone()

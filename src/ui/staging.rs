@@ -78,12 +78,24 @@ pub(super) fn footer(f: &mut Frame, layout: &mut Layout, app: &App, body: Rect) 
         });
         sizes.sum()
     };
-    let full = width(true) <= usize::from(bar.width);
+    let commit = (command::commit::OPEN.action)(app);
+    let end = if commit.is_some() { 8 } else { 0 };
+    let room = bar.width.saturating_sub(end);
+    if let Some(action) = commit {
+        layout.button(f, cut(bar, room, end), "Commit", false, action);
+    }
+    // One space between the titles still separates them.
+    let gap = if width(false) <= usize::from(room) {
+        2
+    } else {
+        1
+    };
     let mut x = 0;
     for (short, long, action) in &buttons {
+        let full = width(true) <= usize::from(room);
         let title = if full { long.as_str() } else { short };
-        let size = title.width() as u16 + 2;
-        if x + size > bar.width {
+        let size = title.width() as u16 + gap;
+        if x + size > room {
             break;
         }
         layout.button(f, cut(bar, x, size), title, false, *action);
