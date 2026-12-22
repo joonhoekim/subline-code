@@ -852,7 +852,7 @@ In **Settings**, click the colour swatches beside **Theme** or press Space on th
 
 **Midnight**, **Ember** and **Orchid** are dark palettes. **Glacier**, **Paper** and **Sage** are light palettes. The same names in lowercase work as presets in `theme.conf` and `SLC_THEME`.
 
-Choose **SLT** for the terminal palette, **Dark** for the original workbench palette or **ANSI** for host colours. **Auto** follows the preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`. Click **Theme** in the status bar or press `t` to switch colours temporarily in this window.
+Choose **SLT** for the terminal palette, **Dark** for the original workbench palette or **ANSI** for host colours. **Auto** follows the preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`. Press `t` to switch the theme temporarily in this window.
 
 - `slt` reads the configured subline-terminal foreground, background and palette on first use. This is the starting preset. If the command is unavailable, the workbench uses the bundled subline-terminal palette.
 - `terminal` uses the host terminal's foreground, background and ANSI colours. Try it with `SLC_THEME=terminal slc`.

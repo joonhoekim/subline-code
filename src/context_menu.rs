@@ -641,6 +641,7 @@ impl App {
                     command::search::SHOW.name,
                     Run(Action::Search(SearchAction::Show)),
                 );
+                add(command::general::SAVED.name, Run(Action::Saved));
                 for (i, tool) in self.tools.list.iter().enumerate() {
                     add(
                         &format!("Open {}", tool.name),

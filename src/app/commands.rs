@@ -80,7 +80,7 @@ pub const SAVED: Command = Command {
     name: "Saved artifacts",
     place: Place::Window,
     bindings: &[char('i')],
-    help: HelpRow::Row(&["window.saved"], "Browse saved project artifacts"),
+    help: HelpRow::Row(&["window.saved"], "Saved artifacts"),
     action: |_| Some(Action::Saved),
     available: |_| true,
 };
@@ -100,7 +100,7 @@ pub const SETTINGS: Command = Command {
     bindings: &[char(',')],
     help: HelpRow::Row(
         &["window.settings", "window.theme"],
-        "Settings / switch colours",
+        "Settings / switch theme",
     ),
     action: |_| Some(Action::Settings),
     available: |_| true,
@@ -117,7 +117,7 @@ pub const SETUP: Command = Command {
 };
 pub const THEME: Command = Command {
     id: "window.theme",
-    name: "Switch colours",
+    name: "Switch theme",
     place: Place::Window,
     bindings: &[char('t')],
     help: HelpRow::Shared,
@@ -163,7 +163,7 @@ const DRAG_BORDER: Command = gesture("Drag border", "Resize a pane or sidebar");
 
 /// Commands that belong to no area.
 pub mod general {
-    pub use super::{HELP, KEYS, QUIT, SAVED, SETTINGS, THEME, USAGE};
+    pub use super::{HELP, KEYS, QUIT, SAVED, SETTINGS, USAGE};
 }
 
 /// In the order of the help page. An area lists its commands here.
