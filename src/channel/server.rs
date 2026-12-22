@@ -13,13 +13,13 @@ use std::{
     process,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
     time::{Duration, Instant},
 };
 
+/// Commands served at the same time. Others wait in the socket's queue.
 const CONNECTIONS: usize = 8;
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -107,21 +107,24 @@ pub(super) fn sockets(dir: &Path) -> Vec<(PathBuf, u32)> {
 }
 
 fn accept(listener: &UnixListener, orders: &SyncSender<Order>) {
-    let open = Arc::new(AtomicUsize::new(0));
+    // Each thread holds a copy, also while it unwinds.
+    let open = Arc::new(());
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             // Out of descriptors, most likely.
             thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if !same_user(&stream) || open.load(Ordering::Relaxed) >= CONNECTIONS {
+        if !same_user(&stream) {
             continue;
         }
-        open.fetch_add(1, Ordering::Relaxed);
+        while Arc::strong_count(&open) > CONNECTIONS {
+            thread::sleep(Duration::from_millis(10));
+        }
         let (open, orders) = (open.clone(), orders.clone());
         thread::spawn(move || {
+            let _open = open;
             let _ = serve(stream, &orders);
-            open.fetch_sub(1, Ordering::Relaxed);
         });
     }
 }

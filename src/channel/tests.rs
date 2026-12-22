@@ -1,5 +1,5 @@
 use super::{
-    client::{Found, windows_in},
+    client::{Found, ask_in, windows_in},
     server::{Server, Step},
     *,
 };
@@ -162,4 +162,63 @@ fn the_nearest_window_is_chosen_and_a_tie_asks_for_a_name() {
     assert!(chosen(vec![], None).unwrap_err().contains("answer"));
     let none = Found::default().choose(None).unwrap_err().to_string();
     assert!(none.contains("No slc window"), "{none}");
+}
+
+/// Answers every question with its number.
+fn window_that_answers(dir: &Path, id: u32) {
+    let server = Server::start_in(dir, id, None).unwrap();
+    answer(server, move |_, _| {
+        let window = Window {
+            id,
+            ..Window::default()
+        };
+        Some(Step::Done(Answer::Window(window)))
+    });
+}
+
+#[test]
+fn a_stopped_window_does_not_hold_up_the_others() {
+    let dir = private();
+    // The kernel still takes connections for a process that was stopped.
+    let _stopped = [3, 4].map(|id| UnixListener::bind(dir.path().join(format!("{id}.sock"))));
+    window_that_answers(dir.path(), 5);
+    let start = std::time::Instant::now();
+    let found = windows_in(dir.path(), &describe(), OsString::new()).unwrap();
+    assert_eq!(found.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [5]);
+    assert_eq!(found.busy, [3, 4]);
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "one wait for all"
+    );
+}
+
+#[test]
+fn forty_commands_at_once_are_all_answered() {
+    let dir = private();
+    window_that_answers(dir.path(), 5);
+    let answered = thread::scope(|scope| {
+        let ask = || windows_in(dir.path(), &describe(), OsString::new()).unwrap();
+        let asked: Vec<_> = (0..40).map(|_| scope.spawn(ask)).collect();
+        let found = asked.into_iter().map(|t| t.join().unwrap());
+        found.filter(|f| f.windows.len() == 1).count()
+    });
+    assert_eq!(answered, 40);
+}
+
+#[test]
+fn a_window_that_closes_while_a_command_waits_is_named() {
+    let dir = private();
+    let listener = UnixListener::bind(dir.path().join("6.sock")).unwrap();
+    let closing = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        receive::<Ask>(&mut stream).unwrap();
+    });
+    let ask = || ask_in(dir.path(), 6, &describe()).unwrap_err().to_string();
+    assert_eq!(ask(), "Window 6 closed before it answered");
+    closing.join().unwrap();
+    assert_eq!(
+        ask(),
+        "Window 6 closed before it answered",
+        "a stale socket"
+    );
 }
