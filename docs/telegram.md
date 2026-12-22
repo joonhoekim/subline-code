@@ -40,7 +40,7 @@ The agent is one of `slc agent list` that takes a first instruction. Add a folde
 
 The answer to `/send` and `/new` is one message that changes while the agent works: that it works and for how long, that it waits for you, and how it ended. When it took more than a minute, a new message tells the end, as a changed one makes no sound.
 
-**Stop** below it presses the key that stops the agent, which is Esc. slc knows it for Claude Code, Codex, Gemini and OpenCode, and other agents get no button. It is pressed only while that same work goes on. It is refused while the agent asks for a permission, as the key would answer that. Once the agent took something else, from the phone or at the computer, the message says so and its button is void.
+**Stop** below it presses the key that stops the agent, which is Esc. slc knows it for Claude Code, Codex, Gemini and OpenCode, and other agents get no button. The button comes once the agent took your line, and the key is pressed only while that same work goes on. It is refused while the agent asks for a permission, as the key would answer that. Once the agent took something else, from the phone or at the computer, the message says so and its button is void.
 
 The agent needs its hook for this too. After a restart of the server older messages say that slc does not follow them any more. The agent goes on.
 
