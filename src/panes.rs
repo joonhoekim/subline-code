@@ -183,14 +183,8 @@ impl App {
             if i == active || !tree.contains(i) {
                 continue;
             }
-            let result = match &tab.page {
-                Page::File(path) => Preview::load(path, tab.top).map(|file| {
-                    file.set_view(tab.text_view);
-                    Passive::File(Box::new(file))
-                }),
-                Page::Diff(path) => w.changes.diff(&w.tree.root, path).map(Passive::Diff),
-                Page::Terminal(_) => Ok(Passive::Terminal(Box::default())),
-                _ => continue,
+            let Some(result) = tab.page.beside(w, tab) else {
+                continue;
             };
             self.passive
                 .insert(i, result.unwrap_or_else(|e| Passive::Error(clean(&e))));
@@ -220,45 +214,8 @@ impl App {
     }
 
     pub fn scroll_pane(&mut self, pane: Pane, delta: i32) {
-        if matches!(self.current().tabs[pane.tab].page, Page::Terminal(_)) {
-            let history = if self.current().active == Some(pane.tab) {
-                if self.attached {
-                    return;
-                }
-                self.live.history()
-            } else if let Some(Passive::Terminal(live)) = self.passive.get(&pane.tab) {
-                live.history()
-            } else {
-                return;
-            };
-            let tab = &mut self.current_mut().tabs[pane.tab];
-            tab.top = tab
-                .top
-                .saturating_add_signed(-(delta as isize))
-                .min(history);
-            self.preview_at = Instant::now();
-            return;
-        }
-        if self.current().active == Some(pane.tab) {
-            self.scroll(delta);
-            return;
-        }
-        let tab = &mut self.trees[self.selected].tabs[pane.tab];
-        let end = match self.passive.get(&pane.tab) {
-            Some(Passive::File(file)) => {
-                file.scroll(delta);
-                tab.top = file.top();
-                tab.text_view = file.view();
-                return;
-            }
-            Some(Passive::Diff(lines)) => lines.len().saturating_sub(pane.body().height as usize),
-            _ => return,
-        };
-        tab.top = tab
-            .top
-            .min(end)
-            .saturating_add_signed(delta as isize)
-            .min(end);
+        let page = self.current().tabs[pane.tab].page.clone();
+        page.scroll(self, pane.tab, pane.body().height, delta);
     }
 }
 

@@ -1,0 +1,130 @@
+//! The kinds of tabs. A new kind is a variant of `Page`, a file under `pages`
+//! and one line in each match here. The compiler names a match that misses it.
+//! Keys and buttons on a tab are commands and actions of its area.
+mod conversation;
+mod diff;
+mod file;
+mod saved;
+mod terminal;
+
+pub use conversation::Record;
+pub use saved::Saved;
+
+use crate::{
+    App, Worktree, changes, panes::Passive, sessions::Session, ui::Layout, workspace::Tab,
+};
+use ratatui::{Frame, layout::Rect};
+use std::path::PathBuf;
+
+/// What a tab shows. Two tabs with equal pages are the same tab, so keep view
+/// state such as a scroll position in `Tab` or in the area's own state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    File(PathBuf),
+    Terminal(u64),
+    Diff(changes::Key),
+    Conversation(Record),
+}
+
+impl Page {
+    /// The label of the tab.
+    pub fn title(&self, w: &Worktree) -> String {
+        match self {
+            Self::File(path) => file::title(path),
+            Self::Terminal(id) => terminal::title(w, *id),
+            Self::Diff(key) => diff::title(w, key),
+            Self::Conversation(record) => conversation::title(record),
+        }
+    }
+
+    /// The longer name in the line above the page.
+    pub fn heading(&self, w: &Worktree) -> String {
+        match self {
+            Self::File(path) => file::heading(w, path),
+            Self::Terminal(id) => terminal::heading(w, *id),
+            Self::Diff(key) => diff::heading(key),
+            Self::Conversation(record) => conversation::title(record),
+        }
+    }
+
+    /// Buttons at the right of the line above the page. Returns what is left
+    /// of the line for the heading.
+    pub fn controls(
+        &self,
+        f: &mut Frame,
+        layout: &mut Layout,
+        app: &App,
+        index: usize,
+        line: Rect,
+    ) -> Rect {
+        match self {
+            Self::File(_) => file::controls(f, layout, app, index, line),
+            Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
+            Self::Diff(_) | Self::Conversation(_) => line,
+        }
+    }
+
+    /// Draw tab `index` in `layout.body`.
+    pub fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
+        let area = layout.body;
+        match self {
+            Self::File(_) => file::draw(f, app, index, area),
+            Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
+            Self::Diff(_) => diff::draw(f, app, index, area),
+            Self::Conversation(record) => conversation::draw(f, record, area),
+        }
+    }
+
+    /// Load the page as it becomes the active tab. To keep it current while
+    /// it shows, add a background job.
+    pub fn show(&self, app: &mut App, index: usize) -> Result<(), String> {
+        match self {
+            Self::File(path) => file::show(app, index, path),
+            Self::Diff(key) => diff::show(app, key),
+            Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+        }
+    }
+
+    /// The contents for a visible pane that is not the active one. None when
+    /// drawing needs nothing but the page itself.
+    pub fn beside(&self, w: &Worktree, tab: &Tab) -> Option<Result<Passive, String>> {
+        match self {
+            Self::File(path) => Some(file::beside(path, tab)),
+            Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
+            Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
+            Self::Conversation(_) => None,
+        }
+    }
+
+    /// Scroll tab `index`, active or not, by rows.
+    pub fn scroll(&self, app: &mut App, index: usize, height: u16, delta: i32) {
+        match self {
+            Self::File(_) => file::scroll(app, index, delta),
+            Self::Terminal(_) => terminal::scroll(app, index, delta),
+            Self::Diff(_) => diff::scroll(app, index, height, delta),
+            Self::Conversation(_) => {}
+        }
+    }
+
+    /// What identifies the page in a saved layout. None leaves the tab out.
+    pub fn save(&self, w: &Worktree) -> Option<Saved> {
+        match self {
+            Self::File(path) => file::save(w, path),
+            Self::Terminal(id) => terminal::save(w, *id),
+            Self::Diff(key) => diff::save(key),
+            Self::Conversation(_) => None,
+        }
+    }
+}
+
+impl Saved {
+    /// None when the target no longer exists. The tab is then skipped.
+    pub fn restore(&self, w: &mut Worktree, sessions: &[Session]) -> Option<Page> {
+        match self {
+            Self::File(path) => file::restore(w, path),
+            Self::Terminal { id, identity } => terminal::restore(w, sessions, *id, identity),
+            Self::Diff { path, section } => diff::restore(path, section),
+            Self::Unknown(_) => None,
+        }
+    }
+}

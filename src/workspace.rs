@@ -1,3 +1,4 @@
+pub use crate::pages::{Page, Record};
 use crate::{
     changes,
     dock::{Dock, Edge},
@@ -14,21 +15,6 @@ pub enum Panel {
     Files,
     Agents,
     Changes,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Page {
-    File(PathBuf),
-    Terminal(u64),
-    Diff(changes::Key),
-    Conversation(Record),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Record {
-    pub session: String,
-    pub transcript: Option<String>,
-    pub at: u64,
 }
 
 pub struct Tab {

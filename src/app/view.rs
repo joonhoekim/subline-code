@@ -247,23 +247,14 @@ impl App {
         self.load()
     }
 
+    /// Scroll the active tab by keyboard. A terminal has the wheel for that.
     pub fn scroll(&mut self, delta: i32) {
-        let height = self.layout.body.height as usize;
-        let end = self.diff.len().saturating_sub(height);
-        let w = self.current_mut();
-        if let Some(i) = w.active {
-            let tab = &mut w.tabs[i];
-            match tab.page {
-                Page::File(_) => w.files.scroll(delta),
-                Page::Diff(_) => {
-                    tab.top = tab
-                        .top
-                        .min(end)
-                        .saturating_add_signed(delta as isize)
-                        .min(end)
-                }
-                _ => (),
-            }
+        let height = self.layout.body.height;
+        if let Some(i) = self.current().active
+            && self.terminal().is_none()
+        {
+            let page = self.current().tabs[i].page.clone();
+            page.scroll(self, i, height, delta);
         }
     }
 }

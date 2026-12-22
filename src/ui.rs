@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, ProjectAction, SessionAction, TabAction, ViewAction,
-    WorktreeAction, command,
+    ChangeAction, Command, ProjectAction, SessionAction, TabAction, ViewAction, WorktreeAction,
+    command,
 };
 use crate::{
     Action, App,
@@ -45,7 +45,7 @@ fn status(s: &Session) -> (Color, String) {
     (ink, format!("{prefix}{}", state.word()))
 }
 
-fn tcp_label(ports: &[u16], width: u16) -> String {
+pub(crate) fn tcp_label(ports: &[u16], width: u16) -> String {
     let mut label = String::new();
     for (i, port) in ports.iter().enumerate() {
         let next = if i == 0 {
@@ -133,7 +133,7 @@ fn link_source(layout: &mut Layout, area: Rect, s: &Session) {
     }
 }
 
-fn label(path: &Path) -> String {
+pub(crate) fn label(path: &Path) -> String {
     clean(
         &path
             .file_name()
@@ -141,16 +141,16 @@ fn label(path: &Path) -> String {
             .to_string_lossy(),
     )
 }
-fn paint(f: &mut Frame, a: Rect, bg: Color) {
+pub(crate) fn paint(f: &mut Frame, a: Rect, bg: Color) {
     let palette = theme::get();
     f.render_widget(Block::new().fg(palette.text).bg(bg), a)
 }
-fn row<'a>(f: &mut Frame, a: Rect, n: u16, line: impl Into<Line<'a>>) {
+pub(crate) fn row<'a>(f: &mut Frame, a: Rect, n: u16, line: impl Into<Line<'a>>) {
     if n < a.height {
         f.render_widget(line.into(), Rect::new(a.x, a.y + n, a.width, 1))
     }
 }
-fn inset(a: Rect, x: u16, y: u16) -> Rect {
+pub(crate) fn inset(a: Rect, x: u16, y: u16) -> Rect {
     Rect::new(
         a.x + x,
         a.y + y,
@@ -187,10 +187,10 @@ impl Layout {
         self.targets.push((a, action))
     }
 }
-fn strip(a: Rect, n: u16) -> Rect {
+pub(crate) fn strip(a: Rect, n: u16) -> Rect {
     Rect::new(a.x, a.y + n, a.width, 1)
 }
-fn cut(a: Rect, x: u16, w: u16) -> Rect {
+pub(crate) fn cut(a: Rect, x: u16, w: u16) -> Rect {
     Rect::new(
         a.x + x.min(a.width),
         a.y,
@@ -355,29 +355,6 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     }
 }
 
-fn tab_name(w: &Worktree, page: &Page) -> String {
-    match page {
-        Page::Terminal(id) => w
-            .session(*id)
-            .map_or_else(|| format!("#{}", id), |s| format!("> {}", s.label())),
-        Page::File(p) => label(p),
-        Page::Diff(key) => {
-            let path = if w.tree.git {
-                label(&key.path)
-            } else {
-                clean(&key.path.to_string_lossy())
-            };
-            let prefix = match key.kind {
-                crate::changes::Kind::Changes => "±",
-                crate::changes::Kind::Staged => "Staged",
-                crate::changes::Kind::Committed => "Committed",
-                crate::changes::Kind::Conflicts => "Conflict",
-            };
-            format!("{prefix} {path}")
-        }
-        Page::Conversation(r) => format!("○ {}", r.session),
-    }
-}
 fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<usize>) {
     let home = layout.tab_strips.is_empty();
     layout.tab_strips.push((a, pane));
@@ -427,7 +404,7 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     let limit = (space / capacity as u16).min(24);
     let mut x = start + inset;
     for &index in indices.iter().skip(first).take(capacity) {
-        let name = tab_name(w, &w.tabs[index].page);
+        let name = w.tabs[index].page.title(w);
         let width = (name.width() + 5).clamp(11, 24).min(usize::from(limit)) as u16;
         let r = cut(a, x, width);
         x += width;
@@ -512,99 +489,11 @@ mod overview;
 use overview::overview;
 
 fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
-    let palette = theme::get();
-    let a = layout.body;
-    let w = app.current();
-    let passive = app.passive.get(&index);
-    if let Some(Passive::Error(err)) = passive {
-        row(f, a, 0, err.clone().fg(palette.red));
+    if let Some(Passive::Error(err)) = app.passive.get(&index) {
+        row(f, layout.body, 0, err.clone().fg(theme::get().red));
         return;
     }
-    match &w.tabs[index].page {
-        Page::File(_) => {
-            if let Some(Passive::File(file)) = passive {
-                file.draw(f, a)
-            } else {
-                w.files.draw_file(f, a)
-            }
-        }
-        Page::Terminal(id) => {
-            if w.session(*id).is_none() {
-                row(
-                    f,
-                    a,
-                    1,
-                    "  Session unavailable. Select a session in Agents.".fg(palette.muted),
-                )
-            } else {
-                let live = match passive {
-                    Some(Passive::Terminal(live)) => live,
-                    _ => &app.live,
-                };
-                live.draw(
-                    f,
-                    a,
-                    app.overlay.is_open(),
-                    theme::terminal(&app.preferences),
-                )
-            }
-        }
-        Page::Diff(_) => {
-            let diff = if let Some(Passive::Diff(diff)) = passive {
-                diff
-            } else {
-                &app.diff
-            };
-            let top = w.tabs[index]
-                .top
-                .min(diff.len().saturating_sub(a.height as usize));
-            if diff.is_empty() {
-                row(f, a, 1, "  No patch to display".fg(palette.muted))
-            }
-            for (r, line) in a.rows().zip(diff.iter().skip(top)) {
-                let color = if line.starts_with('+') {
-                    palette.mint
-                } else if line.starts_with('-') {
-                    palette.red
-                } else if line.starts_with("@@") {
-                    palette.blue
-                } else if line.starts_with("diff ") || line.starts_with("index ") {
-                    palette.muted
-                } else {
-                    palette.text
-                };
-                f.render_widget(Line::from(line.as_str()).fg(color), r)
-            }
-        }
-        Page::Conversation(rec) => {
-            row(
-                f,
-                a,
-                1,
-                format!("  {}  ·  Previous conversation", rec.session).bold(),
-            );
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let minutes = now.saturating_sub(rec.at / 1000) / 60;
-            let age = match minutes {
-                0 => "just now".into(),
-                1..60 => format!("{minutes}m ago"),
-                60..1440 => format!("{}h ago", minutes / 60),
-                _ => format!("{}d ago", minutes / 1440),
-            };
-            row(f, a, 3, format!("  Last reported {age}").fg(palette.muted));
-            row(f, a, 5, "  Transcript path".fg(palette.mint));
-            row(
-                f,
-                a,
-                6,
-                format!("  {}", rec.transcript.as_deref().unwrap_or("Unavailable"))
-                    .fg(palette.text),
-            );
-        }
-    }
+    app.current().tabs[index].page.draw(f, layout, app, index)
 }
 
 fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserved: u16) -> u16 {
@@ -752,26 +641,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             );
             let selected = pane.tab == active;
             let page = &w.tabs[pane.tab].page;
-            let name = match page {
-                Page::File(path) => clean(
-                    &path
-                        .strip_prefix(&w.tree.root)
-                        .unwrap_or(path)
-                        .to_string_lossy(),
-                ),
-                Page::Diff(key) => format!(
-                    "{}  /  {}",
-                    key.kind.label(),
-                    clean(&key.path.to_string_lossy())
-                ),
-                Page::Terminal(id)
-                    if let Some(s) = w.session(*id)
-                        && s.label() != s.name =>
-                {
-                    format!("> {}  ·  {}", s.name, s.label())
-                }
-                _ => tab_name(w, page),
-            };
+            let name = page.heading(w);
             layout.body = pane.body();
             content(f, &mut layout, app, pane.tab);
             let crumb = strip(pane.area, 1);
@@ -784,83 +654,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             } else {
                 format!("  {}  /  {name}", clean(&w.tree.branch))
             };
-            let title = if selected
-                && let Page::Terminal(id) = page
-                && let Some((session, link)) = &app.reply.link
-                && session == id
-                && crumb.width >= 10
-            {
-                saved::link(f, cut(crumb, crumb.width - 7, 7), " Reply ", link);
-                cut(crumb, 0, crumb.width - 7)
-            } else if matches!(page, Page::File(_)) {
-                let compact = crumb.width < 32;
-                let mut end = crumb.width;
-                let mut control = |width, label, selected, action| {
-                    end = end.saturating_sub(width);
-                    let key = if app.show_keys() && label == "Edit" && !compact {
-                        "e"
-                    } else {
-                        ""
-                    };
-                    layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
-                };
-                if compact || !app.show_keys() {
-                    control(5, "Edit", true, Action::Files(FileAction::Edit(pane.tab)));
-                } else {
-                    control(8, "Edit", true, Action::Files(FileAction::Edit(pane.tab)));
-                }
-                if let Some(file) = app.file_preview(pane.tab) {
-                    let wrap = file.view().wrap;
-                    control(
-                        if compact { 5 } else { 8 },
-                        if wrap && !compact { "✓ Wrap" } else { "Wrap" },
-                        wrap,
-                        Action::Files(FileAction::Wrap(pane.tab)),
-                    );
-                    if file.max_left() > 0 {
-                        let width = if compact { 2 } else { 3 };
-                        control(
-                            width,
-                            "›",
-                            false,
-                            Action::Files(FileAction::Pan(pane.tab, 8)),
-                        );
-                        control(
-                            width,
-                            "‹",
-                            false,
-                            Action::Files(FileAction::Pan(pane.tab, -8)),
-                        );
-                        if file.view().left > 0 && crumb.width >= 48 {
-                            let position = format!("Col {}", file.view().left + 1);
-                            end -= position.len() as u16 + 1;
-                            row(
-                                f,
-                                cut(crumb, end, position.len() as u16),
-                                0,
-                                position.fg(palette.mint),
-                            );
-                        }
-                    }
-                }
-                cut(crumb, 0, end)
-            } else if let Page::Terminal(id) = page
-                && let Some(s) = w.session(*id)
-                && !s.ports.is_empty()
-                && crumb.width >= 20
-            {
-                let label = tcp_label(&s.ports, crumb.width - 10);
-                let width = label.width() as u16;
-                row(
-                    f,
-                    cut(crumb, crumb.width - width, width),
-                    0,
-                    label.fg(palette.blue),
-                );
-                cut(crumb, 0, crumb.width - width - 1)
-            } else {
-                crumb
-            };
+            let title = page.controls(f, &mut layout, app, pane.tab, crumb);
             row(
                 f,
                 title,

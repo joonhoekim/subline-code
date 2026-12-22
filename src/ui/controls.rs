@@ -131,7 +131,7 @@ impl Layout {
     pub fn hit(&self, at: Position) -> Option<Action> {
         self.target(at).map(|(_, action)| action)
     }
-    pub(super) fn button(
+    pub fn button(
         &mut self,
         f: &mut Frame,
         area: Rect,
@@ -142,7 +142,7 @@ impl Layout {
         self.shortcut(f, area, "", title, selected, action);
     }
 
-    pub(super) fn shortcut(
+    pub fn shortcut(
         &mut self,
         f: &mut Frame,
         area: Rect,

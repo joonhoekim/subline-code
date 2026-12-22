@@ -3,7 +3,7 @@ use super::*;
 use crate::saved::{Browser, Choice};
 use ratatui::widgets::{Paragraph, Wrap};
 
-pub(super) fn link(f: &mut Frame, area: Rect, label: &str, key: &str) {
+pub(crate) fn link(f: &mut Frame, area: Rect, label: &str, key: &str) {
     let palette = theme::get();
     for (x, c) in (area.x..area.right()).zip(label.chars()) {
         let cell = &mut f.buffer_mut()[(x, area.y)];

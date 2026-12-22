@@ -1,16 +1,12 @@
 //! Only view coordinates and resource identifiers cross the persistence boundary.
 use crate::{
-    App, Page, Panel, Worktree,
-    changes::{self, Kind},
-    dock::Dock,
-    sessions::Session,
-    workspace::Tab,
+    App, Panel, Worktree, changes, dock::Dock, pages::Saved, sessions::Session, workspace::Tab,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashSet},
     io,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
 };
 
 const VERSION: u8 = 1;
@@ -55,83 +51,10 @@ struct View {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedTab {
-    page: Resource,
+    page: Saved,
     top: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_view: Option<crate::files::TextView>,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-enum Resource {
-    File(PathBuf),
-    Diff { path: PathBuf, section: String },
-    // Legacy v1 tabs load as unavailable resources and are pruned with their splits.
-    Task(i64),
-    Terminal { id: u64, identity: String },
-}
-
-fn relative(path: &Path) -> bool {
-    !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
-}
-
-impl Resource {
-    fn capture(w: &Worktree, page: &Page) -> Option<Self> {
-        Some(match page {
-            Page::File(path) => Self::File(path.strip_prefix(&w.tree.root).ok()?.to_str()?.into()),
-            Page::Diff(key) => Self::Diff {
-                path: key.path.to_str()?.into(),
-                section: key.kind.label().into(),
-            },
-            Page::Terminal(id) => {
-                let identity = w
-                    .session(*id)
-                    .and_then(|s| s.identity.as_ref())
-                    .or_else(|| w.disconnected.get(id)?.as_ref())
-                    .filter(|s| !s.is_empty())?;
-                Self::Terminal {
-                    id: *id,
-                    identity: identity.clone(),
-                }
-            }
-            Page::Conversation(_) => return None,
-        })
-    }
-
-    fn resolve(&self, w: &mut Worktree, rows: &[Session]) -> Option<Page> {
-        Some(match self {
-            Self::File(path) if relative(path) => {
-                let file = w.tree.root.join(path);
-                if file.canonicalize().ok()? != file || !file.is_file() {
-                    return None;
-                }
-                Page::File(file)
-            }
-            Self::Diff { path, section } if relative(path) => {
-                let kind = [
-                    Kind::Conflicts,
-                    Kind::Changes,
-                    Kind::Staged,
-                    Kind::Committed,
-                ]
-                .into_iter()
-                .find(|k| k.label() == section)?;
-                Page::Diff(changes::Key {
-                    path: path.clone(),
-                    kind,
-                })
-            }
-            Self::Terminal { id, identity } if !identity.is_empty() => {
-                let row = rows.iter().find(|s| s.id == *id)?;
-                if row.identity.as_ref() != Some(identity) {
-                    return None;
-                }
-                w.restored.insert(*id, identity.clone());
-                Page::Terminal(*id)
-            }
-            _ => return None,
-        })
-    }
 }
 
 impl View {
@@ -141,7 +64,7 @@ impl View {
                 .tabs
                 .iter()
                 .map(|t| {
-                    let page = Resource::capture(w, &t.page)?;
+                    let page = t.page.save(w)?;
                     Some(SavedTab {
                         page,
                         top: t.top,
@@ -209,7 +132,7 @@ impl View {
         let mut visible = vec![None; self.tabs.len()];
         for (i, (slot, group)) in self.tabs.iter().zip(groups).enumerate() {
             let Some(tab) = slot else { continue };
-            let Some(page) = tab.page.resolve(w, rows) else {
+            let Some(page) = tab.page.restore(w, rows) else {
                 continue;
             };
             // If the visible resource disappeared, promote a surviving tab
@@ -426,7 +349,7 @@ impl Layout {
                 .tabs
                 .iter()
                 .flatten()
-                .any(|tab| matches!(tab.page, Resource::Terminal { .. }))
+                .any(|tab| matches!(tab.page, Saved::Terminal { .. }))
             {
                 w.pending_layout = Some(Pending {
                     saved: tree.view.clone(),

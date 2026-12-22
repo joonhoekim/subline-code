@@ -18,6 +18,7 @@ mod launch;
 mod layout_store;
 mod live;
 mod overlay;
+mod pages;
 mod panes;
 mod picker;
 mod pointer;

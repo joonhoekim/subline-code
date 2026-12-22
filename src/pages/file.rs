@@ -1,0 +1,118 @@
+//! A read-only view of a text file.
+use super::{Page, Saved, saved::relative};
+use crate::{
+    Action, App, Worktree,
+    app::{FileAction, command},
+    files::Preview,
+    panes::Passive,
+    sessions::clean,
+    theme,
+    ui::{Layout, cut, label, row},
+    workspace::Tab,
+};
+use ratatui::{Frame, layout::Rect, style::Stylize};
+use std::path::Path;
+
+pub fn title(path: &Path) -> String {
+    label(path)
+}
+
+pub fn heading(w: &Worktree, path: &Path) -> String {
+    clean(
+        &path
+            .strip_prefix(&w.tree.root)
+            .unwrap_or(path)
+            .to_string_lossy(),
+    )
+}
+
+pub fn draw(f: &mut Frame, app: &App, index: usize, area: Rect) {
+    if let Some(Passive::File(file)) = app.passive.get(&index) {
+        file.draw(f, area)
+    } else {
+        app.current().files.draw_file(f, area)
+    }
+}
+
+pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, crumb: Rect) -> Rect {
+    let compact = crumb.width < 32;
+    let mut end = crumb.width;
+    let mut control = |width, label, selected, action| {
+        end = end.saturating_sub(width);
+        let key = if app.show_keys() && label == "Edit" && !compact {
+            command::files::EDIT.key
+        } else {
+            ""
+        };
+        layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
+    };
+    if compact || !app.show_keys() {
+        control(5, "Edit", true, Action::Files(FileAction::Edit(index)));
+    } else {
+        control(8, "Edit", true, Action::Files(FileAction::Edit(index)));
+    }
+    if let Some(file) = app.file_preview(index) {
+        let wrap = file.view().wrap;
+        control(
+            if compact { 5 } else { 8 },
+            if wrap && !compact { "✓ Wrap" } else { "Wrap" },
+            wrap,
+            Action::Files(FileAction::Wrap(index)),
+        );
+        if file.max_left() > 0 {
+            let width = if compact { 2 } else { 3 };
+            control(width, "›", false, Action::Files(FileAction::Pan(index, 8)));
+            control(width, "‹", false, Action::Files(FileAction::Pan(index, -8)));
+            if file.view().left > 0 && crumb.width >= 48 {
+                let position = format!("Col {}", file.view().left + 1);
+                end -= position.len() as u16 + 1;
+                row(
+                    f,
+                    cut(crumb, end, position.len() as u16),
+                    0,
+                    position.fg(theme::get().mint),
+                );
+            }
+        }
+    }
+    cut(crumb, 0, end)
+}
+
+pub fn show(app: &mut App, index: usize, path: &Path) -> Result<(), String> {
+    let w = app.current_mut();
+    let tab = &w.tabs[index];
+    w.files.show(Some(path), tab.top)?;
+    if let Some(preview) = w.files.preview() {
+        preview.set_view(tab.text_view);
+    }
+    Ok(())
+}
+
+pub fn beside(path: &Path, tab: &Tab) -> Result<Passive, String> {
+    let file = Preview::load(path, tab.top)?;
+    file.set_view(tab.text_view);
+    Ok(Passive::File(Box::new(file)))
+}
+
+pub fn scroll(app: &mut App, index: usize, delta: i32) {
+    if app.current().active == Some(index) {
+        return app.current_mut().files.scroll(delta);
+    }
+    let tab = &mut app.trees[app.selected].tabs[index];
+    if let Some(Passive::File(file)) = app.passive.get(&index) {
+        file.scroll(delta);
+        tab.top = file.top();
+        tab.text_view = file.view();
+    }
+}
+
+pub fn save(w: &Worktree, path: &Path) -> Option<Saved> {
+    let path = path.strip_prefix(&w.tree.root).ok()?.to_str()?;
+    Some(Saved::File(path.into()))
+}
+
+pub fn restore(w: &Worktree, path: &Path) -> Option<Page> {
+    let file = w.tree.root.join(path);
+    let here = relative(path) && file.canonicalize().ok()? == file && file.is_file();
+    here.then_some(Page::File(file))
+}

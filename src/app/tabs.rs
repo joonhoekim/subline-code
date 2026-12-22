@@ -226,21 +226,13 @@ impl App {
         self.diff.clear();
         self.prepare_panes();
         let w = self.current_mut();
-        let file = match w.page() {
-            Some(Page::File(path)) => Some(path.clone()),
-            _ => None,
-        };
-        let top = w.active.map_or(0, |i| w.tabs[i].top);
-        w.files.show(file.as_deref(), top)?;
-        if let (Some(i), Some(preview)) = (w.active, w.files.preview()) {
-            preview.set_view(w.tabs[i].text_view);
+        let page = w.page().cloned();
+        if !matches!(page, Some(Page::File(_))) {
+            w.files.show(None, 0)?;
         }
-        if let Some(Page::Diff(path)) = w.page() {
-            self.diff = w
-                .changes
-                .diff(&w.tree.root, path)
-                .unwrap_or_else(|e| vec![clean(&e)]);
+        match (w.active, page) {
+            (Some(i), Some(page)) => page.show(self, i),
+            _ => Ok(()),
         }
-        Ok(())
     }
 }
