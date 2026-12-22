@@ -638,11 +638,17 @@ pub(crate) fn print_inbox(item: &InboxItem) {
 fn stall_lines(stall: &subline_core::Stall) -> String {
     let now = observe::now_ms() as i64;
     let ago = observe::age((now - stall.raised_ms).max(0) as u64);
-    let mut text = format!(
-        "  stalled  {}: {}  (noticed {ago} ago)\n",
-        clean(&stall.kind),
-        clean(&stall.reason)
-    );
+    let mut text = match stall.limit() {
+        true => format!(
+            "  limit  {}  (noticed {ago} ago)\n",
+            until_reset(&stall.reason, stall.resets_ms)
+        ),
+        false => format!(
+            "  stalled  {}: {}  (noticed {ago} ago)\n",
+            clean(&stall.kind),
+            clean(&stall.reason)
+        ),
+    };
     if !stall.screen.is_empty() {
         text.push_str("  Last lines of its screen (untrusted output)\n");
         for line in stall.screen.lines() {
@@ -650,6 +656,13 @@ fn stall_lines(stall: &subline_core::Stall) -> String {
         }
     }
     text
+}
+
+/// Why a worker waits, with the time at which its usage limit resets.
+fn until_reset(reason: &str, resets_ms: Option<i64>) -> String {
+    let at = resets_ms.and_then(|ms| u64::try_from(ms / 1000).ok());
+    let at = at.map_or("?".into(), crate::after_limit::clock);
+    format!("{} · resets {at}", clean(reason))
 }
 
 /// The lead of this session read these events, so they need not wake it.

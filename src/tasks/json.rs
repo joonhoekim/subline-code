@@ -127,6 +127,10 @@ fn item(item: &InboxItem) -> Value {
             "message",
             json!({"notice": n.id, "text": n.body, "sent_ms": n.sent_ms}),
         ),
+        InboxKind::Stalled(s) if s.limit() => (
+            "limit",
+            json!({"resets_ms": s.resets_ms, "raised_ms": s.raised_ms}),
+        ),
         InboxKind::Stalled(s) => ("stalled", json!({"stall": stall(s)})),
     };
     let mut value = json!({

@@ -30,6 +30,7 @@ const PENDING: &str = "SELECT e.seq, coalesce(e.at_ms,0) FROM task_events e
       WHEN 'ask' THEN r.state='running' AND q.answer IS NULL
       WHEN 'review' THEN r.state='review'
       WHEN 'stall' THEN s.cleared_ms IS NULL
+      WHEN 'limit' THEN s.cleared_ms IS NULL
       WHEN 'approval' THEN a.over_ms IS NULL AND r.state='running'
       WHEN 'notice' THEN n.read_ms IS NULL AND r.state!='closed'
       WHEN 'unread' THEN m.read_ms IS NULL AND r.state IN ('starting','running')

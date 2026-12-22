@@ -88,7 +88,8 @@ waits for a result or a problem stops you, not for progress. If it says that
 `slc doctor` names what is missing on this machine, with a command for each
 problem. Show the user the commands. Run one that changes a hook, a skill or a
 setting only when they ask for it, and leave `slc continue on` and the
-permissions an agent starts with to them.
+permissions an agent starts with to them. A lead can turn on `slc continue` for
+its own workers.
 
 ## Showing something to the user
 

@@ -66,6 +66,7 @@ pub const KINDS: &[&str] = &[
     "notice",
     "approval",
     "stall",
+    "limit",
     "review",
     "accepted",
     "stopped",
@@ -73,7 +74,7 @@ pub const KINDS: &[&str] = &[
 
 /// Those the lead has to act on.
 pub const ATTENTION: &[&str] = &[
-    "ask", "review", "stall", "unread", "notice", "approval", "ready",
+    "ask", "review", "stall", "limit", "unread", "notice", "approval", "ready",
 ];
 
 impl Store {

@@ -9,7 +9,7 @@ use crate::{
     state_file::{Directory, StateFile},
     tasks::{into, place, wake::detach},
     transcript::{Kind, last},
-    typing::Typed,
+    typing::{Typed, Who},
     ui::usage::local_time,
 };
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,9 @@ pub struct Entry {
     pub name: String,
     daemon: PathBuf,
     program: String,
+    /// It works on a task, below the supervisor of its run.
+    #[serde(default)]
+    worker: bool,
     pub state: State,
     /// Why the line did not go in yet.
     pub note: Option<String>,
@@ -78,6 +81,13 @@ impl Entry {
     pub fn here(&self) -> bool {
         let daemon = std::path::absolute(wire::paths::local_socket_path());
         daemon.is_ok_and(|daemon| daemon == self.daemon)
+    }
+
+    fn who(&self) -> Who<'_> {
+        match self.worker {
+            true => Who::Worker(&self.program),
+            false => Who::Lead(&self.program),
+        }
     }
 
     fn place(&self) -> Place {
@@ -187,8 +197,7 @@ impl Store {
         if resets.is_some_and(|at| now() > at + GIVE_UP) {
             return Err("Its limit has reset long ago. Continue it yourself".into());
         }
-        let program = s.program.as_deref().filter(|p| activity::agent(p));
-        let entry = Entry {
+        let mut entry = Entry {
             session: s.id.0,
             process: s
                 .pid
@@ -196,12 +205,21 @@ impl Store {
                 .ok_or("Its process cannot be read")?,
             name: sessions::display_name(s),
             daemon,
-            program: program
-                .ok_or("The agent is not in front in its session")?
-                .into(),
+            program: String::new(),
+            worker: false,
             state: resets.map_or(State::On, State::Waiting),
             note: None,
         };
+        let front = s.program.clone().filter(|p| activity::agent(p));
+        let state = self.0.parent();
+        let worker = || place::worker_program(state?, &entry.place());
+        let found = match front {
+            Some(program) => (program, false),
+            None => worker()
+                .map(|program| (program, true))
+                .ok_or("The agent is not in front in its session")?,
+        };
+        (entry.program, entry.worker) = found;
         self.edit(|all| {
             // Room for the ones that count.
             all.retain(|e| e.process != entry.process && Process::runs(&e.process) != Some(false));
@@ -392,7 +410,7 @@ fn step(store: &Store, entry: &Entry, seen: &mut Seen) -> Result<(), String> {
         return Ok(());
     }
     let mut claimed = false;
-    let typed = into::offer(&place, &entry.program, LINE, || {
+    let typed = into::offer(&place, entry.who(), LINE, || {
         // The user may have gone on or turned it off until here.
         let end = last::read(&path, kind, None)?;
         if end.and_then(|(_, end)| end.resets) != Some(at) {
@@ -458,6 +476,7 @@ mod tests {
             name: "a".into(),
             daemon: "/d".into(),
             program: "claude".into(),
+            worker: false,
             state: State::Waiting(7),
             note: None,
         }

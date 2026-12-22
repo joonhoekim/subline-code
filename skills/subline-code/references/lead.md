@@ -110,6 +110,9 @@ become the lead of those runs.
   Read it with `subline-terminal capture SESSION -n 40`.
 - **Stalled: idle or error** — Read the last lines, or what its agent said with
   `slc task read R1`, then tell it how to go on.
+- **Limit** — The worker waits for a usage limit and nothing is wrong with it.
+  Wait, or run the `slc continue on` that `workers` shows so that it goes on after
+  the reset. For urgent work stop it and start the task with another agent.
 - **Stalled: ended or unregistered** — Check for unfinished edits. Start the
   task again with a new request key, or stop the run to leave it.
 - **Message** — Something to know, without an answer. It is shown to you once.

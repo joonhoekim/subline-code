@@ -745,8 +745,8 @@ fn a_status_somebody_set_by_command_does_not_stand_in_for_a_hook() {
 }
 
 /// Start a made-up agent under the name of a known one, whose key slc knows.
-fn start_known(root: &Path) {
-    let program = root.join("codex");
+fn start_known(root: &Path, name: &str) {
+    let program = root.join(name);
     let script = agent("1", false);
     let token = "printf '%s' \"$SUBLINE_CODE_TOKEN\" > token";
     fs::write(&program, format!("#!/bin/sh\n{token}\n{script}")).unwrap();
@@ -782,7 +782,7 @@ fn a_turn_is_stopped_once_with_the_agents_key_before_the_instruction() {
     let dir = tempfile::tempdir().unwrap();
     let root = &dir.path().canonicalize().unwrap();
     let _daemon = daemon(root);
-    start_known(root);
+    start_known(root, "codex");
     let name = "slc-worker-R1";
 
     // At rest, waiting for the user or without a report the key could do harm.
@@ -871,6 +871,7 @@ fn a_conversation_is_read_on_from_a_cursor_also_after_the_worker_ended() {
     tell_agent(
         root,
         "slc-worker-R1",
+        Activity::Busy,
         &path,
         &format!("claude --resume {id}"),
     );
@@ -910,4 +911,82 @@ fn worker_ended(root: &Path) -> bool {
     let all: serde_json::Value =
         serde_json::from_str(&ok(root, &["task", "workers", "--finished", "--json"])).unwrap();
     all["workers"][0]["process"] == "ended"
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_usage_limit_is_shown_with_its_reset_and_can_be_waited_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    start_known(root, "claude");
+    let id = "0b1c2d3e-0000-4000-8000-000000000001";
+    let folder = root.join("projects/-w");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.jsonl"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let limited = |resets: u64| {
+        let line = serde_json::json!({"type": "assistant", "isApiErrorMessage": true,
+            "error": "rate_limit", "quotaLimits": {"status": "rejected", "resetsAt": resets},
+            "message": {"model": "<synthetic>"}});
+        fs::write(&path, format!("{line}\n")).unwrap();
+    };
+    limited(now + 3600);
+    let resume = format!("claude --resume {id}");
+    tell_agent(root, "slc-worker-R1", Activity::Error, &path, &resume);
+
+    let shown = worker(root, 1);
+    assert_eq!(shown["resets_ms"], (now + 3600) * 1000);
+    assert_eq!(shown["needs"][0]["kind"], "limit");
+    let advice = shown["needs"][0]["command"].as_str().unwrap();
+    assert!(ok(root, &["task", "workers"]).contains("waits for a usage limit · resets "));
+    let read =
+        |args: &[&str]| -> serde_json::Value { serde_json::from_str(&ok(root, args)).unwrap() };
+    let item = &read(&["task", "inbox", "--json"])["items"][0];
+    members(
+        item,
+        "kind task run worktree owner goal resets_ms raised_ms",
+    );
+    assert_eq!(item["kind"], "limit");
+    let text = ok(root, &["task", "inbox"]);
+    assert!(
+        text.contains("  limit  waits") && !text.contains("stalled"),
+        "{text}"
+    );
+    // Told once, as an event of its own, and once more for another reset.
+    let events = |kinds: &str| {
+        let batch = read(&["task", "watch", "--kinds", kinds, "--json"]);
+        batch["events"].as_array().unwrap().clone()
+    };
+    assert_eq!(events("limit").len(), 1);
+    assert_eq!(events("limit")[0]["resets_ms"], (now + 3600) * 1000);
+    limited(now + 7200);
+    assert_eq!(worker(root, 1)["resets_ms"], (now + 7200) * 1000);
+    assert_eq!(events("limit").len(), 2);
+    assert!(events("stall").is_empty());
+
+    // The command it names works for a session that its supervisor started.
+    let words: Vec<_> = advice.split(' ').skip(1).collect();
+    let number = words[2].trim_matches('\'');
+    assert_eq!(words[..2], ["continue", "on"]);
+    limited(now - 400);
+    ok(root, &["continue", "on", number]);
+    until(|| {
+        typed(root, "1")
+            .iter()
+            .any(|l| l.contains("usage limit has reset"))
+    });
+    fs::write(
+        &path,
+        "{\"type\":\"user\",\"message\":{\"content\":\"on\"}}\n",
+    )
+    .unwrap();
+    tell(root, "slc-worker-R1", Activity::Busy);
+    assert!(worker(root, 1)["resets_ms"].is_null());
+    assert_eq!(ok(root, &["task", "inbox"]), "");
+    assert_eq!(typed(root, "1").len(), 1);
+    fs::write(root.join("done-1"), "").unwrap();
 }

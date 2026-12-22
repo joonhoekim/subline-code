@@ -38,7 +38,7 @@ pub use objectives::Objective;
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 pub use reports::{Link, Outcome, PROGRESS_LIMIT, Progress, Report};
-pub use stalls::Stall;
+pub use stalls::{LIMIT, Stall};
 pub use supervision::{Assigned, Place, Scope};
 pub use waking::Waking;
 

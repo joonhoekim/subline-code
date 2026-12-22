@@ -51,7 +51,11 @@ fn needs(run: &Assigned, now: u64) -> Vec<Need> {
         );
     }
     if let Some((kind, reason)) = &run.stall {
-        need(kind, clean(reason), advice(run, kind));
+        let text = match kind == subline_core::LIMIT {
+            true => super::until_reset(reason, run.resets_ms),
+            false => clean(reason),
+        };
+        need(kind, text, advice(run, kind));
     }
     if let Some(since) = run.unread_since_ms.filter(|_| is_open(run)) {
         let ago = now.saturating_sub(since.max(0) as u64);
@@ -84,6 +88,9 @@ fn advice(run: &Assigned, kind: &str) -> String {
             format!(
                 "slc task start T{task} --agent NAME, or slc task stop R{r} 'REASON' to leave it"
             )
+        }
+        Some(session) if kind == subline_core::LIMIT => {
+            format!("slc continue on '#{}'", clean(session))
         }
         Some(session) if kind != "ended" => {
             format!("subline-terminal capture {} -n 40", clean(session))

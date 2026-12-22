@@ -8,7 +8,7 @@ use std::{
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{self, Path, PathBuf},
 };
-use subline_core::{Place, Store};
+use subline_core::{Place, Scope, Store};
 use subline_terminal_proto::{self as wire, SessionInfo, Stream};
 
 pub(crate) fn connect(daemon: &[u8]) -> std::io::Result<Stream> {
@@ -47,6 +47,16 @@ pub(crate) fn session<'a>(list: &'a [SessionInfo], place: &Place) -> Option<&'a 
                 Process::read(pid).and_then(Process::identity).as_deref() == Some(&place.process)
             })
     })
+}
+
+/// The agent of the run whose supervisor is there.
+pub(crate) fn worker_program(state: &Path, place: &Place) -> Option<String> {
+    let runs = Store::reader(state).ok()??.assigned(&Scope::default());
+    let run = runs.ok()?.into_iter().find(|run| {
+        run.place.as_ref() == Some(place) && matches!(run.state.as_str(), "running" | "starting")
+    })?;
+    run.program
+        .filter(|name| subline_terminal_proto::activity::agent(name))
 }
 
 /// The place of the supervisor, which is the program its session started.

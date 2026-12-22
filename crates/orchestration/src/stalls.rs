@@ -3,6 +3,10 @@
 use super::{Result, Store};
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 
+/// The kind of a wait for a usage limit. It is kept beside the stalls, because a
+/// run is in one of these at a time, and makes events of its own.
+pub const LIMIT: &str = "limit";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stall {
     pub kind: String,
@@ -15,6 +19,11 @@ pub struct Stall {
 }
 
 impl Stall {
+    /// The worker waits for a usage limit and nothing is wrong with it.
+    pub fn limit(&self) -> bool {
+        self.kind == LIMIT
+    }
+
     pub(super) fn read(row: &Row<'_>, at: usize) -> rusqlite::Result<Self> {
         Ok(Self {
             kind: row.get(at)?,
@@ -73,8 +82,9 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM runs r JOIN tasks t ON t.current_run=r.id
                            WHERE r.id=?1 AND r.state=?2)
                 AND NOT EXISTS(SELECT 1 FROM run_stalls
-                               WHERE run=?1 AND kind=?3 AND cleared_ms IS NULL)",
-            params![run, state, kind],
+                               WHERE run=?1 AND kind=?3 AND resets_ms IS ?4
+                                 AND cleared_ms IS NULL)",
+            params![run, state, kind, resets_ms],
             |row| row.get(0),
         )?;
         if new {

@@ -29,3 +29,9 @@ CREATE TABLE run_records (
 );
 -- When the usage limit resets at which a run stopped.
 ALTER TABLE run_stalls ADD COLUMN resets_ms INTEGER;
+DROP TRIGGER event_stall;
+CREATE TRIGGER event_stall AFTER INSERT ON run_stalls BEGIN
+  INSERT INTO task_events(kind,task,run,stall)
+  SELECT CASE NEW.kind WHEN 'limit' THEN 'limit' ELSE 'stall' END,task,NEW.run,NEW.id
+  FROM runs WHERE id=NEW.run;
+END;

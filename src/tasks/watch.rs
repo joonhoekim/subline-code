@@ -98,7 +98,9 @@ fn print_batch(events: &[Event], cursor: i64, as_json: bool) -> Result<()> {
                 if let Some(notice) = e.notice {
                     event["notice"] = json!(notice);
                 }
-                if let Some(stall) = &e.stall {
+                if let Some(limit) = e.stall.as_ref().filter(|s| s.limit()) {
+                    event["resets_ms"] = json!(limit.resets_ms);
+                } else if let Some(stall) = &e.stall {
                     event["stall"] = json!({
                         "kind": stall.kind, "reason": stall.reason,
                         "resets_ms": stall.resets_ms,

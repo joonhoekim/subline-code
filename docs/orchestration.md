@@ -138,6 +138,17 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 | `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. An agent that left work running in the background gets five times as long, and the reason names that work. |
 | `unregistered` | The run is still `starting` a minute after its launch. |
 
+### A usage limit is no stall
+
+When the record of Claude Code or Codex ends at a usage limit, the worker is shown as waiting, with the time of the reset:
+
+```text
+    limit  waits for a usage limit · resets 15:40
+      slc continue on '#14'
+```
+
+The inbox has it as `limit`, and one `limit` event tells the lead, who can wait or give the work to another agent. The command shown makes slc type one fixed line into that session after the reset, as described under [context and usage limits](../README.md#context-and-usage-limits). It is off unless somebody turns it on. An agent that has not gone on ten minutes after the reset counts as `error` or `idle`, and the reason says that the limit has reset. Without the hook or a time in the record, a limit looks like any other error.
+
 `SUBLINE_CODE_IDLE_SECONDS` sets the time for a resting agent. A silent session gets five times as long.
 
 - **Who looks.** slc has no resident process. `task workers`, `task inbox` and `task watch` look at the sessions when they run, and `watch` looks again every two seconds while it waits. Between such commands only a command that exits is recorded, by its own supervisor. Everything else is raised at the next look.
@@ -267,7 +278,7 @@ A request of a worker's session is not shown here, as it belongs to the lead.
 
 ## Waking the lead
 
-An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls or leaves an instruction unread:
+An agent that ended its turn reads no inbox. With `slc task wake on` in the lead's own session, slc types one fixed line there when a worker asks, reports, leaves a message, stalls, reaches a usage limit or leaves an instruction unread:
 
 ```text
 Workers need attention. Run: slc task inbox
@@ -302,7 +313,7 @@ slc task watch --after 42 --timeout 60 --json
 
 Replace `42` with the returned `cursor`. Each call returns up to 256 events in ascending sequence order. Save the last cursor after processing the batch. Reuse it with the same database and filter, including after a restart. Reading never acknowledges a message. Omit `--after` to read from the beginning of the recorded history. Use `--repo DIR` to select one worktree. Switching filters can skip earlier events in other projects.
 
-Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `unread`, `notice`, `approval` and `ready`. `--kinds ask,review` waits only for the kinds you name. `task --help` lists all of them. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
+Add `--attention` to wait only for what the lead has to act on: `ask`, `review`, `stall`, `limit`, `unread`, `notice`, `approval` and `ready`. `--kinds ask,review` waits only for the kinds you name. `task --help` lists all of them. One background `watch --attention` with a long timeout costs a turn when something happens and none before.
 
 The default timeout is zero seconds. An empty batch prints `timeout` and the cursor, or returns an empty `events` array with `timed_out` set to true. This is a successful read. Each event gives its sequence, kind and task ID, plus the run or question ID when applicable. Use `task show` to read the content. The history starts when the first upgraded writer opens the database. There is no reconstruction of earlier transitions.
 
@@ -427,16 +438,16 @@ Unlike the browser of a worktree, a worker's opens a window, so that the lead ca
 | `task inbox` | `items` |
 | `task objective list` | `objectives`, each with `objective`, `title`, `open` and `tasks`, the number of tasks for each state |
 | `task workers` | `scope` (`own` for the runs of the asking session, else `all`), the counts `need_attention`, `working`, `stopped` and `accepted`, and `workers`, each with `run`, `task`, `state`, `worktree`, `owner`, `goal`, `parent_run`, `session`, `unread`, `outcome`, `progress`, `resets_ms`, `process`, `activity`, `activity_seconds`, `output_seconds`, `background`, `last_event` (`kind`, `seconds`) and `needs` (`kind`, `text`, `command`) |
-| `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice` and `stall` |
+| `task watch` | `cursor`, `timed_out` and `events`, each with `seq`, `kind`, `task`, `run` and `question`, and where they apply `message`, `approval`, `notice`, `stall` and, for a `limit`, `resets_ms` |
 | `task approvals` | A list, each with `id`, `run`, `session`, `agent`, `tool`, `untrusted_input`, `always`, `questions`, `since_ms` and `until_ms` |
 | `children` | `remaining` and `children`, each with `task`, `run`, `state`, `goal`, `result` and `evidence` |
 
 - **A task** has `task`, `state`, `worktree`, `goal`, `owner`, `files`, `expected`, `after` (`task`, `state`), `follow_up` (the accepted run), `parent_run`, `objective`, `run` (the current one), `outcome` and `progress` (`text`, `at_ms`).
 - **A run** has `run`, `state`, `session`, `process`, `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview`, `live_tab`, `decision`, `questions`, `instructions`, `progress` (a list), `stall` and `delegated` (task IDs).
-- **An item of the inbox** has `kind`, `task`, `run`, `worktree`, `owner` and `goal`. A `question` adds `question` and `text`. A `review` adds `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview` and `live_tab`. An `undelivered` answer adds `question`, `text`, `answer` and `delivered`. An `unread` instruction adds `message`, `text`, `sent_ms`, `typed` and `read`. A `permission` adds `approval`, `text` and `raised_ms`. A `message` adds `notice`, `text` and `sent_ms`. A `stalled` run adds `stall`.
+- **An item of the inbox** has `kind`, `task`, `run`, `worktree`, `owner` and `goal`. A `question` adds `question` and `text`. A `review` adds `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview` and `live_tab`. An `undelivered` answer adds `question`, `text`, `answer` and `delivered`. An `unread` instruction adds `message`, `text`, `sent_ms`, `typed` and `read`. A `permission` adds `approval`, `text` and `raised_ms`. A `message` adds `notice`, `text` and `sent_ms`. A `stalled` run adds `stall`. A `limit` adds `resets_ms` and `raised_ms`.
 - **A stall** has `kind`, `reason`, `raised_ms`, `resets_ms` and `untrusted_screen`. In `task watch` it has no `raised_ms`.
 - `outcome` is `done` or `failed`, and `null` before a report.
-- `resets_ms` is meant for a stop at a usage limit. slc does not tell such a stop from others yet, so it is always `null`.
+- `resets_ms` is when the usage limit resets that a worker waits for, and else `null`.
 
 `new`, `follow-up`, `start` and the other writing commands print the bare ID on standard output, and notes on standard error.
 
