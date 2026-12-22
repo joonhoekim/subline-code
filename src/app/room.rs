@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     after_limit::{Entry, State, Store, clock},
     background::{Job, Pace},
+    pages::short,
     transcript::{
         Kind,
         last::{self, Context, End, Stamp},
@@ -57,12 +58,16 @@ fn session(app: &App) -> Option<u64> {
     }
 }
 
+/// The record of a session, when its agent writes there how full its context is.
+fn record(session: &crate::sessions::Session) -> Option<(PathBuf, Kind)> {
+    let record = session.record()?.readable()?;
+    last::tells(record.1).then_some(record)
+}
+
 /// Whether the session tells about its limits.
 pub fn can(app: &App, id: u64) -> bool {
     let session = app.trees.get(app.selected).and_then(|w| w.session(id));
-    session.is_some_and(|s| {
-        s.identity.is_some() && !s.away && s.record().is_some_and(|r| r.readable().is_some())
-    })
+    session.is_some_and(|s| s.identity.is_some() && !s.away && record(s).is_some())
 }
 
 /// The words for turning it on or off in a menu.
@@ -90,21 +95,6 @@ impl RoomAction {
             .wanted
             .extend(identity.map(|identity| (id, identity)));
         Ok(())
-    }
-}
-
-/// `82k`, `1.2M`
-fn short(tokens: u64) -> String {
-    match tokens {
-        ..1000 => tokens.to_string(),
-        1000..999_500 => format!("{}k", (tokens + 500) / 1000),
-        _ => {
-            let tenths = (tokens + 50_000) / 100_000;
-            match tenths % 10 {
-                0 => format!("{}M", tenths / 10),
-                rest => format!("{}.{rest}M", tenths / 10),
-            }
-        }
     }
 }
 
@@ -244,7 +234,7 @@ impl Job for RoomJob {
                 let Page::Terminal(id) = w.tabs.get(pane.tab)?.page else {
                     return None;
                 };
-                let (path, kind) = w.session(id).filter(|s| !s.away)?.record()?.readable()?;
+                let (path, kind) = record(w.session(id).filter(|s| !s.away)?)?;
                 let seen = app.room.seen.get(&id).filter(|s| s.path == path);
                 Some(Request {
                     id,
@@ -341,8 +331,6 @@ mod tests {
         let words = figures(context(82_400, Some(258_000)));
         assert_eq!(words[0], "Context 32% · 82k of 258k");
         assert_eq!(figures(context(1_249_000, None))[0], "Context 1.2M tokens");
-        assert_eq!(short(999_600), "1M");
-        assert_eq!(short(999), "999");
     }
 
     #[test]
@@ -389,5 +377,10 @@ mod tests {
         assert_eq!((CONTINUE.action)(&app), Some(toggle));
         RoomAction::Continue(7).run(&mut app).unwrap();
         assert_eq!(app.room.wanted, [(7, "9:boot:1".to_owned())]);
+        // The records of other agents say nothing about it.
+        let agent = &mut app.current_mut().sessions[0].agents[0];
+        agent.transcript = Some("/x/.gemini/tmp/w/chats/session-1.json".into());
+        agent.resume = Some("gemini --resume 00000000-0000-4000-8000-000000000001".into());
+        assert!(!can(&app, 7));
     }
 }

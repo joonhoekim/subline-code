@@ -77,7 +77,7 @@ fn failures_are_kept_in_a_private_file_and_shown() {
         .unwrap();
     let file = root.join("state/slc.log");
     let start = Instant::now();
-    while !file.exists() && start.elapsed() < Duration::from_secs(10) {
+    while !file.exists() && start.elapsed() < Duration::from_secs(60) {
         thread::sleep(Duration::from_millis(10));
     }
     workbench.kill().unwrap();

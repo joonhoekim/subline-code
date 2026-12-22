@@ -39,6 +39,7 @@ mod notify;
 mod overlay;
 mod pages;
 mod panes;
+mod past;
 mod picker;
 mod pictures;
 mod pointer;

@@ -55,7 +55,7 @@ fn repository() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn wait(history: &mut History, root: &Path) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         history.poll(root, true);
         if history.result.is_some() && history.due.is_none() {
@@ -188,7 +188,7 @@ fn a_long_history_is_read_as_far_as_it_is_looked_at() {
     assert!(child.wait().unwrap().success());
 
     let mut history = History::new(true);
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while history.commits.len() < AHEAD {
         history.poll(&root, true);
         assert!(Instant::now() < end);

@@ -260,6 +260,7 @@ fn record(agent: &wire::Agent) -> Option<(PathBuf, Kind)> {
         at: 0,
     }
     .readable()
+    .filter(|(_, kind)| last::tells(*kind))
 }
 
 /// What to do about a session at `now`, by the end of its record.
@@ -272,7 +273,7 @@ enum Next {
 fn next(resets: Option<u64>, kind: Kind, now: u64) -> Next {
     let grace = match kind {
         Kind::Claude => GRACE_CLAUDE,
-        Kind::Codex => GRACE,
+        _ => GRACE,
     };
     match resets {
         None => Next::Be(State::On),

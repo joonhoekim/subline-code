@@ -94,6 +94,9 @@ impl App {
         if let Some(result) = self.history_input(&e).or_else(|| self.blame_input(&e)) {
             return result;
         }
+        if let Some(result) = self.past_input(&e) {
+            return result;
+        }
         if let Some(result) = self.filter_input(&e) {
             return result;
         }

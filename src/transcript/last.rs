@@ -31,6 +31,11 @@ pub struct End {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp(Id, u64);
 
+/// Whether the records of this agent tell what is read here.
+pub fn tells(kind: Kind) -> bool {
+    matches!(kind, Kind::Claude | Kind::Codex)
+}
+
 /// None when the file is still as it was at `seen`.
 pub fn read(path: &Path, kind: Kind, seen: Option<Stamp>) -> io::Result<Option<(Stamp, End)>> {
     let mut record = Record::open(path)?;
@@ -52,6 +57,7 @@ fn decode(bytes: &[u8], kind: Kind) -> End {
     match kind {
         Kind::Claude => claude(records),
         Kind::Codex => codex(records),
+        Kind::Gemini | Kind::OpenCode => End::default(),
     }
 }
 

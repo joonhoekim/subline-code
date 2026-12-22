@@ -370,15 +370,62 @@ Sessions that you closed are not offered. slc has to be running to see that, so 
 
 #### Reading a conversation
 
-For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
+For Claude Code, Codex, Gemini CLI and OpenCode, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
 
 - Answers look like Markdown files do. The web addresses of their links follow below the text.
 - Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
-- `{` and `}` go to your previous and next message. `y` copies the turn on screen, and **Copy** beside a message copies that turn.
+- `{` and `}` go to your previous and next message.
+- **Copy** beside a message, a block of code or an unfolded result copies just that, as it was written. `y` or **Copy** above the page copies your message and the answers of the turn on screen. Right-click a row for the same and for the input or the patch of a tool call. Very long results are cut at 64 KB.
+- Under each turn that edited files, a row such as **3 files changed +12 −4** names them. Click it for the list. **Diff**, or a click on a file, opens the edits of the turn as a [diff](#changes) with all of its controls. It shows what the agent wrote then, with several edits of one file below one another, and not what became of the file since. Changes made by commands are not in it.
 - **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.
 - At the end the view follows new messages. After scrolling up it stays where it is, and **↓ Latest** goes to the end.
 
-slc reads the file from its end and loads earlier parts as you scroll, so large records open quickly. It keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
+slc reads the file of Claude Code or Codex from its end and loads earlier parts as you scroll, so large records open quickly. Gemini CLI and OpenCode change what they wrote before, so their conversations are read whole, up to 64 MB, and OpenCode's from its database without writing to it. slc keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
+
+#### Searching past conversations
+
+Click **Search** in **Agents**, or press F12 and type `past`, to look through all conversations that Claude Code, Codex, Gemini CLI and OpenCode had on this machine. Without words the page lists the latest conversations.
+
+- A match has all of the words, in any order. A word also finds longer ones that start with it, and Korean, Chinese and Japanese are found by any part of a word. Put a phrase in double quotes.
+- The buttons narrow the list to this project, one agent or a time. Alt+P, Alt+A and Alt+T do the same.
+- Press ↓ to go to the list and Enter to open the conversation at the match. Ctrl+F goes on from there.
+
+Your messages and the agents' answers are searched, not the output of tools and not what agents said to their helpers. The first search builds an index in the state directory. The newest conversations are there within a second, and the page says how far it is. The index keeps the words of up to 512 MB of text and leaves out the oldest conversations beyond that. It grows only while a page or a command uses it, and a page that is open again after a start waits for a click or a key. **Search conversations** in Settings turns searching off and deletes the index, and `slc conversations clear` deletes it until the next search. See [what the workbench may read](docs/boundaries.md).
+
+`slc conversations search` does the same for scripts and agents. It covers the project it runs in unless you add `--all-projects` or name another one, and `slc conversations read` prints the messages at a match:
+
+```sh
+slc conversations search --since 30d 'file lock'
+slc conversations search --all-projects --agent codex 'file lock'
+slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
+```
+
+#### Handing work to another agent
+
+**Hand off** above a conversation, or in the context menu of a session in **Agents**, starts another agent with a brief. slc drafts it from the record: the first request as the goal, the last request and answer as the state, the files that were edited, room for open points and where the record is. Choose the agent with Tab or a click, edit the brief, and press Ctrl+S to start the agent in this worktree. The first agent goes on undisturbed.
+
+The new agent gets the brief as its first prompt, in the arguments of its command, and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
+
+#### Tokens and cost
+
+**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.
+
+The cost follows the list prices of the providers, with cheaper cached input and the higher rates for long requests. It is what the requests would cost through the API, not what a subscription costs. Discounts, priority tiers and tools with a price of their own are not in it. A model without a price in the table adds nothing, and the page names it. A **+** beside a cost says that some requests have no price.
+
+The table has a date. To change it, write entries in the form of `slc conversations prices` to `prices.json` in the workbench's configuration folder. They replace the built-in ones for the same model, and the page names both dates:
+
+```json
+{
+  "dated": "2027-01-15",
+  "models": {
+    "some-model": [
+      { "rate": { "input": 2, "cached": 0.2, "write": 2.5, "write_long": 4, "output": 10 } }
+    ]
+  }
+}
+```
+
+Prices are in dollars for a million tokens. `from` gives an entry its first day, and `long` a second rate for requests that read more than a number of tokens.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 
@@ -690,6 +737,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Fetch by itself** asks the remotes for new commits every 5, 15, 30 or 60 minutes while **Changes** or a [branch tab](#branches-and-remotes) shows the repository. It is off by default.
 - **Low memory** and **Low disk** set when the status bar marks a [shortage](#resources). The defaults are 5% of the memory and 5 GB.
 - **Keep last screens** saves the end of each session to read [after a reboot](#after-a-reboot).
+- **Search conversations** allows an index for [searching past conversations](#searching-past-conversations). Turning it off deletes the index.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.

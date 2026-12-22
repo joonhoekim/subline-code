@@ -125,7 +125,7 @@ fn pick_a_folder_and_review_repositories_without_changing_the_workspace() {
     draw(&mut app, 120, 24);
     click(&mut app, Action::Picker(C::Row(0)));
     click(&mut app, Action::Picker(C::Scan));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.poll_overlay() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));

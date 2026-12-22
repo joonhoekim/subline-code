@@ -7,6 +7,7 @@ mod ask;
 mod auto;
 mod browser;
 mod context;
+mod conversations;
 mod doctor;
 mod forge;
 mod issue;
@@ -71,6 +72,7 @@ const COMMANDS: &[Command] = &[
     after_limit::COMMAND,
     skill::COMMAND,
     doctor::COMMAND,
+    conversations::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
     pull::COMMAND,
