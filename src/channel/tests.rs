@@ -52,7 +52,12 @@ fn raw(socket: &Path, bytes: &[u8]) -> io::Result<Answer> {
 fn a_command_finds_the_windows_of_its_own_setup_and_removed_ones_are_swept() {
     let dir = private();
     let dir = dir.path().to_owned();
-    drop(UnixListener::bind(dir.join("7.sock")).unwrap());
+    let gone = dir.join("7.sock");
+    drop(UnixListener::bind(&gone).unwrap());
+    // A program that another test starts has the socket too until it runs.
+    while UnixStream::connect(&gone).is_ok() {
+        thread::sleep(Duration::from_millis(2));
+    }
     for (id, state) in [(8, "/mine"), (9, "/other")] {
         let server = Server::start_in(&dir, id, None).unwrap();
         answer(server, move |_, _| {
@@ -65,7 +70,7 @@ fn a_command_finds_the_windows_of_its_own_setup_and_removed_ones_are_swept() {
             Some(Step::Done(Answer::Window(window)))
         });
     }
-    assert!(!dir.join("7.sock").exists());
+    assert!(!gone.exists());
     let found = windows_in(&dir, &describe(), "/mine".into()).unwrap();
     assert_eq!(found.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [8]);
     assert!(found.busy.is_empty());
