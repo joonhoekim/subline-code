@@ -311,6 +311,11 @@ impl App {
         false
     }
 
+    #[cfg(test)]
+    pub fn pending_session(&self, id: u64) -> bool {
+        self.pending.is_some_and(|(pending, _)| pending == id)
+    }
+
     /// Open the tabs of sessions that were just started, as soon as they are
     /// listed. The first gets the keyboard.
     pub fn open_started(&mut self, id: u64, beside: Option<u64>) {
@@ -344,7 +349,12 @@ impl App {
             return false;
         }
         match self.live.poll(area) {
-            Ok(changed) => changed,
+            Ok(changed) => {
+                if changed {
+                    self.links.forget();
+                }
+                changed
+            }
             Err(live::Failure::Exited) => {
                 self.live_ended(id);
                 true

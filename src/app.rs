@@ -1,12 +1,15 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
+pub mod automations;
 mod changes;
-mod commands;
+pub mod commands;
 pub mod commit;
 pub mod decisions;
 pub mod files;
 pub mod forge;
+pub mod incoming;
 mod input;
+pub mod links;
 pub mod projects;
 pub mod review;
 mod run;
@@ -18,12 +21,14 @@ pub mod tools;
 pub mod view;
 pub mod worktrees;
 
+pub use crate::jump::JumpAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use decisions::DecisionAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
+pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use review::ReviewAction;
 pub use run::run;
@@ -39,7 +44,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        commit, files, forge, projects, review, search, sessions, tabs, tools, view, worktrees,
+        automations, commit, files, forge, projects, review, search, sessions, tabs, tools, view,
+        worktrees,
     };
 }
 
@@ -79,10 +85,13 @@ pub enum Action {
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
+    Incoming(IncomingAction),
+    Jump(JumpAction),
     Forge(ForgeAction),
     Decisions(DecisionAction),
     Usage,
     Settings,
+    Automations,
     Saved,
     Help,
     Theme,
@@ -114,11 +123,15 @@ impl Action {
             Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
+            Action::Incoming(a) => a == IncomingAction::Dismiss,
+            // Esc returns to the terminal that had the keyboard.
+            Action::Jump(_) => true,
             Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
             | Action::Decisions(_)
             | Action::Usage
             | Action::Settings
+            | Action::Automations
             | Action::Saved
             | Action::Theme
             | Action::Preference(_) => true,
@@ -166,6 +179,9 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub incoming: incoming::Incoming,
+    pub links: links::Links,
+    pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
     pub board: crate::decisions::Board,
     pub staging: staging::Staging,
@@ -234,6 +250,9 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            incoming: Default::default(),
+            links: Default::default(),
+            jump: Default::default(),
             forge: Default::default(),
             board: Default::default(),
             staging: Default::default(),
@@ -277,10 +296,13 @@ impl App {
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
+            Action::Incoming(a) => a.run(self)?,
+            Action::Jump(a) => a.run(self),
             Action::Forge(a) => a.run(self)?,
             Action::Decisions(a) => a.run(self),
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
+            Action::Automations => self.open_automations()?,
             Action::Saved => {
                 let project = &self.current().tree.project;
                 let browser = saved::Browser::open(project).map_err(|e| clean(&e.to_string()))?;
@@ -307,6 +329,7 @@ impl App {
         self.overlay.has(|o| o.waits())
             || self.staging.busy()
             || self.find_waits()
+            || self.links.waiting()
             || crate::sync::reads(self)
             || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
@@ -314,6 +337,8 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
+        self.note_place();
+        let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
             || self.poll_requests()
             || self.poll_notes()
@@ -323,5 +348,6 @@ impl App {
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
             || searched
+            || asked
     }
 }

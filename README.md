@@ -151,6 +151,14 @@ slc worktree add --from 12
 slc worktree add --from https://github.com/OWNER/NAME/pull/41
 ```
 
+### Jumping
+
+Press F12 or click **Jump** in the status bar for one list of projects, worktrees, sessions, open tabs, recent files, linked issues and pull requests, and commands. F12 works while a terminal has the keyboard, too, and Esc returns to it.
+
+The list opens with the places you were at in this window, the previous one selected. F12 and Enter go back to it, and once more returns. Sessions that wait for you come next. Type letters of a name in order, or several parts separated by spaces. What you used last comes first among similar matches, and a waiting session before others. The last row looks for a file in the worktree with what you typed.
+
+Issues and pull requests appear once the window has read them for the marks beside a worktree. Issues of another repository and other pages open in the browser.
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
@@ -175,6 +183,21 @@ The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an exter
 
 For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
 
+### Opening from a command
+
+A command can show something in a window that is already open:
+
+```sh
+slc open src/main.rs:12:5
+slc open src/main.rs --diff
+slc open --worktree ../feature
+slc open --artifact ID
+```
+
+You keep the keyboard and the tab you are on. The file gets a tab marked **•**, and the status bar shows **↗** with its name. Click that or press `F` to go there, or click **×** to dismiss it. The next command takes the same tab until you have looked at it, so many files in a row leave one tab behind. An artifact or a worktree only appears in the status bar until you go to it. `--focus` goes there at once, unless a dialog is open. Keys you type in the moment after such a change are dropped, so that words meant for a terminal do not become shortcuts.
+
+A command in a session of a window finds that window by itself, also from a shell or a worker started there. If several windows could be meant, `slc windows` lists them and `--window` takes a layout name or number. The path must be in a project of that window. A window with an external editor open does not answer until the editor closes.
+
 ### Agents
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
@@ -187,7 +210,7 @@ An agent can send you a message with `slc notify 'TEXT'` when nobody is at the w
 
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
-Workers can use [local and remote web tools](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
+Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.
 
@@ -202,6 +225,14 @@ With subline-terminal, Shift+Enter inserts a newline at prompts that accept brac
 All windows attached to a session send input to the same PTY and see the same output. Its size can change when another window attaches, resizes or types. When the shell exits, its tab closes. If it had focus, input returns to the workbench. Press Enter or click to type into another terminal. If the connection fails or another window removes your project while you type, input pauses until you click or press Esc. After a daemon disconnect, reopen the session from Agents.
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
+
+### Files named in a terminal
+
+Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5`, to open the file beside the terminal at that line. The terminal keeps the keyboard. While Ctrl is held over a name that can be opened, it is underlined. Relative names are looked for in the folder of the session and then at the top of its worktree. A name can continue on the next line and can contain spaces.
+
+The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
+
+A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
 
 ### Preparing a worktree
 
@@ -225,6 +256,10 @@ The workbench checks local reports every 30 seconds. A percentage can lag behind
   ```bash
   exec < <(tee >(slc usage claude))
   ```
+
+### Automations
+
+`slc auto` keeps agents and programs that start at set times, such as a nightly update in a worktree of its own. `slc auto service install` turns the schedule on once, with a timer of yours in systemd or launchd. Press `J` in the workbench to see what runs next, how the last run went and what it printed. See [automations](docs/automations.md).
 
 ### Changes
 
@@ -475,6 +510,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | U | Show or hide usage details when available |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
+| F12 | Jump to a place, session, tab, file or command |
+| Ctrl+click | Open the file or address under the pointer in a focused terminal |
+| F | Go to what a command opened |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |

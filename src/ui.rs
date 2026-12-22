@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, DecisionAction, FileAction, ForgeAction, ProjectAction, SearchAction,
-    SessionAction, TabAction, ViewAction, WorktreeAction, command,
+    ChangeAction, Command, DecisionAction, FileAction, ForgeAction, IncomingAction, ProjectAction,
+    SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -206,6 +206,7 @@ use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
+pub(crate) mod automations;
 pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod document;
@@ -443,6 +444,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
             row(f, cut(r, 0, 1), 0, "▎".fg(palette.mint));
         } else if shown {
             paint(f, r, palette.selected)
+        } else if w.tabs[index].preview {
+            row(f, cut(r, 0, 1), 0, "•".fg(palette.gold));
         }
         let text = cut(r, 1, width.saturating_sub(if shown { 4 } else { 2 }));
         let name = crate::tree::fit(&name, text.width);
@@ -792,6 +795,22 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         layout.add(area, Action::Decisions(DecisionAction::First));
         x += area.width;
     }
+    // Links are looked for in a focused terminal only.
+    if app.attached && !app.overlay.is_open() {
+        crate::live::take_paths(f, bottom);
+    }
+    if let Some(notice) = &app.incoming.notice {
+        let room = button_end.saturating_sub(x + 6).min(bottom.width / 2);
+        let label = crate::tree::fit(&format!("↗ {}", notice.label), room.saturating_sub(5));
+        let width = label.width() as u16 + 2;
+        if room >= 8 {
+            let show = Action::Incoming(IncomingAction::Show);
+            layout.button(f, cut(bottom, x, width), &label, true, show);
+            let dismiss = Action::Incoming(IncomingAction::Dismiss);
+            layout.button(f, cut(bottom, x + width, 3), "×", false, dismiss);
+            x += width + 3;
+        }
+    }
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
         let connect = Action::Sessions(SessionAction::Connect);
@@ -811,6 +830,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
             buttons.push((command.key, title, action));
         }
     };
+    offer(&crate::jump::OPEN, "Jump");
     if app.wide {
         offer(&command::view::WIDE, "Restore");
     }

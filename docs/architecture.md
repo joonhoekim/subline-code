@@ -41,6 +41,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
 | `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
@@ -114,7 +115,7 @@ Bound workers can query their own assignment and the state and accepted results 
 
 A model can often choose a better way to use a tool as its capabilities improve. A hard-coded sequence or a list of approved sites freezes assumptions about today's tasks. Give agents general operations within the user's assignment. Keep restrictions explicit, tied to the reason for them and easy to revisit. The lead handles routine decisions and brings consequential choices to the user.
 
-A task can span a local development server and a staging deployment. The same browser commands work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
+A task can span a local development server and a staging deployment. The same [browser commands](browser.md) work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
 
 ## Recursive delegation
 
@@ -199,6 +200,32 @@ A place in a file is a request until the pane is drawn. Only then are the height
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
+
+## Jumping
+
+`src/jump.rs` builds its list from what the window already holds when it opens and asks no disk, service or daemon. Commands come from the table that keys and menus use, so a new command appears there without another line. A command is offered only where its key would work.
+
+Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
+
+Names of all files are left to **Open file**, which reads them on a thread. The last row hands the query over.
+
+## Links in a live session
+
+What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. It does so only while a cell of the status bar carries the link `links::PATHS_TAKEN`, which is drawn while a terminal has the focus. A workbench from before this feature has no such mark, so the window still opens its paths. Addresses are opened by whichever sees the click first.
+
+Whether a name is a file has to be asked of the disk, so a thread looks and the event loop goes on. The press and the release are kept until the answer comes. They go to the program in their order when there is no link, when the disk takes longer than 700 ms, or when a key is pressed first. Underlining works the same way with one thread at a time, and a change of the screen removes it. At most four threads wait for a disk that hangs.
+
+`Worktree::beside` chooses the pane. It never covers another terminal and never changes the active pane, so the attachment and the keyboard stay where they were. A place in a file that is not the active tab waits in `Tab::goal` and is applied each time the pane is read again, until the user scrolls it.
+
+## Commands to a running window
+
+An agent that has changed a file needs a way to put it in front of the user. Each window listens on a socket of its own, named after its process, in `$XDG_RUNTIME_DIR/subline-code`, or in `run` under the state directory where there is no runtime directory. The folder is private (0700) and the window compares the user of each peer with its own. A connection carries one question and one answer. Both are JSON behind a length of at most 64 KiB and name the version of the messages, so a window that runs an older build is told apart from a broken one. A window removes the sockets of windows that were killed when it starts. It serves eight commands at a time and the others wait in the socket's queue.
+
+Threads read the messages, scan a repository for `--diff` and look for new worktrees. The event loop only answers from what it holds. An external editor stops that loop, so a question expires after three seconds and the command says that the window does not answer. An expired question is never carried out later.
+
+The command asks every window at once, and gives up on one that is silent for five seconds, such as a stopped process. It asks how near its session is: focused, in a tab, or started from the window, for the session itself and then for its parents. Session numbers count only when both use the same daemon. Without a session the only window is taken, then the only one that knows the path. A tie is an error that lists the windows, because a file in the wrong window looks like a file that was never opened.
+
+A window shows only paths of its projects. Opening takes no focus because the user may be typing. The tab it adds is replaced by the next one until the user has seen it, and a page the user is reading keeps its place. `src/channel.rs` holds the messages, `src/app/incoming.rs` what the window does with them.
 
 ## Continuing development
 

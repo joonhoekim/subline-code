@@ -16,7 +16,7 @@ use subline_terminal_proto::{Decision, Pending, Permission};
 /// starts, so the number alone does not tell.
 fn mark(p: &Pending) -> String {
     let asked = serde_json::to_string(&p.asked).unwrap_or_default();
-    subline_core::fingerprint(&format!("{}:{}:{asked}", p.id, p.since_ms))
+    subline_core::fingerprint(format!("{}:{}:{asked}", p.id, p.since_ms).as_bytes())
 }
 
 fn held(p: &Pending) -> Held {

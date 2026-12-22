@@ -1,5 +1,6 @@
 //! Local startup for explicit session creation. The protocol client's connect_or_start
 //! can hot restart a running daemon, which the workbench must leave alone.
+use crate::automation::service;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -10,7 +11,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -139,7 +140,7 @@ fn start() -> io::Result<()> {
         .ok()
         .filter(|path| path.is_file())
         .unwrap_or_else(|| DAEMON.into());
-    let mut command = Command::new(program);
+    let mut command = service::outside(program);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

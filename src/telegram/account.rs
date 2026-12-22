@@ -100,7 +100,7 @@ impl Account {
             })
             .collect();
         self.code = Some(Code {
-            print: subline_core::fingerprint(&code),
+            print: subline_core::fingerprint(code.as_bytes()),
             until_ms: now + CODE_MS,
             tries: 0,
         });
@@ -114,7 +114,7 @@ impl Account {
             return false;
         };
         let code = code.trim().to_uppercase();
-        if subline_core::fingerprint(&code) != known.print {
+        if subline_core::fingerprint(code.as_bytes()) != known.print {
             known.tries += 1;
             if known.tries >= TRIES {
                 self.code = None;

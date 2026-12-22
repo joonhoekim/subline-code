@@ -60,14 +60,15 @@ pub fn random_key() -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
+/// A name for some bytes that fits a file name.
+pub fn fingerprint(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
 fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
-/// Tells whether a text is still the same without keeping it.
-pub fn fingerprint(text: &str) -> String {
-    hash(text)
-}
 fn required(s: &str) -> Result<()> {
     ensure!(
         !s.trim().is_empty() && s.len() <= 65536,
@@ -146,7 +147,17 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self(db))
     }
+    /// For a view that asks again soon and must not wait.
     pub fn reader(dir: &Path) -> Result<Option<Self>> {
+        Self::reader_within(dir, Duration::from_millis(25))
+    }
+
+    /// For a command, which fails for good when a writer is in the way.
+    pub fn patient_reader(dir: &Path) -> Result<Option<Self>> {
+        Self::reader_within(dir, Duration::from_secs(5))
+    }
+
+    fn reader_within(dir: &Path, patience: Duration) -> Result<Option<Self>> {
         let path = dir.join(FILE);
         if !path.try_exists()? {
             return Ok(None);
@@ -155,7 +166,7 @@ impl Store {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        db.busy_timeout(Duration::from_millis(25))?;
+        db.busy_timeout(patience)?;
         Ok(Some(Self(db)))
     }
 
