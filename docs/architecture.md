@@ -40,7 +40,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
-| `crates/forge/` | Issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
+| `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -148,6 +148,8 @@ A command with captured stdout cannot draw on its PTY. After checking the attach
 ## Issues and pull requests
 
 `crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
+
+Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
 
 ## File views and editing
 

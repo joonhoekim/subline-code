@@ -103,6 +103,15 @@ The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and
 
 Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
 
+A worktree can keep links to the issues and pull requests it is for. They stay in Git's private folder for that worktree, need no network and disappear with the worktree. Quote `#12` in a shell, or leave out the `#`. Write `!12` for a merge request.
+
+```sh
+slc worktree link '#12'
+slc worktree link https://github.com/OWNER/NAME/issues/12
+slc worktree links
+slc worktree unlink 12
+```
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.

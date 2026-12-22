@@ -88,6 +88,12 @@ impl World {
         let mut command = self.command(program, &self.path("work"));
         command.args(args).output().unwrap()
     }
+
+    fn done(&self, args: &[&str]) -> String {
+        let output = self.slc(args);
+        assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
+        text(&output.stdout)
+    }
 }
 
 #[test]
@@ -106,4 +112,21 @@ fn status_names_the_command_that_fixes_the_login() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["problem"]["code"], "not_logged_in");
     assert_eq!(value["ok"], false);
+}
+
+#[test]
+fn links_are_stored_without_the_network() {
+    let world = World::new();
+    world.script("echo 'error connecting to api.github.com' >&2; exit 1");
+    world.done(&["worktree", "link", "#7"]);
+    world.done(&["worktree", "link", "https://github.com/other/x/pull/3?a=b"]);
+    let links = world.done(&["worktree", "links"]);
+    assert!(
+        links.contains("o/r#7") && links.contains("other/x/pull/3"),
+        "{links}"
+    );
+    world.done(&["worktree", "unlink", "7"]);
+    let links: Value = serde_json::from_str(&world.done(&["worktree", "links", "--json"])).unwrap();
+    assert_eq!(links.as_array().unwrap().len(), 1);
+    assert!(!world.slc(&["worktree", "unlink", "7"]).status.success());
 }
