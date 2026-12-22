@@ -313,6 +313,14 @@ The list includes live sessions and the conversation records reported by subline
 
 Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
 
+#### Context and usage limits
+
+The line above an open session of Claude Code or Codex shows how full its context is. The figure comes from the record that the agent writes, so it needs the agent's hook, and nothing is estimated. Codex also records how much fits. Claude Code tells that only to its status line, so without `slc usage claude` there (see [CLI usage](#cli-usage)) the line shows tokens and no percentage.
+
+When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`. `slc continue` lists the sessions it is on for.
+
+A helper in the background then waits for the reset and types this once: `The usage limit has reset. Continue where you stopped.` It does so only while the limit is still the last thing in the record, the agent is in front, and no question or unsent text of yours is there. It waits one minute after the reset, and five for Claude Code, which can continue by itself. When the line could not go in within 30 minutes after the reset, it gives up. The line above the session says so either way, and a click there turns it off.
+
 #### After a reboot
 
 A reboot ends every session. While slc runs, it notes which sessions are open in its worktrees: their names, folders, agents with their conversations, and the places of their tabs. When their daemon is gone, the Overview shows for example **3 sessions from before**. Click it or press `B` to choose which ones to open again. Each row says what it will run:
@@ -394,7 +402,7 @@ Click or tap the summary to see both periods, their reset dates and times in you
 The workbench checks local reports every 30 seconds. A percentage can lag behind the service until the CLI reports again. Each figure disappears after its reset time. Values are shared across projects and reflect the last local report, including after a change of account. The workbench never signs in or makes a usage request.
 
 - Codex usage comes from rate limit events near the end of recent session files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
-- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages and reset times in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
+- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages, reset times and how many tokens fit in the context of each conversation in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
 
   ```bash
   exec < <(tee >(slc usage claude))

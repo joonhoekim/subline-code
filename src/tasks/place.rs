@@ -11,7 +11,7 @@ use std::{
 use subline_core::{Place, Store};
 use subline_terminal_proto::{self as wire, SessionInfo, Stream};
 
-pub(super) fn connect(daemon: &[u8]) -> std::io::Result<Stream> {
+pub(crate) fn connect(daemon: &[u8]) -> std::io::Result<Stream> {
     crate::sessions::hello(Stream::connect(Path::new(OsStr::from_bytes(daemon)))?)
 }
 

@@ -4,6 +4,7 @@ use crate::{
     app::{
         commit::{CommitJob, drafts::SaveJob},
         resources::SampleJob,
+        room::RoomJob,
     },
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
@@ -38,6 +39,7 @@ impl Updates {
             Reader::<IssueJob>::start(),
             Reader::<SampleJob>::start(),
             Reader::<AlertJob>::start(),
+            Reader::<RoomJob>::start(),
         ])
     }
 

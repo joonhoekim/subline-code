@@ -2,8 +2,8 @@
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
     AgentAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, QuickAction,
-    ReadAction, ResourceAction, ReviewAction, SearchAction, SelectionAction, SessionAction,
-    TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    ReadAction, ResourceAction, ReviewAction, RoomAction, SearchAction, SelectionAction,
+    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -198,6 +198,14 @@ impl App {
                     add("Select range to here", Range(i));
                 }
                 tabs = Some(scope);
+                if let Page::Terminal(id) = w.tabs[i].page
+                    && command::room::can(self, id)
+                {
+                    add(
+                        command::room::title(self, id),
+                        Run(Action::Room(RoomAction::Continue(id))),
+                    );
+                }
                 if let Page::File(path) = &w.tabs[i].page {
                     add(
                         command::files::EDIT.name,

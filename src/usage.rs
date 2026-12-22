@@ -120,6 +120,7 @@ pub fn status_line() -> io::Result<()> {
 fn record(input: impl Read, dir: &Path, time: u64) -> io::Result<()> {
     let payload: Value = serde_json::from_reader(input.take(256 * 1024))
         .map_err(|_| io::Error::other("Invalid status line JSON"))?;
+    keep_size(&payload, dir)?;
     let current = limits(&payload["rate_limits"], time);
     if current == Limits::default() || cached(dir, time) == Some(current) {
         return Ok(());
@@ -129,6 +130,49 @@ fn record(input: impl Read, dir: &Path, time: u64) -> io::Result<()> {
     let data =
         json!({"five_hour": current.short.map(encode), "seven_day": current.week.map(encode)});
     CACHE.write(&dir, &serde_json::to_vec(&data)?)
+}
+
+/// How many tokens fit into the context of the last conversations, by their
+/// IDs. Only the status line tells it.
+const SIZES: StateFile = StateFile {
+    name: "claude-context",
+    label: "Context",
+    limit: 16 * 1024,
+};
+/// How many conversations are kept.
+const KEPT: usize = 100;
+
+/// The newest last.
+fn sizes(dir: &Path) -> Vec<(String, u64)> {
+    let bytes = SIZES.read(dir).ok().flatten();
+    bytes
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn context_sizes(dir: &Path) -> std::collections::HashMap<String, u64> {
+    sizes(dir).into_iter().collect()
+}
+
+fn keep_size(payload: &Value, dir: &Path) -> io::Result<()> {
+    let size = payload["context_window"]["context_window_size"].as_u64();
+    let id = payload["session_id"].as_str().filter(|id| {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        (1..=64).contains(&id.len()) && id.bytes().all(plain)
+    });
+    let (Some(size), Some(id)) = (size.filter(|s| *s > 0), id) else {
+        return Ok(());
+    };
+    let same = |all: &[(String, u64)]| all.iter().any(|(i, s)| i == id && *s == size);
+    if same(&sizes(dir)) {
+        return Ok(());
+    }
+    let dir = Directory::private(dir)?.lock()?;
+    let mut all = sizes(dir.path());
+    all.retain(|(i, _)| i != id);
+    all.push((id.to_owned(), size));
+    all.drain(..all.len().saturating_sub(KEPT));
+    SIZES.write(&dir, &serde_json::to_vec(&all)?)
 }
 
 /// The reset schedule above the status bar.
@@ -174,6 +218,27 @@ mod tests {
         assert_eq!(cached(&dir, 120).unwrap().short, None);
         assert_eq!(cached(&dir, 120).unwrap().week, both.week);
         assert_eq!(cached(&dir, 200), Some(Limits::default()));
+    }
+
+    #[test]
+    fn the_size_of_a_context_is_kept_for_the_last_conversations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        let tell = |id: &str, size: u64| {
+            let input = json!({"session_id": id, "cwd": "private",
+                "context_window": {"context_window_size": size, "used_percentage": 3}});
+            record(input.to_string().as_bytes(), &dir, 100).unwrap();
+        };
+        tell("a", 200_000);
+        tell("a", 1_000_000);
+        tell("../b", 5);
+        tell("c", 0);
+        assert_eq!(sizes(&dir), [("a".to_owned(), 1_000_000)]);
+        for i in 0..KEPT {
+            tell(&format!("id-{i}"), 1);
+        }
+        assert_eq!(sizes(&dir).len(), KEPT);
+        assert!(!context_sizes(&dir).contains_key("a"));
     }
 
     #[test]

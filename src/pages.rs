@@ -119,7 +119,7 @@ impl Page {
     ) -> Rect {
         match self {
             Self::File(_) => file::controls(f, layout, app, index, line),
-            Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
+            Self::Terminal(id) => terminal::controls(f, layout, app, index, *id, line),
             Self::Conversation(_) => conversation::controls(f, layout, app, index, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
             Self::Commit(_) | Self::Search => line,

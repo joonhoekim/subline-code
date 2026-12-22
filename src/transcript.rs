@@ -5,6 +5,7 @@ mod codex;
 mod entries;
 pub mod find;
 pub mod job;
+pub mod last;
 mod layout;
 mod markdown;
 mod reader;

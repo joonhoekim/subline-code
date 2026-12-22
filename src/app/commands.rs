@@ -260,6 +260,7 @@ pub const ALL: &[&Command] = &[
     &review::NOTES,
     &SETTINGS,
     &SETUP,
+    &room::CONTINUE,
     &THEME,
     &USAGE,
     &view::PAGE_UP,
