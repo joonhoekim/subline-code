@@ -2,6 +2,7 @@
 pub(crate) mod bridge;
 pub(crate) mod browser;
 pub(crate) mod end;
+mod into;
 mod observe;
 pub(crate) mod place;
 pub(crate) mod preview;
@@ -24,6 +25,9 @@ use std::{
 use subline_core::{InboxItem, InboxKind, Store, Task, Worker};
 use subline_terminal_proto::{self as wire, Act, Activity, Told};
 pub(crate) use {
+    into::type_line,
+    observe::now_ms,
+    place::own as own_place,
     roster::short,
     whose::{Whose, here},
 };

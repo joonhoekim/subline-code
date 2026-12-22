@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, ForgeAction, ProjectAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    ChangeAction, Command, DecisionAction, FileAction, ForgeAction, ProjectAction, SearchAction,
+    SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -206,6 +206,7 @@ use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
+pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod document;
 mod help;
@@ -782,6 +783,15 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     };
     let mut x = mode.chars().count() as u16;
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
+    if app.board.count() > 0 {
+        // Before all others and in its own colour, so that it stays in a
+        // narrow window.
+        let title = format!(" {} for you ", app.board.count());
+        let area = cut(bottom, x, title.width() as u16);
+        row(f, area, 0, title.fg(palette.base).bg(palette.gold).bold());
+        layout.add(area, Action::Decisions(DecisionAction::First));
+        x += area.width;
+    }
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
         let connect = Action::Sessions(SessionAction::Connect);

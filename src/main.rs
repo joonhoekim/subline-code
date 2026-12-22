@@ -11,6 +11,7 @@ mod config;
 mod context_menu;
 mod create;
 mod daemon;
+mod decisions;
 mod diff;
 mod discovery;
 mod dock;

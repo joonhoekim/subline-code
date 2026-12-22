@@ -6,7 +6,7 @@ The terminal daemon tracks worker processes and parent links. Task questions, ev
 
 ## Who makes decisions
 
-Workers send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation or through the agent’s native question control. When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
+Workers send questions, blockers and reports to the lead. The lead resolves routine issues, coordinates dependencies and verifies results. Only the lead asks the user, in the existing conversation, through the agent’s native question control, or with [a question in the workbench](#questions-to-the-user). When the user must choose, offer concrete alternatives when practical and explain the recommended one. A free-form question is fine when the missing information is open-ended.
 
 Give the user a single account of what changed, what was verified and what remains uncertain. Report a problem early if it changes the expected outcome or calls for a decision. Handle ordinary retries and disagreements within the team. For example, when a worker asks which tab should retain focus, first check the existing interaction rules and tests. Escalate only if the choice requires a user preference.
 
@@ -125,6 +125,30 @@ Unsaved work in the session is lost, and files stay as they are. Check for unfin
 `slc notify 'The build is ready'` sends one message through `subline-terminal push`, which runs the command the user set as `push.command`. The title gets the project, and the branch in an added worktree. `--title` adds words of the sender. The command says `sent`, or why it was not and how to set it up. A repeated command sends again.
 
 A worker's `notify` leaves a message in the lead's inbox instead, as a `notice` event. The lead decides what the user hears. For work that runs long on its own, `slc task start T1 --notify` or `slc task notify R1 on` lets the whole tree of that run reach the user. Its messages then carry the task's number and goal. `slc task notify R1 off` takes it back. A session that belongs to a worker cannot get around this by dropping its variables: the program behind the session decides.
+
+## Questions to the user
+
+`slc ask` puts a decision to the user as a card in the workbench. It suits a lead whose conversation the user may not be looking at.
+
+```sh
+slc ask 'Which tab keeps the focus after closing one?' \
+  --option 'The one to the right' --option 'The last used' --recommend 2
+slc ask 'Rename the setting too?' --later --request rename
+slc ask wait D2
+slc ask list
+slc ask withdraw D2
+```
+
+The command prints an ID such as `D1` and waits up to 540 seconds, or `--timeout`. Without an answer it ends successfully and the question stays. `--later` does not wait. The user can take an option, write something else or decline with a reason.
+
+- **Where it shows.** A line in the overview of the worktree the command ran in, a count beside that worktree and **N for you** in the status bar. No card opens by itself and no focus moves. The user opens it with a click or `W`.
+- **Who may ask.** A worker's `ask` goes to its lead. A session that belongs to a worker cannot ask the user.
+- **One answer.** The first answer counts. A second window, or an answer to a withdrawn question, is refused.
+- **How the asker hears.** A waiting command prints the answer. Otherwise slc types one fixed line, `The user answered D1. Run: slc ask wait D1`, into the session that asked, once, and only while its agent rests at an empty input. A busy session gets it later, within a day. The words of the answer are never typed.
+- **Restarts.** Questions are kept in `questions.json` in the state directory, so they outlive windows, commands and the daemon. The file keeps the last 50 finished ones. An answer nobody reads is dropped after seven days.
+- **Limits.** 50 questions can wait at once. A question has up to 16 KB and 9 options.
+
+An open workbench types the line about an answer. If none is open, the answer waits for `slc ask wait`.
 
 ## Waking the lead
 

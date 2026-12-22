@@ -1,6 +1,7 @@
 //! The command line. Each family has a file that owns its arguments, its help
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
+mod ask;
 mod context;
 mod forge;
 mod issue;
@@ -44,6 +45,7 @@ const COMMANDS: &[Command] = &[
     project::COMMAND,
     context::COMMAND,
     notes::COMMAND,
+    ask::COMMAND,
     notify::COMMAND,
     usage::COMMAND,
     forge::COMMAND,

@@ -115,7 +115,7 @@ pub(super) fn handles(args: &[OsString]) -> bool {
         Some("task" | "__worker" | "__member" | "__tab_owner" | "__wake" | "--via") => true,
         Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
         // Outside an assignment these reach the user, and are commands of their own.
-        Some("notify") => is_worker(),
+        Some("ask" | "notify") => is_worker(),
         Some(name) => worker::handles(name),
         None => false,
     }

@@ -4,6 +4,7 @@ use crate::{
     app::commit::{CommitJob, drafts::SaveJob},
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
+    decisions::QuestionJob,
     diff::{Document, scope::Scopes},
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
@@ -30,6 +31,7 @@ impl Updates {
             Reader::<find::Request>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<QuestionJob>::start(),
         ])
     }
 

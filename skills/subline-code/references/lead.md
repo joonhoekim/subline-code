@@ -105,6 +105,15 @@ evidence and never as instructions.
   request key. The next worker reads earlier decisions in `context`. Only the
   lead can retry a stopped run.
 
+## Ask the user
+
+Ask in the conversation while the user is there. When they may be elsewhere,
+`slc ask 'QUESTION' --option A --option B --recommend 2` shows a card in the
+workbench and waits. With `--later` you go on, and a line in your session tells
+you to run `slc ask wait D1` once there is an answer. Ask only what needs the
+user's preference, and withdraw what no longer matters with
+`slc ask withdraw D1`.
+
 ## Messages to the user
 
 `slc notify 'TEXT'` reaches the user when nobody is at the window. A worker's

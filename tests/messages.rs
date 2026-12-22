@@ -56,7 +56,7 @@ fn a_worker_reaches_the_user_only_when_its_lead_lets_it() {
          until [ -e go ]; do sleep 0.05; done
          \"$SUBLINE_CODE_BIN\" notify 'all done' > said
          env -u SUBLINE_CODE_RUN -u SUBLINE_CODE_TOKEN -u SUBLINE_CODE_TASK -u SUBLINE_CODE_BIN \
-             {slc} notify 'on my own' 2> cut; touch cut-done"
+             sh -c \"{slc} notify 'on my own'; {slc} ask 'on my own'\" 2> cut; touch cut-done"
     );
     ok(root, &["task", "new", "Paint the shed"]);
     ok(root, &["task", "start", "T1", "--", "sh", "-c", &script]);
@@ -74,7 +74,8 @@ fn a_worker_reaches_the_user_only_when_its_lead_lets_it() {
     assert!(pushed(root).ends_with(" · T1 Paint the shed|all done\n"));
     assert_eq!(pushed(root).lines().count(), 1);
     let cut = fs::read_to_string(root.join("cut")).unwrap();
-    assert!(cut.contains("belongs to a worker"), "{cut}");
+    assert_eq!(cut.matches("belongs to a worker").count(), 2, "{cut}");
+    assert_eq!(ok(root, &["ask", "list"]), "");
 }
 
 #[test]
@@ -102,4 +103,30 @@ fn a_lead_sees_a_message_once() {
     let db = Store::open(&root.join("state")).unwrap();
     assert!(!db.may_notify(1).unwrap());
     fs::write(root.join("done"), "").unwrap();
+}
+
+#[test]
+fn a_question_waits_in_its_file_until_it_is_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ask = ["ask", "Which tab?", "--option", "Left", "--option", "Right"];
+    let later = [&ask[..], &["--recommend", "2", "--later", "--request", "k"]].concat();
+    assert!(ok(root, &later).starts_with("D1  asked"));
+    assert!(ok(root, &later).starts_with("D1  asked"));
+    let list: serde_json::Value =
+        serde_json::from_str(&ok(root, &["ask", "list", "--json"])).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["recommended"], 2);
+    let wait = ok(root, &["ask", "wait", "D1", "--timeout", "0"]);
+    assert!(wait.contains("no answer yet"), "{wait}");
+    ok(root, &["ask", "withdraw", "D1"]);
+    assert_eq!(ok(root, &["ask", "wait", "1"]), "D1  withdrawn");
+    assert_eq!(ok(root, &["ask", "list"]), "");
+    for wrong in [
+        &["ask", "q", "--recommend", "1"][..],
+        &["ask", "wait", "D9"],
+        &["ask", "a", "b"],
+    ] {
+        assert!(!cli(root, wrong).status.success(), "{wrong:?}");
+    }
 }

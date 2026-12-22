@@ -45,7 +45,7 @@ pub(super) fn of_supervisor(session: &str) -> Option<Place> {
 }
 
 /// The session this command runs in, as the daemon lists it.
-pub(super) fn own() -> Option<(Place, SessionInfo)> {
+pub(crate) fn own() -> Option<(Place, SessionInfo)> {
     if wire::remote::host().is_some() {
         return None;
     }
