@@ -429,4 +429,15 @@ fn ending_sessions_of_several_worktrees_names_them_first() {
         text.contains("zeta · ") && text.contains("beta · "),
         "{text}"
     );
+    key(&mut f.app, Key::Esc);
+    // Nobody agrees to names that were not on screen.
+    let i = f.index("beta");
+    let root = f.root("beta");
+    let many = (10..40).map(|id| session_row(id, None, &root));
+    f.app.trees[i].sessions.extend(many);
+    assert_eq!(f.app.marked().len(), 2, "the choice outlives a look");
+    f.app.act(Action::Listing(ListingAction::End)).unwrap();
+    draw(&mut f.app, 100, 24);
+    key(&mut f.app, Key::Char('e'));
+    assert!(f.app.overlay.is_open() && f.app.sending.is_none());
 }

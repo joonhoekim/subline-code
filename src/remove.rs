@@ -150,13 +150,20 @@ fn finish(report: &Report, choice: &Choice, state: &Path) -> Result<Vec<String>,
     Ok(notes)
 }
 
-/// End sessions by number, if they still have the name the user saw.
-pub fn end_named(sessions: &[(u64, String)]) -> io::Result<()> {
+/// A session the user saw: its number, name and process.
+pub type Seen = (u64, String, Option<String>);
+
+/// End sessions by number, if they still are the ones the user saw.
+pub fn end_named(sessions: &[Seen]) -> io::Result<()> {
     let mut socket = sessions::connect()?;
     let list = sessions::list(&mut socket)?;
     let asked = |s: &&wire::SessionInfo| {
         let name = sessions::display_name(s);
-        s.ended.is_none() && sessions.iter().any(|(id, n)| *id == s.id.0 && *n == name)
+        let process = || crate::ports::Process::read(s.pid?)?.identity();
+        let same = |(id, n, identity): &Seen| {
+            *id == s.id.0 && *n == name && (identity.is_none() || *identity == process())
+        };
+        s.ended.is_none() && sessions.iter().any(same)
     };
     let running = list.iter().filter(asked).map(|s| look::Running {
         id: s.id.0,

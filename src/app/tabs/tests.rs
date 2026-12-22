@@ -98,6 +98,28 @@ fn closed_tabs_come_back_in_reverse_with_their_place_and_name() {
 }
 
 #[test]
+fn a_closed_terminal_comes_back_only_with_the_same_program() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    let mut session = session_row(9, None, &root);
+    session.identity = Some("50:boot:1".into());
+    app.trees[0].sessions = vec![session.clone()];
+    let w = app.current_mut();
+    w.open(Page::Terminal(9));
+    w.put_away(0);
+    assert!(w.has_closed());
+    // The daemon started again and counts from the beginning.
+    w.sessions[0].identity = Some("70:boot:2".into());
+    assert!(!w.has_closed() && !w.reopen());
+    w.sessions = vec![session];
+    w.open(Page::Terminal(9));
+    w.put_away(0);
+    assert!(w.reopen());
+    assert_eq!(w.tabs[0].page, Page::Terminal(9));
+}
+
+#[test]
 fn a_pinned_tab_stays_until_it_is_unpinned() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = tab_fixture(tmp.path());

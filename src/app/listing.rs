@@ -3,7 +3,6 @@ use super::*;
 use crate::{
     cleanup,
     listing::{self, FILTER as LIMIT, SETTINGS},
-    overlay::Flow,
     remove,
     widgets::{self, Edit},
 };
@@ -136,7 +135,6 @@ impl ListingAction {
             Self::ClearMarks => app.listing.clear_marks(),
             Self::Remove => {
                 let roots: Vec<_> = app.marked().iter().map(|&i| app.roots[i].clone()).collect();
-                app.listing.clear_marks();
                 let dialog = cleanup::Dialog::of(app, &roots);
                 app.overlay.open(dialog);
             }
@@ -213,34 +211,31 @@ impl App {
         for i in self.marked() {
             for s in &self.trees[i].sessions {
                 names.push(format!("{} · {}", self.worktree_name(i), clean(s.label())));
-                sessions.push((s.id, s.name.clone()));
+                sessions.push((s.id, s.name.clone(), s.identity.clone()));
             }
         }
         if sessions.is_empty() {
             return;
         }
-        self.overlay.open(widgets::Confirm {
-            title: match sessions.len() {
-                1 => "End 1 session?".into(),
-                n => format!("End {n} sessions?"),
-            },
-            note: "Their programs stop. The worktrees stay as they are.".into(),
-            items: names,
-            button: "End",
-            run: Box::new(move |_| {
-                let sessions = sessions.clone();
-                Ok(Flow::then(move |app| {
-                    let (send, receive) = mpsc::channel();
-                    std::thread::spawn(move || {
-                        let ended = remove::end_named(&sessions);
-                        let _ = send.send(ended.map_err(|e| e.to_string()));
-                    });
-                    app.sending = Some(receive);
-                    app.listing.clear_marks();
-                    Ok(true)
-                }))
-            }),
+        let title = match sessions.len() {
+            1 => "End 1 session?".into(),
+            n => format!("End {n} sessions?"),
+        };
+        let note = "Their programs stop. The worktrees stay as they are.";
+        // It scrolls and takes no answer before every name was on screen.
+        let ask = widgets::Ask::new(title, note, names, vec![('e', "End")], |app, choice| {
+            if choice.is_some() {
+                let (send, receive) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let ended = remove::end_named(&sessions);
+                    let _ = send.send(ended.map_err(|e| e.to_string()));
+                });
+                app.sending = Some(receive);
+                app.listing.clear_marks();
+            }
+            Ok(true)
         });
+        self.overlay.open(ask);
     }
 
     /// Keys for the filter of the list while it is typed. None leaves an event

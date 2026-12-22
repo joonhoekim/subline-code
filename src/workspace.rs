@@ -71,8 +71,9 @@ pub struct Worktree {
     pub marked: std::collections::BTreeSet<usize>,
     pub anchor: Option<usize>,
     pub dock: Option<Dock>,
-    /// Tabs the user closed, the last one at the end.
-    closed: Vec<Tab>,
+    /// Tabs the user closed, the last one at the end, and for a terminal its
+    /// process, since a number can come back.
+    closed: Vec<(Tab, Option<String>)>,
     pub panel: Panel,
     pub tab_view: Viewport,
     pub overview: Viewport,
@@ -438,11 +439,15 @@ impl Worktree {
 
     /// Close a tab for the user, who can have it back.
     pub fn put_away(&mut self, index: usize) {
+        let process = match self.tabs[index].page {
+            Page::Terminal(id) => self.session(id).and_then(|s| s.identity.clone()),
+            _ => None,
+        };
         let tab = self.take_out(index);
         if self.closed.len() == CLOSED {
             self.closed.remove(0);
         }
-        self.closed.push(tab);
+        self.closed.push((tab, process));
     }
 
     fn take_out(&mut self, index: usize) -> Tab {
@@ -460,10 +465,15 @@ impl Worktree {
 
     /// Whether a closed tab still has something to show. A session that ended
     /// cannot come back, and one that is open again needs no second tab.
-    fn can_reopen(&self, tab: &Tab) -> bool {
+    fn can_reopen(&self, (tab, process): &(Tab, Option<String>)) -> bool {
         let open = self.tabs.iter().any(|t| t.page == tab.page);
-        let ended = matches!(tab.page, Page::Terminal(id) if self.session(id).is_none());
-        !open && !ended
+        let there = match tab.page {
+            Page::Terminal(id) => self
+                .session(id)
+                .is_some_and(|s| process.is_none() || s.identity == *process),
+            _ => true,
+        };
+        !open && there
     }
 
     pub fn has_closed(&self) -> bool {
@@ -472,8 +482,9 @@ impl Worktree {
 
     /// Open the tab that was closed last, where the user was in it.
     pub fn reopen(&mut self) -> bool {
-        while let Some(tab) = self.closed.pop() {
-            if self.can_reopen(&tab) {
+        while let Some(closed) = self.closed.pop() {
+            if self.can_reopen(&closed) {
+                let (tab, _) = closed;
                 self.open_as(tab.page, tab.text_view);
                 let new = self.tabs.last_mut().expect("a new tab is the last");
                 (new.top, new.name) = (tab.top, tab.name);
