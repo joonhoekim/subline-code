@@ -8,6 +8,7 @@ use super::{
 use crate::{
     Action, App,
     app::{BranchAction, RequestAction},
+    keys,
     overlay::{Flow, Overlay},
     sessions::{clean, reorders},
     theme, tree,
@@ -28,6 +29,7 @@ use std::{
     thread,
 };
 use subline_forge::{Act, Client, Programs, Subject, act::Draft};
+use unicode_width::UnicodeWidthStr;
 
 pub enum What {
     Comment,
@@ -212,14 +214,13 @@ impl Composer {
     }
 
     fn key(&mut self, app: &mut App, key: crossterm::event::KeyEvent) -> Flow {
-        let ctrl = key.modifiers.contains(Mod::CONTROL);
         self.error = None;
         match (key.code, self.focus) {
             (Key::Esc, _) => {
                 app.error = self.keep(app).err();
                 return Flow::Close;
             }
-            (Key::Char('s'), _) if ctrl => return self.send(app),
+            _ if keys::compose::SEND.pressed(&key) => return self.send(app),
             (Key::Tab, _) => self.turn(1),
             (Key::BackTab, _) => self.turn(3),
             (Key::Enter, Field::Title | Field::Base) => self.turn(1),
@@ -346,9 +347,10 @@ impl Overlay for Composer {
         let bar = strip(area, area.height - 1);
         layout.shortcut(f, cut(bar, 0, 11), "Esc", "Back", false, Action::Cancel);
         let label = if self.creates() { "Create" } else { "Send" };
-        let size = label.len() as u16 + 10;
+        let hint = keys::compose::SEND.key();
+        let size = (label.width() + hint.width()) as u16 + 4;
         let send = cut(bar, bar.width.saturating_sub(size), size);
-        layout.shortcut(f, send, "Ctrl+S", label, true, Action::Submit);
+        layout.shortcut(f, send, &hint, label, true, Action::Submit);
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {

@@ -67,6 +67,7 @@ places! {
     Automations "Automations",
     Notes "Review notes",
     NoteForm "Writing a note",
+    Compose "Writing for a pull request",
     SendNotes "Sending notes",
     SendText "Sending a selection",
     QuickCommands "Quick commands",
@@ -113,6 +114,7 @@ impl Place {
                 | Self::HandOff
                 | Self::Keys
                 | Self::NoteForm
+                | Self::Compose
                 | Self::QuickCommands
                 | Self::QuickForm
                 | Self::OpenFile

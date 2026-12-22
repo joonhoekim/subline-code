@@ -99,6 +99,9 @@ dialogs! {
     note_form NoteForm {
         SAVE "note-form.save" "Save" [ctrl('s')];
     }
+    compose Compose {
+        SEND "compose.send" "Send" [ctrl('s')];
+    }
     send_notes SendNotes {
         ENTER "send-notes.enter" "Press Enter after the text or not" [char(' ')];
         COPY "send-notes.copy" "Copy" [char('c')];

@@ -60,8 +60,9 @@ pub enum RequestAction {
 }
 
 pub const LIST: Command = Command {
+    id: "requests.list",
     name: "Pull requests of the project",
-    key: "",
+    place: crate::keys::Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| in_git(app).then_some(Action::Request(RequestAction::List)),
