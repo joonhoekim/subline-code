@@ -259,7 +259,7 @@ impl App {
                         command::explorer::COPY_RELATIVE.name,
                         Explore(Verb::CopyRelative, path.clone(), false),
                     );
-                    if self.file_preview(i).is_none_or(Preview::shows_text) {
+                    if self.file_preview(i).is_none_or(Preview::has_lines) {
                         add(
                             command::files::COPY_PLACE.name,
                             Run(Action::Files(FileAction::CopyPlace(i))),
@@ -519,7 +519,7 @@ impl App {
                     command::files::EDIT.name,
                     Run(Action::Files(FileAction::Edit(tab))),
                 );
-                if self.file_preview(tab).is_some_and(Preview::shows_text) {
+                if self.file_preview(tab).is_some_and(Preview::has_lines) {
                     let place = Action::Files(FileAction::CopyPlace(tab));
                     add(command::files::COPY_PLACE.name, Run(place));
                 }
