@@ -428,6 +428,7 @@ Unlike the browser of a worktree, a worker's opens a window, so that the lead ca
 - **An item of the inbox** has `kind`, `task`, `run`, `worktree`, `owner` and `goal`. A `question` adds `question` and `text`. A `review` adds `outcome`, `result`, `evidence`, `changed_files`, `report_file`, `preview` and `live_tab`. An `undelivered` answer adds `question`, `text`, `answer` and `delivered`. An `unread` instruction adds `message`, `text`, `sent_ms`, `typed` and `read`. A `permission` adds `approval`, `text` and `raised_ms`. A `message` adds `notice`, `text` and `sent_ms`. A `stalled` run adds `stall`.
 - **A stall** has `kind`, `reason`, `raised_ms`, `resets_ms` and `untrusted_screen`. In `task watch` it has no `raised_ms`.
 - `outcome` is `done` or `failed`, and `null` before a report.
+- `resets_ms` is meant for a stop at a usage limit. slc does not tell such a stop from others yet, so it is always `null`.
 
 `new`, `follow-up`, `start` and the other writing commands print the bare ID on standard output, and notes on standard error.
 
