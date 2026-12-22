@@ -28,8 +28,9 @@ pub enum HelpRow {
     Shared,
 }
 
-/// Modifiers a binding does not name are ignored, but a binding that names
-/// one is preferred. Ctrl+G is not G, and Alt+N is still N.
+/// Modifiers a binding does not name are ignored, and a binding that names
+/// one is preferred: Alt+N is still N. Only Ctrl with a letter is a key of its
+/// own, so Ctrl+F without a file to search does not become F.
 pub struct Binding {
     code: Key,
     modifiers: KeyModifiers,
@@ -47,8 +48,12 @@ impl Binding {
     }
 
     fn matches(&self, key: &KeyEvent) -> bool {
+        let control = |m: KeyModifiers| m.contains(KeyModifiers::CONTROL);
         self.code == key.code
             && match self.code {
+                Key::Char(c) if c.is_ascii_alphabetic() && control(key.modifiers) => {
+                    control(self.modifiers) && key.modifiers.contains(self.modifiers)
+                }
                 // Terminals differ in what they report beside a letter.
                 Key::Char(_) | Key::F(_) => key.modifiers.contains(self.modifiers),
                 _ => self.modifiers.is_empty() || key.modifiers == self.modifiers,
@@ -252,9 +257,13 @@ mod tests {
         assert_eq!(find(&app, &held), None);
         let back = Some(Action::Tabs(TabAction::Pane(-1)));
         assert_eq!(press(&app, Key::F(7), control | KeyModifiers::SHIFT), back);
-        // Without an open file, Ctrl+G and Ctrl+← fall back to the plain key.
-        let changes = Some(Action::View(ViewAction::Select(Panel::Changes)));
-        assert_eq!(press(&app, Key::Char('g'), control), changes);
+        // Without an open file these have nothing to do, and are not the letter.
+        for c in ['g', 'f', 'q', 'n'] {
+            assert_eq!(press(&app, Key::Char(c), control), None, "{c}");
+            assert!(press(&app, Key::Char(c), none).is_some(), "{c}");
+        }
+        assert_eq!(press(&app, Key::Char('c'), control), Some(Action::Quit));
+        // Ctrl+← falls back to the plain key.
         assert_eq!(
             press(&app, Key::Left, control),
             Some(Action::Worktrees(WorktreeAction::Switch(0)))
