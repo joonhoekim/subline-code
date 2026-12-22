@@ -82,6 +82,47 @@ fn a_lead_decides_for_its_worker_after_reading_the_request() {
 
 #[test]
 #[ignore = "requires a matching subline-terminald on PATH"]
+fn a_worker_cannot_make_itself_the_lead_and_decide() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    let slc = env!("CARGO_BIN_EXE_subline-code");
+    let clear =
+        "env -u SUBLINE_CODE_RUN -u SUBLINE_CODE_TOKEN -u SUBLINE_CODE_TASK -u SUBLINE_CODE_BIN";
+    // What a lead of its own does, without the variables of a worker.
+    let script = format!(
+        "until [ -e go ]; do sleep 0.05; done
+         {clear} {slc} task approvals > own 2>&1; {clear} {slc} task approve P1 >> own 2>&1
+         {clear} {slc} task deny P1 no >> own 2>&1; touch tried; {WAIT}"
+    );
+    let task = ok(root, &["task", "new", "build it"]);
+    let run = ok(root, &["task", "start", &task, "--", "sh", "-c", &script]);
+    let name = format!("slc-worker-{run}");
+    until(|| sessions(root).iter().any(|s| s.name == name));
+    let mut held = hold(root, &name, |_| {});
+    until(|| approvals(root).len() == 1);
+    // As after wake on --take in the worker's own session.
+    let info = session(root, &name);
+    let mut db = subline_core::Store::open(&root.join("state")).unwrap();
+    let place = db.place_of(1).unwrap().unwrap();
+    assert_eq!(place.session, info.id.0);
+    let lead = db.lead(&place).unwrap();
+    db.set_lead(1, lead).unwrap();
+    fs::write(root.join("go"), "").unwrap();
+    until(|| root.join("tried").exists());
+    let own = fs::read_to_string(root.join("own")).unwrap();
+    assert_eq!(own.matches("belongs to a worker").count(), 2, "{own}");
+    assert_eq!(session(root, &name).permissions.len(), 1);
+    fs::write(root.join("done"), "").unwrap();
+    // It ends without a decision.
+    assert!(matches!(
+        subline_terminal_proto::read::<subline_terminal_proto::Notice>(&mut held).unwrap(),
+        Some(_)
+    ));
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
 fn a_request_stays_the_same_through_a_hot_restart_of_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

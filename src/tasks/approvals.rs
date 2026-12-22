@@ -3,7 +3,7 @@
 use super::{
     observe::{Observer, age, now_ms},
     place,
-    whose::{Whose, whose},
+    whose::{Whose, here, whose},
 };
 use crate::decisions::{body, requests};
 use anyhow::{Context, Result, bail, ensure};
@@ -71,6 +71,11 @@ fn current(db: &Store, a: &Approval) -> Result<(Place, Pending)> {
         place::leads(db, a.run)?,
         "R{} belongs to another lead. Only the session that leads a run decides for it. See slc task wake on --take",
         a.run
+    );
+    // A worker can make itself the lead of a run with wake on --take.
+    ensure!(
+        !matches!(here(Some(db))?, Some(Whose::Worker(_))),
+        "this session belongs to a worker. Only its lead decides"
     );
     let over = "the request is over: it was answered on the worker's screen, or its time ran out";
     ensure!(!a.over, "P{}: {over}", a.id);
