@@ -181,6 +181,8 @@ slc pr rerun 41 --job failed
 slc pr merge 41 --method squash --head COMMIT
 ```
 
+On GitLab a line of a comment or a description that starts with a quick action, such as `/merge`, `/approve` or `/close`, acts when it is sent. The dialog names such lines and asks before it sends them. `slc pr create` and `slc pr comment` refuse them unless you add `--quick-actions`. A line inside a block of code is only text.
+
 To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command and the ignored files, such as `.env`, are left out when the commits come from a fork. Read them first, then choose **Run setup** in the worktree's menu or run `slc worktree setup`. It names the files and asks before it copies them. The command prints the path.
 
 ```sh

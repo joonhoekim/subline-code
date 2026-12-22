@@ -24,8 +24,8 @@ pub(super) const COMMAND: Command = Command {
 slc pr view|checks|diff [NUMBER|URL] [--repo FOLDER] [--json]
 slc pr log [NUMBER|URL] [--job NAME|ID] [--all] [--repo FOLDER] [--json]
 slc pr list [SEARCH ...] [--state open|closed|all] [--mine|--to-review] [--everywhere] [--limit N] [--repo FOLDER] [--json]
-slc pr create [--title TEXT] [--body TEXT|--body-file FILE|-] [--base BRANCH] [--draft] [--yes] [--repo FOLDER] [--json]
-slc pr comment [NUMBER|URL] --body TEXT|--body-file FILE|- [--thread ID] [--yes] [--repo FOLDER] [--json]
+slc pr create [--title TEXT] [--body TEXT|--body-file FILE|-] [--base BRANCH] [--draft] [--quick-actions] [--yes] [--repo FOLDER] [--json]
+slc pr comment [NUMBER|URL] --body TEXT|--body-file FILE|- [--thread ID] [--quick-actions] [--yes] [--repo FOLDER] [--json]
 slc pr resolve|unresolve [NUMBER|URL] --thread ID [--yes] [--repo FOLDER] [--json]
 slc pr rerun [NUMBER|URL] --job NAME|ID|failed [--yes] [--repo FOLDER] [--json]
 slc pr merge [NUMBER|URL] [--method merge|squash|rebase] [--auto|--cancel-auto] [--head COMMIT] [--delete-branch|--keep-branch] [--yes] [--repo FOLDER] [--json]
@@ -34,7 +34,9 @@ slc pr watch [NUMBER|URL] [--until checks|review|merged|any] [--timeout SECONDS]
     notes: "pr watch waits until something happens to the pull request of the worktree and
 prints it with a cursor. Pass the cursor to --after to continue without a gap.
 The commands from pr create to pr reopen change the service. They show what is
-sent and ask. Without a terminal they do nothing unless --yes is there.",
+sent and ask. Without a terminal they do nothing unless --yes is there. On GitLab
+a line such as /merge or /close acts when it is sent. pr create and pr comment
+refuse a text with one unless --quick-actions says that it is meant.",
     own_help: false,
     claims: |args| args[0] == "pr",
     run,
