@@ -575,10 +575,17 @@ mod tests {
         (store, Stores::at(temp), claim)
     }
 
-    fn hook_is_gone(temp: &Path) -> bool {
+    /// Waits for the hook to be gone. It was killed, but is there until it
+    /// has run once more and the system has reaped it.
+    fn hook_goes(temp: &Path) {
         let pid = std::fs::read_to_string(temp.join("pid")).unwrap();
-        // SAFETY: signal 0 only asks whether the group is there.
-        unsafe { nix::libc::kill(pid.trim().parse().unwrap(), 0) != 0 }
+        let pid = pid.trim().parse().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        // SAFETY: signal 0 only asks whether the process is there.
+        while unsafe { nix::libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "the hook goes on");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
@@ -591,7 +598,7 @@ mod tests {
         assert_eq!(run.outcome, Outcome::Failed);
         assert!(run.note.contains("took over"), "{}", run.note);
         assert!(run.worktree && run.session.is_none());
-        assert!(hook_is_gone(&temp));
+        hook_goes(&temp);
     }
 
     #[test]
@@ -610,6 +617,6 @@ mod tests {
         assert!(work.join().unwrap().is_err());
         let run = store.runs("n").unwrap().pop().unwrap();
         assert_eq!(run.outcome, Outcome::Stopped);
-        assert!(hook_is_gone(&temp));
+        hook_goes(&temp);
     }
 }

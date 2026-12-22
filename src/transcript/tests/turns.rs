@@ -79,7 +79,7 @@ fn the_edits_of_a_turn_are_one_patch_with_each_file_once() {
         kind: Kind::Claude,
         at: 0,
     };
-    let patch = turn.patch(dir.path(), 1000).unwrap();
+    let patch = turn.patch(dir.path(), 1000, false).unwrap();
     let files: Vec<_> = patch
         .files
         .iter()
@@ -93,27 +93,33 @@ fn the_edits_of_a_turn_are_one_patch_with_each_file_once() {
     // The pairs of a later hunk point into the joined lines.
     assert_eq!(new.lines[2].pair, Some(3));
     assert!(!patch.truncated);
-    assert!(turn.patch(dir.path(), 2).unwrap().truncated);
+    // No file stands behind the edits, so there is nothing to unfold.
+    assert!(patch.files.iter().all(|f| !f.unfolds()));
+    assert!(turn.patch(dir.path(), 2, false).unwrap().truncated);
     // The same record is not read twice, and a changed one is.
-    let target = Target::Turn(turn);
+    let shape = crate::changes::patch::shape::Shape::default();
+    let target = Target::Turn(turn.clone());
     let report = Report::default();
-    let first = report.load(dir.path(), &target, None).unwrap().unwrap();
+    let first = report
+        .load(dir.path(), &target, &shape, None)
+        .unwrap()
+        .unwrap();
     assert!(
         report
-            .load(dir.path(), &target, Some(first.raw))
+            .load(dir.path(), &target, &shape, Some(first.raw))
             .unwrap()
             .is_none()
     );
     append(&path, &asks("third"));
     assert!(
         report
-            .load(dir.path(), &target, Some(first.raw))
+            .load(dir.path(), &target, &shape, Some(first.raw))
             .unwrap()
             .is_some()
     );
     // A turn that is gone says so.
     fs::write(&path, "").unwrap();
-    assert!(report.load(dir.path(), &target, None).is_err());
+    assert!(report.load(dir.path(), &target, &shape, None).is_err());
 }
 
 #[test]
@@ -207,4 +213,27 @@ fn messages_code_and_output_can_be_taken_one_by_one() {
             .starts_with("diff --git a//r/old.rs")
     );
     assert!(view.part(key, Part::Message).is_err());
+}
+
+#[test]
+fn edits_of_white_space_only_can_be_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut all = vec![asks("first")];
+    all.extend(edit("a", "/r/a.rs", false, "  before"));
+    // A later edit further up in the same file.
+    let mut second = edit("b", "/r/a.rs", false, "after");
+    second[1]["toolUseResult"]["structuredPatch"][0]["oldStart"] = 2.into();
+    second[1]["toolUseResult"]["structuredPatch"][0]["newStart"] = 2.into();
+    all.extend(second);
+    let turn = Turn {
+        path: record_file(dir.path(), &all),
+        kind: Kind::Claude,
+        at: 0,
+    };
+    let changed = |space| {
+        let patch = turn.patch(dir.path(), 1000, space).unwrap();
+        (patch.files.len(), patch.files[0].hunks.len())
+    };
+    assert_eq!(changed(false), (1, 2));
+    assert_eq!(changed(true), (1, 1));
 }

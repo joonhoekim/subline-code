@@ -78,7 +78,7 @@ pub const fn ctrl(c: char) -> Binding {
 }
 
 /// A line of the help page about the pointer or a key outside the table.
-const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
+pub const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
     Command {
         name: "",
         key: "",
@@ -194,6 +194,7 @@ pub const ALL: &[&Command] = &[
     &staging::EXTEND_UP,
     &staging::EXTEND_DOWN,
     &staging::CLEAR_MARKS,
+    &changes::UNFILTER,
     &commit::OPEN,
     &commit::WRITE,
     &commit::COMMIT,
@@ -233,6 +234,7 @@ pub const ALL: &[&Command] = &[
     &search::SHOW,
     &search::NEXT,
     &search::PREVIOUS,
+    &changes::FILTER,
     &files::FIND,
     &files::FIND_NEXT,
     &files::FIND_PREVIOUS,
@@ -251,6 +253,11 @@ pub const ALL: &[&Command] = &[
     &selection::COPY,
     &selection::SEND,
     &review::CHOOSE,
+    &history::SHOW,
+    &history::FILE,
+    &history::KEYS,
+    &history::MORE,
+    &blame::SHOW,
     &review::NEXT_FILE,
     &review::PREVIOUS_FILE,
     &review::NEXT_CHANGE,
@@ -262,6 +269,8 @@ pub const ALL: &[&Command] = &[
     &review::FOLD,
     &review::VIEWED,
     &review::SPLIT,
+    &review::SPACE,
+    &review::WHOLE,
     &review::WRAP,
     &review::PAN_LEFT,
     &review::PAN_RIGHT,

@@ -1,11 +1,13 @@
 //! The kinds of tabs. A new kind is a variant of `Page`, a file under `pages`
 //! and one line in each match here. The compiler names a match that misses it.
 //! Keys and buttons on a tab are commands and actions of its area.
+mod blame;
 mod branch;
 mod commit;
 mod conversation;
 mod diff;
 mod file;
+mod history;
 mod issue;
 mod issues;
 mod past;
@@ -25,6 +27,7 @@ pub use tokens::{dollars, short};
 use crate::{
     Action, App, Worktree,
     app::{ForgeAction, ResourceAction},
+    blame::Subject,
     changes::{
         self,
         load::{Scope, Target},
@@ -62,6 +65,10 @@ pub enum Page {
     Branch(PathBuf),
     /// The search of the worktree, which has one.
     Search,
+    /// The commits of a checkout, by its folder name like `Commit`.
+    History(PathBuf),
+    /// A file with the commit of each line.
+    Blame(Subject),
     /// All conversations of the agents on this machine.
     Past,
     /// The tokens they took.
@@ -88,7 +95,9 @@ impl Page {
             | Self::Past
             | Self::Tokens
             | Self::Resources
-            | Self::Search => None,
+            | Self::Search
+            | Self::History(_)
+            | Self::Blame(_) => None,
         }
     }
 
@@ -107,6 +116,8 @@ impl Page {
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => search::title(w),
+            Self::History(dir) => history::title(dir),
+            Self::Blame(subject) => blame::title(subject),
             Self::Past => "Past conversations".into(),
             Self::Tokens => "Tokens".into(),
             Self::Resources => "Resources".into(),
@@ -128,6 +139,8 @@ impl Page {
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => "Search in files".into(),
+            Self::History(dir) => history::heading(w, dir),
+            Self::Blame(subject) => blame::heading(subject),
             Self::Past => "Past conversations".into(),
             Self::Tokens => "Tokens and cost".into(),
             Self::Resources => "Resources of all projects".into(),
@@ -151,7 +164,11 @@ impl Page {
             Self::Diff(_) | Self::Review(_) | Self::Turn(_) => {
                 diff::controls(f, layout, app, index, line)
             }
-            Self::Commit(_) | Self::Branch(_) | Self::Search => line,
+            Self::Commit(_)
+            | Self::Branch(_)
+            | Self::Search
+            | Self::History(_)
+            | Self::Blame(_) => line,
             Self::Past => past::controls(f, layout, line),
             Self::Tokens => tokens::controls(f, layout, line),
             Self::Issues => issues::controls(f, layout, app, line),
@@ -177,6 +194,8 @@ impl Page {
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
             Self::Search => search::draw(f, layout, app, index, area),
+            Self::History(dir) => history::draw(f, layout, app, index, dir, area),
+            Self::Blame(subject) => blame::draw(f, layout, app, index, subject, area),
             Self::Past => past::draw(f, layout, app, index, area),
             Self::Tokens => tokens::draw(f, layout, app, area),
             Self::Resources => resources::draw(f, layout, app, area),
@@ -193,11 +212,15 @@ impl Page {
                 app.show_commit(dir);
                 Ok(())
             }
+            Self::History(dir) => {
+                history::show(app, dir);
+                Ok(())
+            }
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search | Self::Blame(_) => Ok(()),
             Self::Branch(dir) => {
                 app.show_branch(dir);
                 Ok(())
             }
-            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
             Self::Past | Self::Tokens => Ok(()),
             Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => Ok(()),
         }
@@ -216,6 +239,8 @@ impl Page {
             | Self::Commit(_)
             | Self::Branch(_)
             | Self::Search
+            | Self::History(_)
+            | Self::Blame(_)
             | Self::Past
             | Self::Tokens
             | Self::Issues
@@ -235,6 +260,8 @@ impl Page {
             | Self::Turn(_)
             | Self::Conversation(_)
             | Self::Commit(_)
+            | Self::History(_)
+            | Self::Blame(_)
             | Self::Branch(_)
             | Self::Past
             | Self::Tokens
@@ -256,6 +283,8 @@ impl Page {
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
             Self::Search => search::scroll(app, delta),
+            Self::History(dir) => history::scroll(app, dir, delta),
+            Self::Blame(subject) => blame::scroll(app, subject, delta),
             Self::Past => past::scroll(app, delta),
             Self::Tokens => tokens::scroll(app, delta),
             Self::Resources => app.resources.list.scroll(delta),
@@ -270,10 +299,12 @@ impl Page {
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
+            Self::Conversation(_) | Self::Search | Self::Resources | Self::Blame(_) => None,
+            Self::History(dir) => history::save(dir),
             Self::Branch(dir) => branch::save(dir),
+            Self::Turn(_) => None,
             Self::Past => Some(Saved::Past {}),
             Self::Tokens => Some(Saved::Tokens {}),
-            Self::Conversation(_) | Self::Turn(_) | Self::Search | Self::Resources => None,
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -315,6 +346,7 @@ impl Saved {
             Self::Past {} => Some(Page::Past),
             Self::Tokens {} => Some(Page::Tokens),
             Self::Commit(dir) => commit::restore(w, dir),
+            Self::History(dir) => history::restore(dir),
             Self::Branch(dir) => branch::restore(w, dir),
             Self::Unknown(_) => None,
         }

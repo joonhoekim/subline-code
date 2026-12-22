@@ -1,7 +1,7 @@
 //! Instructions from the lead to a running worker, and whether they were read.
 use super::{Result, Store, Worker, required};
 use anyhow::ensure;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::json;
 
 /// How long an instruction may stay unread before the lead hears of it.
@@ -74,7 +74,10 @@ impl Store {
 
     /// These were written to the worker's output.
     pub fn read(&mut self, worker: &Worker<'_>, messages: &[Message]) -> Result<()> {
-        let tx = self.0.transaction()?;
+        // A transaction that reads first does not wait for its turn to write.
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         worker.check(&tx)?;
         for message in messages {
             tx.execute(

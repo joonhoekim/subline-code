@@ -2,7 +2,10 @@
 //! of a checkout. Runs away from the input thread and bounds what it reads.
 use super::{
     Change, Key, Kind, Report, checkout, git,
-    patch::{File, Hash, Patch},
+    patch::{
+        File, Hash, Patch,
+        shape::{Shape, Unfolded},
+    },
 };
 use crate::transcript::turns::Turn;
 use std::{
@@ -94,6 +97,7 @@ impl Set {
 #[derive(Debug)]
 pub struct Loaded {
     pub patch: Patch,
+    pub shape: Shape,
     /// The output it was read from. The next read can stop at the same one.
     pub raw: u64,
 }
@@ -144,6 +148,7 @@ impl Report {
         &self,
         root: &Path,
         target: &Target,
+        shape: &Shape,
         old: Option<u64>,
     ) -> Result<Option<Loaded>, String> {
         let mut read = Reading::default();
@@ -153,15 +158,16 @@ impl Report {
                 if raw.is_some() && raw == old {
                     return Ok(None);
                 }
-                let patch = turn.patch(root, LINES)?;
+                let patch = turn.patch(root, LINES, shape.hide_space)?;
                 let raw = raw.unwrap_or_default();
-                return Ok(Some(Loaded { patch, raw }));
+                let shape = shape.clone();
+                return Ok(Some(Loaded { patch, shape, raw }));
             }
             Target::File(key) => {
                 let (base, dir) = self.place(root, &key.path, false)?;
                 let change = self.items.iter().find(|c| c.key == *key).ok_or(MISSING)?;
                 let path = key.path.strip_prefix(&dir).map_err(|_| MISSING)?;
-                read.file(&base, path, change)?;
+                read.file(&base, &dir, path, change)?;
                 dir
             }
             Target::All(scope) => {
@@ -170,7 +176,7 @@ impl Report {
                 dir
             }
         };
-        read.finish(&dir, old)
+        read.finish(&dir, shape, old)
     }
 
     fn section(&self, base: &Path, scope: &Scope, read: &mut Reading) -> Result<(), String> {
@@ -231,27 +237,54 @@ struct Reading {
     hash: Hash,
     bytes: u64,
     lines: usize,
+    /// The checkout, command and revisions of the last output.
+    source: Option<(PathBuf, String, Vec<String>)>,
 }
+
+/// More unchanged lines than a file has.
+const WHOLE: &str = "--unified=10000000";
 
 impl Reading {
     fn full(&self) -> bool {
         self.bytes >= BYTES || self.lines >= LINES
     }
 
-    fn file(&mut self, root: &Path, path: &Path, change: &Change) -> Result<(), String> {
+    /// `dir` is the checkout, which `path` is relative to.
+    fn file(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        path: &Path,
+        change: &Change,
+    ) -> Result<(), String> {
         inside(root, path)?;
         if change.status == "??" {
             return self.untracked(root, path);
         }
-        let one = [OsStr::new("--no-renames"), "--".as_ref(), path.as_os_str()];
-        match change.key.kind {
+        // Git recognises a rename only when it sees both names.
+        let from = change
+            .from
+            .as_deref()
+            .and_then(|p| p.strip_prefix(dir).ok());
+        let mut one = vec![OsStr::new("--find-renames"), "--".as_ref()];
+        if from.is_none() {
+            one[0] = OsStr::new("--no-renames");
+        }
+        one.push(path.as_os_str());
+        one.extend(from.map(Path::as_os_str));
+        let read = match change.key.kind {
             Kind::Committed => {
                 let range = change.comparison.as_ref().ok_or("Comparison unavailable")?;
                 self.git(root, "diff", &[&range.base, &range.head], &one)
             }
             Kind::Staged => self.git(root, "diff", &["--cached"], &one),
             Kind::Changes | Kind::Conflicts => self.git(root, "diff", &[], &one),
+        };
+        if from.is_some() {
+            // The former name can be a folder by now, with files of its own.
+            self.patch.files.retain(|f| f.path == path);
         }
+        read
     }
 
     fn git(
@@ -261,6 +294,8 @@ impl Reading {
         args: &[&str],
         paths: &[impl AsRef<OsStr>],
     ) -> Result<(), String> {
+        let kept = args.iter().map(|a| a.to_string()).collect();
+        self.source = Some((root.into(), command.into(), kept));
         let limit = BYTES - self.bytes.min(BYTES);
         let mut child = git(root)
             .args(["-c", "core.quotePath=true", "-c", "log.showRoot=true"])
@@ -333,13 +368,49 @@ impl Reading {
         Ok(())
     }
 
-    fn finish(mut self, dir: &Path, old: Option<u64>) -> Result<Option<Loaded>, String> {
+    /// Read a file of the patch again with all its lines. The patch before
+    /// decides what changed, so that one failure loses nothing.
+    fn whole(&self, file: &File) -> Option<File> {
+        let (root, command, args) = self.source.as_ref()?;
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let mut read = Self {
+            bytes: self.bytes,
+            lines: self.lines,
+            ..Self::default()
+        };
+        let mut paths = [WHOLE, "--find-renames", "--"].map(OsStr::new).to_vec();
+        paths.push(file.path.as_os_str());
+        paths.extend(file.from.as_deref().map(Path::as_os_str));
+        read.git(root, command, &args, &paths).ok()?;
+        let mut files = read.patch.files.into_iter();
+        let found = files.find(|f| f.path == file.path && f.status == file.status);
+        found.filter(|_| !read.patch.truncated)
+    }
+
+    fn finish(
+        mut self,
+        dir: &Path,
+        shape: &Shape,
+        old: Option<u64>,
+    ) -> Result<Option<Loaded>, String> {
         let raw = self
             .hash
             .add(&[u8::from(self.patch.truncated), self.patch.files.len() as u8])
             .finish();
         if Some(raw) == old {
             return Ok(None);
+        }
+        for i in 0..self.patch.files.len() {
+            let file = &self.patch.files[i];
+            let wanted = shape.unfolded.get(&dir.join(&file.path));
+            let wanted: Option<&Unfolded> = wanted.filter(|_| file.unfolds());
+            let whole = wanted.and_then(|_| self.whole(file));
+            if let Some(whole) = &whole {
+                self.lines += whole.lines.len();
+            }
+            let file = &mut self.patch.files[i];
+            file.too_large = wanted.is_some() && whole.is_none();
+            file.shape(whole, wanted, shape.hide_space);
         }
         if !dir.as_os_str().is_empty() {
             for file in &mut self.patch.files {
@@ -349,6 +420,7 @@ impl Reading {
         }
         Ok(Some(Loaded {
             patch: self.patch,
+            shape: shape.clone(),
             raw,
         }))
     }

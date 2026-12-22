@@ -1,9 +1,9 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    AgentAction, BranchAction, ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction,
-    QuickAction, ReadAction, ResourceAction, ReviewAction, SearchAction, SelectionAction,
-    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    AgentAction, BranchAction, ChangeAction, CommitAction, FileAction, ForgeAction, HistoryAction,
+    ProjectAction, QuickAction, ReadAction, ResourceAction, ReviewAction, SearchAction,
+    SelectionAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -227,6 +227,8 @@ impl App {
                     } else {
                         add("Open file", Run(Action::View(ViewAction::Open(i))));
                         add(command::files::EDIT.name, EditFile(i));
+                        let history = Action::History(HistoryAction::Listed(i));
+                        add(command::history::FILE.name, Run(history));
                         add("Save snapshot", Save(path.into()));
                     }
                     add("Copy path", Copy(path.into()));
@@ -245,6 +247,8 @@ impl App {
                     for (label, action) in self.staging_menu(line) {
                         add(&label, Run(action));
                     }
+                    let history = Action::History(HistoryAction::Changed(i));
+                    add(command::history::FILE.name, Run(history));
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -318,6 +322,16 @@ impl App {
                     add(label, Run(action));
                 }
             }
+            Some(Action::History(HistoryAction::Row(_))) => {
+                for (label, action) in [
+                    ("Show changes", HistoryAction::Open),
+                    ("Show message", HistoryAction::Message),
+                    ("Copy commit ID", HistoryAction::Copy),
+                    ("New worktree from here…", HistoryAction::Worktree),
+                ] {
+                    add(label, Run(Action::History(action)));
+                }
+            }
             Some(Action::Changes(ChangeAction::Fold(line))) => {
                 let row = w.change_rows().lines.get(line)?;
                 if self.section(line).is_some() {
@@ -334,6 +348,8 @@ impl App {
                 for (label, action) in self.staging_menu(line) {
                     add(&label, Run(action));
                 }
+                let filter = Action::Changes(ChangeAction::Filter);
+                add("Filter files…", Run(filter));
                 if let Some(group) = w.change_rows().repo(line) {
                     let open = CommitAction::Open(Some(group));
                     add("Write a commit", Run(Action::Commit(open)));

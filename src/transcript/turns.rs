@@ -87,7 +87,7 @@ impl Turn {
 
     /// The edits by file. The hunks of a file that was changed several times
     /// follow in the order of the changes.
-    pub fn patch(&self, root: &Path, limit: usize) -> Result<Patch, String> {
+    pub fn patch(&self, root: &Path, limit: usize, hide_space: bool) -> Result<Patch, String> {
         let (lines, cut) = excerpt::from(&self.path, self.kind, self.at, 1)
             .map_err(|e| format!("Cannot read the record · {e}"))?;
         let entries = build(&lines);
@@ -103,6 +103,9 @@ impl Turn {
             all.truncated |= patch.truncated;
             for mut file in patch.files {
                 count += file.lines.len();
+                // Each edit by itself: the lines of a later one can come first.
+                file.shape(None, None, hide_space);
+                file.fixed = true;
                 if let Ok(path) = file.path.strip_prefix(root) {
                     file.path = path.into();
                 }
