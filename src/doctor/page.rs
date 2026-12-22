@@ -1,6 +1,6 @@
 //! The page "Setup": what `slc doctor` finds, with a button for each change
 //! that a program can make. It shows the change first and makes the one shown.
-use super::{Change, Check, State, checks, perform};
+use super::{Change, Check, State, checks, look, make};
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
@@ -48,9 +48,9 @@ pub struct Page {
 }
 
 fn look_then_make(change: &Change, shown: &str) -> Done {
-    match perform(&change.look) {
+    match look(&change.look) {
         Ok(now) if now != shown => Done::Differs(now),
-        Ok(_) => Done::Made(perform(&change.make)),
+        Ok(_) => Done::Made(make(&change.make)),
         Err(e) => Done::Looked(Err(e)),
     }
 }
@@ -97,7 +97,7 @@ impl Page {
             let Some(change) = self.check().and_then(|c| c.change.clone()) else {
                 return;
             };
-            let look = change.look.clone();
+            let words = change.look.clone();
             self.preview = Some(Preview {
                 change,
                 text: None,
@@ -105,7 +105,7 @@ impl Page {
                 top: 0,
                 made: false,
             });
-            return self.start(move || Done::Looked(perform(&look)));
+            return self.start(move || Done::Looked(look(&words)));
         };
         if preview.made {
             return self.again();
@@ -461,6 +461,33 @@ mod tests {
         settle(&mut app);
         assert_eq!(text(&app), "made\n");
         assert_eq!(fs::read_to_string(&file).unwrap(), "other\nnew\n");
+    }
+
+    #[test]
+    fn a_change_that_fails_is_not_called_done() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = App::new(vec![temp.path().into()]).unwrap();
+        let mut wrong = check(&temp.path().join("x"));
+        let change = wrong.change.as_mut().unwrap();
+        change.look = shell("echo '+ new'".into());
+        change.make = shell("echo '+ new'; echo 'read-only' >&2; exit 1".into());
+        app.overlay.open(Page::with(vec![wrong.clone()]));
+        key(&mut app, Key::Enter);
+        settle(&mut app);
+        key(&mut app, Key::Enter);
+        settle(&mut app);
+        let preview = |app: &App| {
+            let preview = app.overlay.get::<Page>().unwrap().preview.as_ref().unwrap();
+            (preview.made, preview.text.clone().unwrap())
+        };
+        let (made, text) = preview(&app);
+        assert!(!made && text.unwrap_err().contains("read-only"));
+        // A look that fails has no change to agree to.
+        wrong.change.as_mut().unwrap().look = shell("echo 'line 3: wrong' >&2; exit 1".into());
+        app.overlay.open(Page::with(vec![wrong]));
+        key(&mut app, Key::Enter);
+        settle(&mut app);
+        assert!(preview(&app).1.unwrap_err().contains("line 3"));
     }
 
     #[test]

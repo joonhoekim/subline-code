@@ -298,7 +298,7 @@ fn own_skill() -> Vec<Check> {
                 format!("As in this version · {at}"),
             ),
             (false, None) => {
-                let text = format!("From another version of slc · {at}");
+                let text = format!("Differs from this version's · {at}");
                 Check::new(SKILLS, "subline-code", State::Bad, text)
                     .with("slc skill update")
                     .offers(change("Update", "slc skill check", "slc skill update"))
@@ -338,7 +338,7 @@ fn terminal_skill() -> Vec<Check> {
                 );
             }
             let update = format!("{TERMINAL} skill update");
-            let text = format!("From another version of subline-terminal · {at}");
+            let text = format!("Differs from its version's · {at}");
             Check::new(SKILLS, TERMINAL, State::Bad, text)
                 .with(update.clone())
                 .offers(change("Update", &update))
@@ -521,8 +521,20 @@ pub fn checks() -> Vec<Check> {
     })
 }
 
-/// Run a change's look or its make. What it said, and whether it worked.
-pub fn perform(words: &[String]) -> Result<String, String> {
+/// What a change would do, from its own program. That ends with 1 when
+/// something differs, and an error alone has nothing on its output.
+pub fn look(words: &[String]) -> Result<String, String> {
+    perform(words, |out| {
+        out.success || out.code == Some(1) && !out.stdout.is_empty()
+    })
+}
+
+/// Make a change. What the program said, and whether it worked.
+pub fn make(words: &[String]) -> Result<String, String> {
+    perform(words, |out| out.success)
+}
+
+fn perform(words: &[String], worked: impl Fn(&Output) -> bool) -> Result<String, String> {
     let limits = Limits {
         time: Duration::from_secs(30),
         ..QUICK
@@ -531,10 +543,9 @@ pub fn perform(words: &[String]) -> Result<String, String> {
         Ok(out) => {
             let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
             text += &out.stderr;
-            // 1 says that something differs.
-            match out.code {
-                Some(0 | 1) if !text.trim().is_empty() || out.success => Ok(text),
-                _ => Err(text),
+            match worked(&out) {
+                true => Ok(text),
+                false => Err(text),
             }
         }
         Err(Failure::Missing) => Err(format!("{} is not on PATH", words[0])),
