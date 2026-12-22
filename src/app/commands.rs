@@ -148,7 +148,9 @@ pub mod general {
 pub const ALL: &[&Command] = &[
     &projects::OPEN,
     &projects::REMOVE,
+    &projects::SETTINGS,
     &worktrees::ADD,
+    &worktrees::REMOVE,
     &view::DOWN,
     &view::UP,
     &worktrees::NEXT,

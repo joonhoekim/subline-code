@@ -4,7 +4,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn git(root: &Path) -> Command {
+/// Git in a checkout, without a prompt and without the caller's own overrides.
+pub(crate) fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     // Ignore inherited repository, index and command-line config overrides.
     for (key, _) in std::env::vars_os() {
@@ -18,7 +19,12 @@ fn git(root: &Path) -> Command {
     cmd
 }
 
-fn run(cmd: &mut Command) -> Result<String, String> {
+pub(crate) fn run(cmd: &mut Command) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&bytes(cmd)?).trim().to_owned())
+}
+
+/// The output as it is, for paths.
+pub(crate) fn bytes(cmd: &mut Command) -> Result<Vec<u8>, String> {
     let out = cmd
         .output()
         .map_err(|e| format!("Could not run git: {e}"))?;
@@ -30,7 +36,7 @@ fn run(cmd: &mut Command) -> Result<String, String> {
             msg.trim().replace(char::is_control, " ")
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    Ok(out.stdout)
 }
 
 pub fn create(
