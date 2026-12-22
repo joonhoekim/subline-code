@@ -28,6 +28,7 @@ mod launch;
 mod layout_store;
 mod links;
 mod live;
+mod logs;
 mod notes;
 mod overlay;
 mod pages;
@@ -41,6 +42,7 @@ mod quick;
 mod quick_open;
 mod registry;
 mod remove;
+mod resources;
 mod saved;
 mod search;
 mod sessions;
@@ -56,6 +58,7 @@ mod theme;
 mod tools;
 mod transcript;
 mod tree;
+mod typing;
 mod ui;
 mod usage;
 mod viewport;
@@ -73,6 +76,7 @@ use std::{env, io};
 use workspace::{Page, Panel, Worktree};
 
 fn main() -> std::process::ExitCode {
+    logs::start();
     match start() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -93,10 +97,10 @@ fn start() -> io::Result<()> {
     }
     match settings::Preferences::load() {
         Ok(value) => app.preferences = value,
-        Err(e) => app.error = Some(clean(&e)),
+        Err(e) => app.failed("Settings", &e),
     }
     if let Err(e) = theme::init(app.preferences.theme.preset()) {
-        app.error = Some(clean(&e));
+        app.failed("Theme", &e);
     }
     let layout = startup.layout.as_ref().and_then(|key| key.name());
     match channel::server::Server::start(layout.map(str::to_owned)) {
@@ -110,14 +114,15 @@ fn start() -> io::Result<()> {
     let store = startup.layout.and_then(|key| {
         layout_store::Store::open(key, &mut app, preferred)
             .map_err(|e| {
-                app.error = Some(format!("Layout disabled · {}", clean(&e.to_string())));
+                app.failed("Layout disabled", &e.to_string());
             })
             .ok()
     });
-    ratatui::run(|terminal| {
+    let ended = ratatui::run(|terminal| {
         execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
         let result = app::run(terminal, app, store);
         execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
         result
-    })
+    });
+    ended.inspect_err(|e| logs::note("The workbench ended", &e.to_string()))
 }

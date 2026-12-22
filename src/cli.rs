@@ -8,12 +8,14 @@ mod context;
 mod forge;
 mod history;
 mod issue;
+mod logs;
 mod notes;
 mod open;
 mod ports;
 mod project;
 mod pull;
 mod quick;
+mod resources;
 mod show;
 mod task;
 mod terminal;
@@ -51,6 +53,8 @@ const COMMANDS: &[Command] = &[
     artifact::COMMAND,
     browser::COMMAND,
     ports::COMMAND,
+    resources::COMMAND,
+    logs::COMMAND,
     project::COMMAND,
     quick::COMMAND,
     context::COMMAND,
