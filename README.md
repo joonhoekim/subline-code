@@ -183,6 +183,14 @@ The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an exter
 
 For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
 
+### Selecting text
+
+Drag over the text of a file or a Markdown document to select it, also past the edge of the pane. Shift and a click extend the selection. With the keyboard, Shift+↓ selects the first line on screen or the line a search opened, and Shift+↑ and Shift+↓ change the selection by a line. In a diff the same keys and the mouse select [lines](#reading-diffs). Esc drops the selection.
+
+`Y` or **Copy** copies the text as the file has it. In a document shown for reading it is the text on screen, without markup.
+
+`H`, **Send…** or **Send to session…** in the context menu sends the selection to a session that you choose, together with its path and lines. The dialog shows the exact text and lists the sessions of this worktree first, then those of the others, which get the whole path. The text is pasted without Enter, so you can add what to do with it. The session opens afterwards. A session that asks a question or takes no paste gets nothing, and the dialog says why.
+
 ### Starting an agent
 
 Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `T` or choose **New shell** in a context menu to open a shell directly.
@@ -217,7 +225,9 @@ A quick command is a named text, such as a build, a test or a prompt. Press `E`,
 
 - **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
 - **Insert** puts it into the open session without Enter.
-- **Insert + Enter** also sends it. If you have unsent text in that session, nothing is typed.
+- **Insert + Enter** also sends it. If you have typed text there and not sent it, nothing is typed. Text that **Insert** left in a shell is not recognised and goes along. If the text does not show there, for example at a password prompt, Enter is left to you.
+
+A session that waits for an answer gets nothing.
 
 `{worktree}`, `{branch}` and `{file}` stand for the worktree's folder, its branch and the open file. They are quoted for sh, bash, zsh and fish, so write them outside quotes. In a session with an agent in front, they are inserted as they are. If that agent ends while the list is open, nothing is typed. `${branch}` stays a shell variable.
 
@@ -317,6 +327,26 @@ A new worktree has only the files in Git. [Project settings](docs/projects.md) c
 
 Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
 
+### Resources
+
+Press `M`, click **Resources** in the status bar or right-click empty space in Agents to see what each session uses together with every program it started, the session daemon and this window. Memory on Linux is the proportional set size (PSS), which divides shared pages among the processes that use them. On macOS it is the footprint that Activity Monitor shows. 100% processor time is one processor. Click **CPU** or **Memory** to sort. Click a selected row, or press Enter, to list its programs. Sessions of workers share one row. The page measures every two seconds while it is visible.
+
+**End…**, `K` or Delete ends the selected program or session after a question that names it. A program is asked to end first. If it is still there after four seconds, ending it again offers to use force. The daemon, this window, what it runs in and the sessions of workers cannot be ended there.
+
+**Measure disk** or `d` adds up the worktrees of all projects in the background, and the folders in them that a build or a package manager fills again, such as `target` and `node_modules`. Nothing is measured before you ask. Select a worktree and choose **Remove…** to [remove it](#removing-a-worktree).
+
+```bash
+slc resources               # sessions and the daemon
+slc resources --json        # every process, in bytes and percent
+slc resources --disk        # worktrees of this project and their build folders
+```
+
+When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
+
+### Logs
+
+`slc logs` prints the path of the workbench's log and its last lines. `-n 100` shows more. The log keeps failures such as a layout that cannot be saved, and the place of a crash. It is a private file `slc.log` in the state directory. Past 1 MB it moves to `slc.log.old`, which replaces the one before. Contents of terminals and files, typed text and prompts are not written there. The session daemon and the terminal window have their own, shown by `subline-terminal logs`.
+
 ### CLI usage
 
 The status bar shows the higher percentage used for each CLI, marked **CX** for Codex and **CL** for Claude. The period is five hours (`5h`) or seven days (`7d`). In narrow windows the summary shrinks to fit, down to a single **Usage** button.
@@ -382,7 +412,7 @@ Click a line or press Enter to move through a diff with ↑ and ↓. Side by sid
 
 ### History
 
-Press `H`, or choose **All commits…** under **Review**, for the commits of all branches and tags as a graph. **All branches** or `o` changes between them and what is checked out. The list reads further as you move down it, so it opens at once in a repository with hundreds of thousands of commits. It follows branches that move while it is open.
+Choose **All commits…** at the end of the list under **Review** (`A`), or **History** under **Jump** (F12), for the commits of all branches and tags as a graph. **All branches** or `o` changes between them and what is checked out. The list reads further as you move down it, so it opens at once in a repository with hundreds of thousands of commits. It follows branches that move while it is open.
 
 - Enter shows the changes of the selected commit in one tab. **Message** above them leads back to it.
 - Space shows the whole message, `y` copies the ID and `W` starts a new worktree at this commit. The context menu has the same actions.
@@ -542,6 +572,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
+- **Low memory** and **Low disk** set when the status bar marks a [shortage](#resources). The defaults are 5% of the memory and 5 GB.
 - **Keep last screens** saves the end of each session to read [after a reboot](#after-a-reboot).
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
@@ -602,6 +633,8 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
+| M | Open Resources |
+| K or Delete / d | End the selection / measure the disk in Resources |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
 | F12 | Jump to a place, session, tab, file or command |
@@ -621,8 +654,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | { } / < > | Previous, next file / change in a diff |
 | y / z / m | List the files of a diff / fold / mark as viewed |
 | d | Show a diff side by side or unified |
-| Shift+↑ / Shift+↓ | Select lines in a diff |
+| Shift+↑ / Shift+↓ | Select lines in a file or diff |
 | C / N | Add a review note / open all notes |
+| Y / H | Copy the selected text / send it to a session |
 | Ctrl+Left / Right | Scroll a file or diff horizontally |
 | m | Read a Markdown file or show its source |
 | Shift+L | List the links of a Markdown file |

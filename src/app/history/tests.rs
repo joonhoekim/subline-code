@@ -48,7 +48,7 @@ fn has(lines: &[String], text: &str) -> bool {
 #[test]
 fn the_history_shows_commits_and_leads_to_their_changes() {
     let (_temp, mut app) = window();
-    // The list of what to review ends with it. H opens it as well.
+    // The list of what to review ends with it.
     app.act(Action::Review(crate::app::ReviewAction::Choose))
         .unwrap();
     for c in "all commits".chars() {
@@ -56,7 +56,6 @@ fn the_history_shows_commits_and_leads_to_their_changes() {
     }
     key(&mut app, Key::Enter);
     assert!(matches!(app.current().page(), Some(Page::History(_))));
-    key(&mut app, Key::Char('H'));
     let lines = settle(&mut app, 120, 30);
     assert!(has(&lines, "● [main] Change 20"), "{lines:?}");
     assert!(has(&lines, "The reason of 20."), "{lines:?}");
@@ -124,7 +123,7 @@ fn a_file_has_its_own_history_that_opens_at_the_file() {
 #[test]
 fn a_worktree_begins_at_the_selected_commit() {
     let (_temp, mut app) = window();
-    key(&mut app, Key::Char('H'));
+    app.act(Action::History(HistoryAction::Show)).unwrap();
     settle(&mut app, 120, 30);
     key(&mut app, Key::Down);
     let id = app.history().unwrap().1.selected().unwrap().id.to_string();

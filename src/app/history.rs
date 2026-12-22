@@ -36,9 +36,9 @@ pub enum HistoryAction {
 
 pub const SHOW: Command = Command {
     name: "History",
-    key: "H",
-    bindings: &[char('H')],
-    help: HelpRow::Group(|_| ("H", "Commits of all branches, with search")),
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
     action: |app| in_tree(app).then_some(Action::History(HistoryAction::Show)),
     available: in_tree,
 };

@@ -1,13 +1,12 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod bridge;
 pub(crate) mod end;
-mod observe;
+pub(crate) mod observe;
 pub(crate) mod place;
 pub(crate) mod preview;
 pub(crate) mod process;
 pub(crate) mod roster;
 pub(crate) mod tell;
-mod typing;
 pub(crate) mod wake;
 pub(crate) mod watch;
 use crate::{cli, launch, sessions::clean};

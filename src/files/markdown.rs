@@ -259,6 +259,13 @@ impl Document {
         texts.next().map_or(self.texts.len(), |part| part.text)
     }
 
+    /// The line of the source that a position of a text comes from.
+    pub fn source_line(&self, text: usize, byte: usize) -> usize {
+        let lines = self.texts.get(text).map_or(&[][..], |t| &t.lines);
+        let after = lines.partition_point(|&(start, _)| start <= byte);
+        lines.get(after.saturating_sub(1)).map_or(0, |&(_, l)| l)
+    }
+
     pub fn row_of(rows: &[Row], text: usize, byte: usize) -> Option<usize> {
         let holds = |r: &Row| {
             let mut parts = r.parts.iter();

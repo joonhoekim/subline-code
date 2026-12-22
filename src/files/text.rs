@@ -297,11 +297,15 @@ impl Preview {
         marks: Marks,
         pictures: Option<&Path>,
     ) -> Vec<Target> {
-        if self.is_reading() {
-            return self.draw_reading(frame, area, marks, pictures);
-        }
-        self.draw_source(frame, area, marks);
-        vec![]
+        self.selecting.clear_pieces();
+        let targets = if self.is_reading() {
+            self.draw_reading(frame, area, marks, pictures)
+        } else {
+            self.draw_source(frame, area, marks);
+            vec![]
+        };
+        self.paint_selection(frame.buffer_mut());
+        targets
     }
 
     pub(super) fn draw_limit(&self, frame: &mut Frame, row: Rect) {
@@ -384,6 +388,8 @@ impl Preview {
                 byte,
                 visible,
             );
+            let rest = Rect::new(x, row.y, row.right() - x, 1);
+            self.selecting.drew(rest, index, byte..byte + visible.len());
             let area = Rect::new(x, row.y, end - x, 1);
             place::paint_marks(buffer, area, byte, visible, index, marks);
         }
