@@ -349,7 +349,11 @@ impl Worktree {
     pub fn refresh_changes(&mut self) {
         // A folder can have many checkouts. Let the Git worker scan them.
         if self.tree.git {
-            self.set_changes(changes::scan(&self.tree.root, None));
+            let mut report = changes::scan(&self.tree.root, None);
+            report.keep_counts(&self.changes);
+            self.set_changes(report);
+            // The Git worker counts the lines.
+            self.changes_requested = !self.changes.items.is_empty();
         } else {
             self.changes_requested = true;
         }

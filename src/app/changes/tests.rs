@@ -267,6 +267,8 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
             .map(|path| crate::changes::Change {
                 key: path.into(),
                 status: "M".into(),
+                from: None,
+                lines: None,
                 comparison: None,
             })
             .collect(),
@@ -297,4 +299,41 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     draw(&mut app, 44, 10);
     assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.current().tabs.is_empty());
+}
+
+#[test]
+fn rows_show_the_size_of_a_change_and_the_former_name_where_they_fit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("before.rs"), "one\ntwo\nthree\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    git(&root, &["mv", "before.rs", "after.rs"]);
+    fs::write(root.join("new.rs"), "one\ntwo\n").unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    app.widths[1] = Some(40);
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    let lines = screen(&mut app, 120, 24);
+    let line = |text: &str| lines.iter().find(|l| l.contains(text)).unwrap();
+    assert!(line("new.rs").contains("+2 ??"), "{lines:?}");
+    assert!(
+        line("after.rs").contains("after.rs ← before.rs"),
+        "{lines:?}"
+    );
+    assert!(line("▾ Changes").contains("+2  1"), "{lines:?}");
+    // In a narrow panel the name stays and the rest goes.
+    app.widths[1] = Some(23);
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("after.rs")), "{lines:?}");
+    // Reading the list again on the input thread does not lose the numbers.
+    app.current_mut().refresh_changes();
+    app.widths[1] = Some(40);
+    assert!(
+        screen(&mut app, 120, 24)
+            .iter()
+            .any(|l| l.contains("+2 ??"))
+    );
 }

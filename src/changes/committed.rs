@@ -1,4 +1,4 @@
-use super::{Change, Comparison, Key, Kind, output};
+use super::{Change, Comparison, Kind, output};
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, sync::Arc};
 
 const BASES: [&str; 5] = [
@@ -65,7 +65,7 @@ pub(super) fn list(root: &Path, prefix: &[u8]) -> Vec<Change> {
         "diff",
         "--name-status",
         "-z",
-        "--no-renames",
+        "--find-renames",
         "--no-ext-diff",
         "--no-textconv",
         "--no-relative",
@@ -79,17 +79,21 @@ pub(super) fn list(root: &Path, prefix: &[u8]) -> Vec<Change> {
     };
     let mut fields = bytes.split(|&b| b == 0);
     let mut changes = Vec::new();
-    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+    while let (Some(status), Some(mut path)) = (fields.next(), fields.next()) {
+        let mut from = None;
+        // "R090", with the former name first.
+        if let [b'R' | b'C', _, ..] = status {
+            let Some(to) = fields.next() else { break };
+            from = path.strip_prefix(prefix).filter(|_| status[0] == b'R');
+            path = to;
+        }
         let Some(path) = path.strip_prefix(prefix) else {
             continue;
         };
         changes.push(Change {
-            key: Key {
-                path: OsStr::from_bytes(path).into(),
-                kind: Kind::Committed,
-            },
-            status: String::from_utf8_lossy(status).into_owned(),
+            from: from.map(|from| OsStr::from_bytes(from).into()),
             comparison: Some(range.clone()),
+            ..Change::new(path, Kind::Committed, &status[..status.len().min(1)])
         });
     }
     changes
@@ -151,12 +155,9 @@ mod tests {
             .collect();
         assert_eq!(
             files,
-            [
-                ("M", Path::new("edit")),
-                ("A", Path::new("new\nfile")),
-                ("D", Path::new("old"))
-            ]
+            [("M", Path::new("edit")), ("R", Path::new("new\nfile"))]
         );
+        assert_eq!(changes[1].from.as_deref(), Some(Path::new("old")));
         let range = changes[0].comparison.as_ref().unwrap();
         assert_eq!(range.label, "origin/trunk");
         assert_eq!(range.base, base);

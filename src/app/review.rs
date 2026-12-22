@@ -661,7 +661,9 @@ impl App {
             return Ok(());
         }
         let mut items = self.current().changes.items.iter();
-        if let Some(change) = items.find(|c| c.key.path == note.path) {
+        if let Some(change) =
+            items.find(|c| c.key.path == note.path || c.from.as_ref() == Some(&note.path))
+        {
             let page = Page::Diff(change.key.clone());
             let target = page.target().unwrap();
             self.remember();

@@ -1,5 +1,5 @@
 //! Present one Git report in either order without changing its diff keys.
-use super::{Kind, Report};
+use super::{Change, Kind, Report};
 use crate::workspace::Worktree;
 use std::{
     cmp::Ordering,
@@ -194,6 +194,15 @@ impl Worktree {
         })
     }
 
+    /// The entries below a section heading.
+    pub fn section_items(&self, line: usize) -> &[Change] {
+        let row = &self.change_rows().lines[line];
+        match row.node {
+            Node::Section(count) => &self.changes.items[row.index..row.index + count],
+            _ => &[],
+        }
+    }
+
     pub fn set_change_tree(&mut self, tree: bool) {
         if self.change_tree != tree {
             self.change_tree = tree;
@@ -275,7 +284,7 @@ impl Worktree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changes::{Change, Key};
+    use crate::changes::Key;
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
@@ -298,6 +307,8 @@ mod tests {
                         kind: Kind::Changes,
                     },
                     status: "D".to_owned(),
+                    from: None,
+                    lines: None,
                     comparison: None,
                 })
                 .collect(),

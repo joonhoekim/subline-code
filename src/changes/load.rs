@@ -149,7 +149,7 @@ impl Report {
                 let (base, dir) = self.place(root, &key.path, false)?;
                 let change = self.items.iter().find(|c| c.key == *key).ok_or(MISSING)?;
                 let path = key.path.strip_prefix(&dir).map_err(|_| MISSING)?;
-                read.file(&base, path, change)?;
+                read.file(&base, &dir, path, change)?;
                 dir
             }
             Target::All(scope) => {
@@ -226,20 +226,42 @@ impl Reading {
         self.bytes >= BYTES || self.lines >= LINES
     }
 
-    fn file(&mut self, root: &Path, path: &Path, change: &Change) -> Result<(), String> {
+    /// `dir` is the checkout, which `path` is relative to.
+    fn file(
+        &mut self,
+        root: &Path,
+        dir: &Path,
+        path: &Path,
+        change: &Change,
+    ) -> Result<(), String> {
         inside(root, path)?;
         if change.status == "??" {
             return self.untracked(root, path);
         }
-        let one = [OsStr::new("--no-renames"), "--".as_ref(), path.as_os_str()];
-        match change.key.kind {
+        // Git recognises a rename only when it sees both names.
+        let from = change
+            .from
+            .as_deref()
+            .and_then(|p| p.strip_prefix(dir).ok());
+        let mut one = vec![OsStr::new("--find-renames"), "--".as_ref()];
+        if from.is_none() {
+            one[0] = OsStr::new("--no-renames");
+        }
+        one.push(path.as_os_str());
+        one.extend(from.map(Path::as_os_str));
+        let read = match change.key.kind {
             Kind::Committed => {
                 let range = change.comparison.as_ref().ok_or("Comparison unavailable")?;
                 self.git(root, "diff", &[&range.base, &range.head], &one)
             }
             Kind::Staged => self.git(root, "diff", &["--cached"], &one),
             Kind::Changes | Kind::Conflicts => self.git(root, "diff", &[], &one),
+        };
+        if from.is_some() {
+            // The former name can be a folder by now, with files of its own.
+            self.patch.files.retain(|f| f.path == path);
         }
+        read
     }
 
     fn git(

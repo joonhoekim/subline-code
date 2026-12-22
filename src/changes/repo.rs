@@ -59,7 +59,16 @@ impl Report {
     }
 
     /// The checkouts that hold these entries, with paths relative to each.
-    pub fn split(&self, folder: &Path, keys: Vec<Key>) -> Vec<(Repo, Vec<Key>)> {
+    pub fn split(&self, folder: &Path, mut keys: Vec<Key>) -> Vec<(Repo, Vec<Key>)> {
+        // A rename is one row here and two paths in the index.
+        let renamed = self.items.iter().filter(|c| c.from.is_some());
+        let chosen: Vec<_> = renamed.filter(|c| keys.contains(&c.key)).collect();
+        keys.extend(chosen.into_iter().filter_map(|c| {
+            Some(Key {
+                path: c.from.clone()?,
+                kind: c.key.kind,
+            })
+        }));
         if self.groups.is_empty() {
             return vec![(self.repo(folder, None), keys)];
         }

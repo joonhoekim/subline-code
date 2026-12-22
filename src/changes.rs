@@ -3,6 +3,7 @@ pub mod commit;
 mod committed;
 pub mod follow;
 pub mod load;
+pub mod measure;
 mod output;
 pub mod patch;
 pub mod path;
@@ -67,7 +68,27 @@ pub struct Comparison {
 pub struct Change {
     pub key: Key,
     pub status: String,
+    /// The name before a rename.
+    pub from: Option<PathBuf>,
+    /// Added and removed lines. None until they are counted, and for a file
+    /// without lines.
+    pub lines: Option<(u32, u32)>,
     pub comparison: Option<Arc<Comparison>>,
+}
+
+impl Change {
+    fn new(path: &[u8], kind: Kind, status: &[u8]) -> Self {
+        Self {
+            key: Key {
+                path: OsStr::from_bytes(path).into(),
+                kind,
+            },
+            status: String::from_utf8_lossy(status).into_owned(),
+            from: None,
+            lines: None,
+            comparison: None,
+        }
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -139,6 +160,7 @@ pub fn scan(root: &Path, children: Option<&[PathBuf]>) -> Report {
         let result = checkout(root, dir).and_then(|id| {
             for mut item in list_with_prefix(&root.join(dir), b"")? {
                 item.key.path = dir.join(item.key.path);
+                item.from = item.from.map(|from| dir.join(from));
                 report.items.push(item);
             }
             Ok(id)
@@ -223,7 +245,7 @@ fn list_with_prefix(root: &Path, prefix: &[u8]) -> Result<Vec<Change>, String> {
             "--porcelain=v1",
             "-z",
             "-uall",
-            "--no-renames",
+            "--find-renames",
             "--",
             ".",
         ],
@@ -235,14 +257,14 @@ fn list_with_prefix(root: &Path, prefix: &[u8]) -> Result<Vec<Change>, String> {
             return Err("Invalid git status record".into());
         };
         let path = path.strip_prefix(prefix).ok_or("Path outside project")?;
+        let renamed = [*x, *y].iter().any(|s| b"RC".contains(s));
+        let from = renamed.then(|| records.next()).flatten();
+        let from = from.and_then(|from| from.strip_prefix(prefix));
         let mut add = |kind, status: &[u8]| {
+            let from = from.filter(|_| status == b"R");
             changes.push(Change {
-                key: Key {
-                    path: OsStr::from_bytes(path).into(),
-                    kind,
-                },
-                status: String::from_utf8_lossy(status).into_owned(),
-                comparison: None,
+                from: from.map(|from| OsStr::from_bytes(from).into()),
+                ..Change::new(path, kind, status)
             });
         };
         match &record[..2] {

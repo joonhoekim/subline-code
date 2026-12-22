@@ -402,6 +402,7 @@ impl App {
                 let what = match status {
                     "??" | "A" => "new",
                     "D" => "deleted",
+                    "R" => "renamed",
                     _ if restores(&key.path) => "back to staged",
                     _ => "edited",
                 };

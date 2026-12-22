@@ -245,7 +245,9 @@ Each checkout shows only non-empty sections. A file can occur in several section
 | Staged | HEAD to index |
 | Committed | Merge base of the comparison branch and HEAD to HEAD |
 
-The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. The diff of a whole section recognises renames.
+The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A renamed file is one entry with its former name behind an arrow. Staging, unstaging and discarding it covers both names. The working tree shows a rename as a deletion and a new file until it is staged.
+
+Each file shows its added and removed lines, and each heading their sum. Binary files have no numbers. In a narrow panel the numbers go before the name does.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 

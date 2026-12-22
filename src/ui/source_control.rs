@@ -1,5 +1,8 @@
 use super::*;
-use crate::{changes::view::Node, tree};
+use crate::{
+    changes::{measure, view::Node},
+    tree,
+};
 
 pub(super) fn toolbar(f: &mut Frame, layout: &mut Layout, app: &App) {
     let bar = strip(layout.right, 1);
@@ -119,6 +122,7 @@ fn heading(
 ) {
     let p = theme::get();
     let entry = &w.change_rows().lines[line];
+    let mut lines = (0, 0);
     let (name, summary, ink, enabled) = match entry.node {
         Node::Repo(i) => {
             let group = &w.changes.groups[i];
@@ -128,16 +132,18 @@ fn heading(
             } else if group.range.is_empty() {
                 (name, "Clean".to_owned(), p.muted, false)
             } else {
+                let items = &w.changes.items[group.range.clone()];
+                lines = measure::total(items);
                 (name, group.range.len().to_string(), p.blue, true)
             }
         }
         Node::Section(count) => {
             let item = &w.changes.items[entry.index];
             let mut name = item.key.kind.label().to_owned();
+            lines = measure::total(w.section_items(line));
             if !compact && let Some(base) = &item.comparison {
-                let width = area
-                    .width
-                    .saturating_sub((name.width() + count.to_string().len() + 7) as u16);
+                let taken = name.width() + count.to_string().len() + counts(lines).width() + 7;
+                let width = area.width.saturating_sub(taken as u16);
                 if width > 0 {
                     name.push_str(" · ");
                     name.push_str(&tree::fit(&clean(&base.label), width));
@@ -154,11 +160,18 @@ fn heading(
     } else {
         "▾ "
     };
-    let end = if compact {
+    let mut end = if compact {
         1
     } else {
         summary.width() as u16 + 2
     };
+    let counts = counts(lines);
+    let shown = !compact && usize::from(area.width) >= name.width() + counts.width() + 8;
+    if shown {
+        let at = area.width.saturating_sub(end + counts.width() as u16);
+        end += counts.width() as u16;
+        row(f, cut(area, at, area.width), 0, counts);
+    }
     let room = area.width.saturating_sub(end + 2);
     row(
         f,
@@ -179,6 +192,19 @@ fn heading(
     }
 }
 
+/// The added and removed lines, or nothing without any.
+fn counts((added, removed): (u32, u32)) -> Line<'static> {
+    let p = theme::get();
+    let mut spans = vec![];
+    if added > 0 {
+        spans.push(format!("+{added} ").fg(p.mint));
+    }
+    if removed > 0 {
+        spans.push(format!("−{removed} ").fg(p.red));
+    }
+    Line::from(spans)
+}
+
 fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
     let w = app.current();
     let p = theme::get();
@@ -194,6 +220,8 @@ fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
         "  ".into()
     };
     let mut marks = String::new();
+    let mut former = String::new();
+    let mut lines = (0, 0);
     let (name, glyph) = if let Node::Directory(dir) = &entry.node {
         (label(dir), if entry.folded { "▸ " } else { "▾ " })
     } else {
@@ -207,9 +235,19 @@ fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
                 .unwrap_or(path);
             clean(&relative.to_string_lossy())
         };
+        lines = item.lines.unwrap_or_default();
+        if let Some(from) = &item.from {
+            // In the same folder the name is what changed.
+            former = if from.parent() == path.parent() {
+                label(from)
+            } else {
+                clean(&from.to_string_lossy())
+            };
+        }
         let ink = match item.status.trim() {
             "D" | "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => p.red,
             "A" | "??" => p.mint,
+            "R" => p.blue,
             _ => p.gold,
         };
         row(
@@ -224,9 +262,24 @@ fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
         }
         (name, if w.change_tree { "─ " } else { "" })
     };
-    let width = area
+    let mut width = area
         .width
         .saturating_sub((glyph.width() + guide.width() + marks.width() + 4) as u16);
+    // The name comes first. What is left goes to the numbers, then to the
+    // former name.
+    let counts = counts(lines);
+    let wanted = counts.width() as u16;
+    if wanted > 0 && usize::from(width) >= name.width().min(16) + usize::from(wanted) {
+        width -= wanted;
+        let end = area.width.saturating_sub(item.status.width() as u16 + 1);
+        row(f, cut(area, end - wanted, wanted), 0, counts);
+    }
+    let spare = usize::from(width).saturating_sub(name.width());
+    if former.is_empty() || spare < 6 {
+        former.clear();
+    } else {
+        former = format!(" ← {}", tree::fit(&former, spare as u16 - 3));
+    }
     row(
         f,
         area,
@@ -239,6 +292,7 @@ fn path_row(f: &mut Frame, app: &App, area: Rect, line: usize, marked: bool) {
                 p.muted
             }),
             tree::fit(&name, width).fg(color),
+            former.fg(p.muted),
             marks.fg(p.gold),
         ]),
     );

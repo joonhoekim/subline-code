@@ -285,7 +285,8 @@ impl Job for GitJob {
     }
 
     fn read(self) -> GitUpdate {
-        let changes = changes::scan(&self.root, self.children.as_deref());
+        let mut changes = changes::scan(&self.root, self.children.as_deref());
+        changes.measure(&self.root);
         let diffs = self
             .diffs
             .into_iter()
