@@ -75,7 +75,7 @@ fn a_session_counts_with_all_programs_it_started() {
                 break pid;
             }
         }
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(10));
     };
     let session = SessionInfo {

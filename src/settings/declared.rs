@@ -19,6 +19,7 @@ pub const DECLARED: &[&Setting] = &[
     &crate::resources::alert::DISK,
     &crate::files::READ,
     &crate::before::SCREENS,
+    &crate::past::WORDS,
     &crate::app::explorer::HIDDEN_FILES,
     &crate::app::explorer::IGNORED_FILES,
     &crate::app::explorer::FOLLOW,

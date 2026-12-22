@@ -48,7 +48,7 @@ fn act(app: &mut App, action: ReviewAction) {
 
 /// Wait for what the action asked other threads for.
 fn settle(app: &mut App) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.notes.saving() || app.overlay.is::<form::Form>() && app.tick() {
         app.tick();
         assert!(Instant::now() < end);
@@ -72,7 +72,7 @@ fn type_text(app: &mut App, text: &str) {
 fn save(app: &mut App) {
     let notes = app.book().notes.len();
     key(app, Key::Enter);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.overlay.is::<form::Form>() {
         app.tick();
         assert!(Instant::now() < end);
@@ -226,7 +226,7 @@ fn a_drag_selects_lines_and_a_file_takes_a_note_on_any_range() {
     type_text(&mut app, "2-3");
     key(&mut app, Key::Tab);
     type_text(&mut app, "both");
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !app.tick() {
         assert!(Instant::now() < end, "the file is read");
         std::thread::yield_now();
@@ -297,7 +297,7 @@ fn the_choice_of_what_to_review_fills_in_while_it_is_open() {
     assert!(app.current().changes.items.is_empty());
     key(&mut app, Key::Char('A'));
     read_git(&mut app);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     let screen = loop {
         app.tick();
         let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();

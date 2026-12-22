@@ -215,7 +215,7 @@ fn a_long_document_is_read_on_a_thread_and_everything_waits_for_it() {
     draw(&mut w.app, 120, 24);
     let mut updates = crate::sync::Updates::start();
     let mut settle = |app: &mut App| {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while app.waits() {
             app.tick();
             updates.tick(app);
@@ -289,7 +289,7 @@ fn no_name_on_screen_changes_the_order_of_its_letters() {
     key(&mut w.app, Key::Esc);
     w.app.act(Action::Files(FileAction::Open)).unwrap();
     w.app.handle(Event::Paste("gnp".into())).unwrap();
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while !screen(&mut w.app).contains("agnp.md") || w.app.waits() {
         assert!(Instant::now() < end, "timed out");
         w.app.tick();

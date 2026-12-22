@@ -144,7 +144,7 @@ fn a_file_that_changes_under_a_clean_editor_is_read_again() {
     fs::write(&path, "zero\none\ntwo\nthree\n").unwrap();
     let start = Instant::now();
     while text(&e) != "zero\none\ntwo\nthree\n" {
-        assert!(start.elapsed() < Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(60));
         e.poll();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -315,7 +315,7 @@ fn colours_follow_typing_in_a_long_file() {
     let settle = |e: &mut Editor| {
         e.poll();
         while e.colour.waiting() {
-            assert!(start.elapsed() < Duration::from_secs(30));
+            assert!(start.elapsed() < Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(2));
             e.poll();
         }

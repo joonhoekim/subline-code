@@ -2,16 +2,17 @@
 //! The position is an entry and a row in it, so loading earlier parts does not
 //! move the text, and only the entries on screen are laid out.
 use super::{
-    Kind,
-    entries::{Body, Entry, Key, build, turn},
+    Kind, edits,
+    entries::{Body, Entry, Key, build, span, turn},
     job::{Change, Range, Reply, Request, Want},
     layout::{plain, wrap},
     markdown,
     reader::Line as Record,
+    turns::Turn,
 };
 use crate::{
     Action,
-    app::ReadAction,
+    app::{Part, ReadAction},
     theme,
     tree::fit,
     ui::{Layout, cut, paint, row, strip},
@@ -36,11 +37,27 @@ use unicode_width::UnicodeWidthStr;
 
 /// The bytes of a file one view keeps. Scrolling on drops the other end.
 const WINDOW: u64 = 8 * 1024 * 1024;
+/// Why a turn cannot be used as a whole.
+const CUT: &str = "Scroll up to load the start of this turn first";
 /// The rows of a folded edit and of an unfolded result.
 const DIFF_ROWS: usize = 12;
 const TOOL_ROWS: usize = 400;
 
-type Rows = Rc<Vec<Line<'static>>>;
+type Rows = Rc<Laid>;
+
+/// The rows of an entry and what can be copied from there.
+#[derive(Default)]
+struct Laid {
+    lines: Vec<Line<'static>>,
+    copies: Vec<(usize, Part)>,
+}
+
+impl std::ops::Deref for Laid {
+    type Target = Vec<Line<'static>>;
+    fn deref(&self) -> &Self::Target {
+        &self.lines
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum End {
@@ -174,6 +191,7 @@ impl View {
                     self.following = true;
                 }
             }
+            Change::Refresh => self.lines = loaded.lines,
             Change::Before => {
                 self.lines.splice(0..0, loaded.lines);
             }
@@ -412,6 +430,18 @@ impl View {
         self.ask(Want::Find { query, from, back });
     }
 
+    /// Go to the message at a line of the record, which has this text.
+    pub fn go(&mut self, at: u64, text: &str) {
+        self.note = None;
+        self.query = text.to_lowercase();
+        self.following = false;
+        self.ask(Want::Find {
+            query: self.query.clone(),
+            from: at,
+            back: false,
+        });
+    }
+
     fn next_line(&self, at: u64) -> u64 {
         let next = self.lines.partition_point(|l| l.at <= at);
         let end = self.have.map_or(0, |h| h.end);
@@ -481,9 +511,9 @@ impl View {
         }
     }
 
-    /// The turn with an entry, or the one at the top of the screen.
-    pub fn turn(&self, key: Option<Key>) -> Result<String, String> {
-        let index = match key {
+    /// An entry, or the one that stands for the turn on screen.
+    fn place(&self, key: Option<Key>) -> Option<usize> {
+        match key {
             Some(key) => self.entries.iter().position(|e| e.key == key),
             None => {
                 let height = usize::from(self.size.get().1);
@@ -497,10 +527,105 @@ impl View {
                     (rows > 0).then_some(first)
                 }
             }
+        }
+    }
+
+    /// The text of a turn.
+    pub fn turn(&self, key: Option<Key>) -> Result<String, String> {
+        let text = self.place(key).and_then(|i| turn(&self.entries, i));
+        text.ok_or_else(|| CUT.into())
+    }
+
+    /// The turn whose edits an entry belongs to, and one of its files.
+    pub fn edits(
+        &self,
+        key: Option<Key>,
+        file: Option<usize>,
+        (path, kind): (PathBuf, Kind),
+    ) -> Result<(Turn, Option<PathBuf>), String> {
+        let turn = self.place(key).and_then(|i| span(&self.entries, i));
+        let turn = turn.ok_or(CUT)?;
+        let files = self.entries[turn.clone()]
+            .iter()
+            .find_map(|e| match &e.body {
+                Body::Changed(files) => Some(files),
+                _ => None,
+            });
+        let files = files.ok_or("No edits are recorded in this turn")?;
+        let file = file
+            .and_then(|i| files.get(i))
+            .map(|f| f.path.clone().into());
+        let at = self.entries[turn.start].key.0;
+        Ok((Turn { path, kind, at }, file))
+    }
+
+    /// The text of a part, and what to call it.
+    pub fn part(&self, key: Key, part: Part) -> Result<(String, &'static str), String> {
+        if part == Part::Turn {
+            return Ok((self.turn(Some(key))?, "the turn"));
+        }
+        let entry = self.entries.iter().find(|e| e.key == key);
+        let entry = entry.ok_or("This part is not loaded any more")?;
+        let found = match (&entry.body, part) {
+            (Body::User(text) | Body::Answer(text), Part::Message) => {
+                Some((text.to_string(), "the message"))
+            }
+            (Body::Answer(text), Part::Code(block)) => {
+                markdown::code(text, block).map(|code| (code, "the code"))
+            }
+            (Body::Tool { input, .. }, Part::Input) => Some((input.to_string(), "the input")),
+            (Body::Tool { result, .. }, Part::Output) => {
+                result.as_ref().map(|r| (r.to_string(), "the output"))
+            }
+            (Body::Tool { diff, .. }, Part::Edit) => Some((diff.to_string(), "the patch")),
+            _ => None,
         };
-        index
-            .and_then(|i| turn(&self.entries, i))
-            .ok_or_else(|| "Scroll up to load the start of this turn first".into())
+        found.ok_or_else(|| "Nothing to copy here".into())
+    }
+
+    /// What the menu of an entry offers.
+    pub fn menu(&self, tab: usize, key: Key) -> Vec<(&'static str, ReadAction)> {
+        let Some(index) = self.entries.iter().position(|e| e.key == key) else {
+            return vec![];
+        };
+        let copy = |part| ReadAction::Copy(Some((tab, key, part)));
+        let mut items = vec![];
+        match &self.entries[index].body {
+            Body::User(_) | Body::Answer(_) => items.push(("Copy message", copy(Part::Message))),
+            Body::Tool {
+                input,
+                result,
+                diff,
+                ..
+            } => {
+                let fold = if self.opened(key) { "Fold" } else { "Unfold" };
+                items.push((fold, ReadAction::Fold(tab, key)));
+                if result.as_ref().is_some_and(|r| !r.trim().is_empty()) {
+                    items.push(("Copy output", copy(Part::Output)));
+                }
+                if !diff.is_empty() {
+                    items.push(("Copy as patch", copy(Part::Edit)));
+                } else if !input.is_empty() {
+                    items.push(("Copy input", copy(Part::Input)));
+                }
+            }
+            Body::Thinking(_) => {
+                let fold = if self.opened(key) { "Fold" } else { "Unfold" };
+                items.push((fold, ReadAction::Fold(tab, key)));
+            }
+            _ => {}
+        }
+        if let Some(turn) = span(&self.entries, index) {
+            items.push(("Copy turn", copy(Part::Turn)));
+            let changed = |e: &Entry| matches!(e.body, Body::Changed(_));
+            if self.entries[turn].iter().any(changed) {
+                items.push((
+                    "Changes of this turn",
+                    ReadAction::Edits(Some((tab, key, None))),
+                ));
+            }
+        }
+        items
     }
 
     fn rows(&self, index: usize) -> Rows {
@@ -565,15 +690,28 @@ impl View {
                         paint(f, place, p.selected);
                     }
                     row(f, place, 0, line.clone());
-                    match entry.body {
+                    layout.add(place, action(ReadAction::Row));
+                    match &entry.body {
                         Body::Tool { .. } | Body::Thinking(_) if n == 0 => {
                             layout.add(place, action(ReadAction::Fold));
                         }
-                        Body::User(_) if n == 1 && place.width > 20 => {
-                            let button = cut(place, place.width - 6, 6);
-                            layout.button(f, button, "Copy", false, action(ReadAction::CopyTurn));
+                        Body::Changed(_) if n == 0 => {
+                            layout.add(place, action(ReadAction::Fold));
+                            let edits = ReadAction::Edits(Some((tab, entry.key, None)));
+                            let button = cut(place, place.width.saturating_sub(6), 6);
+                            layout.button(f, button, "Diff", false, Action::Read(edits));
+                        }
+                        Body::Changed(files) if n <= files.len() => {
+                            let edits = ReadAction::Edits(Some((tab, entry.key, Some(n - 1))));
+                            layout.add(place, Action::Read(edits));
                         }
                         _ => {}
+                    }
+                    let copies = rows.copies.iter().filter(|(at, _)| *at == n);
+                    for (_, part) in copies.filter(|_| place.width > 20) {
+                        let button = cut(place, place.width - 6, 6);
+                        let copy = ReadAction::Copy(Some((tab, entry.key, *part)));
+                        layout.button(f, button, "Copy", false, Action::Read(copy));
                     }
                     y += 1;
                 }
@@ -625,6 +763,22 @@ fn short(count: u64) -> String {
     }
 }
 
+/// The end of a path says more than its start.
+fn tail(path: &str, room: u16) -> String {
+    if path.width() <= usize::from(room) {
+        return path.into();
+    }
+    let (mut from, mut used) = (path.len(), 1);
+    for (at, c) in path.char_indices().rev() {
+        used += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used > usize::from(room) {
+            break;
+        }
+        from = at;
+    }
+    format!("…{}", &path[from..])
+}
+
 fn text(all: &str, style: Style, width: u16, lead: &str) -> Vec<Line<'static>> {
     let lines = all.lines();
     lines
@@ -635,7 +789,23 @@ fn text(all: &str, style: Style, width: u16, lead: &str) -> Vec<Line<'static>> {
 fn diff(patch: &str, width: u16) -> Vec<Line<'static>> {
     let p = theme::get();
     let mut rows = vec![];
+    let names = |line: &str| line.starts_with("diff --git ");
+    let several = patch.lines().filter(|line| names(line)).nth(1).is_some();
+    // Lines of the text itself have a mark before them.
     for line in patch.lines() {
+        if names(line) {
+            if several {
+                let name = format!(
+                    "    {}",
+                    tail(&plain(&edits::names(line)), width.saturating_sub(4))
+                );
+                rows.push(name.fg(p.text).into());
+            }
+            continue;
+        }
+        if line.starts_with(|c: char| c.is_ascii_lowercase()) {
+            continue;
+        }
         let ink = match line.as_bytes().first() {
             Some(b'+') => p.mint,
             Some(b'-') => p.red,
@@ -663,13 +833,15 @@ fn limit(mut rows: Vec<Line<'static>>, most: usize) -> Vec<Line<'static>> {
     rows
 }
 
-fn lay_out(body: &Body, open: bool, width: u16) -> Vec<Line<'static>> {
+fn lay_out(body: &Body, open: bool, width: u16) -> Laid {
     let p = theme::get();
     let muted = Style::new().fg(p.muted);
     let mark = if open { "▾ " } else { "▸ " };
     let mut rows = vec![];
+    let mut copies = vec![];
     match body {
         Body::User(all) => {
+            copies.push((1, Part::Message));
             rows.push(Line::default());
             rows.push("You".fg(p.mint).bold().into());
             let ink = Style::new().fg(p.text);
@@ -679,8 +851,16 @@ fn lay_out(body: &Body, open: bool, width: u16) -> Vec<Line<'static>> {
             }
         }
         Body::Answer(all) => {
+            copies.push((0, Part::Message));
             rows.push(Line::default());
-            rows.extend(markdown::render(all, width));
+            let (lines, starts) = markdown::render(all, width);
+            for (block, start) in starts.into_iter().enumerate() {
+                let Some(start) = start else { continue };
+                // An empty row above has room for the button.
+                let above = start > 0 && lines[start - 1].width() == 0;
+                copies.push((start + usize::from(!above), Part::Code(block)));
+            }
+            rows.extend(lines);
         }
         Body::Thinking(all) => {
             rows.push(format!("{mark}Thinking").fg(p.muted).into());
@@ -715,6 +895,7 @@ fn lay_out(body: &Body, open: bool, width: u16) -> Vec<Line<'static>> {
                 }
                 rows.extend(limit(diff(patch, width), TOOL_ROWS));
                 if let Some(result) = result.as_ref().filter(|r| !r.trim().is_empty()) {
+                    copies.push((rows.len(), Part::Output));
                     rows.push("  Result".fg(p.blue).into());
                     let ink = if *failed {
                         Style::new().fg(p.red)
@@ -729,6 +910,36 @@ fn lay_out(body: &Body, open: bool, width: u16) -> Vec<Line<'static>> {
         }
         Body::Note(all) => rows.extend(text(&format!("── {all} ──"), muted, width, "")),
         Body::Error(all) => rows.extend(text(all, Style::new().fg(p.red), width, "✗ ")),
+        Body::Changed(files) => {
+            let s = if files.len() == 1 { "" } else { "s" };
+            let head = format!("{mark}{} file{s} changed", files.len());
+            let added: usize = files.iter().map(|f| f.added).sum();
+            let removed: usize = files.iter().map(|f| f.removed).sum();
+            let (plus, minus) = (format!("  +{added}"), format!(" −{removed}"));
+            let used = head.width() + plus.width() + minus.width() + 2 + 7;
+            let name = |path: &str| plain(path.rsplit('/').next().unwrap_or(path));
+            let names: Vec<_> = files.iter().take(20).map(|f| name(&f.path)).collect();
+            let room = usize::from(width).saturating_sub(used) as u16;
+            let names = if open {
+                String::new()
+            } else {
+                names.join(", ")
+            };
+            rows.push(Line::from(vec![
+                Span::from(head).fg(p.blue),
+                Span::from(plus).fg(p.mint),
+                Span::from(minus).fg(p.red),
+                Span::from(format!("  {}", fit(&names, room))).fg(p.muted),
+            ]));
+            for file in files.iter().filter(|_| open) {
+                let count = format!("  +{} −{}", file.added, file.removed);
+                let room = usize::from(width).saturating_sub(count.width() + 4) as u16;
+                rows.push(Line::from(vec![
+                    Span::from(format!("    {}", tail(&plain(&file.path), room))).fg(p.text),
+                    Span::from(count).fg(p.muted),
+                ]));
+            }
+        }
         Body::Total { model, read, wrote } => {
             let model = model.as_ref().map(|m| format!("{} · ", plain(m)));
             let line = format!(
@@ -740,5 +951,8 @@ fn lay_out(body: &Body, open: bool, width: u16) -> Vec<Line<'static>> {
             rows.push(fit(&line, width).fg(p.muted).into());
         }
     }
-    rows
+    Laid {
+        lines: rows,
+        copies,
+    }
 }

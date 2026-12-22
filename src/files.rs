@@ -16,7 +16,7 @@ pub(crate) use highlight::{Highlight, Ink};
 pub use listing::Filter;
 use listing::{Entry, Ignored, Stamps};
 pub(crate) use listing::{Listing, TreeWatch};
-pub(crate) use markdown::lines as markdown_lines;
+pub(crate) use markdown::{code as markdown_code, lines as markdown_lines};
 pub use place::{Column, Place};
 pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};

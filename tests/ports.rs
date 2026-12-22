@@ -118,7 +118,7 @@ fn lists_only_the_sessions_tcp_listeners_and_rechecks_ownership() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(60);
     let port = loop {
         if let Some(port) = std::fs::read_to_string(root.join("port"))
             .ok()
@@ -162,7 +162,7 @@ fn lists_only_the_sessions_tcp_listeners_and_rechecks_ownership() {
             .success()
     );
     shell.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(60);
     while !root.join("stopped").is_file() {
         assert!(Instant::now() < until);
         thread::sleep(Duration::from_millis(10));

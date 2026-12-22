@@ -1,5 +1,7 @@
 //! The records of Claude Code, `projects/FOLDER/ID.jsonl`.
-use super::{Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, parts, summary, text};
+use super::{
+    Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, edits, parts, summary, text,
+};
 use serde_json::Value;
 
 pub struct Claude;
@@ -109,7 +111,7 @@ fn user(record: &Value) -> Vec<Event> {
                 id: text(&block["tool_use_id"]).into(),
                 text: cut(&parts(&block["content"]), TOOL_LIMIT),
                 failed: block["is_error"] == true,
-                diff: cut(&patch(&record["toolUseResult"]), TOOL_LIMIT),
+                diff: edits::claude(&record["toolUseResult"]),
             }),
             "text" if !text(&block["text"]).starts_with("<system-reminder>") => {
                 prompt.push(text(&block["text"]));
@@ -120,26 +122,6 @@ fn user(record: &Value) -> Vec<Event> {
     }
     events.extend(said(&prompt.join("\n")));
     events
-}
-
-/// The lines an edit changed, from the hunks the program saved.
-fn patch(result: &Value) -> String {
-    let mut all = String::new();
-    for hunk in result["structuredPatch"].as_array().into_iter().flatten() {
-        let number = |key: &str| hunk[key].as_u64().unwrap_or(0);
-        all += &format!(
-            "@@ -{},{} +{},{} @@\n",
-            number("oldStart"),
-            number("oldLines"),
-            number("newStart"),
-            number("newLines")
-        );
-        for line in hunk["lines"].as_array().into_iter().flatten() {
-            all += text(line);
-            all.push('\n');
-        }
-    }
-    all
 }
 
 fn assistant(record: &Value) -> Vec<Event> {

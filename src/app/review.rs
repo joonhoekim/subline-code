@@ -730,6 +730,9 @@ impl App {
             _ => {
                 let place = self.view(tab).and_then(View::place);
                 let place = place.ok_or("Move to a line of code first")?;
+                if place.path.is_absolute() {
+                    return Err("Notes belong to files of the worktree".into());
+                }
                 form::Form::code(root, place)
             }
         };
@@ -835,7 +838,9 @@ impl App {
         if view.single() {
             add("Review whole section", All(tab));
         } else {
-            if let Some(file) = at.map_or_else(|| view.file(), |row| row.file()) {
+            let marks = self.scope_at(tab).is_some();
+            let file = at.map_or_else(|| view.file(), |row| row.file());
+            if let Some(file) = file.filter(|_| marks) {
                 add("Toggle viewed", Viewed(tab, file));
             }
             add(OUTLINE.name, Outline(tab));

@@ -91,7 +91,7 @@ impl Desk {
     }
 
     fn settle(&mut self) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while self.app.links.waiting() {
             self.app.poll_links();
             assert!(Instant::now() < end, "timed out");

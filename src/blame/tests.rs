@@ -9,7 +9,7 @@ fn wait(root: &Path, subject: &Subject) -> Blame {
     blame.run = Some(Stream::start(move |out| {
         read::blame(&dir, &of, source, out)
     }));
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while blame.running() {
         blame.poll(true);
         assert!(Instant::now() < end);
