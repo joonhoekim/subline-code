@@ -201,7 +201,7 @@ pub(crate) fn cut(a: Rect, x: u16, w: u16) -> Rect {
 mod controls;
 mod motion;
 mod overlay;
-pub(crate) use controls::Feedback;
+pub(crate) use controls::{Feedback, tint};
 use motion::Indicators;
 pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;

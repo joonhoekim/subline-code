@@ -79,15 +79,15 @@ impl ForgeAction {
     pub fn run(self, app: &mut App) -> Result<(), String> {
         let project = app.current().tree.project.clone();
         match self {
-            Self::Pull => app.open_page(Page::Pull)?,
+            Self::Pull => app.show_forge(Page::Pull)?,
             Self::PullOf(i) => {
                 if i != app.selected {
                     app.switch(i)?;
                 }
-                app.open_page(Page::Pull)?;
+                app.show_forge(Page::Pull)?;
             }
-            Self::Issues => app.open_page(Page::Issues)?,
-            Self::Issue(number) => app.open_page(Page::Issue(number))?,
+            Self::Issues => app.show_forge(Page::Issues)?,
+            Self::Issue(number) => app.show_forge(Page::Issue(number))?,
             Self::Step(delta) => {
                 let list = app.forge.issues.list(&project);
                 list.list.step(delta as isize, list.rows.len());
@@ -131,7 +131,8 @@ impl ForgeAction {
 pub const MOST_ISSUES: u32 = 100;
 
 impl App {
-    fn open_page(&mut self, page: Page) -> Result<(), String> {
+    /// Show a page of the forge in front. It takes the keys.
+    fn show_forge(&mut self, page: Page) -> Result<(), String> {
         if !self.current().tree.git {
             return Err("Choose a Git project".into());
         }

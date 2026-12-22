@@ -7,6 +7,7 @@ pub mod files;
 pub mod forge;
 mod input;
 pub mod projects;
+pub mod review;
 mod run;
 pub mod search;
 pub mod sessions;
@@ -22,6 +23,7 @@ pub use commit::CommitAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use projects::ProjectAction;
+pub use review::ReviewAction;
 pub use run::run;
 pub use search::SearchAction;
 pub use sessions::SessionAction;
@@ -35,14 +37,14 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        commit, files, forge, projects, search, sessions, tabs, tools, view, worktrees,
+        commit, files, forge, projects, review, search, sessions, tabs, tools, view, worktrees,
     };
 }
 
 use crate::{
-    add, catalog, context_menu, dock, editor, find,
+    add, catalog, context_menu, diff, dock, editor, find,
     live::{self, Live},
-    overlay, panes, picker, pointer,
+    notes, overlay, panes, picker, pointer,
     project_settings::Stores,
     quick_open, registry, saved,
     sessions::{Session, clean},
@@ -68,6 +70,7 @@ pub enum Action {
     Sessions(SessionAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Review(ReviewAction),
     Staging(StagingAction),
     Commit(CommitAction),
     Search(SearchAction),
@@ -103,6 +106,7 @@ impl Action {
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
+            Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
             Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
@@ -152,7 +156,8 @@ pub struct App {
     pub beside: Option<u64>,
     pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
-    pub diff: Vec<String>,
+    pub diffs: diff::Diffs,
+    pub notes: notes::state::Notes,
     pub layout: ui::Layout,
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
@@ -218,7 +223,8 @@ impl App {
             beside: None,
             starting: None,
             preview_at: Instant::now(),
-            diff: vec![],
+            diffs: Default::default(),
+            notes: Default::default(),
             layout: ui::Layout::default(),
             feedback: Default::default(),
             drag: None,
@@ -258,6 +264,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Review(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
@@ -294,12 +301,14 @@ impl App {
             || self.staging.busy()
             || self.find_waits()
             || crate::sync::reads(self)
+            || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
     }
 
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
         self.poll_tools()
+            || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()
             || self.poll_overlay()

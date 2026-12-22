@@ -1,4 +1,5 @@
 //! A tab in the layout file.
+use crate::changes::load::Scope;
 use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +11,7 @@ pub enum Saved {
         path: PathBuf,
         section: String,
     },
+    Review(Scope),
     Terminal {
         id: u64,
         identity: String,
@@ -34,6 +36,7 @@ pub enum Saved {
 enum Known {
     File(PathBuf),
     Diff { path: PathBuf, section: String },
+    Review(Scope),
     Terminal { id: u64, identity: String },
     Issues {},
     Issue { number: u64 },
@@ -41,8 +44,8 @@ enum Known {
     Commit(PathBuf),
 }
 
-const KNOWN: [&str; 7] = [
-    "File", "Diff", "Terminal", "Issues", "Issue", "Pull", "Commit",
+const KNOWN: [&str; 8] = [
+    "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Commit",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -60,6 +63,7 @@ impl<'de> Deserialize<'de> for Saved {
             match Known::deserialize(value).map_err(de::Error::custom)? {
                 Known::File(path) => Self::File(path),
                 Known::Diff { path, section } => Self::Diff { path, section },
+                Known::Review(scope) => Self::Review(scope),
                 Known::Terminal { id, identity } => Self::Terminal { id, identity },
                 Known::Issues {} => Self::Issues {},
                 Known::Issue { number } => Self::Issue { number },
@@ -85,6 +89,8 @@ mod tests {
             r#"{"File":"src/a.rs"}"#,
             r#"{"Commit":""}"#,
             r#"{"Diff":{"path":"a","section":"Staged"}}"#,
+            r#"{"Review":{"dir":"","set":"Branch"}}"#,
+            r#"{"Review":{"dir":"a","set":{"Commit":"0123abcd"}}}"#,
             r#"{"Terminal":{"id":7,"identity":"birth"}}"#,
             r#"{"Issues":{}}"#,
             r#"{"Issue":{"number":12}}"#,
@@ -101,6 +107,7 @@ mod tests {
         }
         for text in [
             r#"{"File":3}"#,
+            r#"{"Review":{"dir":"","set":"Other"}}"#,
             r#"{"Terminal":{"id":7}}"#,
             r#"{"Issue":{}}"#,
             r#"{"Diff":{"path":"a","section":"Staged","more":1}}"#,

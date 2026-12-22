@@ -1,14 +1,18 @@
-//! The patch of one changed file.
+//! The changes of one file, or of a whole section.
 use super::{Page, Saved, saved::relative};
 use crate::{
-    App, Worktree,
-    changes::{Key, Kind},
-    panes::Passive,
+    Action, App, Worktree,
+    app::ReviewAction,
+    changes::{
+        Key, Kind,
+        load::{Scope, Set},
+    },
+    diff::{Pane, SPLIT_WIDTH, View},
     sessions::clean,
     theme,
-    ui::{label, row},
+    ui::{Layout, cut, label, row},
 };
-use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};
+use ratatui::{Frame, layout::Rect, style::Stylize};
 use std::path::Path;
 
 pub fn title(w: &Worktree, key: &Key) -> String {
@@ -34,54 +38,91 @@ pub fn heading(key: &Key) -> String {
     )
 }
 
-fn lines(app: &App, index: usize) -> &[String] {
-    match app.passive.get(&index) {
-        Some(Passive::Diff(lines)) => lines,
-        _ => &app.diff,
+pub fn review_title(scope: &Scope) -> String {
+    let set = scope.set.label();
+    if scope.dir.as_os_str().is_empty() {
+        format!("± {set}")
+    } else {
+        format!("± {} · {set}", label(&scope.dir))
     }
 }
 
-pub fn draw(f: &mut Frame, app: &App, index: usize, a: Rect) {
-    let palette = theme::get();
-    let w = app.current();
-    let diff = lines(app, index);
-    let top = w.tabs[index]
-        .top
-        .min(diff.len().saturating_sub(a.height as usize));
-    if diff.is_empty() {
-        row(f, a, 1, "  No patch to display".fg(palette.muted))
+pub fn review_heading(w: &Worktree, scope: &Scope) -> String {
+    let mut text = scope.set.label();
+    if !scope.dir.as_os_str().is_empty() {
+        text = format!("{}  /  {text}", clean(&scope.dir.to_string_lossy()));
     }
-    for (r, line) in a.rows().zip(diff.iter().skip(top)) {
-        let color = if line.starts_with('+') {
-            palette.mint
-        } else if line.starts_with('-') {
-            palette.red
-        } else if line.starts_with("@@") {
-            palette.blue
-        } else if line.starts_with("diff ") || line.starts_with("index ") {
-            palette.muted
-        } else {
-            palette.text
-        };
-        f.render_widget(Line::from(line.as_str()).fg(color), r)
+    let base = match scope.set {
+        Set::Branch => w.changes.within(scope).next(),
+        _ => None,
+    };
+    if let Some(base) = base.and_then(|c| c.comparison.as_ref()) {
+        text.push_str(&format!(" since {}", clean(&base.label)));
     }
+    text
 }
 
-pub fn show(app: &mut App, key: &Key) -> Result<(), String> {
-    let w = app.current();
-    let lines = w.changes.diff(&w.tree.root, key);
-    app.diff = lines.unwrap_or_else(|e| vec![clean(&e)]);
+pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, crumb: Rect) -> Rect {
+    let mut end = crumb.width;
+    // The menu has every action, so the line keeps what fits.
+    let mut control = |name: &str, on, action, least: u16| {
+        let width = name.chars().count() as u16 + 2;
+        if end < width + least {
+            return;
+        }
+        end -= width;
+        layout.button(f, cut(crumb, end, width), name, on, Action::Review(action));
+    };
+    control("⋯", false, ReviewAction::Menu(index), 0);
+    let view = app.view(index);
+    let text = app.current().tabs[index].text_view;
+    if view.is_some_and(View::single) {
+        control("All", false, ReviewAction::All(index), 16);
+    } else if view.is_some() {
+        control("Files", false, ReviewAction::Outline(index), 16);
+    }
+    let open = app.book().open().count();
+    if open > 0 {
+        control(&format!("Notes {open}"), false, ReviewAction::AllNotes, 20);
+    }
+    control("Wrap", text.wrap, ReviewAction::Wrap(index), 20);
+    if crumb.width >= SPLIT_WIDTH {
+        control("Split", text.split, ReviewAction::Split(index), 20);
+    }
+    if view.is_some_and(|v| v.max_left() > 0) {
+        control("›", false, ReviewAction::Pan(index, 8), 24);
+        control("‹", false, ReviewAction::Pan(index, -8), 24);
+    }
+    cut(crumb, 0, end)
+}
+
+pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, area: Rect) {
+    let tab = &app.current().tabs[index];
+    let Some(view) = app.view(index) else {
+        row(f, area, 0, "  Reading changes…".fg(theme::get().muted));
+        return;
+    };
+    let pane = Pane {
+        tab: index,
+        scope: match &tab.page {
+            Page::Review(scope) => Some(scope),
+            _ => None,
+        },
+        text: tab.text_view,
+        book: app.book(),
+        focus: app.reading() && app.current().active == Some(index),
+    };
+    view.draw(f, layout, area, pane);
+}
+
+/// The reader brings the text. What it brought before stays until then.
+pub fn show(app: &mut App) -> Result<(), String> {
+    app.diffs.request();
     Ok(())
 }
 
-pub fn scroll(app: &mut App, index: usize, height: u16, delta: i32) {
-    if app.current().active != Some(index) && !app.passive.contains_key(&index) {
-        return;
-    }
-    let end = lines(app, index).len().saturating_sub(usize::from(height));
-    let tab = &mut app.current_mut().tabs[index];
-    let top = tab.top.min(end).saturating_add_signed(delta as isize);
-    tab.top = top.min(end);
+pub fn scroll(app: &mut App, index: usize, delta: i32) {
+    app.look(Some(index), |view| view.scroll(delta));
 }
 
 pub fn save(key: &Key) -> Option<Saved> {
@@ -101,4 +142,14 @@ pub fn restore(path: &Path, section: &str) -> Option<Page> {
     let kind = kinds.into_iter().find(|k| k.label() == section)?;
     let path = path.to_owned();
     relative(&path).then_some(Page::Diff(Key { path, kind }))
+}
+
+pub fn save_review(scope: &Scope) -> Option<Saved> {
+    scope.dir.to_str()?;
+    Some(Saved::Review(scope.clone()))
+}
+
+pub fn restore_review(scope: &Scope) -> Option<Page> {
+    let here = scope.dir.as_os_str().is_empty() || relative(&scope.dir);
+    (here && scope.set.valid()).then(|| Page::Review(scope.clone()))
 }

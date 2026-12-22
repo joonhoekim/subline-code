@@ -50,7 +50,7 @@ fn text_effects_preview_separately_and_keep_the_same_targets() {
         if height == 10 {
             click(
                 &mut app,
-                Action::Preference(Control::Jump(Field::Declared(&crate::files::WRAP))),
+                Action::Preference(Control::Jump(Field::Declared(&crate::diff::SPLIT))),
             );
             draw(&mut app, width, height);
         }
@@ -156,7 +156,7 @@ fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
             key(&mut app, Key::Char(','));
             key(&mut app, Key::Up);
             key(&mut app, Key::Right);
-            assert!(app.preferences.on(&crate::files::WRAP));
+            assert!(app.preferences.on(&crate::diff::SPLIT));
             key(&mut app, Key::Esc);
             assert_eq!(app.preferences, settings::Preferences::default());
         }
