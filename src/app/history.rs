@@ -33,16 +33,18 @@ pub enum HistoryAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "history.show",
     name: "History",
-    key: "",
+    place: Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| in_tree(app).then_some(Action::History(HistoryAction::Show)),
     available: in_tree,
 };
 pub const FILE: Command = Command {
+    id: "history.file",
     name: "File history",
-    key: "",
+    place: Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| {
@@ -54,14 +56,14 @@ pub const FILE: Command = Command {
 };
 
 /// The keys of the page itself.
-pub const KEYS: Command = super::commands::gesture(|_| {
-    (
-        "Enter Space y w",
-        "In History: changes, message, copy ID, worktree",
-    )
-});
-pub const MORE: Command =
-    super::commands::gesture(|_| ("/  o", "In History: search, all branches"));
+pub const KEYS: Command = super::commands::row(
+    &["history.message", "history.copy", "history.worktree"],
+    "In History: message / copy ID / worktree",
+);
+pub const MORE: Command = super::commands::row(
+    &["history.search", "history.all"],
+    "In History: search / all branches",
+);
 
 fn in_tree(app: &App) -> bool {
     app.trees.get(app.selected).is_some()

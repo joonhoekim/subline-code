@@ -168,7 +168,7 @@ impl Form {
         match key.code {
             Key::Esc => return self.leave(),
             Key::Enter if plain => self.save(app),
-            Key::Char('s') if key.modifiers.contains(Mod::CONTROL) => self.save(app),
+            _ if crate::keys::note_form::SAVE.pressed(&key) => self.save(app),
             Key::Tab | Key::BackTab => {
                 self.numbers = !self.numbers && matches!(self.about, About::File { .. })
             }

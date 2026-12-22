@@ -19,10 +19,11 @@ pub enum ToolAction {
 }
 
 pub const FIRST: Command = Command {
+    id: "tools.first",
     name: "Start first tool",
-    key: "b",
+    place: Place::Window,
     bindings: &[char('b').once()],
-    help: HelpRow::Shared,
+    help: HelpRow::Offered,
     action: |app| available(app).then_some(Action::Tools(ToolAction::Launch(0))),
     available,
 };

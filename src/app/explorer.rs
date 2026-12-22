@@ -124,14 +124,15 @@ fn size(bytes: u64) -> String {
 }
 
 const fn command(
+    id: &'static str,
     name: &'static str,
-    key: &'static str,
     bindings: &'static [Binding],
     action: fn(&App) -> Option<Action>,
 ) -> Command {
     Command {
+        id,
         name,
-        key,
+        place: crate::keys::Place::Files,
         bindings,
         help: HelpRow::Shared,
         action,
@@ -150,37 +151,54 @@ fn selected(app: &App, verb: Verb) -> Option<Action> {
         .then_some(Action::Explorer(ExplorerAction::Selected(verb)))
 }
 
-pub const NEW_FILE: Command = command("New file…", "", &[], |app| selected(app, Verb::NewFile));
-pub const NEW_FOLDER: Command = command("New folder…", "", &[], |app| {
+pub const NEW_FILE: Command = command("explorer.new-file", "New file…", &[], |app| {
+    selected(app, Verb::NewFile)
+});
+pub const NEW_FOLDER: Command = command("explorer.new-folder", "New folder…", &[], |app| {
     selected(app, Verb::NewFolder)
 });
 pub const RENAME: Command = Command {
-    help: HelpRow::Group(|_| ("F2  /  Delete", "Rename / delete in Files")),
-    ..command("Rename…", "F2", &[Binding::new(Key::F(2))], |app| {
-        selected(app, Verb::Rename)
-    })
+    help: HelpRow::Row(
+        &["explorer.rename", "explorer.delete"],
+        "Rename / delete in Files",
+    ),
+    ..command(
+        "explorer.rename",
+        "Rename…",
+        &[Binding::new(Key::F(2))],
+        |app| selected(app, Verb::Rename),
+    )
 };
-pub const DUPLICATE: Command = command("Duplicate…", "", &[], |app| {
+pub const DUPLICATE: Command = command("explorer.duplicate", "Duplicate…", &[], |app| {
     selected(app, Verb::Duplicate)
 });
-pub const DELETE: Command = command("Delete…", "Delete", &[Binding::new(Key::Delete)], |app| {
-    selected(app, Verb::Delete)
+pub const DELETE: Command = command(
+    "explorer.delete",
+    "Delete…",
+    &[Binding::new(Key::Delete)],
+    |app| selected(app, Verb::Delete),
+);
+pub const SHELL: Command = command("explorer.shell", "New shell here", &[], |app| {
+    selected(app, Verb::Shell)
 });
-pub const SHELL: Command = command("New shell here", "", &[], |app| selected(app, Verb::Shell));
-pub const COPY_RELATIVE: Command = command("Copy relative path", "", &[], |app| {
-    selected(app, Verb::CopyRelative)
-});
-pub const HIDDEN: Command = command("Show or hide hidden files", "", &[], |app| {
+pub const COPY_RELATIVE: Command =
+    command("explorer.copy-relative", "Copy relative path", &[], |app| {
+        selected(app, Verb::CopyRelative)
+    });
+pub const HIDDEN: Command = command("explorer.hidden", "Show or hide hidden files", &[], |app| {
     selected(app, Verb::ShowHidden)
 });
-pub const IGNORED: Command = command("Show or hide ignored files", "", &[], |app| {
-    selected(app, Verb::ShowIgnored)
-});
+pub const IGNORED: Command = command(
+    "explorer.ignored",
+    "Show or hide ignored files",
+    &[],
+    |app| selected(app, Verb::ShowIgnored),
+);
 pub const MENU: Command = Command {
-    help: HelpRow::Group(|_| ("Shift+F10 / Menu", "Actions for the selected file")),
+    help: HelpRow::Row(&["explorer.menu"], "Actions for the selected file"),
     ..command(
+        "explorer.menu",
         "Actions for this file…",
-        "Shift+F10",
         &[
             alt_key(Key::F(10), KeyModifiers::SHIFT),
             Binding::new(Key::Menu),
@@ -189,15 +207,17 @@ pub const MENU: Command = Command {
     )
 };
 pub const REVEAL: Command = Command {
+    place: crate::keys::Place::Window,
     available: |app| shown_file(app).is_some(),
-    ..command("Show in Files", "", &[], |app| {
+    ..command("explorer.reveal", "Show in Files", &[], |app| {
         shown_file(app).map(|i| Action::Explorer(ExplorerAction::Reveal(i)))
     })
 };
 
 pub const STOP: Command = Command {
+    place: crate::keys::Place::Window,
     available: |app| app.explorer.stops(),
-    ..command("Stop copying files", "", &[], |app| {
+    ..command("explorer.stop", "Stop copying files", &[], |app| {
         let stops = app.explorer.stops();
         stops.then_some(Action::Explorer(ExplorerAction::Stop))
     })

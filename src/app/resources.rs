@@ -41,24 +41,30 @@ pub enum ResourceAction {
 }
 
 pub const SHOW: Command = Command {
+    id: "resources.show",
     name: "Resources",
-    key: "M",
+    place: Place::Window,
     bindings: &[char('M')],
-    help: HelpRow::Group(|_| ("M", "Processor, memory and disk use")),
+    help: HelpRow::Row(&["resources.show"], "Processor, memory and disk use"),
     action: |app| (!app.trees.is_empty()).then_some(Action::Resources(ResourceAction::Show)),
     available: |app| !app.trees.is_empty(),
 };
 pub const END: Command = Command {
+    id: "resources.end",
     name: "End…",
-    key: "K",
+    place: Place::Resources,
     bindings: &[char('K'), Binding::new(Key::Delete)],
-    help: HelpRow::Group(|_| ("K / d", "End a program / measure the disk in Resources")),
+    help: HelpRow::Row(
+        &["resources.end", "resources.measure"],
+        "End a program / measure the disk in Resources",
+    ),
     action: |app| in_page(app).then_some(Action::Resources(ResourceAction::End)),
     available: in_page,
 };
 pub const MEASURE: Command = Command {
+    id: "resources.measure",
     name: "Measure disk",
-    key: "d",
+    place: Place::Resources,
     bindings: &[char('d')],
     help: HelpRow::Shared,
     action: |app| in_page(app).then_some(Action::Resources(ResourceAction::Measure)),

@@ -3,6 +3,7 @@
 mod index;
 mod target;
 
+use crate::keys::open_file;
 use crate::{
     Action, App, Page,
     overlay::{Flow, Overlay},
@@ -21,6 +22,7 @@ use ratatui::{
 };
 use std::path::PathBuf;
 use target::Target;
+use unicode_width::UnicodeWidthStr;
 
 const QUERY: usize = 1024;
 
@@ -129,7 +131,7 @@ impl Dialog {
         match key.code {
             Key::Esc => return Flow::Close,
             Key::Enter => return self.enter(),
-            Key::Char('i') if key.modifiers.contains(KeyModifiers::ALT) => self.toggle_ignored(),
+            _ if open_file::IGNORED.pressed(key) => self.toggle_ignored(),
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
                 self.list.key(key, self.found.rows.len(), 8);
                 self.chosen = true;
@@ -254,17 +256,25 @@ impl Overlay for Dialog {
         }
 
         let bar = strip(r, r.height - 1);
-        let key = if app.show_keys() { "Alt+I" } else { "" };
+        let key = if app.show_keys() {
+            open_file::IGNORED.key()
+        } else {
+            String::new()
+        };
         let label = if self.ignored {
             "✓ Ignored files"
         } else {
             "Ignored files"
         };
-        let left = if key.is_empty() { 17 } else { 25 };
+        let left = if key.is_empty() {
+            17
+        } else {
+            20 + key.width() as u16
+        };
         layout.shortcut(
             f,
             cut(bar, 0, left),
-            key,
+            &key,
             label,
             self.ignored,
             Action::QuickOpen(Choice::Ignored),

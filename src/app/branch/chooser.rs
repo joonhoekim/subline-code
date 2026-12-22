@@ -267,8 +267,10 @@ impl Overlay for Chooser {
         if self.name().is_some() {
             let area = cut(bar, 13, 20.min(x.saturating_sub(14)));
             let new = Action::Branch(BranchAction::New);
-            let key = if area.width >= 20 { "Ctrl+N" } else { "" };
-            layout.shortcut(f, area, key, "New branch", false, new);
+            let key = crate::keys::switch::NEW.key();
+            let fits = usize::from(area.width) >= key.width() + 14;
+            let key = if fits { key } else { String::new() };
+            layout.shortcut(f, area, &key, "New branch", false, new);
         }
     }
 
@@ -280,7 +282,9 @@ impl Overlay for Chooser {
                 match k.code {
                     Key::Esc => Some(Action::Cancel),
                     Key::Char('c') if control => Some(Action::Cancel),
-                    Key::Char('n') if control => Some(Action::Branch(BranchAction::New)),
+                    _ if crate::keys::switch::NEW.pressed(k) => {
+                        Some(Action::Branch(BranchAction::New))
+                    }
                     Key::Enter => Some(Action::Submit),
                     _ => None,
                 }

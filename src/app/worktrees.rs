@@ -19,48 +19,54 @@ pub enum WorktreeAction {
 }
 
 pub const ADD: Command = Command {
+    id: "worktrees.add",
     name: "Add worktree",
-    key: "w",
+    place: Place::Window,
     bindings: &[char('w'), char('+')],
-    help: HelpRow::Group(|_| ("w  /  +", "Add a worktree to this project")),
+    help: HelpRow::Row(&["worktrees.add"], "Add a worktree to this project"),
     action: |app| Some(Action::Worktrees(WorktreeAction::Add(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
 };
 pub const SETUP: Command = Command {
+    id: "worktrees.setup",
     name: "Run setup",
-    key: "",
+    place: Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |app| Some(Action::Worktrees(WorktreeAction::Setup(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| w.tree.git),
 };
 pub const REMOVE: Command = Command {
+    id: "worktrees.remove",
     name: "Remove worktree…",
-    key: "D",
+    place: Place::Window,
     bindings: &[char('D')],
-    help: HelpRow::Group(|_| ("D", "Remove this worktree")),
+    help: HelpRow::Row(&["worktrees.remove"], "Remove this worktree"),
     action: |app| Some(Action::Worktrees(WorktreeAction::Remove(app.selected))),
     available: |app| app.trees.get(app.selected).is_some_and(|w| linked(&w.tree)),
 };
 pub const NEXT: Command = Command {
+    id: "worktrees.next",
     name: "Next worktree",
-    key: "→",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Right), char('l')],
-    help: HelpRow::Group(|_| ("← →  /  h l", "Switch worktree")),
+    help: HelpRow::Row(&["worktrees.previous", "worktrees.next"], "Switch worktree"),
     action: |app| cycle(app, 1),
     available: |app| app.trees.len() > 1,
 };
 pub const PREVIOUS: Command = Command {
+    id: "worktrees.previous",
     name: "Previous worktree",
-    key: "←",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Left), char('h')],
     help: HelpRow::Shared,
     action: |app| cycle(app, app.trees.len().saturating_sub(1)),
     available: |app| app.trees.len() > 1,
 };
 pub const REFRESH: Command = Command {
+    id: "worktrees.refresh",
     name: "Refresh",
-    key: "r",
+    place: Place::Window,
     bindings: &[char('r')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Worktrees(WorktreeAction::Refresh)),

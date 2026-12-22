@@ -57,15 +57,16 @@ pub enum BranchAction {
 /// nothing to act on: a second press of the key that aborts a rebase would
 /// close the tab.
 const fn own(
+    id: &'static str,
     name: &'static str,
-    key: &'static str,
     bindings: &'static [Binding],
     help: HelpRow,
     action: fn(&App) -> Option<Action>,
 ) -> Command {
     Command {
+        id,
         name,
-        key,
+        place: Place::Branch,
         bindings,
         help,
         action,
@@ -80,122 +81,142 @@ macro_rules! on {
 }
 
 pub const OPEN: Command = Command {
+    id: "branch.open",
     name: "Branch and remotes",
-    key: "b",
+    place: Place::Changes,
     bindings: &[char('b').once()],
-    help: HelpRow::Group(|_| ("b", "Branch and remotes, in Changes")),
+    help: HelpRow::Row(&["branch.open"], "Branch and remotes, in Changes"),
     action: |app| staging::in_changes(app).then_some(Action::Branch(BranchAction::Open(None))),
     available: |app| app.trees.get(app.selected).is_some_and(has_branch),
 };
 pub const FETCH: Command = own(
+    "branch.fetch",
     "Fetch",
-    "f",
     &[char('f').once()],
     HelpRow::Shared,
     on!(BranchAction::Fetch),
 );
 pub const SYNC: Command = own(
+    "branch.sync",
     "Sync",
-    "y",
     &[char('y').once()],
-    HelpRow::Group(|_| ("f / y / u / p", "Fetch, sync, pull, push a branch")),
+    HelpRow::Row(
+        &["branch.fetch", "branch.sync", "branch.pull", "branch.push"],
+        "Fetch, sync, pull, push a branch",
+    ),
     on!(BranchAction::Sync),
 );
 pub const PULL: Command = own(
+    "branch.pull",
     "Pull",
-    "u",
     &[char('u').once()],
     HelpRow::Shared,
     on!(BranchAction::Pull),
 );
 pub const PUSH: Command = own(
+    "branch.push",
     "Push",
-    "p",
     &[char('p').once()],
     HelpRow::Shared,
     on!(BranchAction::Push),
 );
 pub const FORCE: Command = own(
+    "branch.force",
     "Force push…",
-    "!",
     &[char('!').once()],
-    HelpRow::Group(|_| ("! / o", "Force push / rebase, on the branch tab")),
+    HelpRow::Row(
+        &["branch.force", "branch.rebase"],
+        "Force push / rebase, on the branch tab",
+    ),
     on!(BranchAction::Force),
 );
 pub const REBASE: Command = own(
+    "branch.rebase",
     "Rebase on the base branch…",
-    "o",
     &[char('o').once()],
     HelpRow::Shared,
     on!(BranchAction::Rebase),
 );
 pub const SWITCH: Command = own(
+    "branch.switch",
     "Switch branch…",
-    "b",
     &[char('b').once()],
     HelpRow::Shared,
     on!(BranchAction::Switch),
 );
 pub const COMPARE: Command = own(
+    "branch.compare",
     "Compare with…",
-    "=",
     &[char('=').once()],
-    HelpRow::Group(|_| ("b / =", "Switch / choose the base, on the branch tab")),
+    HelpRow::Row(
+        &["branch.switch", "branch.compare"],
+        "Switch / choose the base, on the branch tab",
+    ),
     on!(BranchAction::Compare),
 );
 pub const CONTINUE: Command = Command {
+    id: "branch.continue",
     name: "Continue the merge or rebase",
-    key: "g",
+    place: Place::Branch,
     bindings: &[char('g').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Continue))),
     available: |app| waits(app, Step::Continue),
 };
 pub const SKIP: Command = Command {
+    id: "branch.skip",
     name: "Skip this commit…",
-    key: "s",
+    place: Place::Branch,
     bindings: &[char('s').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Skip))),
     available: |app| waits(app, Step::Skip),
 };
 pub const ABORT: Command = Command {
+    id: "branch.abort",
     name: "Abort the merge or rebase…",
-    key: "x",
+    place: Place::Branch,
     bindings: &[char('x').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Go(i, Step::Abort))),
     available: |app| waits(app, Step::Abort),
 };
 pub const FIRST: Command = Command {
+    id: "branch.first",
     name: "Take the first side",
-    key: "1",
+    place: Place::Branch,
     bindings: &[char('1').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Take(i, Side::First))),
     available: on_file,
 };
 pub const SECOND: Command = Command {
+    id: "branch.second",
     name: "Take the second side",
-    key: "2",
+    place: Place::Branch,
     bindings: &[char('2').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Take(i, Side::Second))),
     available: on_file,
 };
 pub const RESOLVE: Command = Command {
+    id: "branch.resolve",
     name: "Mark as resolved",
-    key: "v",
+    place: Place::Branch,
     bindings: &[char('v').once()],
     help: HelpRow::Shared,
     action: |app| on_tab(app).map(|i| Action::Branch(BranchAction::Resolve(i))),
     available: on_file,
 };
 pub const COPY: Command = Command {
+    id: "branch.copy",
     name: "Copy the output of Git",
-    key: "Alt+O",
+    place: Place::Branch,
     bindings: &[alt_key(Key::Char('o'), KeyModifiers::ALT).once()],
-    help: HelpRow::Group(|_| ("g / s / x", "Continue / skip / abort a rebase or merge")),
+    help: HelpRow::Row(
+        &["branch.continue", "branch.skip", "branch.abort"],
+        "Continue / skip / abort a rebase or merge",
+    ),
     action: |app| {
         let i = on_tab(app).filter(|_| shown(app).is_some_and(|d| !d.output.is_empty()))?;
         Some(Action::Branch(BranchAction::Copy(i)))
@@ -204,10 +225,14 @@ pub const COPY: Command = Command {
 };
 /// Cancels what runs, or dismisses what the last task said.
 pub const END: Command = Command {
+    id: "branch.end",
     name: "Cancel Git or dismiss its result",
-    key: "Alt+X",
+    place: Place::Branch,
     bindings: &[alt_key(Key::Char('x'), KeyModifiers::ALT).once()],
-    help: HelpRow::Group(|_| ("1 / 2 / v", "Take a side / mark a conflict resolved")),
+    help: HelpRow::Row(
+        &["branch.first", "branch.second", "branch.resolve"],
+        "Take a side / mark a conflict resolved",
+    ),
     action: |app| {
         let i = on_tab(app)?;
         Some(Action::Branch(if shown(app)?.run.is_some() {

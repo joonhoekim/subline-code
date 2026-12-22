@@ -5,7 +5,10 @@ use super::{
     compare::Compare,
     search::Search,
 };
-use crate::sessions::clean;
+use crate::{
+    keys::{close_editor, editor as keys},
+    sessions::clean,
+};
 use base64::Engine;
 use crossterm::event::{
     Event, KeyCode as Key, KeyEvent, KeyEventKind, KeyModifiers as Mod, MouseButton, MouseEvent,
@@ -337,7 +340,7 @@ impl Editor<'_> {
             Key::Enter | Key::Up if shift || k.code == Key::Up => Action::Step(-1),
             Key::Enter | Key::Down => Action::Step(1),
             Key::Tab | Key::BackTab => Action::Field(!search.replacing),
-            Key::Char('c') if alt => Action::Case,
+            _ if keys::CASE.pressed(&k) => Action::Case,
             _ => {
                 let field = if search.replacing {
                     &mut search.with
@@ -423,21 +426,20 @@ impl Editor<'_> {
             Event::Key(k) if k.kind != KeyEventKind::Release => k,
             _ => return false,
         };
-        let ctrl = k.modifiers.contains(Mod::CONTROL);
         let conflict = self.conflict.is_some() && !self.confirm;
         let action = match k.code {
             Key::Esc if self.confirm => Action::Cancel,
             Key::Esc if self.compare.is_some() => Action::Compare,
             Key::Esc if self.search.is_some() => Action::CloseSearch,
             Key::Esc => Action::Close,
-            Key::Char('s') if ctrl || self.confirm => Action::Save,
-            Key::Char('d') if self.confirm => Action::Discard,
+            _ if keys::SAVE.pressed(&k) => Action::Save,
+            _ if self.confirm && close_editor::SAVE.pressed(&k) => Action::Save,
+            _ if self.confirm && close_editor::DISCARD.pressed(&k) => Action::Discard,
             _ if self.confirm => return false,
-            Key::Char('d') if ctrl => Action::Compare,
-            Key::F(5) if conflict => Action::Compare,
-            Key::F(6) if conflict && self.seen.is_some() => Action::Merge,
-            Key::F(7) if conflict => Action::Theirs,
-            Key::F(8) if conflict => Action::Mine,
+            _ if keys::COMPARE.pressed(&k) => Action::Compare,
+            _ if conflict && self.seen.is_some() && keys::MERGE.pressed(&k) => Action::Merge,
+            _ if conflict && keys::THEIRS.pressed(&k) => Action::Theirs,
+            _ if conflict && keys::MINE.pressed(&k) => Action::Mine,
             _ if self.compare.is_some() => {
                 let compare = self.compare.as_mut().unwrap();
                 compare.scroll(match k.code {
@@ -451,13 +453,10 @@ impl Editor<'_> {
                 });
                 return false;
             }
-            // Older terminals send the same for Ctrl+Shift+G.
-            Key::Char('g' | 'G') if ctrl => Action::Wrap,
-            Key::Char('f' | 'F') if ctrl => Action::Find,
-            Key::F(3) if self.search.is_some() => {
-                let back = k.modifiers.contains(Mod::SHIFT);
-                Action::Step(if back { -1 } else { 1 })
-            }
+            _ if keys::WRAP.pressed(&k) => Action::Wrap,
+            _ if keys::FIND.pressed(&k) => Action::Find,
+            _ if self.search.is_some() && keys::NEXT.pressed(&k) => Action::Step(1),
+            _ if self.search.is_some() && keys::PREVIOUS.pressed(&k) => Action::Step(-1),
             _ => {
                 if !self.search_key(k) {
                     self.text_key(k);

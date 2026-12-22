@@ -1,4 +1,5 @@
 //! Processor and memory of what runs, and the disk use of worktrees.
+use crate::app::command;
 use crate::{
     Action, App,
     app::{
@@ -28,16 +29,27 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, crumb: Rect) -> R
     let mut end = crumb.width;
     let measuring = app.resources.walk.is_some();
     let measure = match measuring {
-        true => ("", "Stop measuring", ResourceAction::Stop),
-        false => ("d", "Measure disk", ResourceAction::Measure),
+        true => (String::new(), "Stop measuring", ResourceAction::Stop),
+        false => (
+            command::resources::MEASURE.key(),
+            "Measure disk",
+            ResourceAction::Measure,
+        ),
     };
-    let mut buttons = vec![("K", "End…", ResourceAction::End), measure];
+    let mut buttons = vec![
+        (command::resources::END.key(), "End…", ResourceAction::End),
+        measure,
+    ];
     if app.resource_worktree() {
-        buttons[0] = ("", "Remove…", ResourceAction::Remove);
+        buttons[0] = (String::new(), "Remove…", ResourceAction::Remove);
     }
     for (key, label, action) in buttons {
-        let key = if keys { key } else { "" };
-        let extra = if key.is_empty() { 0 } else { 3 };
+        let key = if keys { key.as_str() } else { "" };
+        let extra = if key.is_empty() {
+            0
+        } else {
+            2 + key.width() as u16
+        };
         let width = label.width() as u16 + 2 + extra;
         if end < width {
             break;

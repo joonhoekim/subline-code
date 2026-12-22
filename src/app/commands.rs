@@ -1,13 +1,18 @@
 //! Everything a person can choose by key, with its name and when it applies.
-//! Keys, the help page, menus and the status bar read this one table.
+//! Keys, the help page, menus and the status bar read this one table. With the
+//! keys of dialogs in `crate::keys` it is all that a user can change.
 use super::*;
+use crate::keys::{self, Shortcut};
 use crossterm::event::{KeyEvent, KeyEventKind};
 
 pub struct Command {
+    /// Its name in the file of keys. Renaming one drops the key a user chose.
+    pub id: &'static str,
     /// The label in a menu.
     pub name: &'static str,
-    /// The key as the help page and buttons print it.
-    pub key: &'static str,
+    /// Where its keys are heard.
+    pub place: Place,
+    /// Its keys unless the user chose others. None is fine: it can be given one.
     pub bindings: &'static [Binding],
     pub help: HelpRow,
     /// The action for the current screen. With None the key is free for the
@@ -18,145 +23,146 @@ pub struct Command {
     pub available: fn(&App) -> bool,
 }
 
+impl Command {
+    pub const fn shortcut(&self) -> Shortcut {
+        Shortcut {
+            id: self.id,
+            name: self.name,
+            place: self.place,
+            bindings: self.bindings,
+        }
+    }
+
+    /// The key as buttons and lists print it, or nothing.
+    pub fn key(&self) -> String {
+        self.shortcut().key()
+    }
+}
+
 /// How the help page shows a command.
 pub enum HelpRow {
-    /// Its key and name.
+    /// Its keys and name.
     Own,
-    /// Keys and text for this command and related ones.
-    Group(fn(&App) -> (&'static str, &'static str)),
+    /// The same, while it is available.
+    Offered,
+    /// The keys of these commands, by id, and a text about them.
+    Row(&'static [&'static str], &'static str),
+    /// The pointer, or a key that cannot be changed.
+    Gesture(&'static str, &'static str),
     /// Part of the row of a related command.
     Shared,
 }
 
-/// Modifiers a binding does not name are ignored, and a binding that names
-/// one is preferred: Alt+N is still N. Only Ctrl with a letter is a key of its
-/// own, so Ctrl+F without a file to search does not become F.
-pub struct Binding {
-    code: Key,
-    modifiers: KeyModifiers,
-    /// Ignore the repeats of a held key.
-    once: bool,
-}
-
-impl Binding {
-    pub const fn new(code: Key) -> Self {
-        alt_key(code, KeyModifiers::NONE)
-    }
-
-    pub const fn once(self) -> Self {
-        Self { once: true, ..self }
-    }
-
-    fn matches(&self, key: &KeyEvent) -> bool {
-        let control = |m: KeyModifiers| m.contains(KeyModifiers::CONTROL);
-        self.code == key.code
-            && match self.code {
-                Key::Char(c) if c.is_ascii_alphabetic() && control(key.modifiers) => {
-                    control(self.modifiers) && key.modifiers.contains(self.modifiers)
-                }
-                // Terminals differ in what they report beside a letter.
-                Key::Char(_) | Key::F(_) => key.modifiers.contains(self.modifiers),
-                _ => self.modifiers.is_empty() || key.modifiers == self.modifiers,
-            }
-    }
-}
-
-pub const fn alt_key(code: Key, modifiers: KeyModifiers) -> Binding {
-    Binding {
-        code,
-        modifiers,
-        once: false,
-    }
-}
-
-pub const fn char(c: char) -> Binding {
-    Binding::new(Key::Char(c))
-}
-
-pub const fn ctrl(c: char) -> Binding {
-    alt_key(Key::Char(c), KeyModifiers::CONTROL)
-}
-
-/// A line of the help page about the pointer or a key outside the table.
-pub const fn gesture(row: fn(&App) -> (&'static str, &'static str)) -> Command {
+/// A line of the help page that is no command.
+const fn line(help: HelpRow) -> Command {
     Command {
+        id: "",
         name: "",
-        key: "",
+        place: Place::Window,
         bindings: &[],
-        help: HelpRow::Group(row),
+        help,
         action: |_| None,
         available: |_| false,
     }
 }
 
+const fn gesture(keys: &'static str, text: &'static str) -> Command {
+    line(HelpRow::Gesture(keys, text))
+}
+
+/// A row about keys of a page or dialog, by id.
+pub const fn row(ids: &'static [&'static str], text: &'static str) -> Command {
+    line(HelpRow::Row(ids, text))
+}
+
 pub const SAVED: Command = Command {
+    id: "window.saved",
     name: "Saved artifacts",
-    key: "i",
+    place: Place::Window,
     bindings: &[char('i')],
-    help: HelpRow::Group(|_| ("i", "Browse saved project artifacts")),
+    help: HelpRow::Row(&["window.saved"], "Browse saved project artifacts"),
     action: |_| Some(Action::Saved),
     available: |_| true,
 };
 pub const HELP: Command = Command {
+    id: "window.help",
     name: "Keyboard shortcuts",
-    key: "?",
+    place: Place::Window,
     bindings: &[char('?')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Help),
     available: |_| true,
 };
 pub const SETTINGS: Command = Command {
+    id: "window.settings",
     name: "Settings",
-    key: ",",
+    place: Place::Window,
     bindings: &[char(',')],
-    help: HelpRow::Group(|_| (",  /  t", "Settings / switch colours")),
+    help: HelpRow::Row(
+        &["window.settings", "window.theme"],
+        "Settings / switch colours",
+    ),
     action: |_| Some(Action::Settings),
     available: |_| true,
 };
 pub const THEME: Command = Command {
+    id: "window.theme",
     name: "Switch colours",
-    key: "t",
+    place: Place::Window,
     bindings: &[char('t')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Theme),
     available: |_| true,
 };
 pub const USAGE: Command = Command {
+    id: "window.usage",
     name: "Usage limits",
-    key: "U",
+    place: Place::Window,
     bindings: &[char('U')],
-    help: HelpRow::Group(|_| ("U", "Usage details when available")),
+    help: HelpRow::Row(&["window.usage"], "Usage details when available"),
     action: |app| app.has_usage().then_some(Action::Usage),
     available: App::has_usage,
 };
 pub const QUIT: Command = Command {
+    id: "window.quit",
     name: "Quit",
-    key: "q",
+    place: Place::Window,
     bindings: &[char('q'), ctrl('c')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Quit),
     available: |_| true,
 };
-const F6: Command = gesture(|_| ("F6 / F7", "Focus workbench / next pane"));
-const RANGE: Command = gesture(|_| ("Shift click/←→", "Select range · Ctrl or Alt click toggles"));
-const MENU: Command = gesture(|_| ("Right click", "Context menu · Esc dismisses"));
-const DRAG_TAB: Command = gesture(|_| ("Drag tab", "Reorder or dock at a pane edge"));
-const DRAG_BORDER: Command = gesture(|_| ("Drag border", "Resize a pane or sidebar"));
+pub const KEYS: Command = Command {
+    id: "window.keys",
+    name: "Change keys…",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |_| Some(Action::Keys),
+    available: |_| true,
+};
+const F6: Command = gesture("F6", "From a terminal back to the workbench");
+const PANES: Command = row(
+    &["tabs.next-pane", "tabs.previous-pane"],
+    "Next / previous pane",
+);
+const RANGE: Command = gesture("Shift click/←→", "Select range · Ctrl or Alt click toggles");
+const MENU: Command = gesture("Right click", "Context menu · Esc dismisses");
+const DRAG_TAB: Command = gesture("Drag tab", "Reorder or dock at a pane edge");
+const DRAG_BORDER: Command = gesture("Drag border", "Resize a pane or sidebar");
 
 /// Commands that belong to no area.
 pub mod general {
-    pub use super::{HELP, QUIT, SAVED, THEME};
+    pub use super::{HELP, KEYS, QUIT, SAVED, SETTINGS, THEME, USAGE};
 }
 
 /// In the order of the help page. An area lists its commands here.
 pub const ALL: &[&Command] = &[
-    // The keys of a picture mean something else elsewhere.
     &files::LARGER,
     &files::SMALLER,
     &files::FIT,
     &files::TOP,
     &files::BOTTOM,
-    // Before the keys of the window that a diff uses while it has them.
     &review::UP,
     &review::DOWN,
     &review::SELECT_UP,
@@ -165,7 +171,6 @@ pub const ALL: &[&Command] = &[
     &review::OLD_SIDE,
     &review::NEW_SIDE,
     &review::LEAVE,
-    // Likewise on the branch tab.
     &branch::FETCH,
     &branch::PULL,
     &branch::PUSH,
@@ -181,6 +186,7 @@ pub const ALL: &[&Command] = &[
     &projects::REMOVE,
     &projects::SETTINGS,
     &worktrees::ADD,
+    &worktrees::SETUP,
     &worktrees::REMOVE,
     &view::DOWN,
     &view::UP,
@@ -228,6 +234,7 @@ pub const ALL: &[&Command] = &[
     &branch::END,
     &view::ENTER,
     &F6,
+    &PANES,
     &tabs::NEXT_PANE,
     &tabs::PREVIOUS_PANE,
     &tabs::PREVIOUS,
@@ -296,6 +303,7 @@ pub const ALL: &[&Command] = &[
     &review::NOTE,
     &review::NOTES,
     &SETTINGS,
+    &KEYS,
     &THEME,
     &USAGE,
     &view::PAGE_UP,
@@ -325,31 +333,41 @@ pub const ALL: &[&Command] = &[
     &HELP,
 ];
 
-/// The command for a key, if one applies to the current screen.
+/// The commands, without the lines that are only for the help page.
+pub fn all() -> impl Iterator<Item = &'static Command> {
+    ALL.iter().copied().filter(|c| !c.id.is_empty())
+}
+
+/// The command for a key, if one applies to the current screen. The list with
+/// the focus comes before the page in front, and the page before the window.
 pub fn find(app: &App, key: &KeyEvent) -> Option<Action> {
     for named in [true, false] {
-        for command in ALL {
-            let mut bindings = command.bindings.iter();
-            let Some(binding) =
-                bindings.find(|b| b.matches(key) && b.modifiers.is_empty() != named)
-            else {
-                continue;
-            };
-            let Some(action) = (command.action)(app) else {
-                continue;
-            };
-            let ignored = binding.once && key.kind == KeyEventKind::Repeat;
-            return (!ignored).then_some(action);
+        for depth in 0..Place::DEPTHS {
+            for command in all().filter(|c| c.place.depth() == depth) {
+                let bindings = command.shortcut().bindings();
+                let mut bindings = bindings.iter();
+                let Some(binding) = bindings.find(|b| b.hears(key) && b.is_named() == named) else {
+                    continue;
+                };
+                let Some(action) = (command.action)(app) else {
+                    continue;
+                };
+                let ignored = binding.once && key.kind == KeyEventKind::Repeat;
+                return (!ignored).then_some(action);
+            }
         }
     }
     None
 }
 
-/// The rows of the help page.
-pub fn help(app: &App) -> impl Iterator<Item = (&'static str, &'static str)> {
+/// The rows of the help page. A command without a key has none.
+pub fn help(app: &App) -> impl Iterator<Item = (String, &'static str)> {
     ALL.iter().filter_map(|c| match c.help {
-        HelpRow::Own => Some((c.key, c.name)),
-        HelpRow::Group(row) => Some(row(app)),
+        HelpRow::Own => Some((c.shortcut().keys()?, c.name)),
+        HelpRow::Offered if !(c.available)(app) => None,
+        HelpRow::Offered => Some((c.shortcut().keys()?, c.name)),
+        HelpRow::Row(ids, text) => Some((keys::together(ids)?, text)),
+        HelpRow::Gesture(keys, text) => Some((keys.into(), text)),
         HelpRow::Shared => None,
     })
 }
@@ -402,14 +420,17 @@ mod tests {
             if let Some(page) = page {
                 app.current_mut().open(page);
             }
-            for (i, a) in ALL.iter().enumerate() {
-                for b in &ALL[i + 1..] {
-                    let same = a.bindings.iter().any(|x| {
-                        let mut others = b.bindings.iter();
-                        others.any(|y| (x.code, x.modifiers) == (y.code, y.modifiers))
+            // The key of a command leads to it, or to one that is in front.
+            for command in all() {
+                let Some(action) = (command.action)(&app) else {
+                    continue;
+                };
+                for binding in command.bindings {
+                    let found = find(&app, &binding.event());
+                    let front = all().any(|c| {
+                        c.place.depth() < command.place.depth() && (c.action)(&app) == found
                     });
-                    let both = (a.action)(&app).is_some() && (b.action)(&app).is_some();
-                    assert!(!(same && both), "{} and {}", a.name, b.name);
+                    assert!(found == Some(action) || front, "{}", command.id);
                 }
             }
         }

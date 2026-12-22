@@ -3,6 +3,7 @@
 pub mod graph;
 pub mod log;
 
+use crate::keys::{Place, hears, history as keys};
 use crate::{
     App, Page,
     background::{Job, Pace},
@@ -198,10 +199,8 @@ impl History {
         if self.typing {
             return self.type_key(key);
         }
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
+        let held = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        if key.modifiers.intersects(held) && !hears(Place::History, key) {
             return Reply::Ignored;
         }
         if let Some(top) = self.message {
@@ -213,7 +212,8 @@ impl History {
                 Key::PageUp => Some(top.saturating_sub(page)),
                 Key::PageDown => Some(top + page),
                 Key::Home => Some(0),
-                Key::Esc | Key::Char(' ') => None,
+                Key::Esc => None,
+                _ if keys::MESSAGE.pressed(key) => None,
                 _ => return self.command(key),
             };
             return Reply::Handled;
@@ -227,12 +227,14 @@ impl History {
     fn command(&mut self, key: &KeyEvent) -> Reply {
         match key.code {
             Key::Enter if self.selected().is_some() => return Reply::Open,
-            Key::Char('y') => return Reply::Copy,
+            _ if keys::COPY.pressed(key) => return Reply::Copy,
             // The key that adds a worktree elsewhere.
-            Key::Char('w') => return Reply::Worktree,
-            Key::Char(' ') if self.selected().is_some() => self.message = Some(0),
-            Key::Char('o') => self.show_all(!self.all),
-            Key::Char('/') => self.focus(true),
+            _ if keys::WORKTREE.pressed(key) => return Reply::Worktree,
+            _ if keys::MESSAGE.pressed(key) && self.selected().is_some() => {
+                self.message = Some(0);
+            }
+            _ if keys::ALL.pressed(key) => self.show_all(!self.all),
+            _ if keys::SEARCH.pressed(key) => self.focus(true),
             Key::Esc if !self.query.is_empty() => self.search(String::new()),
             _ => return Reply::Ignored,
         }
