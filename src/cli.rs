@@ -6,6 +6,7 @@ mod context;
 mod open;
 mod ports;
 mod project;
+mod quick;
 mod task;
 mod usage;
 mod worker;
@@ -35,6 +36,7 @@ const COMMANDS: &[Command] = &[
     artifact::COMMAND,
     ports::COMMAND,
     project::COMMAND,
+    quick::COMMAND,
     context::COMMAND,
     usage::COMMAND,
     task::COMMAND,

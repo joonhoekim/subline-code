@@ -11,7 +11,7 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Running
 
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
-- A repository can propose a setup command in its settings file. The user approves the exact text once for each project, and again when the text changes.
+- A repository can propose a setup command and quick commands in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
 

@@ -1,7 +1,6 @@
 //! Type to narrow a list of rows by fuzzy matching. The dialog supplies the
 //! text of each row and gets back its position. Only rows on screen are drawn,
 //! and a longer query searches only what the shorter one found.
-#![allow(dead_code)] // No dialog searches rows of its own yet.
 use super::{Edit, List, TextField};
 use crate::{Action, theme, ui::Layout};
 use crossterm::event::{Event, KeyModifiers, MouseEventKind};
@@ -66,6 +65,13 @@ impl Finder {
     /// The position of the selected row in the rows given to `new`.
     pub fn selected(&self) -> Option<usize> {
         self.found.get(self.list.index).map(|&i| i as usize)
+    }
+
+    /// Select a row by its position in the rows given to `new`.
+    pub fn select(&mut self, row: usize) {
+        if let Some(i) = self.found.iter().position(|&i| i as usize == row) {
+            self.list.select(i);
+        }
     }
 
     pub fn event(&mut self, event: &Event) -> Reply {

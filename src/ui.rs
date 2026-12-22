@@ -782,6 +782,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
     offer(&command::agents::LAUNCH, "New");
+    offer(&command::quick::QUICK, "Quick");
     if let Some(tool) = app.tools.list.first() {
         offer(&command::tools::FIRST, tool.name.as_str());
     }

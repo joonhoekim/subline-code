@@ -132,7 +132,7 @@ fn handshake(socket: &mut (impl io::Read + io::Write)) -> io::Result<()> {
     }
 }
 
-fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
+pub(crate) fn receive(socket: &mut impl io::Read) -> io::Result<Notice> {
     match wire::read(socket)? {
         Some(Notice::Error(reason)) => Err(io::Error::other(reason)),
         None => Err(io::Error::other("Disconnected")),

@@ -6,6 +6,7 @@ mod commands;
 pub mod files;
 mod input;
 pub mod projects;
+pub mod quick;
 mod run;
 pub mod sessions;
 pub mod tabs;
@@ -18,6 +19,7 @@ pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
 pub use projects::ProjectAction;
+pub use quick::QuickAction;
 pub use run::run;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
@@ -28,7 +30,7 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{agents, files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{agents, files, projects, quick, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
@@ -57,6 +59,7 @@ pub enum Action {
     Worktrees(WorktreeAction),
     Sessions(SessionAction),
     Agents(AgentAction),
+    Quick(QuickAction),
     Files(FileAction),
     Changes(ChangeAction),
     Tabs(TabAction),
@@ -93,6 +96,7 @@ impl Action {
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
+            | Action::Quick(_)
             | Action::Usage
             | Action::Settings
             | Action::Saved
@@ -131,6 +135,8 @@ pub struct App {
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
     pub launches: agents::Launches,
+    /// Text on its way into a session.
+    pub sending: Option<Receiver<Result<(), String>>>,
     pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diff: Vec<String>,
@@ -192,6 +198,7 @@ impl App {
             attached: false,
             pending: None,
             launches: Default::default(),
+            sending: None,
             starting: None,
             preview_at: Instant::now(),
             diff: vec![],
@@ -230,6 +237,7 @@ impl App {
             Action::Worktrees(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
             Action::Agents(a) => a.run(self)?,
+            Action::Quick(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Tabs(a) => a.run(self)?,
@@ -259,6 +267,7 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         self.poll_tools()
+            || self.poll_sending()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

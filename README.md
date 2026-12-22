@@ -135,6 +135,29 @@ An entry with the `id` of a known agent changes only the fields it names. `promp
 
 `slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
 
+### Quick commands
+
+A quick command is a named text, such as a build, a test or a prompt. Press `c`, click **Quick** in the status bar or choose **Quick commands** in a context menu. Type to search and press Enter to run one. **New**, **Edit**, **Delete** and the arrows change the list. Each command belongs to all projects or to one, and goes to one of three places:
+
+- **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
+- **Insert** puts it into the open session without Enter.
+- **Insert + Enter** also sends it. If you have unsent text in that session, nothing is typed.
+
+`{worktree}`, `{branch}` and `{file}` stand for the worktree's folder, its branch and the open file. They are quoted for a shell, so write them outside quotes. In a session with an agent in front, they are inserted as they are. `${branch}` stays a shell variable.
+
+Your commands are in `~/.config/slc/quick.json`. A repository can offer its own in `.slc.toml` in the main checkout:
+
+```toml
+[[quick]]
+name = "Test"
+text = "cargo test --manifest-path {worktree}/Cargo.toml"
+run = "tab" # or "insert" or "send"
+```
+
+Before the first run of such a command, slc shows its whole text and asks. It asks again when the text changes.
+
+`slc quick list`, `slc quick run NAME`, `slc quick add NAME TEXT` and `slc quick remove NAME` do the same from a command line. `run` handles only commands that open a new tab, and asks for approval only in a terminal.
+
 ### Agents
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
