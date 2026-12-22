@@ -298,6 +298,13 @@ impl Job for SampleJob {
     }
 }
 
+/// Whether this program is below `process`, as in a shell in a shell.
+fn carries_window(process: Process) -> bool {
+    let own = Process::read(std::process::id());
+    std::iter::successors(own, |p| p.parent().and_then(Process::read))
+        .any(|p| p.pid() == process.pid())
+}
+
 impl ResourceAction {
     pub fn run(self, app: &mut App) -> Result<(), String> {
         app.resources.message = None;
@@ -430,8 +437,9 @@ impl App {
             Item::Window => g.owner == Owner::Window,
             _ => false,
         };
+        const WORKER: &str = "End a worker with slc task stop, so that its lead learns of it";
         if item == Item::Workers {
-            return Err("End a worker with slc task stop, so that its lead learns of it".into());
+            return Err(WORKER.into());
         }
         let group = self.resources.groups().iter().find(has);
         let group = group.ok_or_else(nothing)?.clone();
@@ -439,10 +447,16 @@ impl App {
             let memory = p.memory.map(size).unwrap_or_default();
             format!("{} ({})  {memory}", clean(&p.name), p.process.pid())
         };
-        let (id, name, own) = match &group.owner {
+        let (id, name, own, worker) = match &group.owner {
             Owner::Daemon => return Err("The daemon holds every session".into()),
             Owner::Window => return Err("This is the window itself. Quit it with q".into()),
-            Owner::Session { id, name, own, .. } => (*id, name.clone(), *own),
+            Owner::Session {
+                id,
+                name,
+                own,
+                worker,
+                ..
+            } => (*id, name.clone(), *own, *worker),
         };
         let first = group.programs.first().map(|p| p.process);
         let first = first.ok_or("The programs of this session cannot be read")?;
@@ -452,6 +466,9 @@ impl App {
         };
         if let Some(program) = program {
             let (process, label) = (program.process, clean(&program.name));
+            if carries_window(process) {
+                return Err(format!("This window runs in {label}. Quit it with q"));
+            }
             let force = self.resources.stubborn.contains(&process);
             let title = match force {
                 true => format!("End {label} ({}) by force?", process.pid()),
@@ -474,6 +491,10 @@ impl App {
                 }),
             });
             return Ok(());
+        }
+        // The first program of a session is the session.
+        if worker {
+            return Err(WORKER.into());
         }
         if own {
             return Err("This window runs in that session. Quit it with q".into());

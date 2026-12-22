@@ -331,7 +331,7 @@ Press `D` or right-click a linked worktree and choose **Remove worktree…**. Th
 
 Press `M`, click **Resources** in the status bar or right-click empty space in Agents to see what each session uses together with every program it started, the session daemon and this window. Memory on Linux is the proportional set size (PSS), which divides shared pages among the processes that use them. On macOS it is the footprint that Activity Monitor shows. 100% processor time is one processor. Click **CPU** or **Memory** to sort. Click a selected row, or press Enter, to list its programs. Sessions of workers share one row. The page measures every two seconds while it is visible.
 
-**End…**, `K` or Delete ends the selected program or session after a question that names it. A program is asked to end first. If it is still there after four seconds, ending it again offers to use force. The daemon, this window, the session it runs in and workers cannot be ended there.
+**End…**, `K` or Delete ends the selected program or session after a question that names it. A program is asked to end first. If it is still there after four seconds, ending it again offers to use force. The daemon, this window, what it runs in and the sessions of workers cannot be ended there.
 
 **Measure disk** or `d` adds up the worktrees of all projects in the background, and the folders in them that a build or a package manager fills again, such as `target` and `node_modules`. Nothing is measured before you ask. Select a worktree and choose **Remove…** to [remove it](#removing-a-worktree).
 

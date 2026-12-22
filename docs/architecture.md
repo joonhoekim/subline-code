@@ -202,6 +202,8 @@ Linux shows PSS because resident memory counts a shared library once for each pr
 
 A process is named by its number, start time and boot, and on Linux signalled through a handle taken before that name is checked. A number used again by another program is never signalled.
 
+The first program of a worker is its session and ends only through its lead. A shell that this window runs in is refused too, because the window would end with it.
+
 The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day.
 
 ## File views and editing

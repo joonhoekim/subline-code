@@ -157,6 +157,22 @@ fn what_cannot_be_ended_here_says_why() {
     }
     app.resources.selected = None;
     assert!(app.ask_to_end().is_err());
+    // The first program of a worker is its session, and a shell between the
+    // session and this window would take the window along.
+    let own = Process::read(std::process::id()).unwrap();
+    let above = Process::read(own.parent().unwrap()).unwrap();
+    let shells = vec![program(p[0], "sh", 0.0, 1), program(above, "sh", 0.0, 1)];
+    let worker = vec![program(p[1], "worker", 1.0, 5)];
+    show(
+        &mut app,
+        vec![group(1, "host", false, shells), group(3, "w", true, worker)],
+    );
+    for (process, reason) in [(p[1], "slc task stop"), (above, "This window runs in sh")] {
+        app.resources.selected = Some(Item::Program(process));
+        let refused = app.ask_to_end().unwrap_err();
+        assert!(refused.contains(reason), "{refused}");
+        assert!(!app.overlay.is_open());
+    }
     finish(children);
 }
 
@@ -204,7 +220,7 @@ fn a_shortage_marks_the_status_bar_until_it_is_dismissed() {
             free,
             total: 100 << 30,
         };
-        [Some(Short { space, place: None }), None]
+        [Some(Short::memory(space)), None]
     };
     assert!(!AlertJob::apply(low(50 << 30), &mut app));
     assert!(AlertJob::apply(low(1 << 30), &mut app));
