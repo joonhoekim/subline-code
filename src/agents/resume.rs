@@ -2,7 +2,12 @@
 //! continues it. A report names a command line and a record's path. Neither
 //! runs: they only select a known agent and the number to give it.
 use super::catalog::{Agent, ID, conversation_id};
-use crate::{projects::Tree, sessions::Session, workspace::Record};
+use crate::{
+    before::{self, Entry, Key, Once},
+    projects::Tree,
+    sessions::Session,
+    workspace::Record,
+};
 use std::path::Path;
 use subline_terminal_proto::Agent as Report;
 
@@ -92,6 +97,13 @@ pub fn alive(sessions: &[Session], wanted: &Conversation) -> Option<u64> {
         .map(|s| s.id)
 }
 
+/// Whether a session can still have the conversation it was started with. It
+/// cannot once its agent is gone or reports another one.
+pub fn may_have(session: &Session, wanted: &Conversation) -> bool {
+    let now = session.agents.first().and_then(reported);
+    session.agent_program.is_some() && now.is_none_or(|now| now == *wanted)
+}
+
 /// The agent whose own command this is. A user's entry can start the program
 /// of a known agent by another path or with other options.
 pub fn agent<'a>(agents: &'a [Agent], program: &str) -> Option<&'a Agent> {
@@ -124,9 +136,10 @@ impl Record {
     }
 }
 
-/// Start the agent again in the conversation's folder. Reads the disk, so
-/// call it away from the input thread.
-pub fn start(record: &Record, tree: &Tree) -> Result<u64, String> {
+/// Start the agent again in the conversation's folder, or find the session that
+/// has the conversation already. Reads the disk, so call it away from the input
+/// thread.
+pub fn start(record: &Record, tree: &Tree, rows: &[Session]) -> Result<u64, String> {
     let wanted = record
         .conversation()
         .ok_or("The report does not say which conversation this was")?;
@@ -139,7 +152,25 @@ pub fn start(record: &Record, tree: &Tree) -> Result<u64, String> {
             folder.display()
         ));
     }
-    super::launcher::start(agent, &tree.project, folder, command)
+    let entry = Entry {
+        key: Key {
+            daemon: String::new(),
+            id: 0,
+        },
+        identity: None,
+        name: agent.id.clone(),
+        project: tree.project.clone(),
+        root: tree.root.clone(),
+        dir: Some(folder.to_owned()),
+        agent: Some(wanted.program),
+        conversation: Some(wanted.id),
+        seen: before::now(),
+        gone: None,
+    };
+    let start = || super::launcher::start(agent, &tree.project, folder, command);
+    match before::once(&entry, rows, start)? {
+        Once::Started(id) | Once::Runs(id) => Ok(id),
+    }
 }
 
 #[cfg(test)]

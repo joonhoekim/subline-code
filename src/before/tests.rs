@@ -435,3 +435,30 @@ fn a_folder_that_is_not_utf8_does_not_stop_the_others_from_being_noted() {
     let text = serde_json::to_string(&job.to_save()).unwrap();
     assert!(text.contains("plain"));
 }
+
+#[test]
+fn a_conversation_that_was_just_resumed_does_not_start_twice() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path().join("state");
+    let mut wanted = entry("", 0);
+    wanted.agent = Some("claude".into());
+    wanted.conversation = Some("c-1".into());
+    let start = |rows: &[Session], alive: &[u64], id: u64| {
+        let alive: Vec<_> = alive.iter().map(|&id| (id, None)).collect();
+        let running = || Ok(Some(("a".to_owned(), alive.clone())));
+        store::once_in(&state, &wanted, rows, running, || Ok(id)).unwrap()
+    };
+    assert_eq!(start(&[], &[], 5), Once::Started(5));
+    // No window lists the session yet, and then it has not reported.
+    assert_eq!(start(&[], &[5], 6), Once::Runs(5));
+    let mut row = session_row(5, None, Path::new("/p"));
+    row.agent_program = Some("claude".into());
+    assert_eq!(start(&[row.clone()], &[5], 6), Once::Runs(5));
+    // It went on to another conversation.
+    row.agents = vec![report("claude --resume c-2")];
+    assert_eq!(start(&[row], &[5], 6), Once::Started(6));
+    // It ended.
+    assert_eq!(start(&[], &[], 7), Once::Started(7));
+    let failed = store::once_in(&state, &wanted, &[], || Ok(None), || Err("no".into()));
+    assert_eq!(failed.unwrap_err(), "no");
+}

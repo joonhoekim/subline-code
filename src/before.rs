@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use store::{claim, dismiss, forget_screens, put_back, reopened, screen};
+pub use store::{claim, dismiss, forget_screens, once, put_back, reopened, screen};
 
 pub const SCREENS: Setting = Setting {
     key: "keep_last_screens",
@@ -28,6 +28,8 @@ pub const SCREENS: Setting = Setting {
     kind: Kind::Switch,
     default: 0,
 };
+
+const OPEN: &str = "This conversation is open already";
 
 /// Which session it was. A new daemon counts from one again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,7 +112,7 @@ impl Entry {
         let (agent, command, note) = if let Some(wanted) = self.wanted() {
             // Two agents on one conversation would overwrite each other.
             if resume::alive(running, &wanted).is_some() {
-                return Err("This conversation is open already".into());
+                return Err(OPEN.into());
             }
             let (agent, command) = resume::command(agents, &wanted)?;
             let note = launcher::shown(&command);
@@ -135,8 +137,23 @@ impl Entry {
             command: self.plan(agents, running)?.command,
             vars: &crate::project_settings::environment(&self.project),
         };
-        sessions::start(self.folder(), start).map_err(|e| e.to_string())
+        let start = || sessions::start(self.folder(), start).map_err(|e| e.to_string());
+        if self.conversation.is_none() {
+            return start();
+        }
+        match once(self, running, start)? {
+            Once::Started(id) => Ok(id),
+            Once::Runs(_) => Err(OPEN.into()),
+        }
     }
+}
+
+/// What became of a conversation that was to start.
+#[derive(Debug, PartialEq)]
+pub enum Once {
+    Started(u64),
+    /// It is open in this session.
+    Runs(u64),
 }
 
 #[derive(Debug)]

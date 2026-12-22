@@ -100,6 +100,11 @@ fn live() -> io::Result<Option<Live>> {
     }))
 }
 
+/// The daemon and its sessions, as [`super::store::once_in`] needs them.
+pub(super) fn running() -> io::Result<super::store::Running> {
+    Ok(live()?.map(|l| (l.daemon, l.alive)))
+}
+
 fn last_rows(socket: &mut Stream, id: u64) -> io::Result<Option<String>> {
     let act = Act::Peek {
         offset: 0,

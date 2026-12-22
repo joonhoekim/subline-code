@@ -1,8 +1,10 @@
 //! The private files behind the list. Several windows share them, so each
 //! change happens under the lock of their directory.
-use super::{Entry, Key, Spot};
+use super::{Entry, Key, Once, Spot};
 use crate::{
+    agents::resume,
     layout_store::Place,
+    sessions::Session,
     state_file::{Directory, StateFile},
 };
 use serde::{Deserialize, Serialize};
@@ -150,6 +152,27 @@ impl Contents {
         }
     }
 
+    /// The session that has the conversation of `entry`. An agent reports it
+    /// only after a while, so what was noted at its start counts until then.
+    fn running(
+        &self,
+        entry: &Entry,
+        alive: &[(u64, Option<String>)],
+        rows: &[Session],
+    ) -> Option<u64> {
+        let wanted = entry.wanted()?;
+        let has = |e: &&Entry| {
+            e.gone.is_none()
+                && e.wanted().as_ref() == Some(&wanted)
+                && alive.iter().any(|(id, _)| *id == e.key.id)
+                && rows
+                    .iter()
+                    .find(|s| s.id == e.key.id)
+                    .is_none_or(|s| resume::may_have(s, &wanted))
+        };
+        self.open.iter().find(has).map(|e| e.key.id)
+    }
+
     /// Sessions that were just opened again, with their new keys.
     pub fn reopened(&mut self, daemon: &str, opened: &[(Entry, u64)]) {
         if self.daemon != daemon {
@@ -233,6 +256,62 @@ pub(super) fn claim_in(state: &Path, keys: &[Key]) -> io::Result<Vec<Entry>> {
 /// list open gets none of them.
 pub fn claim(keys: &[Key]) -> Result<Vec<Entry>, String> {
     claim_in(&state()?, keys).map_err(failed)
+}
+
+pub(super) type Running = Option<(String, Vec<(u64, Option<String>)>)>;
+
+/// Start the conversation of `entry`, or say which session has it already.
+/// Two agents on one conversation would overwrite each other, so windows wait
+/// for each other here.
+pub(super) fn once_in(
+    state: &Path,
+    entry: &Entry,
+    rows: &[Session],
+    running: impl Fn() -> io::Result<Running>,
+    start: impl FnOnce() -> Result<u64, String>,
+) -> Result<Once, String> {
+    let mut result = None;
+    let saved = change(state, |all| {
+        let look = |all: &mut Contents| {
+            let (daemon, alive) = running().ok()??;
+            all.update(Seen {
+                daemon: Some(daemon),
+                alive: alive.clone(),
+                here: vec![],
+                closed: HashSet::new(),
+                places: vec![],
+                now: super::now(),
+            });
+            Some(alive)
+        };
+        let alive = look(all).unwrap_or_default();
+        if let Some(id) = all.running(entry, &alive, rows) {
+            result = Some(Ok(Once::Runs(id)));
+            return;
+        }
+        let started = start();
+        if let Ok(id) = started
+            && look(all).is_some()
+        {
+            let daemon = all.daemon.clone();
+            all.reopened(&daemon, &[(entry.clone(), id)]);
+        }
+        result = Some(started.map(Once::Started));
+    });
+    // The session runs even when the note could not be written.
+    result.unwrap_or_else(|| Err(saved.map_or_else(failed, |()| "Nothing started".into())))
+}
+
+pub fn once(
+    entry: &Entry,
+    rows: &[Session],
+    start: impl FnOnce() -> Result<u64, String>,
+) -> Result<Once, String> {
+    // Sessions on another machine are not noted.
+    if subline_terminal_proto::remote::host().is_some() {
+        return start().map(Once::Started);
+    }
+    once_in(&state()?, entry, rows, super::job::running, start)
 }
 
 /// Note what opened, so that another reboot offers the same conversations.

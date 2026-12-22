@@ -131,6 +131,8 @@ The daemon keeps no record of its sessions on disk, and slc does not ask it to. 
 
 A session that ends while its daemon goes on is not offered. A shutdown can end the sessions a moment before the daemon, so one that was killed by a signal counts as open for another 30 seconds. An exit with a code below 128 counts as closed at once. Opening takes the entries off the list under the lock first, so two windows cannot start the same conversation twice. Entries that fail to start are put back.
 
+Resuming a conversation goes through the same file. An agent reports its conversation only some seconds after its start, so a window that looked at the reports alone could start it twice. The start happens under the lock and is noted with its session. Whoever comes next finds that session, until its agent ends or reports another conversation.
+
 ## Coordination across restarts
 
 Stopping a run revokes access while its command can continue to edit files. Ending the sessions as well is a separate flag, because a stop is also how a lead asks for corrections while it reads what the worker left on its screen. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.

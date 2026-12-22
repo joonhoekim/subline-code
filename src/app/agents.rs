@@ -125,7 +125,8 @@ impl App {
         }
         let tree = self.current().tree.clone();
         let shown = format!("{} {}", wanted.program, wanted.id);
-        self.start_session(shown, move || resume::start(&record, &tree));
+        let rows = self.reports.clone();
+        self.start_session(shown, move || resume::start(&record, &tree, &rows));
         Ok(())
     }
 
