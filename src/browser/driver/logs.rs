@@ -6,6 +6,7 @@ use std::{collections::VecDeque, time::Instant};
 
 const MESSAGES: usize = 1000;
 const REQUESTS: usize = 1000;
+const EARLY: usize = 100;
 const TEXT: usize = 4000;
 const HEADERS: usize = 64 << 10;
 const POST: usize = 64 << 10;
@@ -44,10 +45,21 @@ pub(super) struct Request {
     exact: (bool, bool),
 }
 
+/// The headers of a request or its response as they were on the network. They come from
+/// another process of the browser, now and then before the request they belong to.
+struct Exact {
+    tab: String,
+    id: String,
+    sent: bool,
+    headers: Map<String, Value>,
+}
+
 pub(super) struct Logs {
     begun: Instant,
     messages: VecDeque<Message>,
     requests: VecDeque<Request>,
+    /// Headers whose request has not come yet.
+    early: VecDeque<Exact>,
     message: u64,
     request: u64,
 }
@@ -236,6 +248,26 @@ impl Request {
         self.failure.is_some() || self.status >= 400
     }
 
+    /// Whether these are headers of this request that it does not have yet.
+    fn lacks(&self, exact: &Exact) -> bool {
+        let has = if exact.sent {
+            self.exact.0
+        } else {
+            self.exact.1
+        };
+        !has && self.tab == exact.tab && self.id == exact.id
+    }
+
+    fn take(&mut self, exact: Exact) {
+        if exact.sent {
+            self.exact.0 = true;
+            self.sent = exact.headers;
+        } else {
+            self.exact.1 = true;
+            self.received = exact.headers;
+        }
+    }
+
     fn response(&mut self, response: &Value) {
         self.status = response["status"].as_u64().unwrap_or_default();
         self.mime = text(&response["mimeType"]);
@@ -316,6 +348,7 @@ impl Logs {
             begun: Instant::now(),
             messages: VecDeque::new(),
             requests: VecDeque::new(),
+            early: VecDeque::new(),
             message: 0,
             request: 0,
         }
@@ -416,6 +449,7 @@ impl Logs {
                     self.requests.pop_front();
                 }
                 self.request += 1;
+                let number = self.request;
                 let post = request["postData"].as_str().filter(|s| s.len() <= POST);
                 self.requests.push_back(Request {
                     number: self.request,
@@ -439,21 +473,23 @@ impl Logs {
                     post_missing: post.is_none() && request["hasPostData"] == true,
                     exact: (false, false),
                 });
+                self.settle(number);
             }
             "Network.requestWillBeSentExtraInfo" | "Network.responseReceivedExtraInfo" => {
-                let sent = method.starts_with("Network.requestWill");
+                let early = Exact {
+                    tab: tab.to_owned(),
+                    id: text(&p["requestId"]),
+                    sent: method.starts_with("Network.requestWill"),
+                    headers: headers(&p["headers"]),
+                };
                 // Redirects share an ID. Their headers arrive in the same order.
-                if let Some(r) = self.requests.iter_mut().find(|r| {
-                    r.tab == tab
-                        && p["requestId"] == r.id.as_str()
-                        && !(if sent { r.exact.0 } else { r.exact.1 })
-                }) {
-                    if sent {
-                        r.exact.0 = true;
-                        r.sent = headers(&p["headers"]);
-                    } else {
-                        r.exact.1 = true;
-                        r.received = headers(&p["headers"]);
+                match self.requests.iter_mut().find(|r| r.lacks(&early)) {
+                    Some(r) => r.take(early),
+                    None => {
+                        if self.early.len() >= EARLY {
+                            self.early.pop_front();
+                        }
+                        self.early.push_back(early);
                     }
                 }
             }
@@ -551,6 +587,16 @@ impl Logs {
         }
     }
 
+    /// Gives a new request the headers that came before it.
+    fn settle(&mut self, number: u64) {
+        let Some(r) = self.requests.iter_mut().find(|r| r.number == number) else {
+            return;
+        };
+        while let Some(at) = self.early.iter().position(|e| r.lacks(e)) {
+            r.take(self.early.remove(at).unwrap());
+        }
+    }
+
     pub(super) fn request(&self, number: u64) -> Option<&Request> {
         self.requests.iter().find(|r| r.number == number)
     }
@@ -581,6 +627,7 @@ impl Logs {
 
     pub(super) fn clear_network(&mut self, tab: &str) {
         self.requests.retain(|r| r.tab != tab);
+        self.early.retain(|e| e.tab != tab);
     }
 }
 
@@ -652,6 +699,28 @@ mod tests {
         assert!(!second.details(false).contains("secret"));
         assert!(second.details(true).contains("a=secret"));
         assert!(logs.network("other", false, 0, 10).lines.is_empty());
+    }
+
+    #[test]
+    fn headers_that_come_before_their_request_are_kept_for_it() {
+        let mut logs = Logs::new();
+        let mut event = |name: &str, params: Value| logs.event("t", "s", name, &params);
+        let extra = |v| json!({"requestId": "1", "headers": {"x": v}});
+        event("Network.requestWillBeSentExtraInfo", extra("sent one"));
+        event("Network.responseReceivedExtraInfo", extra("one"));
+        event("Network.responseReceivedExtraInfo", extra("two"));
+        let request =
+            |url: &str| json!({"requestId": "1", "request": {"method": "GET", "url": url}});
+        event("Network.requestWillBeSent", request("http://a/"));
+        let mut next = request("http://b/");
+        next["redirectResponse"] = json!({"status": 302, "headers": {}});
+        event("Network.requestWillBeSent", next);
+        let end = json!({"requestId": "1", "response": {"status": 200, "headers": {}}});
+        event("Network.responseReceived", end);
+        let first = logs.request(1).unwrap().details(false);
+        assert!(first.contains("x: sent one") && first.contains("x: one"));
+        assert!(logs.request(2).unwrap().details(false).contains("x: two"));
+        assert!(logs.early.is_empty());
     }
 
     #[test]
