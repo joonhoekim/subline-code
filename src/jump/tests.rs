@@ -193,3 +193,16 @@ fn linked_issues_and_the_pull_request_of_a_worktree_are_offered() {
     key(&mut app, Key::Enter);
     assert_eq!(app.current().page(), Some(&Page::Issue(12)));
 }
+
+#[test]
+fn the_key_shows_the_list_over_a_focused_terminal() {
+    let (_dir, mut app) = window(&["one"]);
+    let root = app.roots[0].clone();
+    app.update(Ok(vec![session_row(7, None, &root)]));
+    app.current_mut().open(Page::Terminal(7));
+    app.attached = true;
+    assert!(!app.redraw_after_input(), "typing redraws with the session");
+    app.handle(Event::Key(Key::F(12).into())).unwrap();
+    assert!(app.overlay.is::<Dialog>() && app.attached);
+    assert!(app.redraw_after_input());
+}

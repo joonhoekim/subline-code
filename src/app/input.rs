@@ -15,6 +15,12 @@ impl App {
                     || matches!(e, Event::Resize(..) | Event::Mouse(_)))
     }
 
+    /// A focused terminal redraws when its session does. A dialog opened from
+    /// there has nothing else that shows it.
+    pub fn redraw_after_input(&self) -> bool {
+        !self.attached || self.overlay.is_open()
+    }
+
     pub fn handle(&mut self, e: Event) -> Result<bool, String> {
         self.feedback.handle(&self.layout, &e);
         if matches!(e, Event::Resize(..) | Event::Key(_)) {

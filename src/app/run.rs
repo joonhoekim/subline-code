@@ -110,7 +110,7 @@ pub fn run(
                     app.error = Some(clean(&err));
                     dirty = true
                 }
-                _ => dirty |= !app.attached && !motion,
+                _ => dirty |= app.redraw_after_input() && !motion,
             }
         }
     }
