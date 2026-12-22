@@ -1,6 +1,6 @@
 use super::{
     About, Action, Answer, DEADLINE, Owned, PLACE, Reply, Request, Start, Wait,
-    driver::{Browser, Report, quote},
+    driver::{Browser, Report},
     receive, reply, send, socket_dir,
     users::Users,
 };
@@ -359,7 +359,7 @@ impl Owner {
             }
             Action::Travel(by) => said(tab.travel(by)?),
             Action::Tabs => {
-                tab.listen()?;
+                tab.titles();
                 said(tab.tabs())
             }
             Action::Tab(number) => said(tab.switch(number)?),
@@ -517,10 +517,9 @@ pub(crate) fn serve() -> Result<()> {
         }
     };
     // A redirect can change the origin before the first worker action.
-    let (url, title) = owner.tab.address()?;
     let place = match owner.start.owned {
-        Owned::Run { .. } => tab_origin(&url)?,
-        Owned::Worktree { .. } => format!("{} {}", quote(&url), quote(&title)),
+        Owned::Run { .. } => tab_origin(&owner.tab.summary().0)?,
+        Owned::Worktree { .. } => owner.tab.place(true)?,
     };
     send(io::stdout().lock(), &Reply::Ok(said(place)))?;
     ensure!(receive::<bool>(io::stdin().lock(), 16)?, "launch cancelled");

@@ -464,13 +464,8 @@ impl Browser {
             }
             return Ok(said);
         };
-        if let Some(open) = &tab.dialog {
-            said += &format!(
-                "\nThe page asks with a dialog: {} {}. Answer with slc browser dialog accept [TEXT] or slc browser dialog dismiss.",
-                open.kind,
-                quote(&open.message)
-            );
-            return Ok(said);
+        if let Some(held) = self.held() {
+            return Ok(said + "\n" + &held);
         }
         let new = tab.loader != before.loader;
         let target = tab.target.clone();
@@ -1271,7 +1266,17 @@ impl Browser {
         self.place(loaded)
     }
 
-    fn place(&mut self, loaded: bool) -> Result<String> {
+    /// Where the tab is after a move. A page that asks at once has arrived too.
+    pub(in crate::browser) fn place(&mut self, loaded: bool) -> Result<String> {
+        self.listen()?;
+        if let Some(held) = self.held().filter(|_| {
+            self.tab()
+                .is_ok_and(|t| t.dialog.as_ref().is_some_and(|d| d.kind != "beforeunload"))
+        }) {
+            let url = self.tab()?.url.clone();
+            super::browser_origin(&url, self.local_only)?;
+            return Ok(format!("{}\n{held}", quote(&url)));
+        }
         let (url, title) = self.current(Instant::now() + ACTION)?;
         Ok(format!(
             "{} {}{}",
@@ -1320,7 +1325,6 @@ impl Browser {
             ensure!(Instant::now() < deadline, "the page did not answer");
             self.pause(Duration::from_millis(25))?;
         }
-        self.ready()?;
         let loaded = self.settle(deadline)?;
         self.place(loaded)
     }

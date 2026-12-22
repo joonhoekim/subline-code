@@ -60,6 +60,15 @@ fn ready(pipe: &impl AsRawFd, events: libc::c_short, deadline: Instant) -> Resul
     }
 }
 
+fn late(session: Option<&str>, method: &str) -> String {
+    if session.is_none() {
+        return format!("browser timed out in {method}");
+    }
+    format!(
+        "the page did not answer in time ({method}). A script may keep it busy, and it can still act on what it was sent. Go on with slc browser tab new URL, or end the browser with slc browser close"
+    )
+}
+
 impl AsRawFd for Pipe {
     fn as_raw_fd(&self) -> RawFd {
         self.reader.get_ref().as_raw_fd()
@@ -171,7 +180,7 @@ impl Pipe {
                 return Err(DialogOpen.into());
             }
             let Some(mut message) = self.read(deadline)? else {
-                bail!("browser timed out in {method}");
+                bail!(late(session, method));
             };
             // Chrome can omit sessionId when the original tab has closed.
             if message["id"] == id {
@@ -182,7 +191,7 @@ impl Pipe {
                 return Ok(message["result"].take());
             }
             self.event(message, state)?;
-            ensure!(Instant::now() < deadline, "browser timed out in {method}");
+            ensure!(Instant::now() < deadline, late(session, method));
         }
     }
 

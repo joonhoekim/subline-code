@@ -185,18 +185,16 @@ impl Browser {
             json!({"discover": true}),
             deadline,
         )?;
-        if headless {
-            // Without a window nobody sees where a download went.
-            browser.whole(
-                "Browser.setDownloadBehavior",
-                json!({"behavior": "deny", "eventsEnabled": true}),
-                deadline,
-            )?;
-        }
+        // A page must not leave files in the user's own download folder.
+        browser.whole(
+            "Browser.setDownloadBehavior",
+            json!({"behavior": "deny", "eventsEnabled": true}),
+            deadline,
+        )?;
         browser.target = browser.create(deadline)?;
         // A first start can be slow, for example to index fonts. The page has its own time.
         browser.arrive(url, Instant::now() + LOAD)?;
-        browser.url()?;
+        browser.place(true)?;
         Ok(browser)
     }
 
@@ -386,12 +384,39 @@ impl Browser {
         Ok(self.current(Instant::now() + ACTION)?.0)
     }
 
-    pub(super) fn address(&mut self) -> Result<(String, String)> {
-        self.current(Instant::now() + ACTION)
+    /// The dialog that holds the page and how to answer it.
+    fn held(&self) -> Option<String> {
+        let open = self.tab().ok()?.dialog.as_ref()?;
+        Some(format!(
+            "The page asks with a dialog: {} {}. Answer with slc browser dialog accept [TEXT] or slc browser dialog dismiss.",
+            open.kind,
+            quote(&open.message)
+        ))
+    }
+
+    /// The title an event brings is often still the address. Chrome knows the
+    /// later one without asking the page, which may be busy.
+    pub(super) fn titles(&mut self) {
+        let soon = Instant::now() + Duration::from_secs(1);
+        let Ok(all) = self.whole("Target.getTargets", json!({}), soon) else {
+            return;
+        };
+        for info in all["targetInfos"].as_array().into_iter().flatten() {
+            if let Some(title) = info["title"].as_str()
+                && let Some(tab) = self
+                    .state
+                    .tabs
+                    .iter_mut()
+                    .find(|t| info["targetId"] == t.target.as_str())
+            {
+                tab.title = title.to_owned();
+            }
+        }
     }
 
     /// What is known without asking the page, for a list.
-    pub(super) fn summary(&self) -> (String, String, usize) {
+    pub(super) fn summary(&mut self) -> (String, String, usize) {
+        self.titles();
         let (url, title) = self
             .tab()
             .map(|t| (t.url.clone(), t.title.clone()))
@@ -502,10 +527,8 @@ impl Browser {
         let shown = quote(url);
         let page = match self.page("Page.navigate", json!({"url": url}), deadline) {
             Ok(page) => page,
-            Err(e) if e.is::<DialogOpen>() => {
-                self.ready()?;
-                return Err(e);
-            }
+            // The old page asks whether to leave it, or the new one asks at once.
+            Err(e) if e.is::<DialogOpen>() => return Ok(true),
             Err(_) if Instant::now() >= deadline => {
                 bail!("{shown} did not answer within {} seconds", LOAD.as_secs())
             }
@@ -517,6 +540,10 @@ impl Browser {
                 && reason[5..]
                     .bytes()
                     .all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit());
+            ensure!(
+                reason != "net::ERR_ABORTED",
+                "{shown} gave no page. It may be a download, which is blocked. See slc browser console and network"
+            );
             bail!(
                 "could not open {shown}: {}",
                 if known {

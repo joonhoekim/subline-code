@@ -155,6 +155,10 @@ struct About {
 }
 
 impl Answer {
+    fn windowless(&self) -> bool {
+        self.about.as_ref().is_some_and(|a| a.headless)
+    }
+
     pub(crate) fn bytes(&self) -> Result<Vec<u8>> {
         Ok(STANDARD.decode(self.data.as_deref().context("missing browser data")?)?)
     }
@@ -385,7 +389,7 @@ impl Client {
             };
             match result {
                 Ok(mut answer) => {
-                    if running && window {
+                    if running && window && self.send(Action::Describe)?.windowless() {
                         answer.said +=
                             "\nThis browser already ran. For a window, close it and open again";
                     }

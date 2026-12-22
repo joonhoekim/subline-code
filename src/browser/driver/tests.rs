@@ -764,3 +764,49 @@ fn waits_and_failed_pages_explain_themselves() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Chrome or Chromium with sandbox support"]
+fn a_page_that_asks_or_hangs_can_be_left() -> Result<()> {
+    let site = Site::start(&[
+        (
+            "/",
+            "<title>First</title><script>alert('hello')</script><p>after",
+        ),
+        (
+            "/busy",
+            "<title>Busy</title><button onclick='for(;;);'>Spin</button>",
+        ),
+        (
+            "/file",
+            "HTTP/1.1 200 OK\nContent-Type: application/x-sh\nContent-Disposition: attachment\nContent-Length: 2\nConnection: close\n\nls",
+        ),
+    ]);
+    // The first page of a browser may ask before anything else can happen.
+    let mut tab = site.open("/");
+    let said = tab.place(true)?;
+    assert!(
+        said.contains("alert \"hello\"") && said.contains("dialog accept"),
+        "{said}"
+    );
+    tab.dialog(Some((true, None)))?;
+    assert_eq!(tab.look(&Look::Title)?.page.unwrap(), "First");
+    let said = tab.open(&site.url("/"))?;
+    assert!(said.contains("alert \"hello\""), "{said}");
+    tab.dialog(Some((true, None)))?;
+    let file = failure(tab.open(&site.url("/file")));
+    assert!(file.contains("may be a download"), "{file}");
+
+    tab.open(&site.url("/busy"))?;
+    let stuck = failure(tab.click("button", "left", 1));
+    assert!(stuck.contains("slc browser tab new URL"), "{stuck}");
+    assert!(tab.new_tab(&site.url("/"))?.contains("alert"));
+    tab.dialog(Some((true, None)))?;
+    tab.titles();
+    let tabs = tab.tabs();
+    assert!(
+        tabs.contains("\"Busy\"") && tabs.contains("\"First\""),
+        "{tabs}"
+    );
+    Ok(())
+}
