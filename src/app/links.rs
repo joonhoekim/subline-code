@@ -216,6 +216,7 @@ impl App {
             home: std::env::var_os("HOME").map(PathBuf::from),
             bases,
             spaced: true,
+            ..Ground::default()
         };
         let (send, answer) = mpsc::sync_channel(1);
         let looks = self.links.looks.clone();
