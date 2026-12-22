@@ -31,7 +31,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
-    usage: "slc conversations search [--all-projects] [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
+    usage: "slc conversations search [--all-projects] [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--all-projects] [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
     notes: "conversations finds words in the conversations agents had on this machine and counts their tokens. See slc conversations --help.",
     own_help: true,
     claims: |args| args[0] == "conversations",
@@ -53,18 +53,17 @@ search  Messages of the user or an agent that have all of the words, newest firs
         lists conversations. Each match names the record and the place in it.
 read    Print the messages of a record that search named, with the tools between
         them as one line each. It starts at a place, or shows the last turns.
-tokens  Tokens and their cost by list prices, by day unless told otherwise. A
+tokens  Tokens and their cost by list prices, by day unless told otherwise, in the
+        conversations of the project it runs in. A
         request that several records repeat counts once. A model without a price is
         named and adds nothing to the cost.
 prices  Print the prices as JSON, in dollars for a million tokens. Entries in
         slc/prices.json of the configuration folder replace those of the same model.
 clear   Delete the index. The next search builds it again from the records.
 
-Option for search:
-  --all-projects  Look through the conversations of every project
 Options for search and tokens:
-  --project DIR   Only conversations in this checkout and its worktrees. Without
-                  it tokens counts every project.
+  --all-projects  The conversations of every project
+  --project DIR   Those in this checkout and its worktrees
   --agent AGENT   claude, codex, gemini or opencode
   --since WHEN    From a day such as 2026-12-01, or for the last days such as 7d
   --until DAY     Up to and including a day
@@ -100,13 +99,14 @@ fn run(args: &[OsString]) -> Result<()> {
         return read(options, rest);
     }
     let everywhere = options.flag("--all-projects");
+    let scoped = matches!(&*command, "search" | "tokens");
     let mut filter = filter(&mut options)?;
     ensure!(
-        !everywhere || command == "search" && filter.project.is_none(),
-        "--all-projects is for search, without --project"
+        !everywhere || scoped && filter.project.is_none(),
+        "--all-projects is for search and tokens, without --project"
     );
-    if command == "search" && !everywhere && filter.project.is_none() {
-        // What was said about other work is not for every agent that searches.
+    if scoped && !everywhere && filter.project.is_none() {
+        // What was said and done elsewhere is not for every agent that asks.
         let here = std::env::current_dir().context("Cannot tell which project this is")?;
         filter.project = Some(query::project(&here));
     }
@@ -412,7 +412,8 @@ fn tokens(by: By, filter: &Filter, json: bool) -> Result<()> {
                 row
             })
             .collect();
-        let all = json!({"by": by.name().to_lowercase(), "rows": rows, "total": one(&sum),
+        let project = filter.project.as_ref().map(|p| p.to_string_lossy());
+        let all = json!({"project": project, "by": by.name().to_lowercase(), "rows": rows, "total": one(&sum),
             "prices_dated": prices.dated, "own_prices_dated": prices.own, "models_without_price": without});
         return print(&(serde_json::to_string_pretty(&all)? + "\n"));
     }
@@ -442,6 +443,10 @@ fn tokens(by: By, filter: &Filter, json: bool) -> Result<()> {
     text += &prices.about();
     if !without.is_empty() {
         text += &format!(". No price for {}", without.join(", "));
+    }
+    if let Some(project) = &filter.project {
+        let project = crate::sessions::clean(&project.to_string_lossy());
+        text += &format!("\nIn {project}. --all-projects counts everywhere");
     }
     print(&(text + "\n"))
 }

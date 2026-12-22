@@ -46,7 +46,8 @@ See slc project settings list.
 
 A setup command runs in its own session, and so does the program. Both are
 named on standard error. By default the program waits for the setup command.
-For a pull request from a fork the setup command is left out.";
+For a pull request from a fork the ignored files and the setup command are
+left out, also with --copy-all. See slc worktree setup.";
 
 /// What the command line decides ahead of the questions.
 #[derive(Default)]

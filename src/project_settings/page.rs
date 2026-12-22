@@ -388,7 +388,7 @@ impl Overlay for Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{App, Duration, Instant, draw, fs, git, key};
+    use crate::testing::{App, Duration, Instant, draw, fs, git, key, screen};
     use std::os::unix::fs::PermissionsExt;
 
     fn settle(app: &mut App) {
@@ -499,5 +499,24 @@ mod tests {
         }
         key(&mut app, Key::Esc);
         assert!(!app.overlay.is_open());
+    }
+
+    #[test]
+    fn names_and_values_stay_apart_in_the_smallest_window() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().canonicalize().unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        let shared = "[env]\nAN_UNUSUALLY_LONG_VARIABLE = \"value\"\n";
+        fs::write(repo.join(SHARED), shared).unwrap();
+        let mut app = App::new(vec![repo.clone()]).unwrap();
+        app.stores = Stores::at(&repo);
+        app.overlay.open(Page::new(&repo, app.stores.clone()));
+        settle(&mut app);
+        let text = screen(&mut app, 44, 24).join("\n");
+        for key in KEYS.iter().filter(|key| key.name != "env") {
+            let whole = format!(" {} ", key.label);
+            assert!(text.contains(&whole), "{whole}\n{text}");
+        }
+        assert!(text.contains("$AN_UNUSUALLY_LO… value"), "{text}");
     }
 }

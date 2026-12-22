@@ -1,6 +1,6 @@
 //! Explicit local snapshots. Project and worktree paths are opaque Unix paths.
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
@@ -82,7 +82,8 @@ fn lookup(db: &Connection, project: &Path, id: i64) -> Result<Entry> {
         params![project.as_os_str().as_bytes(), id],
         entry,
     )
-    .context("artifact unavailable in this project")
+    .optional()?
+    .with_context(|| format!("no artifact {id} in this project, see slc artifact list"))
 }
 
 impl Library {

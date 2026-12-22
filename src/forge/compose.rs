@@ -13,7 +13,7 @@ use crate::{
     sessions::{clean, reorders},
     theme, tree,
     ui::{self, ClearOverlay, Layout, cut, inset, row, strip},
-    widgets::TextField,
+    widgets::{Ask, TextField},
 };
 use crossterm::event::{Event, KeyCode as Key, KeyModifiers as Mod, MouseButton, MouseEventKind};
 use ratatui::{
@@ -24,6 +24,7 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
@@ -180,7 +181,54 @@ impl Composer {
         })
     }
 
+    /// Hand the dialog to a question that can bring it back.
+    fn take(&mut self) -> Self {
+        Self {
+            what: mem::replace(&mut self.what, What::Comment),
+            place: self.place.clone(),
+            client: self.client.clone(),
+            subject: mem::take(&mut self.subject),
+            heading: mem::take(&mut self.heading),
+            notes: mem::take(&mut self.notes),
+            name: mem::take(&mut self.name),
+            blank: mem::take(&mut self.blank),
+            title: mem::take(&mut self.title),
+            base: mem::take(&mut self.base),
+            draft: self.draft,
+            body: mem::take(&mut self.body),
+            focus: self.focus,
+            error: None,
+        }
+    }
+
+    /// Lines that act on GitLab are named first, as the text alone does not
+    /// say what they do.
     fn send(&mut self, app: &mut App) -> Flow {
+        let kind = self.client.repo.kind;
+        let actions = self.act().map(|act| act.quick_actions(kind));
+        let Some(actions) = actions.ok().filter(|a| !a.is_empty()) else {
+            return self.deliver(app);
+        };
+        // The question may be the last thing this window shows.
+        app.error = self.keep(app).err();
+        let mut form = self.take();
+        Flow::then(move |app| {
+            let title = "Let these lines act on GitLab?";
+            let note = "They are carried out, not shown as text.";
+            let lines = actions.iter().map(|line| clean(line)).collect();
+            let choices = vec![('s', "Send")];
+            app.overlay
+                .open(Ask::new(title, note, lines, choices, move |app, choice| {
+                    if choice.is_none() || matches!(form.deliver(app), Flow::Stay) {
+                        app.overlay.open(form);
+                    }
+                    Ok(true)
+                }));
+            Ok(true)
+        })
+    }
+
+    fn deliver(&mut self, app: &mut App) -> Flow {
         let sent = self.act().and_then(|act| {
             let requests = &mut app.forge.requests;
             requests.free(&self.place)?;

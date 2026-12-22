@@ -8,6 +8,9 @@ use crate::{
 };
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
 
+pub const MISSING: &str = "No setup command. Add one with P";
+pub const UNAPPROVED: &str = "The setup command waits for your approval. Read it with P";
+
 /// What the session does once the command succeeded.
 #[derive(Clone, Debug, PartialEq)]
 pub enum After {

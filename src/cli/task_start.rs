@@ -79,7 +79,7 @@ fn create(task: i64, from: &Path, wanted: Wanted) -> Result<Place> {
     eprintln!("slc: Created {root}");
     Ok(Place {
         root: created.path,
-        setup: created.held,
+        setup: created.held_setup,
     })
 }
 

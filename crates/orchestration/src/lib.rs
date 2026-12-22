@@ -155,7 +155,7 @@ impl Start<'_> {
                 |r| r.get::<_, String>(0),
             )
             .optional()?
-            .context("unknown task")?;
+            .with_context(|| format!("unknown task T{task}"))?;
         ensure!(
             matches!(state.as_str(), "pending" | "stopped"),
             "task is {state}, cannot start another run"
@@ -523,7 +523,7 @@ impl Store {
                 |r| r.get::<_, Option<String>>(0),
             )
             .optional()?
-            .context("unknown question for this run")?;
+            .with_context(|| format!("unknown question Q{q} for this run"))?;
         tx.commit()?;
         Ok(answer)
     }

@@ -33,7 +33,7 @@ pub const SHOW: Command = Command {
     action: |app| {
         let tab = app.trees.get(app.selected)?.active?;
         let page = &app.current().tabs[tab].page;
-        let has = matches!(page, Page::File(_)) || page.target().is_some_and(|t| !t.is_pull());
+        let has = files::lines(app).is_some() || page.target().is_some_and(|t| !t.is_pull());
         has.then_some(Action::Blame(BlameAction::Tab(tab)))
     },
     available: |app| (SHOW.action)(app).is_some(),
@@ -105,11 +105,15 @@ impl App {
         let w = self.current();
         match w.tabs.get(tab).map(|t| &t.page) {
             Some(Page::File(path)) => {
+                let file = self.file_preview(tab);
+                if file.is_some_and(|file| !file.has_lines()) {
+                    return Err("There is no line of the file here".into());
+                }
                 let path = path.strip_prefix(w.files.root());
                 let path = path.map_err(|_| "This file is not in the worktree")?;
                 let (dir, path) = self.split_checkout(path);
                 let height = usize::from(self.layout.body.height);
-                let line = self.file_preview(tab).map_or(0, |file| file.here(height));
+                let line = file.map_or(0, |file| file.here(height));
                 let version = Version::Worktree;
                 Ok((Subject { dir, path, version }, line))
             }

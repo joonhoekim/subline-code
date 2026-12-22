@@ -20,7 +20,7 @@ const MOST: usize = 50;
 
 /// `.git` itself, or the folder that the `.git` file of a linked worktree
 /// names.
-fn git_dir(root: &Path) -> io::Result<PathBuf> {
+pub(crate) fn git_dir(root: &Path) -> io::Result<PathBuf> {
     let marker = root.join(".git");
     if marker.is_dir() {
         return Ok(marker);
