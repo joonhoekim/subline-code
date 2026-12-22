@@ -110,7 +110,7 @@ pub fn launch(
         sessions::connect_for_creation().map_err(error)?
     };
     wire::write(&mut socket, &Request::Environment(vars)).map_err(error)?;
-    let request = Request::New {
+    let request = Request::Make {
         name: Some(format!("{}{run}", sessions::WORKER_PREFIX)),
         size: Size {
             cols: 80,
@@ -124,11 +124,7 @@ pub fn launch(
     let uncertain = |e: io::Error| LaunchError::Unconfirmed(e.to_string());
     wire::write(&mut socket, &request).map_err(uncertain)?;
     match wire::read(&mut socket).map_err(uncertain)? {
-        Some(Notice::Attached { .. }) => {
-            // The session already exists. Closing the connection also detaches it.
-            let _ = wire::write(&mut socket, &Request::Detach);
-            Ok(())
-        }
+        Some(Notice::Made { .. }) => Ok(()),
         Some(Notice::Error(reason)) => Err(LaunchError::Rejected(reason)),
         _ => Err(LaunchError::Unconfirmed(
             "No launch confirmation from subline-terminal".into(),

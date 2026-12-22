@@ -1,4 +1,5 @@
 //! `slc browser` from shells of a worktree, against local pages.
+mod support;
 use std::{
     fs,
     io::{Read, Write},
@@ -231,7 +232,7 @@ fn a_browser_ends_with_the_last_session_that_used_it() {
     let root = place.root();
     let url = site();
     let _daemon = Daemon(isolated(&root, "subline-terminald").spawn().unwrap());
-    until("the daemon", || root.join("daemon.sock").exists());
+    support::await_daemon(&root);
     // Each session drives the page, then stays until its file appears.
     let script = "\"$0\" browser open \"$1\" >\"$2.out\" 2>&1; touch \"$2.used\"; while [ ! -e \"$2.end\" ]; do if [ -e \"$2.go\" ]; then rm \"$2.go\"; \"$0\" browser click 'button' >\"$2.tmp\" 2>&1; mv \"$2.tmp\" \"$2.did\"; fi; sleep 0.1; done";
     let start = |name: &str| {
@@ -269,7 +270,7 @@ fn a_browser_ends_with_the_last_session_that_used_it() {
             &url,
             &file,
         ];
-        let request = Request::New {
+        let request = Request::Make {
             name: Some(name.into()),
             size: Size {
                 cols: 80,

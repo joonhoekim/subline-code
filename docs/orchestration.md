@@ -270,7 +270,7 @@ An open workbench types the line about an answer, and so does the [Telegram](tel
 
 With `agents.hold_permissions = true` in subline-terminal, the hook of an agent holds a permission request in the session daemon. The workbench follows these and shows those of sessions the user opened as a card at their worktree.
 
-- **Read before allowing.** The card has the whole request. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
+- **Read before allowing.** The card has the whole request, after the folder it runs in when the agent told one. The home folder is `~`, and a path over 120 characters shows its end. It wraps long lines and writes control characters and those that change the direction of text as codes such as `\u{202e}`. Allowing needs the text scrolled to its end. Denying does not.
 - **No default.** No option is chosen when the card opens, so Enter alone does nothing.
 - **Restarts.** The card stays open through a hot restart of the daemon, and the answer still reaches that request.
 - **Stale requests.** Before it answers, slc reads the request again and compares all of it. One that changed, ended or was answered in the terminal is refused with the reason.
@@ -297,7 +297,7 @@ A small helper process does this, one for each lead. `wake on`, a start, and the
 | What goes wrong | What happens |
 | --- | --- |
 | The helper is killed | The next report or start brings it back. Until then no stall is noticed. If it dies in the moment it types, that line may be lost, and the events stay in the inbox. |
-| The daemon restarts | A hot restart is passed over. It makes the daemon forget a draft, so slc also looks for text in front of its line and takes the line back. A draft that wrapped so that the line starts a row of its own is not seen. After a cold restart the session is gone, and waking goes off with a note. |
+| The daemon restarts | A hot restart is passed over, and the daemon still knows of a draft. It does not know of text recalled from a history, so slc also looks for text in front of its line and takes the line back. A draft that wrapped so that the line starts a row of its own is not seen. After a cold restart the session is gone, and waking goes off with a note. |
 | The agent quits and its shell is in front | Nothing is typed, so no shell runs the line. |
 | The line does not show, for example over a menu | It is taken back, as is a line that landed behind a draft. The helper tries again after the lead's next turn. |
 | The agent does not report its state through the hook | `wake on` refuses, also when somebody set a status by command, because a permission prompt would look like rest. Set up the slt hook, or keep a `task watch --attention` in the background. |

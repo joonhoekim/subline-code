@@ -1,5 +1,6 @@
 //! Project settings and the life of a worktree from the command line, with a
 //! private state folder and, where sessions matter, a private daemon.
+mod support;
 use serde_json::Value;
 use std::{
     fs,
@@ -45,7 +46,7 @@ impl Project {
         let mut project = Self::new();
         let daemon = project.command("subline-terminald").spawn().unwrap();
         project.daemon = Some(daemon);
-        until(|| project.base.join("daemon.sock").exists());
+        support::await_daemon(&project.base);
         project
     }
 

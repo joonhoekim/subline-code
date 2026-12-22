@@ -202,6 +202,7 @@ fn request(root: &Path, id: u64, command: &str) -> Request {
                 input: serde_json::json!({ "command": command }).to_string(),
                 always: vec!["Always allow make".into()],
                 questions: vec![],
+                cwd: None,
             },
             name: "builder".into(),
             since_ms: 1,

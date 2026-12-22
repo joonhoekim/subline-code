@@ -361,7 +361,7 @@ A quick command is a named text, such as a build, a test or a prompt. Press `E`,
 
 - **New tab** runs it in a shell of its own. The tab stays open afterwards with the exit code and a shell.
 - **Insert** puts it into the open session without Enter.
-- **Insert + Enter** also sends it. If you have typed text there and not sent it, nothing is typed. Text that **Insert** left in a shell is not recognised and goes along. If the text does not show there, for example at a password prompt, Enter is left to you.
+- **Insert + Enter** also sends it. If text that you typed or that **Insert** left there is not sent yet, nothing is typed. If the text does not show there, for example at a password prompt, Enter is left to you.
 
 A session that waits for an answer gets nothing.
 
@@ -545,7 +545,7 @@ Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5
 
 The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
 
-A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
+A web address opens in the default browser, whole when it is wrapped over several rows. One whose end is below the visible rows does not open until you scroll to it. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for. In a Subline Terminal window, the full path of a picture opens outside the workbench, which shows no pictures.
 
 ### Preparing a worktree
 
@@ -663,7 +663,7 @@ Click **+ Note** on a line, or select lines and press `C`, to write a note about
 
 A note keeps a copy of its code and follows it when lines move. When the code is gone the note is marked as outdated and stays in the list. Notes are private files on this machine, one set for each worktree, and never part of the repository.
 
-Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text you typed there is not submitted.
+Press `N` or click **Notes** for the list. Choose notes with Space, then send, copy, resolve or delete them. All unsent notes are chosen at first. **Send** shows the exact text and the live sessions of the worktree with the likely one first. The text arrives as one paste, and Enter follows if you leave that on. Nothing is sent to a session that waits for an answer, and Enter is refused in a plain shell or while text typed or pasted there is not submitted.
 
 An agent can read the notes itself:
 
@@ -730,7 +730,7 @@ An agent can put a decision to you with [`slc ask`](docs/orchestration.md#questi
 
 Choose an option by click or number and then **Send**. **Write** takes an answer in your own words, and **Decline** a reason why not. **Next** goes to another question. A question longer than the card has to be scrolled to its end before anything is sent. The answer goes back to the session that asked.
 
-Permission requests of agents in sessions you opened show on the same kind of card, with the tool and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
+Permission requests of agents in sessions you opened show on the same kind of card, with the tool, the folder it runs in and the whole command or edit. Choose **Allow this once** or one of the agent's own lasting choices, or press `x` to deny with a reason. Enter alone allows nothing: an option has to be chosen first. This needs `hold_permissions = true` under `[agents]` in the settings of subline-terminal and its hook in the agent. Otherwise the agent asks in its own terminal as usual. A worker's request goes to its lead.
 
 ## Tabs and context menus
 
@@ -808,7 +808,7 @@ Explicit snapshots are local to this installation. The `artifacts` directory und
 
 ## External tools
 
-Put an executable or a symlink to it in `$XDG_CONFIG_HOME/slc/tools/` (default `~/.config/slc/tools/`) and restart SLC. Right-click the empty tab strip to open a tool. The footer and **b** open the first tool in filename order. Only install tools you trust.
+Put an executable or a symlink to it in `$XDG_CONFIG_HOME/slc/tools/` (default `~/.config/slc/tools/`) and restart SLC. Right-click the empty tab strip to open a tool. **b** opens the first tool in filename order. Only install tools you trust.
 
 A tool runs in the selected worktree, without a shell or arguments. It owns its window, server and storage. Standard output and error are discarded. A long-running tool can stop when its standard input reaches EOF. No tool receives a transcript or sends anything to a session automatically.
 
