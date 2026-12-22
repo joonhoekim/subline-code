@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::agent_named;
 use std::{fs, os::unix::fs::PermissionsExt};
 
 fn fixture() -> (tempfile::TempDir, PathBuf, Stores) {
@@ -177,4 +178,74 @@ fn a_command_with_a_character_nobody_sees_is_refused() {
     }
     let value = Value::Text("make\n\techo 한글".into());
     assert_eq!(keys::check(key, &value, true), Ok(()));
+}
+
+#[test]
+fn an_agents_options_come_from_the_nearest_file_that_has_them() {
+    let (_temp, project, stores) = fixture();
+    let set = |place, name: &'static str, value: &str| {
+        let words = Some(vec![value.to_owned()]);
+        stores.change_agent(&project, place, "claude", |o| o.set(name, words))
+    };
+    set(Place::Everywhere, "model", "a").unwrap();
+    set(Place::Everywhere, "permissions", "skip").unwrap();
+    set(Place::Everywhere, "env.A", "1").unwrap();
+    set(Place::Shared, "model", "b").unwrap();
+    set(Place::Shared, "effort", "low").unwrap();
+    set(Place::Private, "effort", "high").unwrap();
+    let settings = stores.load(&project);
+    assert!(settings.problems.is_empty(), "{:?}", settings.problems);
+    let options = settings.agent("claude");
+    assert_eq!(
+        options.summary(&agent_named("claude")),
+        "b · high · NEVER ASKS PERMISSION · $A"
+    );
+    assert_eq!(
+        settings.agent_source("claude", "model"),
+        Some(Place::Shared)
+    );
+    assert_eq!(settings.agent_source("claude", "args"), None);
+    assert!(settings.agent("codex").is_empty());
+}
+
+#[test]
+fn a_repository_never_sets_what_an_agent_may_do() {
+    let (_temp, project, stores) = fixture();
+    share(
+        &project,
+        "[agents.claude]\nmodel = \"m\"\npermissions = \"skip\"\nargs = [\"-x\"]\nenv = { A = \"1\" }\n",
+    );
+    let settings = stores.load(&project);
+    let lines: Vec<_> = settings.problems.iter().map(|p| p.line).collect();
+    assert_eq!(lines, [Some(3), Some(4), Some(5)]);
+    let options = settings.agent("claude");
+    assert_eq!(options.model.as_deref(), Some("m"));
+    assert!(options.permissions.is_none() && options.args.is_none() && options.env.is_empty());
+    for (name, value) in [("permissions", "skip"), ("args", "-x"), ("env.A", "1")] {
+        let words = Some(vec![value.to_owned()]);
+        let result = stores.change_agent(&project, Place::Shared, "codex", |o| o.set(name, words));
+        assert!(
+            result.unwrap_err().contains("only model and effort"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_change_of_an_agent_keeps_the_rest_of_the_file() {
+    let (_temp, project, stores) = fixture();
+    let before = "base = \"main\" # trunk\n\n[agents.claude] # mine\nmodel = \"a\" # quick\n\n[env]\nA = \"1\"\n";
+    share(&project, before);
+    let set = |agent: &str, name: &'static str, value: Option<&str>| {
+        let words = value.map(|v| vec![v.to_owned()]);
+        let change = stores.change_agent(&project, Place::Shared, agent, |o| o.set(name, words));
+        change.unwrap();
+        fs::read_to_string(project.join(SHARED)).unwrap()
+    };
+    let changed = before.replace("\"a\"", "\"b\"");
+    assert_eq!(set("claude", "model", Some("b")), changed);
+    let both = set("codex", "effort", Some("low"));
+    assert!(both.contains("[agents.codex]\neffort = \"low\""), "{both}");
+    assert!(!both.contains("[agents]"), "{both}");
+    assert!(!set("codex", "effort", None).contains("codex"));
 }

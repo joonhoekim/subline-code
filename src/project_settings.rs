@@ -1,15 +1,16 @@
 //! Settings of one project, kept for its main checkout. The user's own file
 //! wins over the `.slc.toml` that the repository may contain. What the
 //! repository would run waits for the user's approval of its exact text.
+mod agents;
 mod approval;
 mod file;
 mod keys;
 pub mod page;
 
 pub use file::{Problem, read as read_file, unknown};
-pub use keys::{KEYS, Key, Kind, Value, find, hidden};
+pub use keys::{KEYS, Key, Kind, Value, find, hidden, variable};
 
-use crate::{config_dir, state_file::Directory, tasks};
+use crate::{agents::options::Options, config_dir, state_file::Directory, tasks};
 use file::Contents;
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,12 +24,25 @@ use std::{
 /// The file a team can share. The one in the main checkout counts.
 pub const SHARED: &str = ".slc.toml";
 const PRIVATE: &str = "settings.toml";
+/// How agents start in every project.
+pub const DEFAULTS: &str = "defaults.toml";
 
 /// Where the user's files and approvals are kept.
 #[derive(Clone, Debug)]
 pub struct Stores {
     config: Option<PathBuf>,
     state: Option<PathBuf>,
+}
+
+/// Which file a change goes to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// The user's own for one project.
+    Private,
+    /// The one in the repository.
+    Shared,
+    /// The user's own for every project.
+    Everywhere,
 }
 
 /// The variables every session of a project gets. Reads files.
@@ -92,25 +106,73 @@ impl Stores {
         name: &str,
         value: Option<Value>,
     ) -> Result<(), String> {
-        let (path, dir) = if shared {
-            let path = project.join(SHARED);
-            let dir = Directory::config(project)
-                .and_then(Directory::lock)
-                .map_err(|e| failed(&path, e))?;
-            (path, dir)
+        let place = if shared {
+            Place::Shared
         } else {
-            let path = self.private(project)?;
-            let dir = lock(&path)?;
-            (path, dir)
+            Place::Private
+        };
+        self.write(project, place, value.is_none(), |path, text| {
+            file::edit(path, text, shared, name, value)
+        })
+    }
+
+    /// The user's file for every project.
+    pub fn defaults(&self) -> Result<PathBuf, String> {
+        let dir = self.config.as_ref().ok_or("No settings directory")?;
+        Ok(dir.join(DEFAULTS))
+    }
+
+    /// Change the options of an agent in one file. `change` gets what the
+    /// file has now.
+    pub fn change_agent(
+        &self,
+        project: &Path,
+        place: Place,
+        agent: &str,
+        change: impl FnOnce(&mut Options) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let shared = place == Place::Shared;
+        self.write(project, place, false, |path, text| {
+            let mut contents = Contents::parse(path, text, shared);
+            let mut options = contents.agents.remove(agent).unwrap_or_default();
+            change(&mut options)?;
+            file::edit_agent(path, text, shared, agent, &options)
+        })
+    }
+
+    fn write(
+        &self,
+        project: &Path,
+        place: Place,
+        only_present: bool,
+        edit: impl FnOnce(&Path, &str) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let (path, dir) = match place {
+            Place::Shared => {
+                let path = project.join(SHARED);
+                let dir = Directory::config(project)
+                    .and_then(Directory::lock)
+                    .map_err(|e| failed(&path, e))?;
+                (path, dir)
+            }
+            Place::Private | Place::Everywhere => {
+                let path = match place {
+                    Place::Private => self.private(project)?,
+                    _ => self.defaults()?,
+                };
+                let dir = lock(&path)?;
+                (path, dir)
+            }
         };
         let old = file::read(&path)?;
-        let text = match &old {
-            Some(text) => text.clone(),
-            None if value.is_none() => return Ok(()),
-            None if shared => String::new(),
-            None => heading(project),
+        let text = match (&old, place) {
+            (Some(text), _) => text.clone(),
+            (None, _) if only_present => return Ok(()),
+            (None, Place::Shared) => String::new(),
+            (None, Place::Private) => heading(project),
+            (None, Place::Everywhere) => "# How slc starts agents in every project\n".into(),
         };
-        let new = file::edit(&path, &text, shared, name, value)?;
+        let new = edit(&path, &text)?;
         if old.as_ref() != Some(&new) {
             file::replace(&dir, &path, &new)?;
         }
@@ -127,6 +189,8 @@ impl Stores {
             project: project.to_owned(),
             private: Contents::default(),
             shared: Contents::default(),
+            defaults: Contents::default(),
+            session: vec![],
             approved: BTreeMap::new(),
             problems: vec![],
         };
@@ -135,7 +199,10 @@ impl Stores {
             Err(e) => settings.problems.push(Problem::general(e)),
         }
         settings.shared = Contents::load(&project.join(SHARED), true);
-        for contents in [&settings.private, &settings.shared] {
+        if let Ok(path) = self.defaults() {
+            settings.defaults = Contents::load(&path, false);
+        }
+        for contents in [&settings.private, &settings.shared, &settings.defaults] {
             settings.problems.extend(contents.problems.iter().cloned());
         }
         match self
@@ -221,6 +288,8 @@ pub struct Settings {
     pub project: PathBuf,
     private: Contents,
     shared: Contents,
+    defaults: Contents,
+    session: Vec<Vec<u8>>,
     approved: BTreeMap<String, String>,
     /// What could not be used. The rest still applies.
     pub problems: Vec<Problem>,
@@ -336,7 +405,38 @@ impl Settings {
             .into_iter()
             .filter(|(_, (_, source))| shared || *source == Source::Private)
             .map(|(name, (value, _))| format!("{name}={value}").into_bytes())
+            .chain(self.session.iter().cloned())
             .collect()
+    }
+
+    /// How an agent starts here: the user's choice for this project, then the
+    /// repository's, then the user's for every project.
+    pub fn agent(&self, id: &str) -> Options {
+        let of = |contents: &Contents| contents.agents.get(id).cloned().unwrap_or_default();
+        of(&self.private)
+            .over(&of(&self.shared))
+            .over(&of(&self.defaults))
+    }
+
+    /// Where the value of an option comes from.
+    pub fn agent_source(&self, id: &str, option: &str) -> Option<Place> {
+        [
+            (&self.private, Place::Private),
+            (&self.shared, Place::Shared),
+            (&self.defaults, Place::Everywhere),
+        ]
+        .into_iter()
+        .find(|(contents, _)| {
+            let options = contents.agents.get(id);
+            options.is_some_and(|o| o.text(option).is_some())
+        })
+        .map(|(_, place)| place)
+    }
+
+    /// Variables of the program that the session is for. They come after those
+    /// of the project.
+    pub fn add_variables(&mut self, vars: Vec<Vec<u8>>) {
+        self.session.extend(vars);
     }
 
     /// The folder for a new worktree of `branch`.

@@ -1,9 +1,15 @@
 //! The dialog behind "New": a shell or an installed agent, and an optional
 //! first prompt. Each project keeps its last choice.
-use super::catalog::{self, Agent, Prompt};
+mod choose;
+
+use super::{
+    catalog::{self, Agent, Prompt},
+    options::{Launch, Options},
+};
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
+    project_settings::{Settings, Stores},
     projects::Tree,
     sessions::{self, Start, clean},
     state_file::{Directory, StateFile},
@@ -29,6 +35,8 @@ use std::{
 };
 
 const SHELL: &str = "shell";
+/// The button for the options, apart from the rows.
+const OPTIONS: usize = usize::MAX;
 const PROMPT_LIMIT: usize = 64 * 1024;
 const LAST: StateFile = StateFile {
     name: "last-agent.json",
@@ -76,8 +84,11 @@ fn last(project: &Path) -> Option<String> {
 struct Found {
     agents: Vec<Agent>,
     last: Option<String>,
+    settings: Option<Settings>,
     problem: Option<String>,
 }
+
+type Kept = Result<(Settings, Option<String>), String>;
 
 pub struct Launcher {
     root: PathBuf,
@@ -86,24 +97,28 @@ pub struct Launcher {
     agents: Vec<Agent>,
     list: List,
     prompt: TextArea<'static>,
+    stores: Stores,
+    /// The defaults that apply here, once they are read.
+    settings: Option<Settings>,
+    /// How agents start this time, where the user changed it.
+    chosen: BTreeMap<String, Options>,
+    page: Option<choose::Page>,
+    keeping: Option<mpsc::Receiver<Kept>>,
     /// About the user's file, or why the last attempt was refused.
     message: Option<String>,
 }
 
 /// Start `agent` in `root`. Called away from the input thread.
-pub fn start(
-    agent: &Agent,
-    project: &Path,
-    root: &Path,
-    command: Vec<String>,
-) -> Result<u64, String> {
+pub fn start(agent: &Agent, project: &Path, root: &Path, launch: Launch) -> Result<u64, String> {
     if !agent.installed() {
         return Err(agent.missing());
     }
+    let mut vars = crate::project_settings::environment(project);
+    vars.extend(launch.vars);
     let start = Start {
         name: Some(agent.id.clone()),
-        command,
-        vars: &crate::project_settings::environment(project),
+        command: launch.command,
+        vars: &vars,
     };
     sessions::start(root, start).map_err(|e| e.to_string())
 }
@@ -129,9 +144,15 @@ impl Launcher {
         let project = tree.project.clone();
         std::thread::spawn(move || {
             let (agents, problem) = catalog::all();
+            let settings = Stores::user().load(&project);
+            let about = |key: &String| key.starts_with("agents");
+            let mut wrong = settings.problems.iter();
+            let wrong = wrong.find(|p| p.key.as_ref().is_some_and(about));
+            let problem = problem.or_else(|| wrong.map(|p| p.short()));
             let _ = tx.send(Found {
                 agents: agents.into_iter().filter(Agent::installed).collect(),
                 last: last(&project),
+                settings: Some(settings),
                 problem,
             });
         });
@@ -149,6 +170,11 @@ impl Launcher {
             agents,
             list: List::default(),
             prompt: TextArea::default(),
+            stores: Stores::user(),
+            settings: None,
+            chosen: BTreeMap::new(),
+            page: None,
+            keeping: None,
             message: None,
         }
     }
@@ -157,6 +183,7 @@ impl Launcher {
         // The user may have moved the selection or typed already.
         let untouched = self.list.index == 0;
         self.agents = found.agents;
+        self.settings = found.settings;
         self.message = found.problem;
         self.search = None;
         if untouched
@@ -169,6 +196,77 @@ impl Launcher {
 
     fn agent(&self) -> Option<&Agent> {
         self.agents.get(self.list.index.checked_sub(1)?)
+    }
+
+    fn options(&self, agent: &Agent) -> Options {
+        let kept = || self.settings.as_ref().map(|s| s.agent(&agent.id));
+        let chosen = self.chosen.get(&agent.id).cloned();
+        chosen.or_else(kept).unwrap_or_default()
+    }
+
+    /// What starts without a prompt, as a person would type it.
+    fn detail(&self, agent: &Agent) -> String {
+        match self.options(agent).launch(agent, "") {
+            Ok(launch) => shown(&launch.command),
+            Err(_) => shown(&agent.command),
+        }
+    }
+
+    fn change_options(&mut self) {
+        let Some(agent) = self.agent().cloned() else {
+            self.message = Some("A shell has no options. Choose an agent".into());
+            return;
+        };
+        let options = self.options(&agent);
+        self.message = None;
+        self.page = Some(choose::Page::open(agent, options, self.settings.as_ref()));
+    }
+
+    fn chose(&mut self, reply: choose::Reply) {
+        let (options, place) = match reply {
+            choose::Reply::Stay => return,
+            choose::Reply::Back => {
+                self.page = None;
+                return;
+            }
+            choose::Reply::Done(options, place) => (options, place),
+        };
+        let Some(page) = self.page.take() else {
+            return;
+        };
+        let id = page.agent.id;
+        if let Some(place) = place {
+            // What is kept differs from the files, not from this dialog.
+            let before = self.settings.as_ref().map(|s| s.agent(&id));
+            let before = before.unwrap_or_default();
+            let (tx, rx) = mpsc::channel();
+            let (stores, project) = (self.stores.clone(), self.project.clone());
+            let (agent, now) = (id.clone(), options.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(choose::keep(
+                    &stores, &project, &agent, place, &before, &now,
+                ));
+            });
+            self.keeping = Some(rx);
+        }
+        self.chosen.insert(id, options);
+    }
+
+    fn kept(&mut self) -> bool {
+        let Some(keeping) = &self.keeping else {
+            return false;
+        };
+        match keeping.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Ok(Ok((settings, note))) => {
+                self.settings = Some(settings);
+                self.message = note;
+            }
+            Ok(Err(e)) => self.message = Some(e),
+            Err(_) => {}
+        }
+        self.keeping = None;
+        true
     }
 
     fn text(&self) -> String {
@@ -192,17 +290,17 @@ impl Launcher {
                 Ok(true)
             });
         };
-        let command = match agent.start(&text) {
-            Ok(command) => command,
+        let launch = match self.options(&agent).launch(&agent, &text) {
+            Ok(launch) => launch,
             Err(e) => {
                 self.message = Some(e);
                 return Flow::Stay;
             }
         };
         Flow::then(move |app| {
-            app.start_session(shown(&command), move || {
+            app.start_session(shown(&launch.command), move || {
                 remember(&project, &agent.id);
-                start(&agent, &project, &root, command)
+                start(&agent, &project, &root, launch)
             });
             Ok(true)
         })
@@ -239,7 +337,8 @@ impl Launcher {
             Key::Char(c) if !ctrl && !k.modifiers.contains(Mod::ALT) => {
                 self.insert(c.encode_utf8(&mut [0; 4]));
             }
-            Key::Tab | Key::BackTab => {}
+            Key::Tab => self.change_options(),
+            Key::BackTab => {}
             _ => {
                 self.prompt.input(Event::Key(k));
                 self.message = None;
@@ -251,6 +350,7 @@ impl Launcher {
     fn hint(&self) -> String {
         match self.agent() {
             None => "Opens your shell in this worktree.".into(),
+            Some(agent) if !self.options(agent).is_empty() => self.options(agent).summary(agent),
             Some(agent) if agent.prompt == Prompt::None => {
                 format!("{} takes its first prompt once it runs.", agent.name)
             }
@@ -259,27 +359,36 @@ impl Launcher {
     }
 }
 
+/// Draw the frame in the middle and return the room inside.
+fn dialog(f: &mut Frame, width: u16, height: u16) -> Rect {
+    let (a, p) = (f.area(), theme::get());
+    let (w, h) = (a.width.min(width), a.height.min(height));
+    let area = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
+    f.render_widget(ClearOverlay, area);
+    f.render_widget(
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(p.rule))
+            .bg(p.side),
+        area,
+    );
+    inset(area, 2, 1)
+}
+
 impl Overlay for Launcher {
     fn draw(&self, f: &mut Frame, layout: &mut Layout, _: &App) {
         let p = theme::get();
         let a = f.area();
         layout.targets.clear();
+        if let Some(page) = &self.page {
+            let area = dialog(f, 70, 20);
+            return page.draw(f, layout, area);
+        }
         let count = self.agents.len() + 1;
         let roomy = a.height >= 16;
         let field = if roomy { 3 } else { 1 };
         let around = if roomy { 7 } else { 4 };
-        let w = a.width.min(70);
-        let h = (count.max(3) as u16 + field + around + 2).min(a.height);
-        let area = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-        f.render_widget(ClearOverlay, area);
-        f.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(Style::new().fg(p.rule))
-                .bg(p.side),
-            area,
-        );
-        let r = inset(area, 2, 1);
+        let r = dialog(f, 70, count.max(3) as u16 + field + around + 2);
         row(
             f,
             r,
@@ -307,7 +416,7 @@ impl Overlay for Launcher {
             let mark = if selected { "› " } else { "  " };
             let (name, detail) = match i.checked_sub(1).map(|i| &self.agents[i]) {
                 None => ("Shell".to_owned(), String::new()),
-                Some(agent) => (agent.name.clone(), shown(&agent.command)),
+                Some(agent) => (agent.name.clone(), self.detail(agent)),
             };
             let name = fit(&name, line.width - 2);
             let left = Line::from(vec![mark.fg(p.mint), name.clone().fg(ink)]);
@@ -354,16 +463,46 @@ impl Overlay for Launcher {
         let bar = strip(r, r.height - 1);
         let (note, ink) = match &self.message {
             Some(message) => (clean(message), p.red),
-            None => (self.hint(), p.muted),
+            None => {
+                let skips = self.agent().is_some_and(|a| self.options(a).skips());
+                (self.hint(), if skips { p.red } else { p.muted })
+            }
         };
         row(f, strip(r, r.height - 2), 0, fit(&note, r.width).fg(ink));
         layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
         let start = cut(bar, bar.width.saturating_sub(15), 15);
+        if self.agent().is_some() {
+            let options = cut(bar, 13, 13);
+            layout.shortcut(f, options, "Tab", "Options", false, Action::Choice(OPTIONS));
+        }
         layout.shortcut(f, start, "Enter", "Start", true, Action::Submit);
     }
 
     fn event(&mut self, app: &mut App, event: Event) -> Result<Flow, String> {
         app.error = None;
+        if let Some(page) = &mut self.page {
+            let reply = match event {
+                Event::Key(k) => page.key(k),
+                Event::Paste(text) => {
+                    page.insert(&text);
+                    choose::Reply::Stay
+                }
+                Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    match app.layout.hit((m.column, m.row).into()) {
+                        Some(Action::Choice(i)) => {
+                            page.click(i);
+                            choose::Reply::Stay
+                        }
+                        Some(Action::Submit) => page.submit(),
+                        Some(Action::Cancel) => choose::Reply::Back,
+                        _ => choose::Reply::Stay,
+                    }
+                }
+                _ => choose::Reply::Stay,
+            };
+            self.chose(reply);
+            return Ok(Flow::Stay);
+        }
         let page = app.layout.picker_list.height.into();
         Ok(match event {
             Event::Key(k) => self.key(k, page),
@@ -382,6 +521,10 @@ impl Overlay for Launcher {
                 }
                 MouseEventKind::Down(MouseButton::Left) => {
                     match app.layout.hit((m.column, m.row).into()) {
+                        Some(Action::Choice(OPTIONS)) => {
+                            self.change_options();
+                            Flow::Stay
+                        }
                         Some(Action::Choice(i)) => {
                             self.list.select(i);
                             self.message = None;
@@ -399,9 +542,14 @@ impl Overlay for Launcher {
     }
 
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
-        match self.search.as_ref()?.try_recv() {
+        let mut changed = self.page.as_mut().is_some_and(choose::Page::poll);
+        changed |= self.kept();
+        let Some(search) = &self.search else {
+            return changed.then_some(Flow::Stay);
+        };
+        match search.try_recv() {
             Ok(found) => self.found(found),
-            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Empty) => return changed.then_some(Flow::Stay),
             Err(_) => self.search = None,
         }
         Some(Flow::Stay)

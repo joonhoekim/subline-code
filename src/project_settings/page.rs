@@ -78,7 +78,7 @@ fn rows(settings: &Settings) -> Vec<Row> {
 }
 
 enum Done {
-    Loaded(Settings),
+    Loaded(Box<Settings>),
     File(PathBuf),
 }
 
@@ -133,7 +133,7 @@ impl Page {
     fn change(&mut self, name: String, value: Option<Value>) {
         self.work(move |stores, project| {
             stores.change(project, false, &name, value)?;
-            Ok(Done::Loaded(stores.load(project)))
+            Ok(Done::Loaded(Box::new(stores.load(project))))
         });
     }
 
@@ -248,7 +248,7 @@ impl Page {
                         page.started = true;
                         page.work(move |stores, project| {
                             stores.approve(project, &key, &text)?;
-                            Ok(Done::Loaded(stores.load(project)))
+                            Ok(Done::Loaded(Box::new(stores.load(project))))
                         });
                     }
                     app.overlay.open(page);
@@ -338,7 +338,7 @@ impl Overlay for Page {
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
         if !self.started {
             self.started = true;
-            self.work(|stores, project| Ok(Done::Loaded(stores.load(project))));
+            self.work(|stores, project| Ok(Done::Loaded(Box::new(stores.load(project)))));
         }
         let result = match self.work.as_ref()?.try_recv() {
             Ok(result) => result,
@@ -349,7 +349,7 @@ impl Overlay for Page {
         match result {
             Ok(Done::Loaded(settings)) => {
                 self.rows = rows(&settings);
-                self.settings = Some(settings);
+                self.settings = Some(*settings);
                 self.selected = self.selected.min(self.rows.len() - 1);
                 self.edit = None;
                 self.error = None;

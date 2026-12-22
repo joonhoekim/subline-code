@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     add,
-    agents::catalog,
+    agents::options,
     create,
     include::Progress,
     project_settings::{Script, Settings, Stores},
@@ -189,12 +189,15 @@ impl Claim {
         if !d.folder.is_dir() {
             return Err(format!("Folder unavailable: {}", d.folder.display()));
         }
-        let command = match &d.program {
-            Program::Agent(name) => catalog::command(name, &d.prompt)?,
-            Program::Command(words) => words.clone(),
-        };
         let tree = tree(&d.folder);
         let mut settings = stores.load(&tree.project);
+        let (command, own) = match &d.program {
+            Program::Agent(name) => {
+                let launch = options::launch(name, &d.prompt, &settings)?;
+                (launch.command, launch.vars)
+            }
+            Program::Command(words) => (words.clone(), vec![]),
+        };
         if let Some(check) = d.check.as_ref().filter(|_| !self.manual)
             && !needed(check, &d.folder, &settings, CHECK, progress)?
         {
@@ -229,6 +232,7 @@ impl Claim {
             }
         }
         vars.extend(settings.environment());
+        vars.extend(own);
         Ok(Some(Ready {
             work,
             root: place.root,

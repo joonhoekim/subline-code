@@ -4,6 +4,7 @@
 use super::catalog::{Agent, ID, conversation_id};
 use crate::{
     before::{self, Entry, Key, Once},
+    project_settings::Stores,
     projects::Tree,
     sessions::Session,
     workspace::Record,
@@ -167,7 +168,9 @@ pub fn start(record: &Record, tree: &Tree, rows: &[Session]) -> Result<u64, Stri
         seen: before::now(),
         gone: None,
     };
-    let start = || super::launcher::start(agent, &tree.project, folder, command);
+    let options = Stores::user().load(&tree.project).agent(&agent.id);
+    let launch = options.resume(agent, command)?;
+    let start = || super::launcher::start(agent, &tree.project, folder, launch);
     match before::once(&entry, rows, start)? {
         Once::Started(id) | Once::Runs(id) => Ok(id),
     }

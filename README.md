@@ -209,6 +209,36 @@ To add an agent, change a known one or hide it, create `~/.config/slc/agents.jso
 
 An entry with the `id` of a known agent changes only the fields it names. `prompt` is `"argument"`, `{"option": "--name"}` or `"none"`. `resume` is the command that continues a conversation, with `{id}` in place of its ID. A mistake in the file appears in the dialog and leaves the known agents available.
 
+#### Model, effort and permissions
+
+In the dialog, press Tab or click **Options** to choose how the agent starts: its model, effort and permissions, further arguments and variables. slc asks Codex, OpenCode and Cursor Agent for their models when you open the page. For the others, type a name as the agent knows it. The list of agents shows the command that each will run.
+
+**Keep for** decides what happens next. *This time only* changes one start. *This project* and *Every project* make it a default, which also applies to an agent started with a worktree, by an automation or from the command line. A conversation that is resumed keeps its own model and effort and gets the rest.
+
+| Permissions | Meaning |
+| --- | --- |
+| `plan` | Plans, changes nothing |
+| `ask` | Asks first |
+| `edits` | Edits files, asks for the rest |
+| `auto` | Decides itself what to ask |
+| `skip` | **Never asks permission.** Shown in red wherever it applies |
+
+An agent offers only the modes its own command line has. The same from a shell:
+
+```sh
+slc agent set claude model opus                    # a default for every project
+slc agent set claude permissions plan --project    # for this project
+slc agent set codex env.RUST_LOG debug
+slc agent unset claude model
+slc agent defaults claude                          # what applies here, and which file says so
+slc agent models codex
+slc agent start claude --model sonnet --effort high ~/project
+```
+
+The defaults are the tables `[agents.NAME]` in `~/.config/slc/defaults.toml` and in the [project's settings](docs/projects.md). A repository's `.slc.toml` can suggest a model and an effort. It cannot set arguments, variables or permissions.
+
+#### From the command line
+
 `slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
 
 ### Quick commands

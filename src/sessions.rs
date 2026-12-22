@@ -211,7 +211,12 @@ pub(crate) fn replace_vars(vars: &mut Vec<Vec<u8>>, new: &[Vec<u8>]) {
     let name = |var: &[u8]| var.split(|&b| b == b'=').next().map(<[u8]>::to_vec);
     let names: HashSet<_> = new.iter().map(|v| name(v)).collect();
     vars.retain(|v| !names.contains(&name(v)));
-    vars.extend_from_slice(new);
+    // The last of several with one name counts, as in a shell.
+    let mut seen = HashSet::new();
+    let last = new.iter().rev().filter(|v| seen.insert(name(v)));
+    let mut last: Vec<_> = last.cloned().collect();
+    last.reverse();
+    vars.extend(last);
 }
 
 fn attached_id(socket: &mut impl io::Read, mut name: String) -> io::Result<u64> {
@@ -635,7 +640,7 @@ mod tests {
     fn a_projects_variable_replaces_the_inherited_one() {
         let list = |vars: &[&str]| vars.iter().map(|v| v.as_bytes().to_vec()).collect();
         let mut vars: Vec<Vec<u8>> = list(&["A=1", "AB=2", "C=x=y"]);
-        let new: Vec<_> = list(&["A=3", "D="]);
+        let new: Vec<_> = list(&["A=2", "A=3", "D="]);
         replace_vars(&mut vars, &new);
         let expected: Vec<Vec<u8>> = list(&["AB=2", "C=x=y", "A=3", "D="]);
         assert_eq!(vars, expected);

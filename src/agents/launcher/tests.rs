@@ -99,6 +99,7 @@ fn the_last_choice_of_a_project_is_selected_unless_the_user_was_faster() {
     let found = || Found {
         agents: vec![agent("one", Prompt::None), agent("two", Prompt::None)],
         last: Some("two".into()),
+        settings: None,
         problem: None,
     };
     let mut launcher = Launcher::with(&app.current().tree, vec![]);
@@ -123,4 +124,46 @@ fn a_program_that_ends_at_once_leaves_its_command_in_the_status_line() {
     app.end_sessions(&[7].into());
     assert!(app.pending.is_none());
     assert!(app.error.as_deref().unwrap().contains("one --resume 'a b'"));
+}
+
+#[test]
+fn options_chosen_once_start_the_agent_and_stay_when_asked() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = window(root.path());
+    let stores = Stores::at(root.path());
+    let launcher = app.overlay.get_mut::<Launcher>().unwrap();
+    launcher.agents = vec![agent_named("claude")];
+    launcher.stores = stores.clone();
+    key(&mut app, Key::Tab);
+    assert!(message(&app).unwrap().contains("shell has no options"));
+    key(&mut app, Key::Down);
+    for (width, height) in [(44, 10), (120, 24)] {
+        draw(&mut app, width, height);
+        let screen = app.layout.screen;
+        assert!(visible(&app, screen, Action::Choice(OPTIONS)));
+    }
+    key(&mut app, Key::Tab);
+    app.handle(Event::Paste("opus".into())).unwrap();
+    for (width, height) in [(44, 10), (120, 24)] {
+        draw(&mut app, width, height);
+        let screen = app.layout.screen;
+        for action in [Action::Choice(0), Action::Choice(5), Action::Submit] {
+            assert!(visible(&app, screen, action), "{action:?} at {width}");
+        }
+    }
+    key(&mut app, Key::Up);
+    key(&mut app, Key::Right);
+    key(&mut app, Key::Enter);
+    let launcher = app.overlay.get::<Launcher>().unwrap();
+    let claude = launcher.agent().unwrap();
+    assert_eq!(launcher.detail(claude), "claude --model=opus");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let project = app.current().tree.project.clone();
+    while app.overlay.get::<Launcher>().unwrap().keeping.is_some() {
+        assert!(Instant::now() < deadline);
+        app.poll_overlay();
+    }
+    assert_eq!(message(&app), None);
+    let kept = stores.load(&project).agent("claude");
+    assert_eq!(kept.model.as_deref(), Some("opus"));
 }

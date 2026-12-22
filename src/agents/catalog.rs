@@ -208,7 +208,7 @@ pub fn names() -> String {
     names.join(", ")
 }
 
-fn find(name: &str) -> Result<Agent, String> {
+pub fn find(name: &str) -> Result<Agent, String> {
     let (agents, _) = all();
     let agent = agents.into_iter().find(|a| a.id == name);
     agent.ok_or_else(|| format!("Unknown agent {name:?}. Use one of {}", names()))
@@ -217,15 +217,6 @@ fn find(name: &str) -> Result<Agent, String> {
 /// Whether the agent could start with this prompt once it is installed.
 pub fn check(name: &str, prompt: &str) -> Result<(), String> {
     find(name)?.start(prompt).map(drop)
-}
-
-/// The command that starts the agent of that name with a first prompt.
-pub fn command(name: &str, prompt: &str) -> Result<Vec<String>, String> {
-    let agent = find(name)?;
-    if !agent.installed() {
-        return Err(agent.missing());
-    }
-    agent.start(prompt)
 }
 
 /// Where the user's file is, for messages.
