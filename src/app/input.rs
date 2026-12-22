@@ -57,11 +57,13 @@ impl App {
             if matches!(&e, Event::Key(k) if k.code == Key::F(6) && k.modifiers.is_empty()) {
                 self.detach()
             } else if !self.layout.body.is_empty() {
+                // Keep the order the user pressed them in.
+                let held = self.release_press();
                 let program = self
                     .terminal()
                     .and_then(|id| self.trees[self.selected].session(id))
                     .and_then(|s| s.agent_program.as_deref());
-                if let Err(err) = self.live.input(e, program) {
+                if let Err(err) = held.and_then(|()| self.live.input(e, program)) {
                     self.interrupted = true;
                     self.interrupted_session = self.terminal();
                     self.detach();

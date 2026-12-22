@@ -165,6 +165,14 @@ All windows attached to a session send input to the same PTY and see the same ou
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
 
+### Files named in a terminal
+
+Hold Ctrl and click a file name in a focused terminal, such as `src/main.rs:12:5`, to open the file beside the terminal at that line. The terminal keeps the keyboard. While Ctrl is held over a name that can be opened, it is underlined. Relative names are looked for in the folder of the session and then at the top of its worktree. A name can continue on the next line and can contain spaces.
+
+The file goes to another visible pane, one with a file if there is one. A single pane is split when it is at least 72 columns wide. In a narrower one the file takes the place of the terminal, and the terminal's tab brings it back. A file of another worktree in the window opens there. A file outside the window's projects is not opened, and the window says so.
+
+A web address opens in the default browser. A Ctrl+click on anything else goes to the program. In a session that runs `ssh` or `mosh`, only full paths are looked for.
+
 ### Preparing a worktree
 
 A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
@@ -369,6 +377,7 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | U | Show or hide usage details when available |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
+| Ctrl+click | Open the file or address under the pointer in a focused terminal |
 | O | Go to what a command opened |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |

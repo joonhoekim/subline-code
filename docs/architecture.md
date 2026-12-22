@@ -170,6 +170,14 @@ Preview loading classifies sanitised text with limn-hl once. Drawing resolves to
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
+## Links in a live session
+
+What counts as a link on a screen is decided in the protocol crate, `subline_terminal_proto::links`, which the terminal window uses too. The window leaves Ctrl+click on a path to the workbench, because the path belongs to the session shown inside and only the workbench knows its folder. Addresses are opened by whichever sees the click first.
+
+Whether a name is a file has to be asked of the disk, so a thread looks and the event loop goes on. The press and the release are kept until the answer comes. They go to the program in their order when there is no link, when the disk takes longer than 700 ms, or when a key is pressed first. Underlining works the same way with one thread at a time, and a change of the screen removes it.
+
+`Worktree::beside` chooses the pane. It never covers another terminal and never changes the active pane, so the attachment and the keyboard stay where they were. A place in a file that is not the active tab waits in `Tab::goal` and is applied each time the pane is read again, until the user scrolls it.
+
 ## Commands to a running window
 
 An agent that has changed a file needs a way to put it in front of the user. Each window listens on a socket of its own, named after its process, in `$XDG_RUNTIME_DIR/subline-code`, or in `run` under the state directory where there is no runtime directory. The folder is private (0700) and the window compares the user of each peer with its own. A connection carries one question and one answer. Both are JSON behind a length of at most 64 KiB and name the version of the messages, so a window that runs an older build is told apart from a broken one. A window removes the sockets of windows that were killed when it starts.

@@ -5,6 +5,7 @@ mod commands;
 pub mod files;
 pub mod incoming;
 mod input;
+pub mod links;
 pub mod projects;
 mod run;
 pub mod search;
@@ -148,6 +149,7 @@ pub struct App {
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
     pub incoming: incoming::Incoming,
+    pub links: links::Links,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -212,6 +214,7 @@ impl App {
             drag: None,
             tools: tools::Tools::load(),
             incoming: Default::default(),
+            links: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -276,13 +279,14 @@ impl App {
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
             || self.find_waits()
+            || self.links.waiting()
             || crate::sync::reads(self)
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
     }
 
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search();
-        let asked = self.poll_incoming();
+        let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
             || self.poll_overlay()
             || !self.trees.is_empty()

@@ -18,7 +18,11 @@ impl App {
     pub fn pointer(&mut self, m: MouseEvent) -> Result<bool, String> {
         let p = Position::new(m.column, m.row);
         if self.drag.is_none() && self.attached {
-            match self.live.mouse(m, self.layout.body) {
+            let sent = match self.link_pointer(m) {
+                Ok(false) => self.live.mouse(m, self.layout.body),
+                taken => taken,
+            };
+            match sent {
                 Ok(true) => return Ok(true),
                 Err(err) => {
                     self.interrupted = true;

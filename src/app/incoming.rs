@@ -53,7 +53,7 @@ pub struct Notice {
 }
 
 #[derive(Clone)]
-enum Item {
+pub(super) enum Item {
     Page(Page, Option<Place>),
     Worktree,
     Artifact(i64),
@@ -71,7 +71,7 @@ impl IncomingAction {
     }
 }
 
-fn place((line, column): (u32, Option<u32>)) -> Place {
+pub(super) fn place((line, column): (u32, Option<u32>)) -> Place {
     let zero = |n: u32| n.saturating_sub(1) as usize;
     Place {
         line: zero(line),
@@ -260,7 +260,7 @@ impl App {
         Step::Done(Answer::Shown(told))
     }
 
-    fn go_to(&mut self, root: &Path, item: Item) -> Result<(), String> {
+    pub(super) fn go_to(&mut self, root: &Path, item: Item) -> Result<(), String> {
         let index = self.roots.iter().position(|r| r == root);
         let index = index.ok_or("That worktree is no longer in this window")?;
         if self.selected != index {

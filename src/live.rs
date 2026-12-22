@@ -235,6 +235,24 @@ impl Live {
         }
     }
 
+    /// Attached to the other end of the stream, with a screen that was read.
+    #[cfg(test)]
+    pub fn attached(screen: Screen) -> (Self, Stream) {
+        let (socket, peer) = Stream::pair().unwrap();
+        let size = Size {
+            cols: screen.cols,
+            rows: screen.rows,
+            cell_width: 0,
+            cell_height: 0,
+        };
+        let live = Self {
+            link: Some(Link::start(socket, size).unwrap()),
+            screen: Some(screen),
+            ..Self::default()
+        };
+        (live, peer)
+    }
+
     pub fn set_preview(&mut self, screen: Screen) -> bool {
         if self.link.is_some() || self.screen.as_ref() == Some(&screen) {
             return false;
@@ -360,6 +378,26 @@ impl Live {
         Ok(changed)
     }
 
+    /// What is drawn, for finding links on it.
+    pub fn screen(&self) -> Option<&Screen> {
+        self.fitted.as_ref().or(self.screen.as_ref())
+    }
+
+    /// The first row of the screen that is drawn. A smaller area shows the end.
+    pub fn top(&self, height: u16) -> usize {
+        let top = |s: &Screen| s.above.max(s.rows.saturating_sub(height));
+        self.screen().map_or(0, top) as usize
+    }
+
+    /// The row and column of the screen that `area` shows at `at`.
+    pub fn cell(&self, area: Rect, at: ratatui::layout::Position) -> Option<(usize, usize)> {
+        let screen = self.screen()?;
+        let row = (at.y.checked_sub(area.y)? as usize) + self.top(area.height);
+        let col = at.x.checked_sub(area.x)? as usize;
+        let inside = area.contains(at) && row < screen.rows as usize && col < screen.cols as usize;
+        inside.then_some((row, col))
+    }
+
     pub fn history(&self) -> usize {
         self.screen.as_ref().map_or(0, |s| s.history)
     }
@@ -422,10 +460,10 @@ impl Live {
                 .fg(palette.text)
                 .bg(palette.base),
         );
-        let Some(s) = self.fitted.as_ref().or(self.screen.as_ref()) else {
+        let Some(s) = self.screen() else {
             return;
         };
-        let top = s.above.max(s.rows.saturating_sub(area.height));
+        let top = self.top(area.height) as u16;
         let rows = s.cells.chunks(s.cols.max(1) as usize).skip(top as usize);
         // Popups can cover part of an image or its colour-encoded ID.
         if !obscured && !s.images.is_empty() {

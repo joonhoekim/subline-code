@@ -32,6 +32,15 @@ pub struct Tab {
     pub goal: Option<Place>,
 }
 
+/// How many panes the window shows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Split {
+    Shown,
+    /// One, with room for another.
+    Allowed,
+    Hidden,
+}
+
 impl Tab {
     pub fn new(page: Page, group: usize) -> Self {
         Self {
@@ -189,6 +198,51 @@ impl Worktree {
             None => root.first(),
         };
         self.tabs.push(new(group));
+    }
+
+    /// Open a page beside the active one, which stays the active one. False
+    /// when only one pane is shown and it cannot be split.
+    pub fn beside(
+        &mut self,
+        page: Page,
+        text_view: TextView,
+        goal: Option<Place>,
+        split: Split,
+    ) -> bool {
+        let (Some(active), Some(dock)) = (self.active, &self.dock) else {
+            return false;
+        };
+        let mut panes = vec![];
+        dock.visible(&mut panes);
+        panes.retain(|&pane| pane != active);
+        let old = self.tabs.iter().position(|t| t.page == page);
+        let is = |pane: &usize, file| matches!(self.tabs[*pane].page, Page::File(_)) == file;
+        let shell = |pane: &usize| matches!(self.tabs[*pane].page, Page::Terminal(_));
+        // Files go where files are. A terminal is never covered by one.
+        let target = panes.iter().find(|&&pane| Some(pane) == old);
+        let target = target.or_else(|| panes.iter().find(|pane| is(pane, true)));
+        let target = target.or_else(|| panes.iter().find(|pane| !shell(pane)));
+        let (target, edge) = match (split, target) {
+            (Split::Hidden, _) => return false,
+            (Split::Shown, None) => return false,
+            // Panes that do not fit are not shown either.
+            (Split::Allowed, _) if !panes.is_empty() => return false,
+            (Split::Allowed, _) => (active, Some(Edge::Right)),
+            (Split::Shown, Some(&target)) => (target, None),
+        };
+        let index = old.unwrap_or(self.tabs.len());
+        if old.is_none() {
+            self.tabs.push(Tab {
+                text_view,
+                ..Tab::new(page, self.tabs[active].group)
+            });
+        }
+        self.tabs[index].goal = goal;
+        if self.place(index, target, edge).is_err() {
+            return false;
+        }
+        self.select(active);
+        true
     }
 
     pub fn group_tabs(&self, index: usize) -> Vec<usize> {
