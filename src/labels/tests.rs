@@ -137,3 +137,43 @@ fn passing_a_worktree_is_no_use_of_it() {
     app.note_visit();
     assert!(app.labels.used(&root) > 0);
 }
+
+#[test]
+fn a_name_waits_for_a_file_that_cannot_be_written_and_is_kept_then() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let state = base.join("state");
+    save(&state, &vec![], 0).unwrap();
+    fs::write(state.join(FILE.name), "not a list").unwrap();
+    let mut app = window(&base, &state);
+    app.labels.edit(&base, text("Mine", ""));
+    sync(&mut app);
+    assert!(app.error.take().is_some());
+    app.labels.edit(&base, Edit::Used(3));
+    sync(&mut app);
+    assert_eq!(app.error, None, "it is said once");
+    app.labels.edit(&base, text("Newer", ""));
+    sync(&mut app);
+    assert!(app.error.take().is_some(), "but again for new text");
+    assert_eq!(app.labels.edits.len(), 2);
+    fs::remove_file(state.join(FILE.name)).unwrap();
+    app.labels.failed = None;
+    sync(&mut app);
+    let kept = load(&state).unwrap();
+    assert_eq!((&*kept[&base].name, kept[&base].used), ("Newer", 3));
+}
+
+#[test]
+fn what_a_newer_version_wrote_stays_in_the_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    save(&state, &vec![], 0).unwrap();
+    let path = temp.path().join("tree");
+    let list = serde_json::json!([{"path": path, "used": 1, "colour": "red"}]);
+    fs::write(state.join(FILE.name), list.to_string()).unwrap();
+    save(&state, &vec![(path, text("Mine", ""))], 0).unwrap();
+    let bytes = fs::read(state.join(FILE.name)).unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(list[0]["colour"], "red");
+    assert_eq!(list[0]["name"], "Mine");
+}

@@ -11,7 +11,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs, io,
     os::unix::{
@@ -34,6 +34,8 @@ pub const NOTE: usize = 400;
 const KEPT: u64 = 180 * 24 * 60 * 60;
 /// Passing a worktree on the way to another is no use of it.
 const VISIT: Duration = Duration::from_secs(5);
+/// A file that cannot be written is tried again after so long.
+const RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,6 +52,9 @@ pub struct Label {
     /// The user wants to come back to it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// What a newer version keeps here stays in the file.
+    #[serde(flatten)]
+    rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +95,8 @@ pub struct Labels {
     /// Not in the file yet.
     edits: Edits,
     stamp: Stamp,
+    /// When the file could not be written. The user knows of it.
+    failed: Option<Instant>,
     visit: Option<(PathBuf, Instant, bool)>,
 }
 
@@ -112,6 +119,19 @@ fn edit(entries: &mut Entries, path: &Path, edit: &Edit) {
         Edit::Unread(unread) => label.unread = unread,
         Edit::Forget => {}
     }
+}
+
+/// Of several changes of one kind to a worktree only the last one counts.
+fn latest(edits: &mut Edits) {
+    let mut seen = HashSet::new();
+    let mut kept: Edits = vec![];
+    for (path, change) in std::mem::take(edits).into_iter().rev() {
+        if seen.insert((path.clone(), std::mem::discriminant(&change))) {
+            kept.push((path, change));
+        }
+    }
+    kept.reverse();
+    *edits = kept;
 }
 
 fn stamp(dir: &Path) -> Stamp {
@@ -143,7 +163,10 @@ fn save(dir: &Path, edits: &Edits, now: u64) -> io::Result<Entries> {
         edit(&mut entries, path, change);
     }
     entries.retain(|path, label| {
-        let plain = label.name.is_empty() && label.note.is_empty() && !label.unread;
+        let plain = label.name.is_empty()
+            && label.note.is_empty()
+            && !label.unread
+            && label.rest.is_empty();
         !plain || label.used + KEPT > now || path.exists()
     });
     let mut list: Vec<_> = entries.iter().collect();
@@ -189,6 +212,10 @@ impl Labels {
     /// Change it here now and in the file soon.
     pub fn edit(&mut self, root: &Path, change: Edit) {
         edit(&mut self.entries, root, &change);
+        if matches!(change, Edit::Text { .. }) {
+            // Somebody typed it and has to hear when it is not kept.
+            self.failed = None;
+        }
         self.edits.push((root.to_owned(), change));
     }
 
@@ -197,7 +224,12 @@ impl Labels {
         let edits = std::mem::take(&mut self.edits);
         match &self.dir {
             Some(dir) if !edits.is_empty() => {
-                save(dir, &edits, now()).map_err(|e| failed(&e))?;
+                let typed = |(_, change): &(_, Edit)| matches!(change, Edit::Text { .. });
+                let typed = edits.iter().any(typed);
+                match save(dir, &edits, now()) {
+                    Err(e) if typed => return Err(failed(&e)),
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -260,7 +292,11 @@ impl Job for LabelsJob {
     fn visible(app: &App) -> Option<Self> {
         Some(Self {
             dir: app.labels.dir.clone()?,
-            edits: app.labels.edits.clone(),
+            edits: if app.labels.failed.is_some_and(|at| at.elapsed() < RETRY) {
+                vec![]
+            } else {
+                app.labels.edits.clone()
+            },
             stamp: app.labels.stamp,
         })
     }
@@ -287,10 +323,11 @@ impl Job for LabelsJob {
     fn apply(reply: Saved, app: &mut App) -> bool {
         let labels = &mut app.labels;
         labels.stamp = reply.stamp;
-        labels.edits.drain(..reply.saved.min(labels.edits.len()));
         match reply.entries {
             None => false,
             Some(Ok(mut entries)) => {
+                labels.edits.drain(..reply.saved.min(labels.edits.len()));
+                labels.failed = None;
                 for (path, change) in &labels.edits {
                     edit(&mut entries, path, change);
                 }
@@ -299,7 +336,12 @@ impl Job for LabelsJob {
                 changed
             }
             Some(Err(e)) => {
-                // The file stays as it is. It may be of use to its owner.
+                // The file stays as it is. It may be of use to its owner. The
+                // changes wait until it can be written again.
+                latest(&mut labels.edits);
+                if labels.failed.replace(Instant::now()).is_some() {
+                    return false;
+                }
                 app.error = Some(failed(&e));
                 true
             }
