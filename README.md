@@ -341,7 +341,7 @@ slc resources --json        # every process, in bytes and percent
 slc resources --disk        # worktrees of this project and their build folders
 ```
 
-When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off.
+When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
 
 ### Logs
 

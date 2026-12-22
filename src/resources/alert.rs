@@ -21,7 +21,7 @@ pub const MEMORY: Setting = Setting {
 pub const DISK: Setting = Setting {
     key: "disk_alert",
     name: "Low disk",
-    description: "Show a mark when a disk with a worktree has less room than this.",
+    description: "Show a mark when a disk with a worktree has less room than this, or than a tenth of a small one.",
     kind: Kind::Choice {
         values: &["off", "2GB", "5GB", "20GB"],
         labels: &["Off", "2 GB", "5 GB", "20 GB"],
@@ -49,7 +49,8 @@ impl Kinds {
             }
             Self::Disk => {
                 let limit = [0, 2, 5, 20][prefs.choice(&DISK)] * GB;
-                (limit > 0).then_some(limit)
+                // A small disk would be short for ever.
+                (limit > 0).then(|| limit.min(total / 10))
             }
         }
     }
@@ -67,6 +68,18 @@ pub struct Short {
     pub space: Space,
     /// A folder on the disk, None for memory.
     pub place: Option<PathBuf>,
+    /// The number of the disk. Its first worktree can be another one next time.
+    device: u64,
+}
+
+impl Short {
+    pub fn memory(space: Space) -> Self {
+        Self {
+            space,
+            place: None,
+            device: 0,
+        }
+    }
 }
 
 /// The state of one alert.
@@ -93,7 +106,7 @@ impl One {
         }
         // Worse means half of what was left then, or another disk.
         let again = self.dismissed.as_ref().is_none_or(|then| {
-            reading.space.free <= then.space.free / 2 || reading.place != then.place
+            reading.space.free <= then.space.free / 2 || reading.device != then.device
         });
         if again {
             self.dismissed = None;
@@ -163,10 +176,7 @@ impl Job for AlertJob {
 
     fn read(self) -> Self::Reply {
         let memory = self.memory.then(platform::memory).flatten();
-        [
-            memory.map(|space| Short { space, place: None }),
-            fullest(self.roots),
-        ]
+        [memory.map(Short::memory), fullest(self.roots)]
     }
 
     fn apply(reply: Self::Reply, app: &mut App) -> bool {
@@ -179,9 +189,11 @@ fn fullest(roots: Vec<PathBuf>) -> Option<Short> {
     use std::os::unix::fs::MetadataExt;
     let mut seen = HashSet::new();
     let disks = roots.into_iter().filter_map(|root| {
-        seen.insert(root.metadata().ok()?.dev()).then_some(())?;
+        let device = root.metadata().ok()?.dev();
+        seen.insert(device).then_some(())?;
         Some(Short {
             space: disk::space(&root)?,
+            device,
             place: Some(root),
         })
     });
@@ -194,7 +206,7 @@ mod tests {
 
     fn short(free: u64) -> Option<Short> {
         let space = Space { free, total: 1000 };
-        Some(Short { space, place: None })
+        Some(Short::memory(space))
     }
 
     #[test]
@@ -223,17 +235,20 @@ mod tests {
     }
 
     #[test]
-    fn another_disk_is_another_alert() {
-        let on = |place: &str, free| {
+    fn another_disk_is_another_alert_and_another_worktree_is_not() {
+        let on = |place: &str, device, free| {
             let mut s = short(free).unwrap();
-            s.place = Some(place.into());
+            (s.place, s.device) = (Some(place.into()), device);
             Some(s)
         };
         let mut one = One::default();
-        one.update(on("/a", 90), Some(100));
+        one.update(on("/a", 1, 90), Some(100));
         one.dismiss();
-        one.update(on("/b", 80), Some(100));
-        assert_eq!(one.short, on("/b", 80));
+        // A worktree that comes first in the list now.
+        one.update(on("/a-new", 1, 85), Some(100));
+        assert_eq!(one.short, None);
+        one.update(on("/b", 2, 80), Some(100));
+        assert_eq!(one.short, on("/b", 2, 80));
     }
 
     #[test]
@@ -242,6 +257,7 @@ mod tests {
         let limit = |prefs: &Preferences, k: Kinds| k.limit(prefs, 200 * GB);
         assert_eq!(limit(&prefs, Kinds::Memory), Some(200 * GB / 100 * 5));
         assert_eq!(limit(&prefs, Kinds::Disk), Some(5 * GB));
+        assert_eq!(Kinds::Disk.limit(&prefs, 20 * GB), Some(2 * GB));
         prefs.choose(&MEMORY, 0);
         prefs.choose(&DISK, 0);
         assert_eq!(limit(&prefs, Kinds::Memory), None);
