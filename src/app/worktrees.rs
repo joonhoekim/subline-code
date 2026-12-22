@@ -185,6 +185,7 @@ impl App {
     }
 
     pub fn refresh(&mut self) -> Result<(), String> {
+        self.forge.refresh();
         self.rediscover()?;
         if self.trees.is_empty() {
             return Ok(());

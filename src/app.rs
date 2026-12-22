@@ -4,6 +4,7 @@ mod changes;
 mod commands;
 pub mod commit;
 pub mod files;
+pub mod forge;
 mod input;
 pub mod projects;
 mod run;
@@ -19,6 +20,7 @@ pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use files::FileAction;
+pub use forge::ForgeAction;
 pub use projects::ProjectAction;
 pub use run::run;
 pub use search::SearchAction;
@@ -32,7 +34,9 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{commit, files, projects, search, sessions, tabs, tools, view, worktrees};
+    pub use super::{
+        commit, files, forge, projects, search, sessions, tabs, tools, view, worktrees,
+    };
 }
 
 use crate::{
@@ -70,6 +74,7 @@ pub enum Action {
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
+    Forge(ForgeAction),
     Usage,
     Settings,
     Saved,
@@ -102,6 +107,7 @@ impl Action {
             Action::Commit(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
+            Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
             | Action::Usage
             | Action::Settings
@@ -151,6 +157,7 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub forge: crate::forge::Forge,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
@@ -216,6 +223,7 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            forge: Default::default(),
             staging: Default::default(),
             commits: Default::default(),
             passive: Default::default(),
@@ -256,6 +264,7 @@ impl App {
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
+            Action::Forge(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
             Action::Saved => {

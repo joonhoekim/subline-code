@@ -20,7 +20,11 @@ pub const SHOW: Command = Command {
     key: "/",
     bindings: &[char('/')],
     help: HelpRow::Own,
-    action: |app| has_tree(app).then_some(Action::Search(SearchAction::Show)),
+    // On the list of issues the key searches the issues.
+    action: |app| {
+        let here = has_tree(app) && !super::forge::in_issues(app);
+        here.then_some(Action::Search(SearchAction::Show))
+    },
     available: has_tree,
 };
 pub const NEXT: Command = Command {

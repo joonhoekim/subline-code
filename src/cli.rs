@@ -2,16 +2,22 @@
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
 mod context;
+mod forge;
+mod issue;
 mod open;
 mod ports;
 mod project;
+mod pull;
 mod task;
 mod terminal;
 mod usage;
 mod worker;
 mod worktree;
 
-use crate::projects::{self, Tree};
+use crate::{
+    projects::{self, Tree},
+    tasks::Options,
+};
 use anyhow::Result;
 use std::{ffi::OsString, io, path::Path};
 
@@ -36,6 +42,9 @@ const COMMANDS: &[Command] = &[
     project::COMMAND,
     context::COMMAND,
     usage::COMMAND,
+    forge::COMMAND,
+    issue::COMMAND,
+    pull::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
 ];
@@ -55,6 +64,21 @@ fn help() -> String {
 /// For arguments that match no form of a command without a page of its own.
 fn invalid() -> anyhow::Error {
     anyhow::Error::msg(help())
+}
+
+/// The words of a command, which have to be text.
+fn words(args: &[OsString]) -> Result<Options> {
+    let words = args.iter().map(|a| a.to_str().map(str::to_owned));
+    let words: Option<Vec<_>> = words.collect();
+    words.map(Options).ok_or_else(invalid)
+}
+
+/// After all options were taken, only plain words may be left.
+fn no_flags(options: &Options) -> Result<()> {
+    match options.0.iter().any(|w| w.starts_with("--")) {
+        true => Err(invalid()),
+        false => Ok(()),
+    }
 }
 
 /// None once a command has done its work, or the window to open.
