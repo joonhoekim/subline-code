@@ -1,8 +1,106 @@
+use crate::include::Progress;
 use std::{
-    io::ErrorKind,
+    cell::RefCell,
+    io::{self, ErrorKind, Read, Seek},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
+    sync::{Arc, atomic::Ordering::Relaxed},
+    thread,
+    time::{Duration, Instant},
 };
+
+/// Git removes what it began on SIGTERM. Then it is killed.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+thread_local! {
+    static STOPPER: RefCell<Option<Arc<Progress>>> = const { RefCell::new(None) };
+}
+
+/// While `work` runs on this thread, cancelling `progress` ends the Git
+/// command it waits for, with the hooks and filters that Git started.
+pub(crate) fn stoppable<T>(progress: &Arc<Progress>, work: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STOPPER.set(None);
+        }
+    }
+    STOPPER.set(Some(progress.clone()));
+    let _reset = Reset;
+    work()
+}
+
+fn output(cmd: &mut Command) -> io::Result<Output> {
+    let Some(progress) = STOPPER.with_borrow(Clone::clone) else {
+        return cmd.output();
+    };
+    let stopped = || progress.cancel.load(Relaxed);
+    if stopped() {
+        return Err(io::Error::other("stopped"));
+    }
+    // Files, because a hook can leave a program behind that keeps a pipe open.
+    let mut files = [tempfile::tempfile()?, tempfile::tempfile()?];
+    let mut child = cmd
+        .process_group(0)
+        .stdout(files[0].try_clone()?)
+        .stderr(files[1].try_clone()?)
+        .spawn()?;
+    // SAFETY: the child leads its own group and is not reaped yet.
+    let signal = |which| unsafe { nix::libc::killpg(child.id() as i32, which) };
+    let mut pause = Duration::from_millis(1);
+    let mut kill: Option<Instant> = None;
+    let status = loop {
+        // Not reaped here, so that the group stays this child's.
+        if ended(child.id())? {
+            if kill.is_some() {
+                // What did not listen goes with it.
+                signal(nix::libc::SIGKILL);
+            }
+            break child.wait()?;
+        }
+        if kill.is_none() && stopped() {
+            signal(nix::libc::SIGTERM);
+            kill = Some(Instant::now() + PATIENCE);
+        } else if kill.is_some_and(|at| Instant::now() >= at) {
+            signal(nix::libc::SIGKILL);
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(100));
+    };
+    if kill.is_some() {
+        return Err(io::Error::other("stopped"));
+    }
+    let mut texts = [vec![], vec![]];
+    for (file, text) in files.iter_mut().zip(&mut texts) {
+        file.rewind()?;
+        file.read_to_end(text)?;
+    }
+    let [stdout, stderr] = texts;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Whether a child of this process ended. It stays to be waited for.
+fn ended(pid: u32) -> io::Result<bool> {
+    use nix::libc;
+    // SAFETY: `info` is plain data that the call fills in.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        if libc::waitid(libc::P_PID, pid, &mut info, flags) != 0 {
+            let error = io::Error::last_os_error();
+            return match error.kind() {
+                ErrorKind::Interrupted => Ok(false),
+                _ => Err(error),
+            };
+        }
+        Ok(info.si_pid() != 0)
+    }
+}
 
 /// Git in a checkout, without a prompt and without the caller's own overrides.
 pub(crate) fn git(root: &Path) -> Command {
@@ -25,9 +123,7 @@ pub(crate) fn run(cmd: &mut Command) -> Result<String, String> {
 
 /// The output as it is, for paths.
 pub(crate) fn bytes(cmd: &mut Command) -> Result<Vec<u8>, String> {
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Could not run git: {e}"))?;
+    let out = output(cmd).map_err(|e| format!("Could not run git: {e}"))?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr);
         return Err(if msg.trim().is_empty() {

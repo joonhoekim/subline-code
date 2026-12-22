@@ -180,6 +180,13 @@ impl Browser {
         Self::new(artifacts::library()?, project)
     }
 
+    /// With one artifact open.
+    pub fn at(project: &Path, id: i64) -> Result<Self> {
+        let mut browser = Self::open(project)?;
+        browser.inspect(id)?;
+        Ok(browser)
+    }
+
     pub(crate) fn new(library: Library, project: &Path) -> Result<Self> {
         let mut browser = Self {
             library,

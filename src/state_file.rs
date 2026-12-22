@@ -80,13 +80,13 @@ impl Drop for Directory {
 }
 
 /// One file by name, with the label its messages use.
-pub struct StateFile {
-    pub name: &'static str,
+pub struct StateFile<'a> {
+    pub name: &'a str,
     pub label: &'static str,
     pub limit: u64,
 }
 
-impl StateFile {
+impl StateFile<'_> {
     /// Refuse links, special files and files other users can reach. A missing
     /// file or directory is None, and reading creates neither.
     pub fn read(&self, dir: &Path) -> io::Result<Option<Vec<u8>>> {
