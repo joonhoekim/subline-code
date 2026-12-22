@@ -23,6 +23,8 @@ pub enum Saved {
     Pull {},
     Requests {},
     Request(Address),
+    Past {},
+    Tokens {},
     /// The folder of the checkout, or empty for the worktree itself.
     Commit(PathBuf),
     History(PathBuf),
@@ -47,14 +49,16 @@ enum Known {
     Pull {},
     Requests {},
     Request(Address),
+    Past {},
+    Tokens {},
     Commit(PathBuf),
     Branch(PathBuf),
     History(PathBuf),
 }
 
-const KNOWN: [&str; 12] = [
+const KNOWN: [&str; 14] = [
     "File", "Diff", "Review", "Terminal", "Issues", "Issue", "Pull", "Requests", "Request",
-    "Commit", "Branch", "History",
+    "Commit", "Branch", "History", "Past", "Tokens",
 ];
 
 impl<'de> Deserialize<'de> for Saved {
@@ -79,6 +83,8 @@ impl<'de> Deserialize<'de> for Saved {
                 Known::Pull {} => Self::Pull {},
                 Known::Requests {} => Self::Requests {},
                 Known::Request(address) => Self::Request(address),
+                Known::Past {} => Self::Past {},
+                Known::Tokens {} => Self::Tokens {},
                 Known::Commit(dir) => Self::Commit(dir),
                 Known::History(dir) => Self::History(dir),
                 Known::Branch(dir) => Self::Branch(dir),
@@ -112,6 +118,8 @@ mod tests {
             r#"{"Pull":{}}"#,
             r#"{"Requests":{}}"#,
             r#"{"Request":{"repo":{"kind":"github","host":"github.com","path":"o/r"},"number":7}}"#,
+            r#"{"Past":{}}"#,
+            r#"{"Tokens":{}}"#,
         ] {
             let saved: Saved = serde_json::from_str(text).unwrap();
             assert!(!matches!(saved, Saved::Unknown(_)), "{text}");

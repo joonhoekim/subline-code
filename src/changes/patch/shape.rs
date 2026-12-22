@@ -53,7 +53,7 @@ impl File {
     /// Whether there can be more of the file than the patch shows.
     pub fn unfolds(&self) -> bool {
         use Status::{Conflicted, Copied, Modified, Renamed};
-        !self.only_patch
+        !self.fixed
             && self.content == Content::Text
             && matches!(self.status, Modified | Renamed | Copied | Conflicted)
             // A file that became a link is there with all lines of both.

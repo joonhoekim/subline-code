@@ -683,7 +683,7 @@ impl Job for SlowJob {
                 let read = address.client(&self.1).diff(address.number).map(|bytes| {
                     let mut patch = Patch::parse(&bytes, load::LINES);
                     for file in &mut patch.files {
-                        file.only_patch = true;
+                        file.fixed = true;
                         file.shape(None, None, hide_space);
                     }
                     diff::Document::new(Loaded {

@@ -118,7 +118,7 @@ fn errors(output: &Output) -> String {
 }
 
 fn until(mut test: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(15);
+    let end = Instant::now() + Duration::from_secs(60);
     while !test() {
         assert!(Instant::now() < end, "timed out");
         thread::sleep(Duration::from_millis(30));

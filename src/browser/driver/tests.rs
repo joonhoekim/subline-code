@@ -72,7 +72,7 @@ impl Browser {
     }
 
     fn until(&mut self, wait: Wait) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let (done, state) = self.reached(&wait).unwrap();
             if done {

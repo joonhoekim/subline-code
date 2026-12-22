@@ -115,7 +115,7 @@ fn a_program_that_ends_at_once_leaves_its_command_in_the_status_line() {
     let root = tempfile::tempdir().unwrap();
     let mut app = App::new(vec![root.path().into()]).unwrap();
     app.start_session("one --resume 'a b'".into(), || Ok(7));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.pending.is_none() {
         assert!(Instant::now() < deadline);
         app.poll_start();

@@ -16,6 +16,7 @@ pub mod history;
 pub mod incoming;
 mod input;
 pub mod links;
+pub mod past;
 pub mod projects;
 pub mod quick;
 pub mod requests;
@@ -46,6 +47,7 @@ pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use history::HistoryAction;
 pub use incoming::IncomingAction;
+pub use past::PastAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
 pub use requests::RequestAction;
@@ -58,7 +60,7 @@ pub use sessions::SessionAction;
 pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
-pub use transcript::ReadAction;
+pub use transcript::{Part, ReadAction};
 pub use view::ViewAction;
 pub use worktrees::WorktreeAction;
 
@@ -103,6 +105,7 @@ pub enum Action {
     Before(BeforeAction),
     Quick(QuickAction),
     Read(ReadAction),
+    Past(PastAction),
     Files(FileAction),
     Explorer(ExplorerAction),
     Changes(ChangeAction),
@@ -216,6 +219,7 @@ pub struct App {
     pub closed: HashSet<u64>,
     /// The loaded parts of the records in open tabs.
     pub transcripts: HashMap<PathBuf, crate::transcript::view::View>,
+    pub past: crate::past::state::Past,
     /// Text on its way into a session.
     pub sending: Option<Receiver<Result<(), String>>>,
     /// Opens as a tab before the pending one does.
@@ -302,6 +306,7 @@ impl App {
             reopening: None,
             closed: Default::default(),
             transcripts: Default::default(),
+            past: Default::default(),
             sending: None,
             beside: None,
             starting: None,
@@ -353,6 +358,7 @@ impl App {
             Action::Before(a) => a.run(self)?,
             Action::Quick(a) => a.run(self)?,
             Action::Read(a) => a.run(self)?,
+            Action::Past(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Explorer(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
@@ -414,6 +420,7 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         let searched = self.poll_search() | self.poll_histories() | self.poll_blames();
+        self.poll_past();
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links() | self.poll_changes();
         self.poll_tools()

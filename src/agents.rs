@@ -1,6 +1,7 @@
 //! Workspace groups live agents by their lead, independently of tab ownership.
 //! The modules below start agents and continue their conversations.
 pub mod catalog;
+pub mod handoff;
 pub mod launcher;
 pub mod resume;
 
