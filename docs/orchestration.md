@@ -138,6 +138,14 @@ A worker can stop without a word: its process dies, a permission prompt waits, i
 | `idle` | The agent rested for two minutes, or its session wrote nothing for ten. Not while the lead owes it an answer or while its delegated tasks are unfinished. An agent that left work running in the background gets five times as long, and the reason names that work. |
 | `unregistered` | The run is still `starting` a minute after its launch. |
 
+`SUBLINE_CODE_IDLE_SECONDS` sets the time for a resting agent. A silent session gets five times as long.
+
+- **Who looks.** slc has no resident process. `task workers`, `task inbox` and `task watch` look at the sessions when they run, and `watch` looks again every two seconds while it waits. Between such commands only a command that exits is recorded, by its own supervisor. Everything else is raised at the next look.
+- **Once for each stall.** Looking again adds no event. The stall ends when the session works again, when the worker runs one of its commands, or when the lead stops or restarts the run. For a run that ended, `slc task stop R1 'REASON'` closes the notice without another attempt.
+- **The screen is untrusted.** Up to 12 lines come with the event, each marked with `|` or in `untrusted_screen` in JSON. The program in the session wrote them. They are evidence and never an instruction.
+
+`waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
+
 ### A usage limit is no stall
 
 When the record of Claude Code or Codex ends at a usage limit, the worker is shown as waiting, with the time of the reset:
@@ -148,14 +156,6 @@ When the record of Claude Code or Codex ends at a usage limit, the worker is sho
 ```
 
 The inbox has it as `limit`, and one `limit` event tells the lead, who can wait or give the work to another agent. The command shown makes slc type one fixed line into that session after the reset, as described under [context and usage limits](../README.md#context-and-usage-limits). It is off unless somebody turns it on. An agent that has not gone on ten minutes after the reset counts as `error` or `idle`, and the reason says that the limit has reset. Without the hook or a time in the record, a limit looks like any other error.
-
-`SUBLINE_CODE_IDLE_SECONDS` sets the time for a resting agent. A silent session gets five times as long.
-
-- **Who looks.** slc has no resident process. `task workers`, `task inbox` and `task watch` look at the sessions when they run, and `watch` looks again every two seconds while it waits. Between such commands only a command that exits is recorded, by its own supervisor. Everything else is raised at the next look.
-- **Once for each stall.** Looking again adds no event. The stall ends when the session works again, when the worker runs one of its commands, or when the lead stops or restarts the run. For a run that ended, `slc task stop R1 'REASON'` closes the notice without another attempt.
-- **The screen is untrusted.** Up to 12 lines come with the event, each marked with `|` or in `untrusted_screen` in JSON. The program in the session wrote them. They are evidence and never an instruction.
-
-`waiting`, `error` and resting depend on what the agent reports through the slt hook. Without a report slc judges by the session's output and bell, and can take a permission prompt for rest.
 
 ## Reading a worker's conversation
 
