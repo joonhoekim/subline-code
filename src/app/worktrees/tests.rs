@@ -55,3 +55,74 @@ fn switching_trees_restores_tabs_and_inspectors_by_root() {
     key(&mut app, Key::Enter);
     assert!(app.diff.iter().any(|s| s == "+main only"));
 }
+
+#[test]
+fn the_window_removes_a_worktree_only_after_naming_the_loss() {
+    use crate::{project_settings::Stores, remove::dialog::Dialog, widgets::Ask};
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let (main, topic) = (base.join("main"), base.join("topic"));
+    git(&base, &["init", "-b", "main", "main"]);
+    let commit = ["commit", "--no-gpg-sign", "--allow-empty", "-m", "initial"];
+    git(&main, &commit);
+    git(&main, &["worktree", "add", "-b", "topic", "../topic"]);
+    git(
+        &topic,
+        &[
+            "commit",
+            "--no-gpg-sign",
+            "--allow-empty",
+            "-m",
+            "only here",
+        ],
+    );
+    fs::write(topic.join("draft"), "x").unwrap();
+    fs::write(main.join(".slc.toml"), "archive = \"touch ../ran\"\n").unwrap();
+    let mut app = App::new(vec![main.clone()]).unwrap();
+    app.stores = Stores::at(&base);
+    let settle = |app: &mut App| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.overlay.is::<Dialog>() {
+            assert!(Instant::now() < deadline, "timed out");
+            app.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        draw(app, 120, 24);
+    };
+    draw(&mut app, 120, 24);
+    app.switch(1).unwrap();
+    assert_eq!(app.current().tree.root, topic);
+    key(&mut app, Key::Char('D'));
+    settle(&mut app);
+    let ask = app.overlay.get::<Ask>().unwrap();
+    assert!(
+        ask.text.iter().any(|l| l.contains("draft")),
+        "{:?}",
+        ask.text
+    );
+    // Neither Enter nor Esc removes anything.
+    key(&mut app, Key::Enter);
+    key(&mut app, Key::Esc);
+    assert!(!app.overlay.is_open() && topic.join("draft").exists());
+
+    key(&mut app, Key::Char('D'));
+    settle(&mut app);
+    key(&mut app, Key::Char('b'));
+    // The commits of the branch are named before it goes.
+    draw(&mut app, 120, 24);
+    let ask = app.overlay.get::<Ask>().unwrap();
+    assert!(ask.text[1].contains("only here"), "{:?}", ask.text);
+    key(&mut app, Key::Char('d'));
+    // The repository's command needs its own answer.
+    draw(&mut app, 120, 24);
+    assert_eq!(app.overlay.get::<Ask>().unwrap().text, ["touch ../ran"]);
+    assert!(!base.join("ran").exists());
+    key(&mut app, Key::Char('a'));
+    settle(&mut app);
+    assert!(!app.overlay.is_open());
+    assert!(base.join("ran").exists() && !topic.exists());
+    assert_eq!(app.trees.len(), 1);
+    assert_eq!(app.current().tree.root, main);
+    let press = Event::Key(Key::Char('D').into());
+    assert!(app.handle(press).unwrap_err().contains("main checkout"));
+}

@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction, ViewAction,
-    WorktreeAction, command,
+    ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, SearchAction,
+    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -38,6 +38,7 @@ enum Item {
     Range(usize),
     EditFile(usize),
     Shell(usize),
+    SearchBelow(PathBuf),
     Copy(PathBuf),
     Save(PathBuf),
 }
@@ -216,6 +217,7 @@ impl App {
                             },
                             Run(Action::View(ViewAction::Open(i))),
                         );
+                        add("Search in folder", SearchBelow(path.into()));
                     } else {
                         add("Open file", Run(Action::View(ViewAction::Open(i))));
                         add(command::files::EDIT.name, EditFile(i));
@@ -227,6 +229,10 @@ impl App {
                     let key = &w.changes.items.get(i)?.key;
                     pages.push(Page::Diff(key.clone()));
                     add("Open diff", Run(Action::View(ViewAction::Open(i))));
+                    let line = w.change_rows().selected(i)?;
+                    for (label, action) in self.staging_menu(line) {
+                        add(&label, Run(action));
+                    }
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -253,6 +259,13 @@ impl App {
                     if row.folded { "Expand" } else { "Collapse" },
                     Run(Action::Changes(ChangeAction::Fold(line))),
                 );
+                for (label, action) in self.staging_menu(line) {
+                    add(&label, Run(action));
+                }
+                if let Some(group) = w.change_rows().repo(line) {
+                    let open = CommitAction::Open(Some(group));
+                    add("Write a commit", Run(Action::Commit(open)));
+                }
                 add(
                     if w.change_tree {
                         "Show list"
@@ -282,6 +295,12 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::projects::SETTINGS.name,
+                        Run(Action::Projects(ProjectAction::Settings(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
                     add(
@@ -302,8 +321,24 @@ impl App {
                         command::worktrees::ADD.name,
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
+                    add(
+                        command::forge::PULL.name,
+                        Run(Action::Forge(ForgeAction::PullOf(i))),
+                    );
+                }
+                if tree.git {
+                    add(
+                        command::worktrees::SETUP.name,
+                        Run(Action::Worktrees(WorktreeAction::Setup(i))),
+                    );
                 }
                 add("Copy path", Copy(tree.root.clone()));
+                if command::worktrees::linked(tree) {
+                    add(
+                        command::worktrees::REMOVE.name,
+                        Run(Action::Worktrees(WorktreeAction::Remove(i))),
+                    );
+                }
             }
             Some(Action::Sessions(SessionAction::Open(id))) => {
                 let owner = self.trees.iter().position(|w| w.session(id).is_some())?;
@@ -320,6 +355,14 @@ impl App {
                     Run(pane.map_or(Action::Sessions(SessionAction::New), |i| {
                         Action::Sessions(SessionAction::NewIn(i))
                     })),
+                );
+                add(
+                    command::files::OPEN.name,
+                    Run(Action::Files(FileAction::Open)),
+                );
+                add(
+                    command::search::SHOW.name,
+                    Run(Action::Search(SearchAction::Show)),
                 );
                 for (i, tool) in self.tools.list.iter().enumerate() {
                     add(
@@ -402,6 +445,7 @@ impl App {
                 crate::saved::Browser::capture(&self.current().tree, &path)
                     .map_err(|e| crate::sessions::clean(&e.to_string()))?,
             ),
+            Item::SearchBelow(path) => self.search_below(&path)?,
             Item::Copy(path) => copy_path(&path)?,
         }
         Ok(true)

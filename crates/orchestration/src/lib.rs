@@ -18,11 +18,19 @@ mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;
 pub mod events;
+mod messages;
 mod preview;
 mod read;
+mod stalls;
+mod supervision;
+mod waking;
 pub use dependencies::Dependency;
+pub use messages::{Message, UNREAD_MS};
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
+pub use stalls::Stall;
+pub use supervision::{Assigned, Place, Scope};
+pub use waking::Waking;
 
 pub struct Store(Connection);
 pub struct Worker<'a> {
@@ -64,6 +72,12 @@ fn required(s: &str) -> Result<()> {
     Ok(())
 }
 
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().context("expected UTF-8 worktree path")
+}
+
+const EXIT: &str = "UPDATE runs SET state='stopped',decision=?,ticket=NULL
+    WHERE id=? AND state IN ('starting','running')";
 const FILE: &str = "tasks.sqlite3";
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -91,18 +105,22 @@ impl Store {
         if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?
         } else {
-            ensure!(version == 1, "unsupported database version {version}")
+            ensure!(
+                version == 1,
+                "the task database has format {version}, which a newer slc wrote. This slc reads format 1. Update it, or use the slc that wrote the database"
+            )
         }
         // Keep version 1 so workers launched before the upgrade can still report.
         if !tx.table_exists(None, "task_dependencies")? {
             tx.execute_batch(include_str!("dependencies.sql"))?;
         }
-        if !tx.table_exists(None, "task_events")? {
-            tx.execute_batch(include_str!("events.sql"))?;
-        }
         if !tx.table_exists(None, "delegations")? {
             tx.execute_batch(include_str!("delegation.sql"))?;
         }
+        if !tx.table_exists(None, "run_processes")? {
+            tx.execute_batch(include_str!("supervision.sql"))?;
+        }
+        events::install(&tx)?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (
                 run INTEGER PRIMARY KEY REFERENCES runs(id),
@@ -394,11 +412,7 @@ impl Store {
 
     /// Preserve a submitted report if the worker exits during or after review.
     pub fn exit(&mut self, run: i64, note: &str) -> Result<bool> {
-        Ok(self.0.execute(
-            "UPDATE runs SET state='stopped',decision=?,ticket=NULL
-            WHERE id=? AND state IN ('starting','running')",
-            params![note, run],
-        )? == 1)
+        Ok(self.0.execute(EXIT, params![note, run])? == 1)
     }
 
     pub fn ack(&mut self, m: &Worker<'_>, q: i64, key: &str) -> Result<i64> {
@@ -481,6 +495,10 @@ impl Store {
         };
         self.write(Some(m), key, payload, |tx| {
             m.active(tx)?;
+            ensure!(
+                messages::unread(tx, m.run)? == 0,
+                "the lead sent an instruction. Read it with the instructions command before finish"
+            );
             let n = tx.execute(
                 "UPDATE runs SET state='review',result=?,evidence=? WHERE id=?
             AND NOT EXISTS(SELECT 1 FROM questions WHERE run=? AND acknowledged=0)",
@@ -507,6 +525,18 @@ impl Store {
     pub fn decide(&mut self, run: i64, accept: bool, note: &str, key: &str) -> Result<i64> {
         required(note)?;
         self.write(None, key, json!(["decide", run, accept, note]), |tx| {
+            // A run that ended by itself is stopped already. The lead's reason settles it.
+            if !accept
+                && tx.execute(
+                    "UPDATE runs SET decision=coalesce(decision||' · ','')||?1
+                     WHERE id=?2 AND state='stopped' AND id IN
+                       (SELECT run FROM run_stalls WHERE cleared_ms IS NULL)",
+                    params![note, run],
+                )? == 1
+            {
+                stalls::settle(tx, run)?;
+                return Ok(run);
+            }
             let next = if accept { "closed" } else { "stopped" };
             let n = tx.execute(
                 "UPDATE runs SET state=?,decision=?,ticket=NULL

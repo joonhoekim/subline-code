@@ -1,72 +1,76 @@
-//! Create a worktree with the same rules as the form in the window.
+//! Create, prepare and remove worktrees with the same rules as the window.
+mod add;
+mod links;
+mod remove;
+mod setup;
+
 use super::Command;
-use crate::{add, sessions::clean};
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
-    usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]",
-    notes: "worktree add starts at HEAD by default. Relative paths resolve inside the
-source checkout. With no --path the target is a sibling of the main checkout
-named PROJECT-BRANCH with slashes replaced by hyphens. Success prints its path.",
-    own_help: false,
+    usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
+slc worktree add BRANCH ... [--agent NAME [--prompt TEXT | --prompt-file FILE] | -- PROGRAM ARGS]
+slc worktree add --from NUMBER|URL [BRANCH] ...
+slc worktree link|unlink NUMBER|URL [--repo FOLDER]
+slc worktree links [--repo FOLDER] [--json]
+slc worktree setup [FOLDER] [--approve-setup TEXT]
+slc worktree remove FOLDER [--dry-run [--json]] [--delete-branch]",
+    notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
+resolve inside the source checkout. With no --path the project's worktrees
+setting names the folder, by default PROJECT-BRANCH beside the main checkout.
+Success prints its path. With --from the name and commits come from an issue or
+a pull request, and an existing worktree for it is printed instead. See worktree add --help and worktree remove --help.",
+    own_help: true,
     claims: |args| args[0] == "worktree",
     run,
 };
 
+type Run = fn(&[OsString]) -> Result<()>;
+
 fn run(args: &[OsString]) -> Result<()> {
-    let path = parse(&args[1..])?
-        .run()
-        .map_err(|e| anyhow!(clean(&e.replace('\n', " "))))?;
-    println!("{}", path.display());
-    Ok(())
+    let help = args.iter().take_while(|a| *a != "--");
+    let help = help.into_iter().any(|a| a == "--help" || a == "-h");
+    let (op, rest) = match args.get(1) {
+        Some(op) => (op.to_str().unwrap_or_default(), &args[2..]),
+        None => ("", &args[..0]),
+    };
+    let (page, run): (&str, Run) = match op {
+        "add" => (add::HELP, add::run),
+        "setup" => (setup::HELP, setup::run),
+        "remove" => (remove::HELP, remove::run),
+        "link" => (links::HELP, links::link),
+        "links" => (links::HELP, links::list),
+        "unlink" => (links::HELP, links::unlink),
+        _ if help => {
+            println!("{}\n\n{}\n{}", add::HELP, setup::HELP, remove::HELP);
+            println!("\n{}", links::HELP);
+            return Ok(());
+        }
+        _ => return Err(super::invalid()),
+    };
+    if help {
+        println!("{page}");
+        return Ok(());
+    }
+    run(rest)
 }
 
-fn parse(args: &[OsString]) -> Result<add::Request> {
-    let fail = super::invalid;
-    let [op, name, rest @ ..] = args else {
-        return Err(fail());
-    };
-    if op != "add" {
-        return Err(fail());
-    }
-    let mut repo = Path::new(".");
-    let mut base = None;
-    let mut target = None;
-    let mut existing = false;
-    let mut options = rest.iter();
-    while let Some(arg) = options.next() {
-        match arg.to_str() {
-            Some("--repo") => repo = Path::new(options.next().ok_or_else(fail)?),
-            Some("--existing") if base.is_none() => existing = true,
-            Some("--base") if !existing && base.is_none() => {
-                base = Some(
-                    options
-                        .next()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(fail)?,
-                )
-            }
-            Some("--path") if target.is_none() => {
-                target = Some(
-                    options
-                        .next()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(fail)?,
-                )
-            }
-            _ => return Err(fail()),
-        }
-    }
-    let (i, trees) = super::discover(repo)?;
+/// The value after an option.
+fn value<'a>(name: &str, args: &mut std::slice::Iter<'a, OsString>) -> Result<&'a str> {
+    let value = args.next().and_then(|s| s.to_str());
+    value
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::msg(format!("{name} needs a value")))
+}
+
+/// An error text from Git or a file, on one line.
+fn one_line(error: impl AsRef<str>) -> Error {
+    Error::msg(crate::sessions::clean(&error.as_ref().replace('\n', " ")))
+}
+
+fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
+    let (i, mut trees) = super::discover(folder)?;
     ensure!(trees[i].git, "A Git checkout is required");
-    Ok(add::Request {
-        source: trees[i].clone(),
-        branch: name.to_str().ok_or_else(fail)?.into(),
-        base: base.unwrap_or_default().into(),
-        existing,
-        path: target.unwrap_or_default().into(),
-    })
+    Ok(trees.swap_remove(i))
 }

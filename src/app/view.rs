@@ -119,7 +119,7 @@ pub const HOME: Command = Command {
             .trees
             .get(app.selected)
             .is_some_and(|w| !w.marked.is_empty());
-        (!marked).then_some(Action::View(ViewAction::Home))
+        (!marked && !staging::clears_marks(app)).then_some(Action::View(ViewAction::Home))
     },
     available: |_| true,
 };
@@ -128,6 +128,10 @@ fn step(app: &App, delta: i32) -> Action {
     if app.focus_right {
         return Action::View(ViewAction::Move(delta));
     }
+    let page = app.trees.get(app.selected).and_then(Worktree::page);
+    if let Some(action) = page.and_then(|page| page.step(delta)) {
+        return action;
+    }
     let next = app.selected.saturating_add_signed(delta as isize);
     let last = app.trees.len().saturating_sub(1);
     Action::Worktrees(WorktreeAction::Switch(next.min(last)))
@@ -135,6 +139,11 @@ fn step(app: &App, delta: i32) -> Action {
 
 fn enter(app: &App) -> Option<Action> {
     let w = app.trees.get(app.selected)?;
+    if !app.focus_right
+        && let Some(action) = w.page().and_then(|page| page.enter(app))
+    {
+        return Some(action);
+    }
     let terminal = app.terminal().is_some();
     let shown = w.panel == Panel::Agents && w.agent_page(w.agent).as_ref() == w.page();
     Some(if app.focus_right && !(terminal && shown) {
@@ -205,7 +214,7 @@ impl App {
     pub fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
-        let wrap = self.preferences.on(&crate::files::WRAP);
+        let preferences = self.preferences;
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
@@ -243,7 +252,11 @@ impl App {
                 Page::Diff(c.key.clone())
             }
         };
-        w.open_with_wrap(page, wrap);
+        let view = match &page {
+            Page::File(path) => crate::files::first_view(&preferences, path),
+            _ => Default::default(),
+        };
+        w.open_as(page, view);
         self.load()
     }
 

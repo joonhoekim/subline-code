@@ -1,8 +1,8 @@
 //! Review links come from a specific submission, never from arbitrary text.
 use super::{InboxItem, InboxKind, Options, Store, is_worker, state_dir};
+use crate::tools;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    process::{Command, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::Duration,
@@ -69,18 +69,9 @@ fn open_preview(item: &InboxItem) -> Result<()> {
     {
         return crate::browser::review(&db, item.run, instance, None);
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = Command::new(opener)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("cannot start {opener}"))?;
+    let opener = tools::OPENER;
+    let mut child =
+        tools::browse(opener.as_ref(), url).with_context(|| format!("cannot start {opener}"))?;
     // Some desktop openers remain attached until the browser closes.
     // Surface immediate failures and reap a longer-lived process off the UI thread.
     let (tx, rx) = mpsc::channel();

@@ -1,61 +1,12 @@
 //! Interactive launch coverage uses only a private socket and disposable sessions.
+mod support;
 use std::{
     fs,
     path::Path,
-    process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
-
-struct Daemon(Child);
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn isolated(root: &Path, program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    for (k, _) in std::env::vars_os() {
-        if k.as_encoded_bytes().starts_with(b"SUBLINE_") {
-            cmd.env_remove(k);
-        }
-    }
-    cmd.current_dir(root)
-        .env("SUBLINE_CODE_STATE_DIR", root.join("state"))
-        .env("SUBLINE_TERMINAL_SOCKET", root.join("daemon.sock"))
-        .env("XDG_CONFIG_HOME", root.join("config"))
-        .env("XDG_STATE_HOME", root.join("xdg"))
-        .env("HOME", root)
-        .stdin(Stdio::null());
-    cmd
-}
-fn cli(root: &Path, args: &[&str]) -> Output {
-    isolated(root, env!("CARGO_BIN_EXE_subline-code"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-fn ok(root: &Path, args: &[&str]) -> String {
-    let output = cli(root, args);
-    assert!(
-        output.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
-}
-fn until(mut test: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(12);
-    while !test() {
-        assert!(Instant::now() < end, "timed out waiting for worker");
-        thread::sleep(Duration::from_millis(80));
-    }
-}
+use support::*;
 
 fn worker_states(root: &Path) -> Vec<subline_terminal_proto::Activity> {
     use subline_terminal_proto::{self as wire, Notice, Request};

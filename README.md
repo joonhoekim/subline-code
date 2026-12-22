@@ -81,9 +81,10 @@ Click a project heading to fold or expand it. Click **+** on that heading to cre
 ![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
-2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
-3. Leave **Folder** blank to use the suggested sibling directory. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
-4. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
+2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
+3. Leave **Folder** blank to use the suggested directory from the project's settings, a sibling by default. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
+4. To start an agent in the worktree, choose one under **Agent** with ← →, and type its first instruction under **Task**. The list has the agents found on PATH.
+5. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
 
 From the repository root, the following commands run without an interactive terminal. Each creation prints the new path. Use `r` in an open workbench to pick up changes made outside it.
 
@@ -91,15 +92,82 @@ From the repository root, the following commands run without an interactive term
 ./slc context ../project
 ./slc worktree add feature/search --repo ../project --base main
 ./slc worktree add fix/scroll --repo ../project --existing --path ../scroll
+./slc worktree add fix/login --repo ../project --agent codex --prompt-file task.md
+./slc worktree add fix/tests --repo ../project -- npm test
+./slc worktree setup ../project-fix-login
+./slc worktree remove ../project-fix-login --dry-run
 ```
 
 The CLI creates a new checkout and rejects branches already checked out. Check `context` and `git branch --list` after a late Git failure. A branch can survive a failed checkout. The workbench never resets or deletes it.
 
 ![A file tab alongside the active worktree's reported sessions](docs/images/agents.png)
 
+### Issues and pull requests
+
+The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token and changes nothing on the service. A GitLab merge request counts as a pull request below.
+
+Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. A repository that was renamed is found under its old name too. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
+
+A worktree can keep links to the issues and pull requests it is for. They stay in Git's private folder for that worktree, need no network and disappear with the worktree. Quote `#12` in a shell, or leave out the `#`. Write `!12` for a merge request.
+
+```sh
+slc worktree link '#12'
+slc worktree link https://github.com/OWNER/NAME/issues/12
+slc worktree links
+slc worktree unlink 12
+```
+
+Press `I` to list the project's issues. Choose one with ↑, ↓ and Enter or click it. The buttons show open, closed or all issues, or those assigned to you. Press `/` to search for words, `label:bug`, `author:NAME`, `assignee:NAME` or `is:closed`. An issue shows its description and comments. The same is available as text or JSON.
+
+```sh
+slc issue list crash label:bug --state all --json
+slc issue show 12
+```
+
+A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for the page with the failing checks, the review, open threads and links.
+
+| Mark | Pull request |
+| --- | --- |
+| `×` | A check failed |
+| `!` | It has a conflict (red), or changes were requested or threads are unresolved (gold) |
+| `•` | Checks are running |
+| `✓` | All checks passed |
+| `○` | Open without checks |
+| `◆` `◇` | Merged, closed |
+
+One request covers all branches of a project. It repeats every 30 seconds while checks run and slows down to 15 minutes while nothing changes, also when checks have been waiting for an hour. Several windows share the answers. A project that is not on screen is not asked about. When a request fails, or the service's request limit is used up, the page says so and keeps the last known state with its age. **Settings → Pull request marks** turns the marks off. `slc pr status` prints the state of every worktree of the project.
+
+`slc pr watch` waits until something happens to the pull request of the current worktree and prints it: a failed check, the end of all checks, a comment, a review, a conflict, a merge. An edited comment is not printed again. Use `--until checks`, `review` or `merged` to wait for one kind, `--timeout SECONDS` for a limit and `--json` for one JSON object on each line. The output ends with a cursor. Pass it to `--after` to continue without missing or repeating anything.
+
+```sh
+slc pr watch --until checks --timeout 1800
+slc pr watch 41 --after CURSOR --json
+```
+
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.
+
+```sh
+slc worktree add --from 12
+slc worktree add --from https://github.com/OWNER/NAME/pull/41
+```
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+
+Click **Open** above the tree or press Ctrl+P with workbench focus to open a file by name. Type letters of its name or path in order, or several parts separated by spaces. A capital letter makes the search match case. Files you had open come first, and the list fills while the worktree is still being read. Click a row or press Enter to open it. Add `:12` or `:12:5` to go to a line and column. You can also paste an absolute path inside the worktree or compiler output such as `src/a.rs:12:5: error`. Files that Git ignores are left out until you click **Ignored files** or press Alt+I. A file named by its whole path opens either way. The list comes from `rg`, or from Git when `rg` is not installed.
+
+A line past the first 512 KiB is read in the background, up to 8 MiB. When a file changes on disk, the text on screen stays in place even if lines were added above it.
+
+Click **Search** above the tree or press `/` with workbench focus to search the contents of the worktree. The search starts when you pause typing. A new query stops the old one. **Aa** (Alt+C) matches case, **Word** (Alt+W) finds whole words and **.\*** (Alt+R) reads the query as a regular expression. **Only in** and **Leave out** take patterns separated by commas, such as `*.{rs,ts}, src/ui`. A pattern without a slash matches at any depth. Tab moves between the fields. Right-click a folder and choose **Search in folder** to fill in **Only in**.
+
+Results appear by file as they are found, up to 5,000 lines. Use the arrow keys and Enter, or click a match, to open the file there. The results stay in their tab. Press F4 or Shift+F4 anywhere outside a terminal, or click **‹** and **›**, to open the next or previous match. Click a file name to fold its matches. The search uses `rg`, or `git grep` when `rg` is not installed, and skips binary files and files that Git ignores. The two differ in some details of regular expressions, so the line above the results names the one in use.
+
+Click **Find** beside the file name or press Ctrl+F to find text in the open file. The bar shows the number of the current match and how many there are, up to 10,000. Press Enter or Shift+Enter, F3 or Shift+F3, or click **‹** and **›** to move between them. **Aa** (Alt+C) matches case. Finding covers the whole file, not only the part shown first. For a file over 8 MiB the bar says that it covered the first 8 MiB. Click the page to use its keys while the matches stay marked, and press Esc to close the bar.
+
+Markdown files open for reading, with headings, lists, tables, quotes, footnotes and coloured code. Click **Read** or press `m` to switch between this view and the source at the same place. Tables fit the width of the pane. Their cells wrap, and in a very narrow pane each row becomes a list of names and values. A file that is being written keeps the place you are reading. HTML is not interpreted beyond a few tags that change letters, such as `<b>`, `<kbd>` and `<br>`. The rest shows as text.
+
+Click a link to follow it, or press Shift+L to choose one from a list. A link to a file opens it in a tab, at the heading or line it names. Links outside the worktree stay closed. A web link opens in the default browser. Images show as **▧** and their description. In a subline-terminal window, a local image inside the worktree also gets a thumbnail where the terminal has room for one. Click the name to follow it like any other link. Nothing is fetched from the web to draw a document.
 
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
@@ -111,7 +179,7 @@ For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDI
 
 Click **Agents** or press `2` to open a session or revisit a conversation in the current worktree.
 
-When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
+When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. A lead sees all its workers with `slc task workers` and can have its session [woken when one needs it](docs/orchestration.md#waking-the-lead). Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
 
 To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
@@ -130,6 +198,14 @@ With subline-terminal, Shift+Enter inserts a newline at prompts that accept brac
 All windows attached to a session send input to the same PTY and see the same output. Its size can change when another window attaches, resizes or types. When the shell exits, its tab closes. If it had focus, input returns to the workbench. Press Enter or click to type into another terminal. If the connection fails or another window removes your project while you type, input pauses until you click or press Esc. After a daemon disconnect, reopen the session from Agents.
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
+
+### Preparing a worktree
+
+A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`, and a setup command. The command runs in a session you can open. When it fails, the session stays open and `r` runs it again. An agent started with the worktree waits until the setup succeeded, unless the settings say otherwise. **Run setup** in the worktree's menu starts it at any time.
+
+### Removing a worktree
+
+Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
 
 ### CLI usage
 
@@ -168,6 +244,29 @@ Each checkout shows only non-empty sections. A file can occur in several section
 The Committed heading names the comparison branch. The workbench checks local refs for `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master` in order. It tries the upstream when no default exists or the selected default is the current local branch. It skips Committed when no comparison is available. Refreshing does not fetch from a remote. A rename appears as a deletion and an addition. Each patch is limited to 256 KiB and 8,192 lines.
 
 ![Source control with the selected path's diff](docs/images/overview.png)
+
+### Staging and discarding
+
+Click **+** at the end of a row to stage a file, a folder or a whole section, and **−** to take it out again. The bar at the bottom of the panel does the same for the selected row. Ctrl-click or Alt-click files to select several, or Shift-click for a range. With the keyboard, `V` selects a file, Shift+↑ and Shift+↓ extend the selection and Esc clears it. `S` stages the selection, or unstages it when it is staged. The context menu has the same actions.
+
+**Discard** or `X` returns files under **Changes** to their staged version and removes new files. A dialog names the files first. Their current contents go to the system trash through `gio`, `trash-put` or `trash`. Without one of these programs the dialog says that the contents are lost for good, and a file that changes while the dialog is open stays.
+
+- Staging a conflicted file marks it as resolved. The workbench asks first if lines such as `<<<<<<<` remain.
+- Unstaging during a merge asks first, because the merge commit would lack those changes.
+- A submodule is staged at its current commit. Commit or discard changes inside it from its own checkout.
+- When another Git command holds the index, the panel says so and offers **Retry**. The workbench never removes `index.lock`.
+
+### Committing
+
+Click **Commit** at the bottom of **Changes** or press `c` to open the commit tab. It has a message for each worktree and lists the staged files. In a folder with several repositories, select a row of the one to commit first. Enter starts a new line and Ctrl+S commits. The counter shows the length of the first line, in gold above 50 characters and in red above 72. Drafts are kept across restarts. Esc returns the keys to the workbench, and Enter or a click goes back to the message.
+
+If an agent has staged something since the list was drawn, the tab names the difference and commits nothing until you ask again. As with `git commit` in a shell, files staged while a hook runs become part of the commit. The tab names them afterwards, so that you can amend.
+
+- Hooks run in the background with their output in the tab. **Cancel commit** or Alt+X ends the hook and everything it started. After a failure the whole output stays, up to about 5,500 lines. Scroll it with the wheel or PgUp and PgDn, or copy it with Alt+O.
+- **Amend** or Alt+A loads the message of the last commit and sets your draft aside. The workbench asks first if a remote branch already has that commit.
+- Hooks and signing programs get no terminal, so they cannot ask for a passphrase in the workbench. A graphical prompt still works. Otherwise unlock the key in a shell first, for example with `ssh-add`.
+- During a merge, cherry-pick or squash the message starts with the one Git prepared.
+- Lines that begin with `#` are part of the message.
 
 ## Tabs and context menus
 
@@ -270,6 +369,7 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Working text** defaults to Highlight. Colour travels across working session names and tab titles. In Overview and Agents it follows the session’s report, or the state label when there is no report. Folder searches, imports and worktree creation use the same effect.
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
+- **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
 The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
@@ -297,6 +397,10 @@ gold=215
 
 `SLC_THEME` overrides the preset. Individual colours accept `#RRGGBB`, a palette index from 0 to 255 or `reset`. The keys are `base`, `side`, `rule`, `text`, `muted`, `mint`, `gold`, `blue`, `red` and `selected`. Changes take effect on the next launch. Colours explicitly set by a terminal application are preserved. If it sets a dark prompt background against a light theme, the default text can use the lighter colour for contrast.
 
+### Project settings
+
+Press `P` or right-click a project and choose **Project settings…** to set where new worktrees go, what they start from and how they are prepared. The page writes a private file for this project. A repository can propose shared values in `.slc.toml`. See [project settings](docs/projects.md).
+
 ## Controls
 
 | Keys | Action |
@@ -305,11 +409,23 @@ gold=215
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| D | Remove the selected worktree, after a question |
+| P | Open the settings of the current project |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
+| S / X | Stage or unstage / discard the selection in Changes |
+| V or Shift+↑ / Shift+↓ | Select several files in Changes |
+| c | Write a commit |
+| Ctrl+S | Commit from the commit tab |
+| Alt+A / Alt+O / Alt+X | Amend / copy the output / cancel or dismiss in the commit tab |
 | Enter | Open the selection or attach to the selected terminal preview |
+| Ctrl+P | Open a file by name, path or `path:line` |
+| / | Search the contents of the worktree |
+| F4 / Shift+F4 | Open the next / previous search result |
+| Ctrl+F | Find text in the open file |
+| F3 / Shift+F3 | Next / previous match in the file |
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
@@ -325,6 +441,8 @@ gold=215
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
 | Ctrl+Left / Right | Scroll a file horizontally |
+| m | Read a Markdown file or show its source |
+| Shift+L | List the links of a Markdown file |
 | Ctrl+Shift+G | Toggle word wrap in a file preview |
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
@@ -335,7 +453,7 @@ Click the worktree, tab, sidebar entry or footer control to use it. Scroll over 
 
 ## Development
 
-The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/`. Both use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
+The Rust application lives in `src/`. The terminal-independent task store is in `crates/orchestration/` and the reader for GitHub and GitLab in `crates/forge/`. All use the root lockfile. See [architecture and development decisions](docs/architecture.md) and [installation](docs/packaging.md#nixos-development-install).
 
 The daemon owns terminal state, session lifetimes, parent links and status reports. The workbench subscribes to session metadata, requests a screen snapshot about every 800 ms during preview and consumes screen updates while attached.
 
@@ -346,5 +464,6 @@ cargo fmt --all --check
 cargo test --workspace --locked
 # Include the private session test when a matching subline-terminald is on PATH.
 cargo test --locked --test orchestration -- --include-ignored
+cargo test --locked --test worktrees -- --include-ignored
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```

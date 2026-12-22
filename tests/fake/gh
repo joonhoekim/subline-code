@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for gh and glab. It notes its arguments, one call on a line, and
+# then runs the answer that the test wrote.
+name=$(basename "$0")
+printf '%s %s\n' "$name" "$(printf '%s' "$*" | tr '\n' ' ')" >> "$FAKE_FORGE/log"
+. "$FAKE_FORGE/$name"

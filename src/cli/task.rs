@@ -4,8 +4,9 @@ use crate::{
     browser as managed,
     sessions::clean,
     tasks::{
-        Binding, Options, bootstrap, bridge, card, dependencies, dispatch, id, is_worker, preview,
-        print_card, print_inbox, process_note, state_dir, watch, worktree,
+        Binding, Options, bootstrap, bridge, card, dependencies, dispatch, end, id, is_worker,
+        observe, place, preview, print_card, print_inbox, roster, seen, state_dir, tell, wake,
+        watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -24,13 +25,16 @@ const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SC
 slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS]
 slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
-slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
+slc task workers [--all] [--finished] [--repo DIR] [--json]
+slc task watch [--after N|now] [--timeout SECONDS] [--attention] [--repo DIR] [--json]
 slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
 slc task reply QUESTION ANSWER
+slc task tell RUN TEXT
 slc task accept RUN NOTE
-slc task stop RUN REASON
+slc task stop RUN REASON [--end]
+slc task wake on [--take R1,R2] | off | status
 
 Worker commands (bound session only)
 slc context [--run RUN]
@@ -39,6 +43,7 @@ slc children [--timeout SECONDS]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
+slc instructions
 slc browser open URL | snapshot | click @e3 | fill @e3 TEXT | screenshot PATH
 slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
 
@@ -55,7 +60,20 @@ existing conversation when a decision needs user input. Offer choices and a
 reasoned recommendation when useful. Summarize verified outcomes and material
 risks in that conversation. Keep routine coordination and retries internal.
 Inbox and watch cover the task database unless --repo selects one worktree.
+Workers lists the runs started from this session with their process and activity,
+those that need the lead first. --all lists every lead's runs.
 Watch reads one batch of events after a sequence number. The default wait is zero.
+Tell records an instruction for a running worker and types one fixed line into its
+session when that is safe. The worker reads the text with instructions, context or
+wait. Workers and show say whether it was read. Unread for 5 minutes is an event.
+Wake on types one fixed line into this session when a question, report, stall or
+unread instruction arrives while its agent rests. --take makes this session the
+lead of runs started elsewhere.
+--attention returns only questions, reports, stalls, unread instructions and
+tasks that became ready.
+Workers, inbox and watch look at the worker sessions and record a stall when a run
+ended, waits for a permission, failed or rests without a report. Nothing looks
+between those commands. SUBLINE_CODE_IDLE_SECONDS sets how long rest may last (120).
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
 Preview prints the pending URL. --open activates the submitted tab or opens a plain link.
@@ -63,7 +81,9 @@ Preview prints the pending URL. --open activates the submitted tab or opens a pl
 Use --request KEY on a write to replay the same operation safely.
 Place options after positional arguments and before --. A start appends the
 brief as the last argument or substitutes a standalone {brief} argument.
-Stop retires a run and its unfinished descendants in the database. Check all affected processes before reassigning.";
+Stop retires a run and its unfinished descendants in the database. Their processes go on
+unless --end is given. It ends the sessions proven to belong to them, and lists what may
+still run. Check all affected processes before reassigning.";
 
 /// Each command with the number of words it needs before its options.
 const LEAD: &[(&str, usize)] = &[
@@ -71,6 +91,7 @@ const LEAD: &[(&str, usize)] = &[
     ("follow-up", 2),
     ("list", 0),
     ("inbox", 0),
+    ("workers", 0),
     ("watch", 0),
     ("show", 1),
     ("preview", 1),
@@ -78,11 +99,13 @@ const LEAD: &[(&str, usize)] = &[
     ("accept", 2),
     ("stop", 2),
     ("reply", 2),
+    ("tell", 2),
+    ("wake", 1),
 ];
 
 pub(super) fn handles(args: &[OsString]) -> bool {
     match args[0].to_str() {
-        Some("task" | "__worker" | "__member" | "__tab_owner" | "--via") => true,
+        Some("task" | "__worker" | "__member" | "__tab_owner" | "__wake" | "--via") => true,
         Some("context") => is_worker() || args.get(1).is_some_and(|a| a == "--run"),
         // Any session can use a browser. Its command finds the worker's own.
         Some("browser") => false,
@@ -106,6 +129,9 @@ fn run(args: &[OsString]) -> Result<()> {
     }
     if a[0] == "__tab_owner" {
         return managed::serve();
+    }
+    if a[0] == "__wake" {
+        return wake::serve(&state_dir()?, id(a.get(1).context("missing lead")?, 'L')?);
     }
     let via = if a[0] == "--via" {
         ensure!(
@@ -182,7 +208,8 @@ fn run(args: &[OsString]) -> Result<()> {
         return worker::run(&mut db, &dir, binding, call);
     }
     match op {
-        "watch" => watch::run(&db, options)?,
+        "workers" => roster::run(&mut db, options)?,
+        "watch" => watch::run(&mut db, options)?,
         "preview" => preview::run(&db, id(&pos[1], 'R')?, options)?,
         "new" | "follow-up" => {
             let (goal, source, root, owner, files, expected) = if op == "follow-up" {
@@ -258,13 +285,25 @@ fn run(args: &[OsString]) -> Result<()> {
                 .map(worktree)
                 .transpose()?;
             options.done()?;
+            observe(&mut db, root.as_deref())?;
+            let tail = db.event_tail()?;
             for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
                 print_inbox(item);
+            }
+            if let Some(lead) = place::own_lead(&db)? {
+                db.seen_until(lead, tail, root.as_deref())?;
             }
         }
         "show" => {
             options.done()?;
-            print_card(card(db.task(id(&pos[1], 'T')?)?, true, &dir))
+            let tail = db.event_tail()?;
+            let task = db.task(id(&pos[1], 'T')?)?;
+            let run = task.runs.first().map(|r| r.id);
+            print_card(card(task, true, &dir));
+            if let Some(run) = run {
+                let read = db.events_of_run(run, tail)?;
+                seen(&mut db, &read)?;
+            }
         }
         "start" => {
             let limit = options
@@ -275,27 +314,32 @@ fn run(args: &[OsString]) -> Result<()> {
             let task = id(&pos[1], 'T')?;
             let root = db.task(task)?.root;
             let claim = db.claim_with_limit(task, command, limit, &key)?;
+            if claim.ticket.is_some() {
+                place::lead(&mut db, claim.id)?;
+            }
             dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
+            wake::kick(&db, &dir, claim.id);
             println!("R{}", claim.id)
         }
         "reply" => {
             options.done()?;
             println!("Q{}", db.reply(id(&pos[1], 'Q')?, &pos[2], &key)?)
         }
-        "accept" | "stop" => {
+        "wake" => wake::run(&mut db, &dir, &pos[1], options)?,
+        "tell" => {
             options.done()?;
-            let run = db.decide(id(&pos[1], 'R')?, op == "accept", &pos[2], &key)?;
-            println!("R{run}");
-            if op == "stop" {
-                if let Ok(task) = db.task_for_run(run)
-                    && let Some(attempt) = task.runs.iter().find(|r| r.id == run)
-                {
-                    eprintln!("{}", process_note(&dir, attempt));
-                }
-                eprintln!(
-                    "Run and unfinished descendants retired. Check the old processes before reassigning."
-                )
-            }
+            let run = id(&pos[1], 'R')?;
+            tell::run(&mut db, run, &pos[2], &key)?;
+            wake::kick(&db, &dir, run);
+        }
+        "accept" => {
+            options.done()?;
+            println!("R{}", db.decide(id(&pos[1], 'R')?, true, &pos[2], &key)?)
+        }
+        "stop" => {
+            let end = options.flag("--end");
+            options.done()?;
+            end::stop(&mut db, &dir, id(&pos[1], 'R')?, &pos[2], &key, end)?
         }
         _ => bail!("unknown task command"),
     }

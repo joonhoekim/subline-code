@@ -21,7 +21,6 @@ pub struct Command {
 /// How the help page shows a command.
 pub enum HelpRow {
     /// Its key and name.
-    #[allow(dead_code)] // The rows so far describe pairs of commands.
     Own,
     /// Keys and text for this command and related ones.
     Group(fn(&App) -> (&'static str, &'static str)),
@@ -29,8 +28,9 @@ pub enum HelpRow {
     Shared,
 }
 
-/// Modifiers a binding does not name are ignored, but a binding that names
-/// one is preferred. Ctrl+G is not G, and Alt+N is still N.
+/// Modifiers a binding does not name are ignored, and a binding that names
+/// one is preferred: Alt+N is still N. Only Ctrl with a letter is a key of its
+/// own, so Ctrl+F without a file to search does not become F.
 pub struct Binding {
     code: Key,
     modifiers: KeyModifiers,
@@ -48,8 +48,12 @@ impl Binding {
     }
 
     fn matches(&self, key: &KeyEvent) -> bool {
+        let control = |m: KeyModifiers| m.contains(KeyModifiers::CONTROL);
         self.code == key.code
             && match self.code {
+                Key::Char(c) if c.is_ascii_alphabetic() && control(key.modifiers) => {
+                    control(self.modifiers) && key.modifiers.contains(self.modifiers)
+                }
                 // Terminals differ in what they report beside a letter.
                 Key::Char(_) | Key::F(_) => key.modifiers.contains(self.modifiers),
                 _ => self.modifiers.is_empty() || key.modifiers == self.modifiers,
@@ -148,7 +152,9 @@ pub mod general {
 pub const ALL: &[&Command] = &[
     &projects::OPEN,
     &projects::REMOVE,
+    &projects::SETTINGS,
     &worktrees::ADD,
+    &worktrees::REMOVE,
     &view::DOWN,
     &view::UP,
     &worktrees::NEXT,
@@ -160,6 +166,18 @@ pub const ALL: &[&Command] = &[
     &sessions::TEAMS,
     &changes::TREE,
     &changes::FOLD_PARENT,
+    &staging::TOGGLE,
+    &staging::DISCARD,
+    &staging::MARK,
+    &staging::EXTEND_UP,
+    &staging::EXTEND_DOWN,
+    &staging::CLEAR_MARKS,
+    &commit::OPEN,
+    &commit::WRITE,
+    &commit::COMMIT,
+    &commit::AMEND,
+    &commit::COPY,
+    &commit::END,
     &view::ENTER,
     &F6,
     &tabs::NEXT_PANE,
@@ -177,9 +195,21 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &forge::PULL,
+    &forge::ISSUES,
+    &forge::SEARCH,
+    &files::OPEN,
+    &search::SHOW,
+    &search::NEXT,
+    &search::PREVIOUS,
+    &files::FIND,
+    &files::FIND_NEXT,
+    &files::FIND_PREVIOUS,
     &files::EDIT,
     &files::PAN_LEFT,
     &files::PAN_RIGHT,
+    &files::READ,
+    &files::LINKS,
     &files::WRAP,
     &SETTINGS,
     &THEME,
@@ -232,6 +262,7 @@ mod tests {
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {
         let root = tempfile::tempdir().unwrap();
+        crate::testing::git(root.path(), &["init", "-q", "-b", "main"]);
         let mut app = App::new(vec![root.path().into()]).unwrap();
         let press = |app: &App, code, modifiers| find(app, &KeyEvent::new(code, modifiers));
         let (none, control) = (KeyModifiers::NONE, KeyModifiers::CONTROL);
@@ -244,15 +275,22 @@ mod tests {
         assert_eq!(find(&app, &held), None);
         let back = Some(Action::Tabs(TabAction::Pane(-1)));
         assert_eq!(press(&app, Key::F(7), control | KeyModifiers::SHIFT), back);
-        // Without an open file, Ctrl+G and Ctrl+← fall back to the plain key.
-        let changes = Some(Action::View(ViewAction::Select(Panel::Changes)));
-        assert_eq!(press(&app, Key::Char('g'), control), changes);
+        // Without an open file these have nothing to do, and are not the letter.
+        for c in ['g', 'f', 'q', 'n'] {
+            assert_eq!(press(&app, Key::Char(c), control), None, "{c}");
+            assert!(press(&app, Key::Char(c), none).is_some(), "{c}");
+        }
+        assert_eq!(press(&app, Key::Char('c'), control), Some(Action::Quit));
+        // Ctrl+← falls back to the plain key.
         assert_eq!(
             press(&app, Key::Left, control),
             Some(Action::Worktrees(WorktreeAction::Switch(0)))
         );
-        for right in [false, true] {
+        for (right, page) in [(false, None), (true, None), (true, Some(Page::Issues))] {
             app.focus_right = right;
+            if let Some(page) = page {
+                app.current_mut().open(page);
+            }
             for (i, a) in ALL.iter().enumerate() {
                 for b in &ALL[i + 1..] {
                     let same = a.bindings.iter().any(|x| {

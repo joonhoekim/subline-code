@@ -36,10 +36,16 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/cli.rs`, `src/cli/` | Command line, one file per command family |
 | `src/background.rs`, `src/state_file.rs`, `src/settings.rs` | Background readers, private files and preferences |
 | `src/catalog.rs`, `src/registry.rs`, `src/discovery.rs` | Shared project membership, change detection and Git discovery |
+| `src/changes.rs`, `src/changes/` | Git status, patches and changes to the index and files |
+| `src/files.rs`, `src/files/`, `src/quick_open.rs`, `src/search.rs`, `src/find.rs` | File tree, previews, opening files by name, searching their contents and finding text in a page |
+| `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
+| `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs`, `src/agent_command.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
+| `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
+| `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -77,6 +83,8 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 - Each worktree keeps its tabs, layout, focus, sidebar and scroll position in that window's memory. A [window layout](layouts.md) persists resource references and view settings under a private key with one writer. A missing checkout can return later. Saved terminal tabs remain detached until an explicit attachment checks the program identity before and after the daemon resolves the session name.
 - The daemon already exposes the PID of each session program. A local workbench checks the daemon peer, process parent, boot identifier and start time to distinguish respawns from a daemon hot restart. A background scan maps [listening TCP ports](ports.md) to those same process trees. No service discovery request goes to a listening socket.
 - Different repositories can contain the same relative paths, and one file can have staged, unstaged and committed edits. Selections and diff tabs use both the section and the path relative to the selected root. The Git worker runs inside each direct child checkout of a non-Git folder and discards results when membership changes. A failed status query affects only that checkout. Committed patches use the merge base and head object IDs from the same comparison that produced the listing.
+- Agents change a repository while its list is on screen. Staging sends paths and sections to one thread, which reads the status again and skips entries that no longer apply. It uses `update-index` and `checkout-index` with NUL-separated paths, because a pathspec for a deleted file also matches a new folder of that name. These commands run without a terminal, so a filter or credential helper cannot draw a prompt over the workbench. A question that comes up while a terminal has the keyboard waits in the panel.
+- Git reads the index again after a pre-commit hook, so files staged by an agent in those minutes join the commit. The commit tab compares the index with the list on screen before it starts Git, and compares the new commit with that list afterwards. A copy of the index through `GIT_INDEX_FILE` would keep such files out, but it was given up. Its absolute path reaches every program a hook starts, and a test that ran `git reset` in a repository of its own emptied the copy, so the commit deleted all files. A killed window would also leave the changes of hooks out of the real index. A commit runs in its own session without a terminal, and cancelling ends that process group. Drafts are kept by checkout path in `commit-drafts.json` in the state directory, where the newest edit wins.
 - The daemon owns the lifetime and screen of each terminal. All attachments share input, output and PTY size. The first click focuses a terminal. Attach after layout so the PTY gets the current pane dimensions. Pause input if the selected project or session disappears.
 - Closing a window can leave a detached workbench session. The association between window and workbench lives in the window process. A new window can start a new view.
 - Wheel events used to change the worktree or the selected file, which could also redirect input. Lists keep a separate viewport. The drawing pass supplies its bounds, and keyboard navigation resumes following the selection. A focused terminal uses the daemon's per-client scroll offset. Previews request history by session ID and discard replies for earlier offsets.
@@ -112,11 +120,15 @@ A parent could otherwise submit a stale result while a child was still editing f
 
 ## Coordination across restarts
 
-Stopping a run revokes access while its command can continue to edit files. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.
+Stopping a run revokes access while its command can continue to edit files. Ending the sessions as well is a separate flag, because a stop is also how a lead asks for corrections while it reads what the worker left on its screen. The supervisor holds an exclusive file lock while observing the command and writes an exit marker when the command ends or fails to start. The lock closes on exec. A missing lock without a marker means the outcome is unknown. Each registration has its own observation file because terminal numbers, run IDs and PIDs can all be reused.
 
 A browser preview belongs to one report. Plain links use the desktop opener after a fresh check of the pending review. A [live tab](orchestration.md#handing-off-a-live-tab) needs a stable owner because the worker can exit before the lead reviews it. A separate process holds the private browser pipe and the original target ID. Its local socket serializes commands, including a pause while the worker commits the submission. Each request checks the current registration and run state. The store commits the tab instance and origin with the report in a separate table. An older reader cannot accidentally open a fresh copy of the page.
 
-A worker may still be running an older executable when a lead upgrades. An immediate transaction adds dependency and event tables to the version 1 database. Older readers keep their existing queries. A trigger checks dependencies on run insertion even for earlier launchers. Only a new task may add prerequisites, and each prerequisite has a lower task ID. This prevents cycles without a separate graph traversal.
+A run could stay `running` for hours after its agent stopped at a prompt, because only the worker itself changed its state. The lead's own commands now compare the runs with the sessions and record a stall. A resident observer would have to outlive every lead and window for the same result. The supervisor records its process identity, so an ended process is certain without asking the daemon. Whoever looks first writes the row, and a unique index allows one open stall for each run.
+
+A lead that ended its turn heard of nothing, and a loop of short waits costs it a turn each time. The worker's own command could type the line itself, but it often runs while the lead works, and a worker that died runs nothing. A detached helper covers both. It belongs to one lead and ends with the last run, so there is no service to install or to clean up. A file lock keeps it single, and it checks for work once more after it lets go of the lock. The events it covered are recorded before the first key, so a crash can lose a line and never repeats one. Those events stay in the inbox.
+
+A worker may still be running an older executable when a lead upgrades. An immediate transaction adds the later tables to the version 1 database and rebuilds the event log with the same sequence numbers. The format number stays 1, so an older slc keeps working and its writes fire the new triggers. Older readers keep their existing queries. A trigger checks dependencies on run insertion even for earlier launchers. Only a new task may add prerequisites, and each prerequisite has a lower task ID. This prevents cycles without a separate graph traversal.
 
 SQLite triggers append identifiers and the transition kind in the same transaction as each task change. A rolled-back update or replayed request leaves no extra event. Each observer keeps its own cursor. Missing terminal output and an observer's absence do not affect the task record.
 
@@ -144,11 +156,37 @@ The terminal daemon decodes the program's image output. On an SLT host, the atta
 
 A command with captured stdout cannot draw on its PTY. After checking the attached session ID, SLC holds a lock naming it in the local host's private picture folder. The host can then collect a thumbnail directly from that session. Disconnecting drops the lock. The workbench never parses image paths in terminal output.
 
+## Issues and pull requests
+
+`crates/forge` turns a checkout into a repository on a service, asks for issues and pull requests and names each failure with the command that fixes it. It has no terminal or window. Tests run stand-ins for `gh` and `glab` from `tests/fake`, which note their arguments and print an answer that the test wrote.
+
+One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so a new window has marks at once. Other windows look for a new answer ten seconds after the window that asked, and ask themselves only when there is none. A request limit stops all projects on that host until it ends.
+
+A branch name alone does not identify a pull request. Another fork can use the same name, and a name can be used again after a merge. A pull request belongs to a worktree when its source is one of the remotes or the fork that this branch follows. A merged or closed one also needs to contain the worktree's commit. When its own commit is not in the checkout, the worktree's has to be older than its last change. A stored link comes before both.
+
+A branch from a fork gets another local name when a remote has a branch of that name or when it starts with the name of a remote. A local `origin/main` would otherwise stand for the real one in every later Git command.
+
+Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
+
+`slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
+
 ## File views and editing
 
 Long lines used to end at the pane edge with no way to read the rest. File tabs store a source line, a byte position inside a wrapped line, a horizontal cell offset and the wrap setting. A change in pane width recalculates the visual rows from the source position. Horizontal scrolling keeps the gutter fixed and skips partial graphemes.
 
 Older daemons can split a single picture row over several terminal rows on resize. For a standalone image, the workbench checks the placement coordinates and fits the pixels to the available cells. The adjusted grid is used only for display and image transfer. Incoming row updates, mouse input and the cursor still use the original screen.
+
+Opening a file by name must stay responsive in a worktree with hundreds of thousands of files. One thread reads the list from `rg` or `git ls-files` and another scores it in chunks, dropping a query as soon as a newer one arrives. The dialog draws the last answer and never waits for either thread. `rg` comes first because it also covers folders that are not repositories and nested checkouts. A path given in full is checked on disk, so it opens even when it is ignored or not listed yet.
+
+Searching contents belongs to `rg` and `git grep`, which know ignore rules, encodings and binary files. The workbench reads one plain format from both: path, line, column and the line with its matches in colour. It keeps a window of 512 bytes around the first match and skips the rest, so a minified file costs no memory. A full channel holds the program back while the window is busy, and dropping the search ends the program. The search has a tab rather than a dialog because its results are a list to work through. They belong to the worktree and outlive the query field's focus. The **Only in** patterns reach `rg` as rules of an ignore file, because `--glob` also searches a matching file that Git ignores. Those rules rank last, so results that an exception in `.gitignore` lets in are checked against the patterns once more. A saved layout leaves the tab out, since opening a layout never starts a program.
+
+Finding text in a page is separate from the kind of page. A page lends its lines through `find::Text`, with a number that changes whenever they do, and shows a position when asked. The bar, the count and the search on a thread belong to `src/find.rs`. Matches are positions in one version of the text, so marks of an older version are never drawn over newer text. A page of another kind joins by implementing the trait and drawing the marks it is given.
+
+A Markdown file is read and shown as rows of the terminal, with no intermediate HTML. `src/files/markdown/parse.rs` turns the events of the parser into blocks of text once for each version of the file. `layout.rs` arranges them for one width. The parser receives the same cleaned lines the source view shows, so a line has one number in both views. Every row knows the first and last line of the source it shows, which keeps the place when the view, the width or the file changes. Text from the parser is cleaned again, because an entity such as `&#27;` becomes a control character only there. The find bar searches the text of the blocks, so a match can cross a row and never includes markup. Half a megabyte of links or nested quotes takes over 100 ms to parse, so a document above 32 KiB is read on a thread. Until it arrives the page says so, the find bar waits, and a link to a heading in it is kept.
+
+A document is data. Following a link needs a click or a choice from the list, and `src/files/link.rs` allows files of the worktree and addresses of the web only.
+
+A place in a file is a request until the pane is drawn. Only then are the height and the wrapping known, and the part of a long file that holds the line may still have to be read. The background file reader takes the larger limit from the preview and carries the request over to the new contents. A reload compares the old lines with the new ones and moves the first visible line with the text around it.
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
