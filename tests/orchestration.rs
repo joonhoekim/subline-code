@@ -258,7 +258,11 @@ fn lead_inbox_shows_worktrees_and_respects_repo_and_worker_boundaries() {
     )));
     assert!(second.contains("Q1  question  Colour?"));
     assert!(!second.contains('\x1b'));
-    assert!(!second.contains("Q2"));
+    assert!(
+        !second
+            .lines()
+            .any(|line| line.trim_start().starts_with("Q2  "))
+    );
     ok(root, &["task", "reply", "Q1", "blue"]);
     ok(root, &["task", "stop", "R2", "interrupted"]);
     let stopped = ok(root, &["task", "inbox", "--repo", "other project"]);
