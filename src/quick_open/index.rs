@@ -478,6 +478,19 @@ mod tests {
         assert!(matcher.next(&messages).is_none());
     }
 
+    /// The time this thread ran. Waiting for a processor does not count.
+    fn worked() -> Duration {
+        use nix::libc;
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: time is an initialized timespec that outlives the call.
+        let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+        assert_eq!(result, 0, "{}", io::Error::last_os_error());
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    }
+
     #[test]
     #[ignore = "a measurement, run it with --release"]
     fn two_hundred_thousand_paths_are_searched_within_a_few_frames() {
@@ -491,13 +504,33 @@ mod tests {
             }
         });
         send.send(Message::Files(rows.collect())).unwrap();
-        for (n, query) in ["", "m", "mod", "modview9", "view_1999"].iter().enumerate() {
-            send.send(Message::Query(n as u64, query.to_string()))
+        // A plain pass over the same rows, in the same moment on the same
+        // processor, says how much work the search is on any machine.
+        let plain = |rows: &[Arc<Row>]| {
+            let start = worked();
+            let found = rows
+                .iter()
+                .filter(|r| r.text.to_lowercase().contains("view_1999"));
+            assert!(std::hint::black_box(found.count()) <= rows.len());
+            worked() - start
+        };
+        for query in ["", "m", "mod", "modview9", "view_1999"] {
+            // A round that moved to a slower processor halfway is not the least.
+            let (passes, took) = (0..5)
+                .map(|n| {
+                    send.send(Message::Query(n, query.to_string())).unwrap();
+                    let before = plain(&matcher.rows);
+                    let start = worked();
+                    let found = matcher.next(&messages).unwrap();
+                    let took = worked() - start;
+                    assert_eq!((found.query, found.files), (n, 200_000));
+                    let around = before.min(plain(&matcher.rows));
+                    (took.as_secs_f64() / around.as_secs_f64(), took)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
                 .unwrap();
-            let start = Instant::now();
-            let found = matcher.next(&messages).unwrap();
-            println!("{query}: {:?}, {}", start.elapsed(), found.matches);
-            assert!(start.elapsed().as_millis() < 250);
+            println!("{query}: {passes:.1} plain passes, {took:?}");
+            assert!(passes < 30.0, "{query}: {passes:.1}, {took:?}");
         }
     }
 }
