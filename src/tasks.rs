@@ -488,7 +488,10 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
             && let Err(e) = set_up(&task.root, text)
         {
             failed_setup = place.as_ref().map(observe::own_last_lines);
-            return Err(e.context("the setup command failed"));
+            return Err(e.context(format!(
+                "the setup command failed. Another start does not run it again, and slc worktree setup {} does",
+                task.root.display()
+            )));
         }
         let mut cmd = Command::new(program);
         let mut inserted = false;

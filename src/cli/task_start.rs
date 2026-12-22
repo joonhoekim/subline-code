@@ -161,7 +161,14 @@ pub(super) fn run(
         place = Some(create(task, &from, wanted)?);
     }
     start.root = place.as_ref().map(|p| p.root.as_path());
-    let claim = db.start(&start, key)?;
+    // Creating it takes a while, in which the task can be cancelled or started.
+    let claim = db.start(&start, key).map_err(|e| match &place {
+        Some(place) => e.context(format!(
+            "The worktree {} was created, and T{task} was not started in it",
+            place.root.display()
+        )),
+        None => e,
+    })?;
     if claim.ticket.is_some() {
         place::lead(db, claim.id)?;
         if notify {

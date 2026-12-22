@@ -82,9 +82,9 @@ slc task start T1 --worktree fix/tabs --agent codex --request tabs-run-1
 `--worktree BRANCH` creates a worktree from the checkout the task belongs to and moves the task there. The project's settings decide the folder, the base and the files to copy, as they do for `slc worktree add`. `--base REF`, `--no-setup`, `--copy-all` and `--no-copy` mean the same as there.
 
 - The task is checked first. One that is blocked, cancelled or was started before leaves no worktree behind. A follow-up stays in the worktree of its source.
-- The setup command runs in the worker's session before its program, also when the project's sessions do not wait for it. If it fails, the program does not start and the run appears as [stalled](#stalled-workers) with the last lines.
+- The setup command runs in the worker's session before its program, also when the project's sessions do not wait for it. If it fails, the program does not start and the run appears as [stalled](#stalled-workers) with the last lines. Another start does not run it again. Run `slc worktree setup DIR` first.
 - A setup command from `.slc.toml` that the user has not approved refuses the start before anything is created.
-- The same request again starts nothing and creates nothing. If the files could not be copied, the message names the worktree and the command that goes on in it.
+- The same request again starts nothing and creates nothing. If the files could not be copied, the message names the worktree and the command that goes on in it. It also names the worktree when the task was cancelled or started elsewhere while the files were copied.
 
 ## Changing and cancelling tasks
 

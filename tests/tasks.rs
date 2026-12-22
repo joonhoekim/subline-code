@@ -304,6 +304,10 @@ fn a_start_creates_the_worktree_and_runs_its_setup_first() {
         "{shown}"
     );
     assert!(!root.join("trees/two/started").exists());
+    assert!(
+        shown.contains("slc worktree setup") && shown.contains("trees/two"),
+        "{shown}"
+    );
     let again = [
         "task",
         "start",
@@ -315,6 +319,40 @@ fn a_start_creates_the_worktree_and_runs_its_setup_first() {
     ];
     assert!(refused(root, &again).contains("already has its worktree"));
     ok(root, &["task", "stop", "R1", "enough", "--end"]);
+}
+
+#[test]
+fn a_task_cancelled_while_its_worktree_is_made_names_what_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let repo = project(root);
+    ok(root, &["task", "new", "first", "--repo", "repo"]);
+    // Git runs this in the middle of the start.
+    let hook = repo.join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let slc = env!("CARGO_BIN_EXE_subline-code");
+    fs::write(&hook, format!("#!/bin/sh\n'{slc}' task cancel T1 no\n")).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&hook, mode).unwrap();
+    let start = [
+        "task",
+        "start",
+        "T1",
+        "--worktree",
+        "one",
+        "--agent",
+        "made-up",
+    ];
+    let error = refused(root, &start);
+    let tree = root.join("trees/one");
+    assert!(
+        tree.exists() && error.contains(tree.to_str().unwrap()),
+        "{error}"
+    );
+    assert!(
+        error.contains("T1 was not started in it: T1 was cancelled"),
+        "{error}"
+    );
 }
 
 #[test]
