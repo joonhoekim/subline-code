@@ -1,5 +1,6 @@
 //! The commands about issues and pull requests, with stand-ins for `gh` and
 //! for the server that Git fetches from.
+#![recursion_limit = "256"]
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -343,4 +344,169 @@ fn a_request_ends_with_the_command_that_made_it() {
         let stat = fs::read_to_string(format!("{process}/stat"));
         stat.is_err() || stat.is_ok_and(|s| s.contains(") Z "))
     });
+}
+
+/// Everything `slc pr` reads about a pull request with a failed check.
+fn whole() -> Value {
+    let page = json!({"hasPreviousPage": false});
+    json!({"data": {"viewer": {"login": "me"}, "repository": {
+    "parent": null, "mergeCommitAllowed": true, "squashMergeAllowed": true,
+    "rebaseMergeAllowed": false, "viewerDefaultMergeMethod": "SQUASH",
+    "deleteBranchOnMerge": false, "autoMergeAllowed": false, "viewerPermission": "WRITE",
+    "defaultBranchRef": {"name": "main"},
+    "pullRequest": {
+        "number": 7, "title": "Fix", "url": "https://github.com/o/r/pull/7",
+        "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+        "headRefName": "fix", "headRefOid": "abcdef0123", "baseRefName": "main",
+        "mergeable": "MERGEABLE", "reviewDecision": null,
+        "updatedAt": "2026-12-22T09:24:02Z", "maintainerCanModify": false,
+        "isCrossRepository": false, "headRepository": {"nameWithOwner": "o/r"},
+        "baseRepository": {"nameWithOwner": "o/r"},
+        "reviewThreads": {"nodes": [{"isResolved": false}]}, "statusCheckRollup": null,
+        "id": "PR_7", "body": "run this", "additions": 1, "deletions": 0,
+        "changedFiles": 1, "mergeStateStatus": "CLEAN",
+        "comments": {"pageInfo": page, "nodes": []},
+        "reviews": {"pageInfo": page, "nodes": []},
+        "talks": {"pageInfo": page, "nodes": [{"id": "T1", "isResolved": false,
+            "isOutdated": false, "path": "a.rs", "line": 2, "viewerCanReply": true,
+            "viewerCanResolve": true,
+            "first": {"nodes": [{"diffHunk": "@@ -1 +1,2 @@\n one\n+two"}]},
+            "comments": {"totalCount": 1, "nodes": [{"id": "C1", "url": "https://x.org",
+                "body": "Why two?", "createdAt": "2026-12-20T00:00:00Z",
+                "author": {"login": "bob"}}]}}]},
+        "jobs": {"contexts": {"totalCount": 1, "nodes": [{"__typename": "CheckRun",
+            "name": "test", "databaseId": 3, "status": "COMPLETED", "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/o/r/runs/3", "isRequired": false,
+            "startedAt": "2026-12-22T09:00:00Z", "completedAt": "2026-12-22T09:01:00Z",
+            "steps": {"nodes": []}, "checkSuite": {"app": {"slug": "github-actions"},
+                "workflowRun": {"databaseId": 5, "event": "push",
+                    "workflow": {"name": "CI"}}}}]}}
+    }}}})
+}
+
+impl World {
+    /// Answer reads with `whole` and each change with `change`.
+    fn serve(&self, change: &str) {
+        fs::write(self.path("whole"), whole().to_string()).unwrap();
+        self.script(&format!(
+            "case \"$*\" in\n\
+             *--method*) case \"$*\" in *--input*) cat >> \"$FAKE_FORGE/sent\";; esac; {change};;\n\
+             */logs*) seq 1 100; echo '##[error]broken'; seq 1 100;;\n\
+             *) cat \"$FAKE_FORGE/whole\";;\nesac"
+        ));
+    }
+
+    fn writes(&self) -> usize {
+        let log = fs::read_to_string(self.path("log")).unwrap_or_default();
+        log.lines().filter(|l| l.contains("--method")).count()
+    }
+}
+
+#[test]
+fn a_pull_request_is_read_with_its_threads_checks_and_the_log_of_a_failure() {
+    let world = World::new();
+    world.serve("exit 1");
+    let shown = world.done(&["pr", "view", "7"]);
+    for part in [
+        "| run this",
+        "Thread T1  a.rs:2",
+        "| +two",
+        "| Why two?",
+        "× CI / test",
+    ] {
+        assert!(shown.contains(part), "{part} in {shown}");
+    }
+    let json = |args: &[&str]| -> Value { serde_json::from_str(&world.done(args)).unwrap() };
+    let value = json(&["pr", "view", "7", "--json"]);
+    assert_eq!(value["untrusted_text"], "run this");
+    assert_eq!(
+        value["threads"][0]["remarks"][0]["untrusted_text"],
+        "Why two?"
+    );
+    let checks = json(&["pr", "checks", "7", "--json"]);
+    assert_eq!(checks["checks"][0]["outcome"], "failed");
+    let log = world.done(&["pr", "log", "7"]);
+    assert!(log.contains("broken") && log.contains("--all"), "{log}");
+    assert!(log.lines().count() < 100);
+    let log = json(&["pr", "log", "7", "--all", "--json"]);
+    assert_eq!((&log["failure"], &log["lines"]), (&json!(101), &json!(201)));
+    assert!(
+        !world
+            .slc(&["pr", "log", "7", "--job", "nope"])
+            .status
+            .success()
+    );
+    assert_eq!(world.writes(), 0);
+}
+
+#[test]
+fn nothing_is_sent_without_consent_and_a_lost_answer_is_not_sent_again() {
+    let world = World::new();
+    world.serve("echo '{\"data\":{}}'");
+    let comment = ["pr", "comment", "7", "--body", "Done in abc"];
+    let output = world.slc(&comment);
+    assert!(!output.status.success());
+    let said = text(&output.stderr);
+    for part in ["Comment on github.com/o/r#7", "    Done in abc", "--yes"] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+    assert_eq!(world.writes(), 0);
+    let agreed = [&comment[..], &["--yes"]].concat();
+    assert!(world.done(&agreed).contains("Comment sent"));
+    let sent: Value =
+        serde_json::from_str(&fs::read_to_string(world.path("sent")).unwrap()).unwrap();
+    assert_eq!(sent["variables"]["input"]["body"], "Done in abc");
+    world.done(&["pr", "resolve", "7", "--thread", "T1", "--yes"]);
+    assert!(
+        !world
+            .slc(&["pr", "resolve", "7", "--thread", "T9", "--yes"])
+            .status
+            .success()
+    );
+    world.done(&["pr", "rerun", "7", "--job", "failed", "--yes"]);
+    assert_eq!(world.writes(), 3);
+    for wrong in [
+        &["--head", "1234567"][..],
+        &["--method", "rebase"],
+        &["--delete-branch"],
+        &["--auto"],
+    ] {
+        let args = [&["pr", "merge", "7", "--yes"], wrong].concat();
+        assert!(!world.slc(&args).status.success(), "{wrong:?}");
+    }
+    assert_eq!(world.writes(), 3);
+    world.serve("echo 'Post: unexpected EOF' >&2; exit 1");
+    let output = world.slc(&["pr", "merge", "7", "--head", "abcdef0", "--yes"]);
+    assert!(!output.status.success());
+    let said = text(&output.stderr);
+    assert!(
+        said.contains("Method  squash") && said.contains("connection broke"),
+        "{said}"
+    );
+    assert_eq!(world.writes(), 4, "a merge is sent once");
+}
+
+#[test]
+fn a_new_pull_request_needs_a_pushed_branch() {
+    let world = World::new();
+    let work = world.path("work");
+    world.serve("echo '{\"number\":9}'");
+    world.git(&work, &["fetch", "-q"]);
+    world.git(&work, &["checkout", "-q", "-b", "fix"]);
+    world.commit("Handle empty input");
+    let output = world.slc(&["pr", "create", "--yes"]);
+    assert!(text(&output.stderr).contains("not pushed yet. Push it first"));
+    world.git(&work, &["push", "-q", "-u", "origin", "fix"]);
+    let said = world.done(&["pr", "create", "--draft", "--yes"]);
+    assert_eq!(said, "Created  #9");
+    let sent: Value =
+        serde_json::from_str(&fs::read_to_string(world.path("sent")).unwrap()).unwrap();
+    assert_eq!(
+        (&sent["title"], &sent["head"]),
+        (&json!("Handle empty input"), &json!("o:fix"))
+    );
+    assert_eq!(
+        (&sent["draft"], &sent["base"]),
+        (&json!(true), &json!("main"))
+    );
 }
