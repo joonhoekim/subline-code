@@ -308,6 +308,7 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
 fn load_for_run(db: &Connection, run: i64) -> Result<Task> {
     let id = db
         .query_row("SELECT task FROM runs WHERE id=?", [run], |r| r.get(0))
+        .optional()?
         .with_context(|| format!("unknown run R{run}"))?;
     load(db, id)
 }
@@ -332,7 +333,8 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                 })
             },
         )
-        .context("unknown task")?;
+        .optional()?
+        .with_context(|| format!("unknown task T{id}"))?;
     dependencies::load(db, &mut task)?;
     let preview = preview_column(db)?;
     task.runs = db

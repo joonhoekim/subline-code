@@ -213,7 +213,9 @@ fn a_picture_opens_with_its_facts_and_its_own_keys() {
     app.current_mut().open(Page::File(path.clone()));
     app.load().unwrap();
     rendered_point(&mut app, "PNG · 4000×1000", 120, 24);
-    // It has no lines to note or to name.
+    // It has no lines to blame, to note or to name.
+    assert!((crate::app::command::blame::SHOW.action)(&app).is_none());
+    assert!(!screen(&mut app, 120, 24).join("\n").contains("Blame"));
     assert!(!screen(&mut app, 120, 24).join("\n").contains("Note"));
     assert!((crate::app::command::files::COPY_PLACE.action)(&app).is_none());
     assert!(
@@ -245,5 +247,34 @@ fn a_picture_opens_with_its_facts_and_its_own_keys() {
     for code in [Key::Char('m'), Key::Char('y'), Key::Down] {
         key(&mut app, code);
         draw(&mut app, 44, 10);
+    }
+}
+
+#[test]
+fn the_keys_of_a_damaged_picture_open_no_dialog() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let head = b"\x89PNG\r\n\x1a\nnothing that follows is right";
+    for (name, bytes) in [("cut", &head[..]), ("empty.png", b"")] {
+        let path = root.join(name);
+        fs::write(&path, bytes).unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        app.shared = true;
+        app.current_mut().open(Page::File(path.clone()));
+        // Nothing can be shown at first, and a moment later its error is.
+        assert_eq!(app.load().is_err(), name == "cut");
+        for read in [false, true] {
+            if read {
+                let preview = crate::files::Preview::changed(&path, None).unwrap();
+                app.current_mut().files.install_preview(preview);
+            }
+            draw(&mut app, 120, 24);
+            for code in ['+', '=', '-', '0'] {
+                key(&mut app, Key::Char(code));
+                assert!(!app.overlay.is_open(), "{name} {code} {read}");
+            }
+            let blame = (crate::app::command::blame::SHOW.action)(&app);
+            assert!(!read || name != "cut" || blame.is_none());
+        }
     }
 }

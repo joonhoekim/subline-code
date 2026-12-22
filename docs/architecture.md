@@ -259,7 +259,7 @@ A process is named by its number, start time and boot, and on Linux signalled th
 
 The first program of a worker is its session and ends only through its lead. A shell that this window runs in is refused too, because the window would end with it.
 
-The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day.
+The alert reads the free memory and the room on the disks every 30 seconds and never walks a folder or a process. A dismissed alert returns at half of what was free then. Without that step a value moving around the limit would bring the mark back all day. Each disk has an alert of its own, so one that was dismissed cannot hide the next. The disks are read apart from the memory, and a folder that does not answer within two seconds is left out until it does, because a file server that is gone can hold a read for ever.
 
 ## File views and editing
 

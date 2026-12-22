@@ -7,7 +7,7 @@ use crate::{
     ports::Process,
     resources::{
         Group, Meter, Owner, Program, Sample,
-        alert::{Alerts, Kinds},
+        alert::{Alerts, Kind},
         disk::{self, Walk},
         end, size,
     },
@@ -37,7 +37,7 @@ pub enum ResourceAction {
     Measure,
     Stop,
     Remove,
-    Dismiss(Kinds),
+    Dismiss(Kind),
 }
 
 pub const SHOW: Command = Command {

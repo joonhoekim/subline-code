@@ -118,6 +118,7 @@ impl Store {
         let sql = format!("SELECT {COLUMNS} FROM run_approvals a WHERE a.id=?");
         self.0
             .query_row(&sql, [id], read)
+            .optional()?
             .with_context(|| format!("unknown request P{id}, see slc task approvals"))
     }
 

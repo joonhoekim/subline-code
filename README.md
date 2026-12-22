@@ -103,7 +103,7 @@ A leading `~` marks a state inferred from a notification, recent output from a r
 
 Click a project heading to fold or expand it. Click **+** on that heading to create a worktree for the project, or press `w` for the active project. The button in the tab bar still creates a shell.
 
-![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
+![New worktree with a branch name, starting revision, suggested folder and agent](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
 2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
@@ -206,7 +206,9 @@ slc pr rerun 41 --job failed
 slc pr merge 41 --method squash --head COMMIT
 ```
 
-To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.
+On GitLab a line of a comment or a description that starts with a quick action, such as `/merge`, `/approve` or `/close`, acts when it is sent. The dialog names such lines and asks before it sends them. `slc pr create` and `slc pr comment` refuse them unless you add `--quick-actions`. A line inside a block of code is only text.
+
+To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command and the ignored files, such as `.env`, are left out when the commits come from a fork. Read them first, then choose **Run setup** in the worktree's menu or run `slc worktree setup`. It names the files and asks before it copies them. The command prints the path.
 
 ```sh
 slc worktree add --from 12
@@ -475,7 +477,7 @@ The new agent gets the brief as its first prompt, in the arguments of its comman
 
 #### Tokens and cost
 
-**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.
+**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once. The command counts the project it runs in, unless you add `--all-projects` or `--project FOLDER`.
 
 The cost follows the list prices of the providers, with cheaper cached input and the higher rates for long requests. It is what the requests would cost through the API, not what a subscription costs. Discounts, priority tiers and tools with a price of their own are not in it. A model without a price in the table adds nothing, and the page names it. A **+** beside a cost says that some requests have no price.
 
@@ -534,7 +536,7 @@ slc resources --json        # every process, in bytes and percent
 slc resources --disk        # worktrees of this project and their build folders
 ```
 
-When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
+When memory or a disk with a worktree gets short, the status bar shows a mark such as **! Memory 1.2 GB**. Click it to open the page. **Dismiss** there hides the mark until half of the remaining space is gone, or until there was enough again in between. Each disk has its own line and its own **Dismiss**. The alert never ends anything. **Settings → Low memory** and **Low disk** set the limits or turn it off. On a small disk the limit is a tenth of its size.
 
 ### Logs
 

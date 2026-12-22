@@ -4,6 +4,7 @@ mod device;
 mod keys;
 mod logs;
 mod pipe;
+mod secrets;
 mod snapshot;
 mod state;
 #[cfg(test)]
