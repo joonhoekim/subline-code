@@ -87,7 +87,7 @@ fn gaps_are_counted_and_open_up_to_the_whole_file() {
     assert_eq!(pairs(&some), 2);
 
     let mut joined = base();
-    let gap = Unfolded::Lines(vec![14..28]);
+    let gap = Unfolded::Lines(std::iter::once(14..28).collect());
     joined.shape(Some(file(&whole())), Some(&gap), false);
     assert_eq!((joined.hunks.len(), joined.above(0)), (1, 6));
 

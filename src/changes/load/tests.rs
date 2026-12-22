@@ -210,7 +210,10 @@ fn a_renamed_and_edited_file_unfolds_in_every_comparison() {
     let check = |target: &Target| {
         let plain = read(target, None);
         assert_eq!((plain.above(0), plain.lines.len()), (26, 8));
-        let some = read(target, Some(Unfolded::Lines(vec![34..44])));
+        let some = read(
+            target,
+            Some(Unfolded::Lines(std::iter::once(34..44).collect())),
+        );
         assert_eq!((some.lines.len(), some.below()), (18, Some(17)));
         let all = read(target, Some(Unfolded::All));
         assert_eq!((all.lines.len(), all.hash), (61, plain.hash));

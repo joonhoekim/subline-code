@@ -20,9 +20,12 @@ const CHECKOUTS: usize = 64;
 type Lines = (u32, u32);
 type Counts = HashMap<PathBuf, Option<Lines>>;
 
+/// The counts of a section, with a number that changes when they may.
+type Known = HashMap<(PathBuf, Kind), (u64, Rc<Counts>)>;
+
 thread_local! {
     /// By checkout and section, with what it was counted from.
-    static KNOWN: RefCell<HashMap<(PathBuf, Kind), (u64, Rc<Counts>)>> = RefCell::default();
+    static KNOWN: RefCell<Known> = RefCell::default();
 }
 
 impl Report {
