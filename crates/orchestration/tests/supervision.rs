@@ -309,6 +309,51 @@ fn only_events_that_still_wait_for_this_lead_wake_it() {
 }
 
 #[test]
+fn a_wake_that_was_turned_off_in_the_last_moment_covers_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("state")).unwrap();
+    let (run, token) = launch(&mut db, tmp.path(), "one");
+    let lead = db.lead(&place(1, "10:boot:5")).unwrap();
+    db.set_lead(run, lead).unwrap();
+    let worker = Worker {
+        run,
+        session: "5",
+        token: &token,
+    };
+    db.ask(&worker, "which", "ask").unwrap();
+    assert_eq!(db.claim_wake(lead).unwrap(), None);
+    db.set_waking(lead, Some("agent"), None).unwrap();
+    assert_eq!(db.pending(lead).unwrap().len(), 1);
+}
+
+#[test]
+fn a_lead_hears_of_what_waited_in_a_run_it_takes_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("state")).unwrap();
+    let (taken, taken_token) = launch(&mut db, tmp.path(), "one");
+    let (own, own_token) = launch(&mut db, tmp.path(), "two");
+    let ask = |db: &mut Store, run, token: &str| {
+        let worker = Worker {
+            run,
+            session: "5",
+            token,
+        };
+        db.ask(&worker, "which", "ask").unwrap();
+    };
+    ask(&mut db, taken, &taken_token);
+    ask(&mut db, own, &own_token);
+    let lead = db.lead(&place(1, "10:boot:5")).unwrap();
+    db.set_lead(own, lead).unwrap();
+    db.set_waking(lead, Some("agent"), None).unwrap();
+    assert!(db.claim_wake(lead).unwrap().is_some());
+    // Its question is older than the line this lead got.
+    db.set_lead(taken, lead).unwrap();
+    assert_eq!(db.pending(lead).unwrap().len(), 1);
+    assert!(db.claim_wake(lead).unwrap().is_some());
+    assert!(db.pending(lead).unwrap().is_empty());
+}
+
+#[test]
 fn a_supervisor_from_before_stalls_still_reports_its_end_as_one() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("state");

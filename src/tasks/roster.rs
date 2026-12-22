@@ -104,6 +104,8 @@ fn rank(row: &Row) -> u8 {
 }
 
 pub(crate) fn run(db: &mut Store, options: Options) -> Result<()> {
+    // Before the tail, as the list shows what it finds.
+    db.raise_unread(observe::now_ms() as i64)?;
     let tail = db.event_tail()?;
     let (rows, root) = show(db, options)?;
     // Everything up to the start was in the list, and the stalls it found.

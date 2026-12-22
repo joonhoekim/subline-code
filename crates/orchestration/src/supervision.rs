@@ -1,6 +1,6 @@
 //! Which process runs an assignment, who leads it, and what every run is at.
 use super::{Result, Store};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::path::PathBuf;
 
 /// A session and the process it started with. A session number can be reused
@@ -85,11 +85,39 @@ impl Store {
 
     /// The tree of `run` belongs to `lead` from now on.
     pub fn set_lead(&mut self, run: i64, lead: i64) -> Result<()> {
-        self.0.execute(
-            "INSERT OR REPLACE INTO run_leads(root_run,lead)
-             SELECT root,?2 FROM run_roots WHERE run=?1",
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_leads l JOIN run_roots r ON r.root=l.root_run
+                           WHERE r.run=?1 AND l.lead=?2)",
             params![run, lead],
+            |row| row.get(0),
         )?;
+        if !known {
+            // The new tree may hold events from before the last line this lead got,
+            // so that position moves back and the events it covered are marked.
+            tx.execute(
+                "UPDATE task_events SET seen=1
+                 WHERE seq<=(SELECT woken_seq FROM leads WHERE id=?1)
+                   AND run IN (SELECT rr.run FROM run_roots rr
+                               JOIN run_leads l ON l.root_run=rr.root WHERE l.lead=?1)",
+                [lead],
+            )?;
+            tx.execute("UPDATE leads SET woken_seq=0 WHERE id=?", [lead])?;
+            // What an earlier lead read is news to this one.
+            tx.execute(
+                "UPDATE task_events SET seen=0 WHERE run IN (SELECT run FROM run_roots
+                   WHERE root=(SELECT root FROM run_roots WHERE run=?1))",
+                [run],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO run_leads(root_run,lead)
+                 SELECT root,?2 FROM run_roots WHERE run=?1",
+                params![run, lead],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

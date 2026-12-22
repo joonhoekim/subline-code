@@ -717,3 +717,29 @@ fn the_helper_belongs_to_no_worker_and_outlives_the_one_that_started_it() {
     helper_ends(root);
     fs::write(root.join("done-lead"), "").unwrap();
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_status_somebody_set_by_command_does_not_stand_in_for_a_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    shell(root, "lead", &["sh", "-c", &agent("lead", false)]);
+    until(|| root.join("up-lead").exists());
+    let id = session(root, "lead").id;
+    let mut socket = connect(root);
+    let told = subline_terminal_proto::Told::status(Some((Activity::Idle, "plan".into())));
+    let status = subline_terminal_proto::Act::SetStatus(told);
+    subline_terminal_proto::write(
+        &mut socket,
+        &subline_terminal_proto::Request::numbered(id, status),
+    )
+    .unwrap();
+    until(|| session(root, "lead").status.is_some());
+    let refused = lead(root, "lead", &["task", "wake", "on"]);
+    assert!(
+        text(&refused.stderr).contains("does not report what it does"),
+        "{refused:?}"
+    );
+    fs::write(root.join("done-lead"), "").unwrap();
+}

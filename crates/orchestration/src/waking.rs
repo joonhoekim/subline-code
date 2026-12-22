@@ -114,6 +114,9 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        if earlier.is_none() {
+            return Ok(None);
+        }
         tx.execute(
             "UPDATE leads SET woken_seq=?2, wake_note=NULL,
                 woken_ms=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE id=?1",

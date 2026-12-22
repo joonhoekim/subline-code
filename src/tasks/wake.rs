@@ -51,19 +51,26 @@ pub(crate) fn run(db: &mut Store, dir: &Path, word: &str, mut options: Options) 
                 "no agent is in front in this session. Let the agent run this command itself",
             )?;
             ensure!(
-                info.status.is_some(),
+                observe::hooked(&info),
                 "{} does not report what it does, so a permission prompt would look like rest. Set up its slt hook first (subline-terminal hook claude --check)",
                 clean(program)
             );
+            let taken = take
+                .iter()
+                .flat_map(|ids| ids.split(','))
+                .map(|run| {
+                    let run = id(run.trim(), 'R')?;
+                    db.task_for_run(run)?;
+                    Ok(run)
+                })
+                .collect::<Result<Vec<_>>>()?;
             let lead = db.lead(&place)?;
-            for run in take.iter().flat_map(|ids| ids.split(',')) {
-                let run = id(run.trim(), 'R')?;
-                db.task_for_run(run)?;
+            for run in taken {
                 db.set_lead(run, lead)?;
             }
             db.set_waking(lead, Some(program), None)?;
-            start(db, dir, lead)?;
-            print(db, dir, lead)
+            let started = start(db, dir, lead)?;
+            print(db, dir, lead, started)
         }
         "off" => {
             if let Some(lead) = db.find_lead(&place)? {
@@ -73,7 +80,7 @@ pub(crate) fn run(db: &mut Store, dir: &Path, word: &str, mut options: Options) 
             Ok(())
         }
         "status" => match db.find_lead(&place)? {
-            Some(lead) => print(db, dir, lead),
+            Some(lead) => print(db, dir, lead, false),
             None => {
                 println!("off  This session leads no runs.");
                 Ok(())
@@ -83,7 +90,7 @@ pub(crate) fn run(db: &mut Store, dir: &Path, word: &str, mut options: Options) 
     }
 }
 
-fn print(db: &Store, dir: &Path, lead: i64) -> Result<()> {
+fn print(db: &Store, dir: &Path, lead: i64, started: bool) -> Result<()> {
     let state = db.waking(lead)?;
     let pending = db.pending(lead)?.len();
     let on = state.program.is_some();
@@ -97,8 +104,10 @@ fn print(db: &Store, dir: &Path, lead: i64) -> Result<()> {
     }
     println!("  {} running  {pending} unread events", state.open_runs);
     if on {
-        let helper = if lock(dir, lead)?.is_none() {
+        let helper = if started || lock(dir, lead)?.is_none() {
             "watching"
+        } else if state.open_runs == 0 {
+            "not running, no worker is at work"
         } else {
             "not running, the next report starts it"
         };
@@ -156,9 +165,10 @@ pub(crate) fn kick(db: &Store, dir: &Path, run: i64) {
     }
 }
 
-fn start(db: &Store, dir: &Path, lead: i64) -> Result<()> {
+/// Whether it started a helper.
+fn start(db: &Store, dir: &Path, lead: i64) -> Result<bool> {
     if !needed(db, lead)? || lock(dir, lead)?.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let mut command = Command::new(std::env::current_exe()?);
     command
@@ -188,7 +198,7 @@ fn start(db: &Store, dir: &Path, lead: i64) -> Result<()> {
         });
     }
     command.spawn()?.wait()?;
-    Ok(())
+    Ok(true)
 }
 
 /// The helper itself.
