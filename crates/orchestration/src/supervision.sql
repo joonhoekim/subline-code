@@ -20,3 +20,16 @@ CREATE TABLE run_processes (
 CREATE VIEW run_roots AS
 SELECT r.id AS run, coalesce(d.root_run, r.id) AS root
 FROM runs r LEFT JOIN delegations d ON d.task=r.task;
+
+-- A run that makes no progress. One row for each time it stops, open until work
+-- goes on. The screen holds its last lines, which are the program's own words.
+CREATE TABLE run_stalls (
+  id INTEGER PRIMARY KEY,
+  run INTEGER NOT NULL REFERENCES runs(id),
+  kind TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  screen TEXT NOT NULL,
+  raised_ms INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER)),
+  cleared_ms INTEGER
+);
+CREATE UNIQUE INDEX one_open_stall ON run_stalls(run) WHERE cleared_ms IS NULL;

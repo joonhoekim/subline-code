@@ -1,6 +1,6 @@
-use super::{Dependency, Result, Store, Worker, dependencies};
+use super::{Dependency, Result, Stall, Store, Worker, dependencies};
 use anyhow::Context;
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub enum InboxKind {
         answer: String,
         delivered: bool,
     },
+    /// No progress, and nothing of the above says why.
+    Stalled(Stall),
 }
 
 #[derive(Debug)]
@@ -59,6 +61,8 @@ pub struct Run {
     pub tab: Option<String>,
     pub decision: Option<String>,
     pub questions: Vec<Question>,
+    /// The latest stall, open or not.
+    pub stall: Option<Stall>,
     pub children: Vec<i64>,
 }
 #[derive(Debug)]
@@ -113,7 +117,7 @@ impl Store {
              ORDER BY CASE r.state WHEN 'running' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,
                       coalesce(q.id, r.id)"
         ))?;
-        let mut rows = stmt.query([roots])?;
+        let mut rows = stmt.query([&roots])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
             let kind = match row.get::<_, String>(5)?.as_str() {
@@ -143,6 +147,16 @@ impl Store {
                 owner: row.get(4)?,
                 kind,
             });
+        }
+        drop(rows);
+        drop(stmt);
+        if tx.table_exists(None, "run_stalls")? {
+            // After the questions, before the reviews: a stalled worker holds up others.
+            let at = items
+                .iter()
+                .position(|i| !matches!(i.kind, InboxKind::Question { .. }))
+                .unwrap_or(items.len());
+            items.splice(at..at, stalled(&tx, roots.as_deref())?);
         }
         Ok(items)
     }
@@ -191,6 +205,32 @@ impl Store {
         });
         Ok(tasks)
     }
+}
+
+fn stalled(db: &Connection, roots: Option<&str>) -> Result<Vec<InboxItem>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT t.id,r.id,t.root,t.goal,t.owner,s.kind,s.reason,s.screen,s.raised_ms
+         FROM run_stalls s JOIN runs r ON r.id=s.run JOIN tasks t ON t.current_run=r.id
+         WHERE s.cleared_ms IS NULL
+           AND (?1 IS NULL OR t.root IN (SELECT value FROM json_each(?1)))
+         ORDER BY s.id",
+    )?;
+    let rows = stmt.query_map([roots], |r| {
+        Ok(InboxItem {
+            task: r.get(0)?,
+            run: r.get(1)?,
+            root: PathBuf::from(r.get::<_, String>(2)?),
+            goal: r.get(3)?,
+            owner: r.get(4)?,
+            kind: InboxKind::Stalled(Stall {
+                kind: r.get(5)?,
+                reason: r.get(6)?,
+                screen: r.get(7)?,
+                raised_ms: r.get(8)?,
+            }),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 // A reader can see a version 1 database before the first upgraded writer opens it.
@@ -265,6 +305,7 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
                     .get::<_, Option<String>>(8)?
                     .map(|worker| super::hash(&format!("process:{worker}"))),
                 questions: vec![],
+                stall: None,
                 children: vec![],
             })
         })?
@@ -281,6 +322,24 @@ fn load(db: &Connection, id: i64) -> Result<Task> {
             run.children = children
                 .query_map([run.id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
+        }
+    }
+    if db.table_exists(None, "run_stalls")? {
+        let mut stalls = db.prepare_cached(
+            "SELECT kind,reason,screen,raised_ms FROM run_stalls
+             WHERE run=? ORDER BY id DESC LIMIT 1",
+        )?;
+        for run in &mut task.runs {
+            run.stall = stalls
+                .query_row([run.id], |r| {
+                    Ok(Stall {
+                        kind: r.get(0)?,
+                        reason: r.get(1)?,
+                        screen: r.get(2)?,
+                        raised_ms: r.get(3)?,
+                    })
+                })
+                .optional()?;
         }
     }
     let mut questions = db.prepare_cached(

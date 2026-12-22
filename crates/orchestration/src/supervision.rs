@@ -45,6 +45,8 @@ pub struct Assigned {
     pub question: Option<(i64, String)>,
     /// A reply the worker has not read or acknowledged.
     pub unconfirmed_reply: Option<i64>,
+    /// The kind and reason of a stall that is still open.
+    pub stall: Option<(String, String)>,
     /// Delegated tasks that still run or await review.
     pub open_children: u32,
 }
@@ -104,7 +106,8 @@ impl Store {
                  WHERE run=r.id AND answer IS NOT NULL AND acknowledged=0),
                 (SELECT count(*) FROM delegations c JOIN tasks ct ON ct.id=c.task
                  JOIN runs cr ON cr.id=ct.current_run
-                 WHERE c.parent_run=r.id AND cr.state IN ('starting','running','review'))
+                 WHERE c.parent_run=r.id AND cr.state IN ('starting','running','review')),
+                s.kind,s.reason
              FROM tasks t JOIN runs r ON r.id=t.current_run
              JOIN run_roots rr ON rr.run=r.id
              LEFT JOIN run_leads l ON l.root_run=rr.root
@@ -113,6 +116,7 @@ impl Store {
              LEFT JOIN task_events e ON e.seq=(SELECT max(seq) FROM task_events WHERE run=r.id)
              LEFT JOIN questions q ON q.id=(SELECT min(id) FROM questions
                                             WHERE run=r.id AND answer IS NULL)
+             LEFT JOIN run_stalls s ON s.run=r.id AND s.cleared_ms IS NULL
              WHERE (?1 IS NULL OR l.lead=?1) AND (?2 IS NULL OR t.root=?2)
              ORDER BY r.id",
         )?;
@@ -133,6 +137,7 @@ impl Store {
             let kind: Option<String> = r.get(13)?;
             let at = r.get(14)?;
             let question: Option<i64> = r.get(15)?;
+            let stall: Option<String> = r.get(19)?;
             Ok(Assigned {
                 task: r.get(0)?,
                 run: r.get(1)?,
@@ -152,6 +157,9 @@ impl Store {
                     .transpose()?,
                 unconfirmed_reply: r.get(17)?,
                 open_children: r.get(18)?,
+                stall: stall
+                    .map(|kind| r.get(20).map(|reason| (kind, reason)))
+                    .transpose()?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

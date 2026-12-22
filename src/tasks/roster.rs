@@ -1,7 +1,7 @@
 //! `slc task workers`: what every worker is at, those that need the lead first.
 use super::{
     Options,
-    observe::{Doing, Observer, Seen, Stall, Verdict, age, idle_ms, judge},
+    observe::{self, Doing, Seen, age},
     place, worktree,
 };
 use crate::sessions::clean;
@@ -12,7 +12,7 @@ use subline_core::{Assigned, Scope, Store};
 
 /// Something only the lead can move on, and the command that does.
 struct Need {
-    kind: &'static str,
+    kind: String,
     text: String,
     command: String,
 }
@@ -23,11 +23,11 @@ struct Row {
     needs: Vec<Need>,
 }
 
-fn needs(run: &Assigned, seen: &Seen, now: u64) -> Vec<Need> {
+fn needs(run: &Assigned) -> Vec<Need> {
     let mut needs = Vec::new();
-    let mut need = |kind, text: String, command: String| {
+    let mut need = |kind: &str, text: String, command: String| {
         needs.push(Need {
-            kind,
+            kind: kind.into(),
             text,
             command,
         })
@@ -41,8 +41,8 @@ fn needs(run: &Assigned, seen: &Seen, now: u64) -> Vec<Need> {
             format!("slc task reply Q{id} 'ANSWER'"),
         );
     }
-    if let Verdict::Stalled(kind, reason) = judge(run, seen, None, now, idle_ms()) {
-        need(kind.word(), reason, advice(run, kind));
+    if let Some((kind, reason)) = &run.stall {
+        need(kind, clean(reason), advice(run, kind));
     }
     if run.state == "review" {
         need(
@@ -55,15 +55,16 @@ fn needs(run: &Assigned, seen: &Seen, now: u64) -> Vec<Need> {
 }
 
 /// The next command that helps with a stall. Session commands belong to slt.
-pub(super) fn advice(run: &Assigned, kind: Stall) -> String {
-    match (kind, &run.session) {
-        (Stall::Ended | Stall::Unregistered, _) | (_, None) => {
-            format!(
-                "slc task stop R{} 'REASON', then start T{} again",
-                run.run, run.task
-            )
+fn advice(run: &Assigned, kind: &str) -> String {
+    let Assigned { run: r, task, .. } = run;
+    match &run.session {
+        _ if run.state == "stopped" => {
+            format!("slc task start T{task} -- PROGRAM, or slc task stop R{r} 'REASON' to leave it")
         }
-        (_, Some(session)) => format!("subline-terminal capture {session} -n 40"),
+        Some(session) if kind != "ended" => {
+            format!("subline-terminal capture {} -n 40", clean(session))
+        }
+        _ => format!("slc task stop R{r} 'REASON', then slc task start T{task} -- PROGRAM"),
     }
 }
 
@@ -103,17 +104,15 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
     let own = !all && place::in_session();
     let lead = if own { place::own_lead(db)? } else { None };
     let scope = Scope { lead, root };
-    let runs = if own && lead.is_none() {
-        Vec::new()
+    let (seen, now) = if own && lead.is_none() {
+        (Vec::new(), observe::now_ms())
     } else {
-        db.assigned(&scope)?
+        observe::pass(db, &scope)?
     };
-    let mut observer = Observer::new();
-    let mut rows: Vec<_> = runs
+    let mut rows: Vec<_> = seen
         .into_iter()
-        .map(|run| {
-            let seen = observer.look(&run);
-            let needs = needs(&run, &seen, observer.now);
+        .map(|(run, seen)| {
+            let needs = needs(&run);
             Row { run, seen, needs }
         })
         .collect();
@@ -129,7 +128,7 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
         let workers: Vec<_> = rows
             .iter()
             .filter(|r| !hidden(r))
-            .map(|r| to_json(r, observer.now))
+            .map(|r| to_json(r, now))
             .collect();
         writeln!(
             out,
@@ -153,7 +152,7 @@ pub(crate) fn run(db: &mut Store, mut options: Options) -> Result<()> {
         if more { "  (--finished lists all)" } else { "" }
     )?;
     for row in rows.iter().filter(|r| !hidden(r)) {
-        print(&mut out, row, observer.now)?;
+        print(&mut out, row, now)?;
     }
     if own && rows.is_empty() {
         let others = db.assigned(&Scope {

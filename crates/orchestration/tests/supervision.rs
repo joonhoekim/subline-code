@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
-use subline_core::{Assignment, Place, Scope, Store, Worker};
+use subline_core::{Assignment, InboxKind, Place, Scope, Store, Worker};
 
 fn work(root: &Path) -> Assignment<'_> {
     Assignment {
@@ -133,4 +133,80 @@ fn a_lead_owns_the_whole_tree_and_a_reused_number_is_another_lead() {
     assert_eq!(own[0].place, Some(place(5, "11:boot:7")));
     assert_eq!(own[1].parent_run, Some(first));
     assert_eq!(runs(other).len(), 1);
+}
+
+#[test]
+fn a_stall_is_raised_once_and_ends_with_work_a_decision_or_a_new_attempt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut db = Store::open(&root.join("state")).unwrap();
+    let (run, token) = launch(&mut db, root, "one");
+    let worker = Worker {
+        run,
+        session: "5",
+        token: &token,
+    };
+    let open = |db: &Store| -> Vec<String> {
+        let items = db.inbox(None).unwrap().into_iter();
+        items
+            .filter_map(|i| match i.kind {
+                InboxKind::Stalled(s) => Some(s.kind),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(db.stall(run, "running", "idle", "rests", "screen").unwrap());
+    assert!(!db.stall(run, "running", "idle", "rests on", "").unwrap());
+    // Another reason replaces it.
+    assert!(db.stall(run, "running", "waiting", "asks", "").unwrap());
+    assert_eq!(open(&db), ["waiting"]);
+    // An observation from before a transition is out of date.
+    assert!(!db.stall(run, "starting", "unregistered", "", "").unwrap());
+    let q = db.ask(&worker, "which", "ask").unwrap();
+    assert!(open(&db).is_empty(), "asking is work");
+    db.stall(run, "running", "waiting", "asks again", "")
+        .unwrap();
+    db.reply(q, "this", "reply").unwrap();
+    assert_eq!(open(&db), ["waiting"], "a reply is not the worker's work");
+    assert!(db.ended(run, "exit 1", "last words").unwrap());
+    assert!(!db.ended(run, "exit 1", "").unwrap());
+    assert_eq!(open(&db), ["ended"]);
+    let events = db.events(0, None).unwrap();
+    let raised: Vec<_> = events.iter().filter_map(|e| e.stall.as_ref()).collect();
+    assert_eq!(raised.len(), 4);
+    assert_eq!(raised[3].screen, "last words");
+
+    assert!(db.decide(run, true, "fine", "accept").is_err());
+    db.decide(run, false, "give up", "stop").unwrap();
+    assert!(open(&db).is_empty());
+    let decision = db.task_for_run(run).unwrap().runs[0].decision.clone();
+    assert_eq!(decision.unwrap(), "exit 1 · give up");
+    assert!(db.decide(run, false, "again", "stop again").is_err());
+
+    let task = db.task_for_run(run).unwrap().id;
+    let retry = db.claim(task, &["agent".into()], "retry").unwrap();
+    db.ended(retry.id, "setup failed", "").unwrap();
+    assert_eq!(open(&db), ["ended"]);
+    db.claim(task, &["agent".into()], "third").unwrap();
+    assert!(open(&db).is_empty());
+}
+
+#[test]
+fn stopping_a_parent_leaves_no_stall_of_its_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut db = Store::open(&root.join("state")).unwrap();
+    let (run, token) = launch(&mut db, root, "one");
+    let parent = Worker {
+        run,
+        session: "5",
+        token: &token,
+    };
+    let (_, child) = db
+        .delegate(&parent, work(root), &["agent".into()], "child")
+        .unwrap();
+    db.stall(child.id, "starting", "unregistered", "", "")
+        .unwrap();
+    db.decide(run, false, "wrong way", "stop").unwrap();
+    assert!(db.inbox(None).unwrap().is_empty());
 }

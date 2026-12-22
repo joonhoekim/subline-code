@@ -7,6 +7,7 @@ CREATE TABLE task_events (
   task INTEGER NOT NULL REFERENCES tasks(id),
   run INTEGER REFERENCES runs(id),
   question INTEGER REFERENCES questions(id),
+  stall INTEGER REFERENCES run_stalls(id),
   -- NULL for events recorded before times were kept.
   at_ms INTEGER DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER))
 );
@@ -60,4 +61,17 @@ CREATE TRIGGER event_ack AFTER UPDATE OF acknowledged ON questions
 WHEN OLD.acknowledged=0 AND NEW.acknowledged=1 BEGIN
   INSERT INTO task_events(kind,task,run,question)
   SELECT 'ack',task,NEW.run,NEW.id FROM runs WHERE id=NEW.run;
+END;
+
+CREATE TRIGGER event_stall AFTER INSERT ON run_stalls BEGIN
+  INSERT INTO task_events(kind,task,run,stall)
+  SELECT 'stall',task,NEW.run,NEW.id FROM runs WHERE id=NEW.run;
+END;
+
+-- A command of the worker shows that it works. A decision or a new attempt
+-- settles whatever the earlier one was stuck on.
+CREATE TRIGGER event_ends_stall AFTER INSERT ON task_events
+WHEN NEW.kind IN ('start','register','ask','delivery','ack','review','accepted','stopped') BEGIN
+  UPDATE run_stalls SET cleared_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
+  WHERE cleared_ms IS NULL AND run IN (SELECT id FROM runs WHERE task=NEW.task);
 END;

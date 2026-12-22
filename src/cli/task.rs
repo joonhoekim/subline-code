@@ -4,7 +4,8 @@ use crate::{
     sessions::clean,
     tasks::{
         Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, id, is_worker,
-        place, preview, print_card, print_inbox, process_note, roster, state_dir, watch, worktree,
+        observe, place, preview, print_card, print_inbox, process_note, roster, state_dir, watch,
+        worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -24,7 +25,7 @@ slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--ex
 slc task list [--ready] [--repo DIR]
 slc task inbox [--repo DIR]
 slc task workers [--all] [--finished] [--repo DIR] [--json]
-slc task watch [--after N|now] [--timeout SECONDS] [--repo DIR] [--json]
+slc task watch [--after N|now] [--timeout SECONDS] [--attention] [--repo DIR] [--json]
 slc task show TASK
 slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [--max-workers N] [--request KEY] -- PROGRAM [ARG ...]
@@ -60,6 +61,10 @@ Inbox and watch cover the task database unless --repo selects one worktree.
 Workers lists the runs started from this session with their process and activity,
 those that need the lead first. --all lists every lead's runs.
 Watch reads one batch of events after a sequence number. The default wait is zero.
+--attention returns only questions, reports, stalls and tasks that became ready.
+Workers, inbox and watch look at the worker sessions and record a stall when a run
+ended, waits for a permission, failed or rests without a report. Nothing looks
+between those commands. SUBLINE_CODE_IDLE_SECONDS sets how long rest may last (120).
 New tasks wait for all --after tasks to be accepted. --ready lists unstarted tasks.
 Follow-up creates a new task in the accepted run's worktree. Start it separately.
 Preview prints the pending URL. --open activates the submitted tab or opens a plain link.
@@ -191,7 +196,7 @@ fn run(args: &[OsString]) -> Result<()> {
     }
     match op {
         "workers" => roster::run(&mut db, options)?,
-        "watch" => watch::run(&db, options)?,
+        "watch" => watch::run(&mut db, options)?,
         "preview" => preview::run(&db, id(&pos[1], 'R')?, options)?,
         "new" | "follow-up" => {
             let (goal, source, root, owner, files, expected) = if op == "follow-up" {
@@ -267,6 +272,7 @@ fn run(args: &[OsString]) -> Result<()> {
                 .map(worktree)
                 .transpose()?;
             options.done()?;
+            observe(&mut db, root.as_deref())?;
             for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
                 print_inbox(item);
             }

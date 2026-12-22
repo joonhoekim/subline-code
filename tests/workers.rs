@@ -5,11 +5,17 @@ use std::{fs, path::Path};
 use subline_terminal_proto::Activity;
 use support::*;
 
-const WAIT: &str = "while [ ! -e done-$SUBLINE_CODE_RUN ]; do sleep 0.05; done";
+const WAIT: &str =
+    "touch up-$SUBLINE_CODE_RUN; while [ ! -e done-$SUBLINE_CODE_RUN ]; do sleep 0.05; done";
 
 fn start(root: &Path, goal: &str, script: &str) -> String {
     let task = ok(root, &["task", "new", goal]);
-    ok(root, &["task", "start", &task, "--", "sh", "-c", script])
+    let run = ok(root, &["task", "start", &task, "--", "sh", "-c", script]);
+    // The launcher reports a status of its own until the program starts.
+    if script.contains(WAIT) {
+        until(|| root.join(format!("up-{}", &run[1..])).exists());
+    }
+    run
 }
 
 fn workers(root: &Path) -> Value {
@@ -66,7 +72,8 @@ fn the_list_says_who_is_alive_what_they_do_and_who_needs_the_lead() {
 
     fs::write(root.join("done-1"), "").unwrap();
     // Its command ended without a report, which its supervisor records.
-    until(|| ok(root, &["task", "show", "T1"]).contains("R1  stopped"));
+    until(|| worker(root, 1)["state"] == "stopped");
+    assert_eq!(worker(root, 1)["needs"][0]["kind"], "ended");
     fs::write(root.join("done-2"), "").unwrap();
 }
 
@@ -104,4 +111,96 @@ fn each_lead_sees_its_own_tree() {
     for run in 1..=2 {
         fs::write(root.join(format!("done-{run}")), "").unwrap();
     }
+}
+
+/// As the lead's command, with a worker allowed to rest for one second.
+fn impatient(root: &Path, args: &[&str]) -> String {
+    let output = isolated(root, env!("CARGO_BIN_EXE_subline-code"))
+        .env("SUBLINE_CODE_IDLE_SECONDS", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn stalls(root: &Path) -> Vec<Value> {
+    let batch: Value =
+        serde_json::from_str(&ok(root, &["task", "watch", "--attention", "--json"])).unwrap();
+    let events = batch["events"].as_array().unwrap().clone();
+    events
+        .into_iter()
+        .filter(|e| e["kind"] == "stall")
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn a_worker_that_rests_without_a_report_is_told_once_until_it_works_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    start(
+        root,
+        "rests",
+        &format!("printf 'All \\033[1mdone\\033[0m.\\n'; {WAIT}"),
+    );
+    tell(root, "slc-worker-R1", Activity::Busy);
+    assert!(impatient(root, &["task", "inbox"]).is_empty());
+    tell(root, "slc-worker-R1", Activity::Done);
+    // The wait itself finds the stall. No other command runs.
+    let waited = impatient(
+        root,
+        &[
+            "task",
+            "watch",
+            "--after",
+            "now",
+            "--attention",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert!(waited.contains("stall  T1  R1"), "{waited}");
+    assert!(waited.contains("stalled  idle: at rest for "), "{waited}");
+    assert!(waited.contains("untrusted output)\n  | All done.\n"));
+    for _ in 0..3 {
+        assert!(impatient(root, &["task", "inbox"]).contains("stalled  idle"));
+    }
+    assert_eq!(stalls(root).len(), 1);
+
+    tell(root, "slc-worker-R1", Activity::Busy);
+    until(|| impatient(root, &["task", "inbox"]).is_empty());
+    tell(root, "slc-worker-R1", Activity::Error);
+    until(|| impatient(root, &["task", "inbox"]).contains("stalled  error"));
+    assert_eq!(stalls(root).len(), 2);
+    fs::write(root.join("done-1"), "").unwrap();
+}
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn an_end_without_a_report_reaches_the_inbox_with_the_last_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _daemon = daemon(root);
+    // Nothing of the lead runs while the worker ends.
+    start(root, "fails", "echo 'out of credit'; exit 3");
+    until(|| ok(root, &["task", "show", "T1"]).contains("R1  stopped"));
+    let inbox = ok(root, &["task", "inbox"]);
+    assert!(inbox.contains("stalled  ended: Exited without a report (exit status: 3)"));
+    assert!(inbox.contains("  | out of credit"), "{inbox}");
+    assert!(ok(root, &["task", "show", "T1"]).contains("out of credit"));
+    ok(root, &["task", "stop", "R1", "not worth a retry"]);
+    assert!(ok(root, &["task", "inbox"]).is_empty());
+    let card = ok(root, &["task", "show", "T1"]);
+    assert!(
+        card.contains("exit status: 3) · not worth a retry"),
+        "{card}"
+    );
+    // A new attempt settles it as well.
+    ok(root, &["task", "start", "T1", "--", "sh", "-c", "exit 4"]);
+    until(|| ok(root, &["task", "inbox"]).contains("exit status: 4"));
+    ok(root, &["task", "start", "T1", "--", "sh", "-c", WAIT]);
+    assert!(ok(root, &["task", "inbox"]).is_empty());
+    fs::write(root.join("done-3"), "").unwrap();
 }

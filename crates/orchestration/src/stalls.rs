@@ -1,0 +1,80 @@
+//! Runs that stopped making progress. Whoever observes the sessions records it
+//! here, once for each stall, and the lead reads it from the inbox and events.
+use super::{Result, Store};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stall {
+    pub kind: String,
+    pub reason: String,
+    /// The last lines of the session, written by the worker's program.
+    pub screen: String,
+    pub raised_ms: i64,
+}
+
+pub(super) fn settle(db: &Connection, run: i64) -> Result<()> {
+    db.execute(
+        "UPDATE run_stalls SET cleared_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
+         WHERE run=? AND cleared_ms IS NULL",
+        [run],
+    )?;
+    Ok(())
+}
+
+fn raise(tx: &Transaction<'_>, run: i64, kind: &str, reason: &str, screen: &str) -> Result<()> {
+    settle(tx, run)?;
+    tx.execute(
+        "INSERT INTO run_stalls(run,kind,reason,screen) VALUES(?,?,?,?)",
+        params![run, kind, reason, screen],
+    )?;
+    Ok(())
+}
+
+impl Store {
+    /// Record a stall of a run that is still in `state`. False when the run moved
+    /// on since it was observed, or this stall is known already.
+    pub fn stall(
+        &mut self,
+        run: i64,
+        state: &str,
+        kind: &str,
+        reason: &str,
+        screen: &str,
+    ) -> Result<bool> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let new = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs r JOIN tasks t ON t.current_run=r.id
+                           WHERE r.id=?1 AND r.state=?2)
+                AND NOT EXISTS(SELECT 1 FROM run_stalls
+                               WHERE run=?1 AND kind=?3 AND cleared_ms IS NULL)",
+            params![run, state, kind],
+            |row| row.get(0),
+        )?;
+        if new {
+            raise(&tx, run, kind, reason, screen)?;
+        }
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Work goes on.
+    pub fn end_stall(&mut self, run: i64) -> Result<()> {
+        settle(&self.0, run)
+    }
+
+    /// The worker's process ended. Without a report the run stops, and the lead
+    /// hears why. False when a report or a decision came first.
+    pub fn ended(&mut self, run: i64, note: &str, screen: &str) -> Result<bool> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let unreported = tx.execute(super::EXIT, params![note, run])? == 1;
+        if unreported {
+            raise(&tx, run, "ended", note, screen)?;
+        }
+        tx.commit()?;
+        Ok(unreported)
+    }
+}

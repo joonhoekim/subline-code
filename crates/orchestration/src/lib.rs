@@ -20,10 +20,12 @@ mod dependencies;
 pub mod events;
 mod preview;
 mod read;
+mod stalls;
 mod supervision;
 pub use dependencies::Dependency;
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
+pub use stalls::Stall;
 pub use supervision::{Assigned, Place, Scope};
 
 pub struct Store(Connection);
@@ -65,6 +67,8 @@ fn utf8(path: &Path) -> Result<&str> {
     path.to_str().context("expected UTF-8 worktree path")
 }
 
+const EXIT: &str = "UPDATE runs SET state='stopped',decision=?,ticket=NULL
+    WHERE id=? AND state IN ('starting','running')";
 const FILE: &str = "tasks.sqlite3";
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -399,11 +403,7 @@ impl Store {
 
     /// Preserve a submitted report if the worker exits during or after review.
     pub fn exit(&mut self, run: i64, note: &str) -> Result<bool> {
-        Ok(self.0.execute(
-            "UPDATE runs SET state='stopped',decision=?,ticket=NULL
-            WHERE id=? AND state IN ('starting','running')",
-            params![note, run],
-        )? == 1)
+        Ok(self.0.execute(EXIT, params![note, run])? == 1)
     }
 
     pub fn ack(&mut self, m: &Worker<'_>, q: i64, key: &str) -> Result<i64> {
@@ -512,6 +512,18 @@ impl Store {
     pub fn decide(&mut self, run: i64, accept: bool, note: &str, key: &str) -> Result<i64> {
         required(note)?;
         self.write(None, key, json!(["decide", run, accept, note]), |tx| {
+            // A run that ended by itself is stopped already. The lead's reason settles it.
+            if !accept
+                && tx.execute(
+                    "UPDATE runs SET decision=coalesce(decision||' · ','')||?1
+                     WHERE id=?2 AND state='stopped' AND id IN
+                       (SELECT run FROM run_stalls WHERE cleared_ms IS NULL)",
+                    params![note, run],
+                )? == 1
+            {
+                stalls::settle(tx, run)?;
+                return Ok(run);
+            }
             let next = if accept { "closed" } else { "stopped" };
             let n = tx.execute(
                 "UPDATE runs SET state=?,decision=?,ticket=NULL

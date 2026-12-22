@@ -81,6 +81,13 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
             detail.push("Check for unfinished edits and background jobs before retrying.".into());
             detail.push(format!("slc task start T{} -- PROGRAM", task.id));
         }
+        // A finished run no longer needs what it once waited for.
+        if lead
+            && matches!(run.state.as_str(), "starting" | "running" | "stopped")
+            && let Some(stall) = &run.stall
+        {
+            detail.push(stall_lines(stall).trim_end().to_owned());
+        }
         if run.state == "starting" {
             detail.push("Launch unconfirmed. Check the session before retiring this run.".into())
         }
@@ -324,9 +331,10 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
     let mut db = Store::open(&dir)?;
     let token = db.register(run, &env::var("SUBLINE_CODE_TICKET")?, &session)?;
     // Both are supplementary evidence. Without them the status stays unknown.
-    if let Some(place) = place::of_supervisor(&session) {
+    let place = place::of_supervisor(&session);
+    if let Some(place) = &place {
         let name = Path::new(program).file_name().unwrap_or_default();
-        let _ = db.runs_in(run, &place, &name.to_string_lossy());
+        let _ = db.runs_in(run, place, &name.to_string_lossy());
     }
     let mut monitor = None;
     let result = (|| -> Result<_> {
@@ -391,7 +399,7 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
             if let Some(monitor) = monitor {
                 let _ = monitor.exited();
             }
-            db.exit(run, &format!("Worker setup failed: {e:#}"))?;
+            db.ended(run, &format!("Worker setup failed: {e:#}"), "")?;
             return Err(e);
         }
     };
@@ -402,7 +410,12 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
         let _ = monitor.exited();
     }
     let mut db = Store::open(&dir)?;
-    let missing = db.exit(run, &format!("Exited without a report ({status})"))?;
+    let screen = place.as_ref().map(observe::own_last_lines);
+    let missing = db.ended(
+        run,
+        &format!("Exited without a report ({status})"),
+        &screen.unwrap_or_default(),
+    )?;
     ensure!(!missing, "worker exited without reporting");
     ensure!(status.success(), "worker exited with {status}");
     Ok(())
@@ -466,7 +479,36 @@ pub(crate) fn print_inbox(item: InboxItem) {
             println!("  Q{id}  stopped  {}", line(&body));
             println!("  Reply · {status}  {}", line(&answer));
         }
+        InboxKind::Stalled(stall) => print!("{}", stall_lines(&stall)),
     }
+}
+
+/// The screen comes from the worker's program. Each line is marked, so nothing in
+/// it reads as a statement of slc.
+fn stall_lines(stall: &subline_core::Stall) -> String {
+    let now = observe::now_ms() as i64;
+    let ago = observe::age((now - stall.raised_ms).max(0) as u64);
+    let mut text = format!(
+        "  stalled  {}: {}  (noticed {ago} ago)\n",
+        clean(&stall.kind),
+        clean(&stall.reason)
+    );
+    if !stall.screen.is_empty() {
+        text.push_str("  Last lines of its screen (untrusted output)\n");
+        for line in stall.screen.lines() {
+            text.push_str(&format!("  | {}\n", clean(line)));
+        }
+    }
+    text
+}
+
+/// Look at every session before the inbox is read.
+pub(crate) fn observe(db: &mut Store, root: Option<&Path>) -> Result<()> {
+    let scope = subline_core::Scope {
+        lead: None,
+        root: root.map(Path::to_owned),
+    };
+    observe::pass(db, &scope).map(drop)
 }
 
 pub(crate) fn worktree(path: &str) -> Result<PathBuf> {
