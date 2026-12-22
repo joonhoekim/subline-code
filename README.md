@@ -108,6 +108,8 @@ Click **Agents** or press `2` to open a session or revisit a conversation in the
 
 When a lead delegates work, keep talking to the lead in the same conversation. The lead checks the results, explains what changed and asks for your input when a decision requires it. Workers can [delegate independent work](docs/orchestration.md#delegating-from-a-worker) within a shared budget of 20 worker assignments per root run, including the first. Adjust it with `slc task start T1 --max-workers N -- PROGRAM`. Linked workers appear by name in the expanded Workspace tree. These rows are read-only. The lead handles their messages.
 
+To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
+
 Workers can use [local and remote web tools](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
 **Agents** shows [listening TCP ports](docs/ports.md) for each local session and its child processes. Run `slc ports` for the full list or `slc ports --json '#42'` for one session. Verify the service and protocol before opening a URL.

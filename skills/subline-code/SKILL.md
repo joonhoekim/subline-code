@@ -1,0 +1,35 @@
+---
+name: subline-code
+description: Coordinate independent work in the slc workbench with slc task, or handle an assigned subline-code run. Use for worker questions, evidence, review, retries and handoffs.
+---
+
+# Coordinate tasks with slc
+
+Use the IDs from the CLI. Each task (`T1`) belongs to a worktree. Each attempt
+is a run (`R1`) in a fresh session. Switching windows leaves the assignment intact.
+
+- **Lead** — For work delegated through slc, read [the lead guide](references/lead.md).
+  Only the lead asks the user for decisions, answers workers and reviews runs.
+- **Worker** — If the brief assigns a task and run, use the steps below, even
+  when the shell omits `SUBLINE_CODE_RUN`. A terminal session ID alone does
+  not identify an slc assignment. Delegating a subtask keeps you a worker.
+
+## Assigned run
+
+Use the exact command prefix in the brief, including `--via` when supplied.
+Append the commands below to that prefix. Use a fresh request key per write
+and reuse it only to retry identical input after an uncertain response.
+
+1. Read `context --run R1` for scope, prior decisions, evidence and the commands
+   available to this run.
+2. Send blockers to the lead with `ask 'QUESTION' --request input-1`. Repeat
+   `wait Q1 --timeout 60` after timeouts. Read the reply before `ack Q1`.
+3. To delegate independent edits, check remaining slots with `children`.
+   If none remain, do the work yourself. Otherwise use the brief's `delegate`
+   command with separate file scopes. Check `children --timeout 30` until
+   the lead accepts all children. Ask the lead about stopped or unconfirmed
+   runs. Verify and integrate accepted results.
+4. Acknowledge all replies before submitting
+   `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
+   Optionally add `--preview URL` for an HTTP(S) link without secrets, or
+   `--tab` to hand off the original live tab from `browser open URL`.
