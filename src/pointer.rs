@@ -79,6 +79,7 @@ impl App {
                         return self.act(Action::Tabs(TabAction::Select(pane.tab)));
                     }
                     self.focus_right = false;
+                    self.leave_find();
                     if !self.attached {
                         self.request_focus()
                     }

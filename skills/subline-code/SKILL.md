@@ -41,3 +41,13 @@ on review notes, run `slc notes list --json` in the worktree. Each note has its
 `path`, `line`, `code` and `text`. `side: "old"` means removed code and
 `outdated` means the code has changed since. Run `slc notes resolve ID` only
 after the change is made and checked. Leave deleting and sending to the user.
+
+## Worktrees
+
+- `slc worktree add BRANCH --repo FOLDER` prepares a checkout by the project's
+  settings and prints its path. Add `-- PROGRAM ARGS` to start a program there.
+- When a command says that the user has not approved a text from `.slc.toml`,
+  show it to the user and let them decide. Never pass `--approve-setup`,
+  `--approve-env`, `--approve-archive` or `--text` on your own.
+- Run `slc worktree remove FOLDER --dry-run` first. Pass a `--discard-…`,
+  `--end-sessions` or `--abandon-tasks` flag only for a loss the user agreed to.

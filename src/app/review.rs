@@ -678,15 +678,8 @@ impl App {
         if note.side == Side::Old || !path.is_file() {
             return Err("The code of this note is not in the current changes".into());
         }
-        self.remember();
-        self.open_page(Page::File(path));
-        let w = self.current_mut();
-        if let Some(tab) = w.active {
-            w.tabs[tab].top = (note.line as usize).saturating_sub(3);
-            w.tabs[tab].text_view.byte = 0;
-        }
-        self.focus_right = false;
-        self.load()
+        let line = (note.line as usize).saturating_sub(1);
+        self.open_file(&path, Some(crate::files::Place::line(line)))
     }
 
     /// Fold what is marked as viewed, and open it again once it changed.

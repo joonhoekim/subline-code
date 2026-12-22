@@ -1,6 +1,7 @@
 //! A patch as files, hunks and lines with the numbers of both sides. The
 //! parser accepts what `git diff` and `git show` write, also when the output
 //! stops anywhere, and never fails: what it cannot read is left out.
+use crate::sessions::reorders;
 use std::{
     ffi::OsString,
     ops::Range,
@@ -123,10 +124,11 @@ pub fn display(bytes: &[u8]) -> (Box<str>, Option<Box<str>>) {
     let cut = bytes.len() > MAX_LINE;
     let source = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_LINE)]);
     let source = source.trim_end_matches('\r');
-    if !cut && !source.contains(char::is_control) {
+    let odd = |c: char| c.is_control() || reorders(c);
+    if !cut && !source.contains(odd) {
         return (source.into(), None);
     }
-    let mut text = source.replace('\t', "    ").replace(char::is_control, "�");
+    let mut text = source.replace('\t', "    ").replace(odd, "�");
     if cut {
         text.push('…');
     }

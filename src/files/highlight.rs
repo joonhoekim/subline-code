@@ -34,6 +34,11 @@ impl Highlight {
             Some(file) => path.extension().and_then(|s| s.to_str()).unwrap_or(file),
             None => return Self::default(),
         };
+        Self::named(name, lines)
+    }
+
+    /// Colour the lines as the language of that name.
+    pub(super) fn named<S: AsRef<str>>(name: &str, lines: impl IntoIterator<Item = S>) -> Self {
         let registry = lang::all();
         let Some(grammar) = registry.lookup(name.trim_start_matches('.')) else {
             return Self::default();

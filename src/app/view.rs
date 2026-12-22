@@ -206,11 +206,13 @@ impl App {
     /// Open a page, or go to its tab. A new tab starts with the preferences.
     pub fn open_page(&mut self, page: Page) {
         let mut view = crate::files::TextView::default();
-        let diff = page.target().is_some();
-        view.wrap =
-            (diff || matches!(page, Page::File(_))) && self.preferences.on(&crate::files::WRAP);
-        view.split = diff && self.preferences.on(&crate::diff::SPLIT);
-        self.current_mut().open_with(page, view);
+        if let Page::File(path) = &page {
+            view = crate::files::first_view(&self.preferences, path);
+        } else if page.target().is_some() {
+            view.wrap = self.preferences.on(&crate::files::WRAP);
+            view.split = self.preferences.on(&crate::diff::SPLIT);
+        }
+        self.current_mut().open_as(page, view);
     }
 
     pub fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {

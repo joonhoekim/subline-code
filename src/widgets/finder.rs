@@ -62,7 +62,7 @@ impl Finder {
         self.list.reset(index.unwrap_or(0));
     }
 
-    #[allow(dead_code)] // For a list whose rows depend on the query.
+    #[cfg(test)]
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -112,7 +112,7 @@ impl Finder {
 
     fn search(&mut self) {
         let query = Query::new(&self.query);
-        if query.terms.is_empty() {
+        if query.is_empty() {
             return;
         }
         let mut scored: Vec<_> = self
@@ -185,7 +185,7 @@ impl Finder {
 
 /// Cut a long row at its start, where a path says least, and mark the letters
 /// that matched. Control characters show as spaces.
-fn highlight(
+pub fn highlight(
     row: &str,
     query: &Query,
     width: usize,
@@ -234,13 +234,13 @@ fn capitals(text: &str) -> bool {
 
 /// Words separated by spaces. A row must contain the letters of each word in
 /// order. Capitals count only when the query has one.
-struct Query {
+pub struct Query {
     terms: Vec<Vec<char>>,
     exact: bool,
 }
 
 impl Query {
-    fn new(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         Self {
             terms: text
                 .split_whitespace()
@@ -250,7 +250,12 @@ impl Query {
         }
     }
 
-    fn score(&self, row: &str, mut hits: Option<&mut Vec<usize>>) -> Option<i64> {
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// None when the row does not match. `hits` receives the matched bytes.
+    pub fn score(&self, row: &str, mut hits: Option<&mut Vec<usize>>) -> Option<i64> {
         let mut total = 0;
         for term in &self.terms {
             total += self.term(term, row, hits.as_deref_mut())?;

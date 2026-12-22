@@ -5,6 +5,7 @@ mod conversation;
 mod diff;
 mod file;
 mod saved;
+mod search;
 mod terminal;
 
 pub use conversation::Record;
@@ -16,6 +17,7 @@ use crate::{
         self,
         load::{Scope, Target},
     },
+    find::Text,
     panes::Passive,
     sessions::Session,
     ui::Layout,
@@ -34,6 +36,8 @@ pub enum Page {
     /// All changed files of a section.
     Review(Scope),
     Conversation(Record),
+    /// The search of the worktree, which has one.
+    Search,
 }
 
 impl Page {
@@ -42,7 +46,7 @@ impl Page {
         match self {
             Self::Diff(key) => Some(Target::File(key.clone())),
             Self::Review(scope) => Some(Target::All(scope.clone())),
-            Self::File(_) | Self::Terminal(_) | Self::Conversation(_) => None,
+            Self::File(_) | Self::Terminal(_) | Self::Conversation(_) | Self::Search => None,
         }
     }
 
@@ -54,6 +58,7 @@ impl Page {
             Self::Diff(key) => diff::title(w, key),
             Self::Review(scope) => diff::review_title(scope),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => search::title(w),
         }
     }
 
@@ -65,6 +70,7 @@ impl Page {
             Self::Diff(key) => diff::heading(key),
             Self::Review(scope) => diff::review_heading(w, scope),
             Self::Conversation(record) => conversation::title(record),
+            Self::Search => "Search in files".into(),
         }
     }
 
@@ -82,7 +88,7 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Diff(_) | Self::Review(_) => diff::controls(f, layout, app, index, line),
-            Self::Conversation(_) => line,
+            Self::Conversation(_) | Self::Search => line,
         }
     }
 
@@ -90,10 +96,11 @@ impl Page {
     pub fn draw(&self, f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
         let area = layout.body;
         match self {
-            Self::File(_) => file::draw(f, app, index, area),
+            Self::File(_) => file::draw(f, layout, app, index, area),
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) | Self::Review(_) => diff::draw(f, layout, app, index, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
+            Self::Search => search::draw(f, layout, app, index, area),
         }
     }
 
@@ -103,7 +110,7 @@ impl Page {
         match self {
             Self::File(path) => file::show(app, index, path),
             Self::Diff(_) | Self::Review(_) => diff::show(app),
-            Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+            Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
         }
     }
 
@@ -113,7 +120,19 @@ impl Page {
         match self {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
-            Self::Diff(_) | Self::Review(_) | Self::Conversation(_) => None,
+            Self::Diff(_) | Self::Review(_) | Self::Conversation(_) | Self::Search => None,
+        }
+    }
+
+    /// What a search in the page reads, when the page has text to search.
+    pub fn text<'a>(&self, app: &'a App, index: usize) -> Option<&'a dyn Text> {
+        match self {
+            Self::File(_) => file::text(app, index),
+            Self::Terminal(_)
+            | Self::Diff(_)
+            | Self::Review(_)
+            | Self::Conversation(_)
+            | Self::Search => None,
         }
     }
 
@@ -124,6 +143,7 @@ impl Page {
             Self::Terminal(_) => terminal::scroll(app, index, delta),
             Self::Diff(_) | Self::Review(_) => diff::scroll(app, index, delta),
             Self::Conversation(_) => {}
+            Self::Search => search::scroll(app, delta),
         }
     }
 
@@ -134,7 +154,7 @@ impl Page {
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Search => None,
         }
     }
 }

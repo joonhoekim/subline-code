@@ -1,10 +1,16 @@
 //! The plain text that carries notes to an agent. What the user sees before
 //! sending is this text, and the command prints the same.
 use super::{Note, Side};
-use crate::sessions::clean;
+use crate::sessions::{clean, reorders};
 
 /// Lines of code quoted for one note. The place names the rest.
 const QUOTED: usize = 20;
+
+/// What a terminal does not show as it is. The user would send something else
+/// than the text on screen.
+fn hidden(c: char) -> bool {
+    c.is_control() && c != '\t' || reorders(c)
+}
 
 pub fn message<'a>(notes: impl IntoIterator<Item = &'a Note>) -> String {
     let mut notes: Vec<_> = notes.into_iter().collect();
@@ -27,7 +33,7 @@ pub fn message<'a>(notes: impl IntoIterator<Item = &'a Note>) -> String {
         };
         out.push_str(&format!("\n{number}{path}:{}{hint}\n", note.lines()));
         for line in note.code.iter().take(QUOTED) {
-            let line = line.replace(|c: char| c.is_control() && c != '\t', "�");
+            let line = line.replace(hidden, "�");
             out.push_str(format!("> {line}").trim_end());
             out.push('\n');
         }
@@ -35,7 +41,7 @@ pub fn message<'a>(notes: impl IntoIterator<Item = &'a Note>) -> String {
             out.push_str(&format!("> … {} more lines\n", note.code.len() - QUOTED));
         }
         for line in note.text.trim_end().lines() {
-            out.push_str(&line.replace(|c: char| c.is_control() && c != '\t', ""));
+            out.push_str(&line.replace(hidden, ""));
             out.push('\n');
         }
     }
@@ -73,12 +79,12 @@ mod tests {
             1,
             "src/b.rs",
             7,
-            &["\tlet a = 1;", ""],
-            "Name it.\n\nSee \x1b[201~docs",
+            &["\tlet a = 1;\u{202e}", ""],
+            "Name it.\n\nSee \x1b[201~\u{2066}docs",
         );
         assert_eq!(
             message([&one]),
-            "Review note on the code in this worktree:\n\nsrc/b.rs:7-8\n> \tlet a = 1;\n>\nName it.\n\nSee [201~docs"
+            "Review note on the code in this worktree:\n\nsrc/b.rs:7-8\n> \tlet a = 1;�\n>\nName it.\n\nSee [201~docs"
         );
         let mut two = note(2, "src/a.rs", 9, &["x"; 30], "Too long");
         two.outdated = true;

@@ -85,6 +85,8 @@ fn entry(id: u64, name: &str, program: &str, dir: &Path) -> SessionInfo {
         hook_ms: None,
         agents: vec![],
         locks: vec![],
+        permissions: vec![],
+        taken_ms: None,
     }
 }
 

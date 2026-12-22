@@ -49,6 +49,11 @@ pub trait Overlay: Any {
         false
     }
 
+    /// A result of a thread is due, so look for it often.
+    fn waits(&self) -> bool {
+        false
+    }
+
     /// Leave out the highlight of buttons under the pointer.
     fn hides_feedback(&self) -> bool {
         false

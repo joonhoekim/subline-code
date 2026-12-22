@@ -7,6 +7,7 @@ mod input;
 pub mod projects;
 pub mod review;
 mod run;
+pub mod search;
 pub mod sessions;
 pub mod tabs;
 pub mod tools;
@@ -19,6 +20,7 @@ pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use review::ReviewAction;
 pub use run::run;
+pub use search::SearchAction;
 pub use sessions::SessionAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
@@ -28,13 +30,15 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, review, sessions, tabs, tools, view, worktrees};
+    pub use super::{files, projects, review, search, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
-    add, catalog, context_menu, diff, dock, editor,
+    add, catalog, context_menu, diff, dock, editor, find,
     live::{self, Live},
-    notes, overlay, panes, picker, pointer, registry, saved,
+    notes, overlay, panes, picker, pointer,
+    project_settings::Stores,
+    quick_open, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -59,6 +63,7 @@ pub enum Action {
     Files(FileAction),
     Changes(ChangeAction),
     Review(ReviewAction),
+    Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -72,8 +77,11 @@ pub enum Action {
     Preference(settings::Control),
     Browse(saved::Choice),
     Picker(picker::Command),
+    QuickOpen(quick_open::Choice),
     Input(add::Field),
     Existing(bool),
+    /// One of the choices a dialog offers, by position.
+    Choice(usize),
     Submit,
     Cancel,
 }
@@ -106,7 +114,9 @@ pub struct App {
     pub preferences: settings::Preferences,
     pub usage: usage::Usage,
     pub edit: Option<editor::Request>,
+    pub find: Option<find::Find>,
     pub shared: bool,
+    pub stores: Stores,
     pub interrupted: bool,
     pub interrupted_session: Option<u64>,
     pub focus_session: Option<u64>,
@@ -128,7 +138,9 @@ pub struct App {
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
-    pub starting: Option<Receiver<io::Result<u64>>>,
+    /// Opens as a tab before the pending one does.
+    pub beside: Option<u64>,
+    pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diffs: diff::Diffs,
     pub notes: notes::state::Notes,
@@ -167,7 +179,9 @@ impl App {
             usage: usage::Usage::default(),
             preferences: Default::default(),
             edit: None,
+            find: None,
             shared,
+            stores: Stores::user(),
             interrupted: false,
             interrupted_session: None,
             focus_session: None,
@@ -189,6 +203,7 @@ impl App {
             live: Live::default(),
             attached: false,
             pending: None,
+            beside: None,
             starting: None,
             preview_at: Instant::now(),
             diffs: Default::default(),
@@ -230,6 +245,7 @@ impl App {
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
+            Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -246,19 +262,32 @@ impl App {
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
+            | Action::QuickOpen(_)
             | Action::Input(_)
             | Action::Existing(_)
+            | Action::Choice(_)
             | Action::Submit
             | Action::Cancel => {}
         }
         Ok(true)
     }
 
+    /// Whether a thread is about to answer something the user asked for.
+    pub fn waits(&self) -> bool {
+        self.overlay.has(|o| o.waits())
+            || self.find_waits()
+            || crate::sync::reads(self)
+            || self.is_waiting()
+            || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+    }
+
     pub fn tick(&mut self) -> bool {
+        let searched = self.poll_search();
         self.poll_tools()
             || self.poll_notes()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())
+            || searched
     }
 }

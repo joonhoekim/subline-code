@@ -173,3 +173,13 @@ fn a_file_that_becomes_a_link_is_one_file() {
     assert_eq!(patch.text(), ["-text", "-more", "+c.rs"]);
     assert_eq!(file.hunks[1].lines, 2..3);
 }
+
+#[test]
+fn characters_that_reorder_a_line_are_marked_and_the_text_stays_exact() {
+    let patch = parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+if x \u{202e}{ y\n");
+    let line = &patch.files[0].lines[1];
+    assert_eq!(
+        (&*line.text, line.code()),
+        ("if x �{ y", "if x \u{202e}{ y")
+    );
+}

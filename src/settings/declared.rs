@@ -12,7 +12,11 @@ use serde_json::Value;
 use std::fmt;
 
 /// Every declared setting, in the order of the page and the file.
-pub const DECLARED: &[&Setting] = &[&crate::files::WRAP, &crate::diff::SPLIT];
+pub const DECLARED: &[&Setting] = &[
+    &crate::files::READ,
+    &crate::files::WRAP,
+    &crate::diff::SPLIT,
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Setting {
