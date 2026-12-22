@@ -90,6 +90,7 @@ mod tests {
         let last = crate::app::help(&app).last().unwrap().1;
         assert!(!shown(&mut app).contains(last));
         let wheel = |app: &mut App, kind| pointer_event(app, (30, 5), kind);
+        // Once for each row is always enough.
         for _ in 0..crate::app::help(&app).count() {
             wheel(&mut app, MouseEventKind::ScrollDown);
         }

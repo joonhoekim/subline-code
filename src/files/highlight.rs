@@ -25,16 +25,40 @@ pub(crate) struct Highlight {
     tokens: Vec<Token>,
 }
 
+/// The colour of a part of one line, in bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Ink {
+    pub start: u32,
+    pub end: u32,
+    kind: TokenKind,
+}
+
+impl Ink {
+    pub fn colour(&self) -> Color {
+        color(self.kind, theme::get())
+    }
+}
+
+/// What the grammar of a file is called.
+fn name(path: &Path) -> Option<&str> {
+    Some(match path.file_name()?.to_str()? {
+        "Cargo.lock" => "toml",
+        ".bashrc" | ".zshrc" => "bash",
+        file => path.extension().and_then(|s| s.to_str()).unwrap_or(file),
+    })
+}
+
+fn coloured(kind: TokenKind) -> bool {
+    !matches!(
+        kind,
+        TokenKind::Plain | TokenKind::Punctuation | TokenKind::Variable
+    )
+}
+
 impl Highlight {
     /// Classify the lines up to a limit. `covered` tells how many that were.
     pub(crate) fn new<S: AsRef<str>>(path: &Path, lines: impl IntoIterator<Item = S>) -> Self {
-        let name = match path.file_name().and_then(|s| s.to_str()) {
-            Some("Cargo.lock") => "toml",
-            Some(".bashrc" | ".zshrc") => "bash",
-            Some(file) => path.extension().and_then(|s| s.to_str()).unwrap_or(file),
-            None => return Self::default(),
-        };
-        Self::named(name, lines)
+        name(path).map_or_else(Self::default, |name| Self::named(name, lines))
     }
 
     /// Colour the lines as the language of that name.
@@ -62,10 +86,7 @@ impl Highlight {
         }
         let mut tokens = Vec::new();
         registry.each_token_while(&source, grammar.name(), |token| {
-            if !matches!(
-                token.kind,
-                TokenKind::Plain | TokenKind::Punctuation | TokenKind::Variable
-            ) {
+            if coloured(token.kind) {
                 tokens.push(token);
             }
             tokens.len() < MAX_TOKENS
@@ -75,6 +96,43 @@ impl Highlight {
             starts,
             tokens,
         }
+    }
+
+    /// The colours of every line of a text that has a size limit of its own,
+    /// without the other limits. None for a language that has no grammar here.
+    pub(crate) fn whole(path: &Path, lines: &[String]) -> Option<Vec<Vec<Ink>>> {
+        let registry = lang::all();
+        let grammar = registry.lookup(name(path)?.trim_start_matches('.'))?;
+        if grammar.name() == "plain" {
+            return None;
+        }
+        let source = lines.join("\n");
+        let mut out = vec![vec![]; lines.len()];
+        // The line that a token starts in, and where that line starts.
+        let (mut line, mut start) = (0, 0);
+        registry.each_token(&source, grammar.name(), |token| {
+            let (from, to) = (token.start as usize, token.end as usize);
+            while line + 1 < lines.len() && start + lines[line].len() < from {
+                start += lines[line].len() + 1;
+                line += 1;
+            }
+            if coloured(token.kind) {
+                let (mut at, mut start) = (line, start);
+                while at < lines.len() && start < to {
+                    let end = start + lines[at].len();
+                    if from.max(start) < to.min(end) {
+                        out[at].push(Ink {
+                            start: (from.max(start) - start) as u32,
+                            end: (to.min(end) - start) as u32,
+                            kind: token.kind,
+                        });
+                    }
+                    start = end + 1;
+                    at += 1;
+                }
+            }
+        });
+        Some(out)
     }
 
     pub(crate) fn known(&self) -> bool {

@@ -2,7 +2,7 @@ pub use crate::pages::{Page, Record};
 use crate::{
     changes,
     dock::{Dock, Edge},
-    files::{Files, Place, TextView},
+    files::{Files, Place, TextView, renamed},
     projects::Tree,
     sessions::Session,
     viewport::Viewport,
@@ -88,6 +88,7 @@ pub struct Worktree {
     pub change_folds: std::collections::BTreeSet<changes::view::Fold>,
     pub change_filter: changes::filter::Filter,
     pub change_rows: std::cell::OnceCell<changes::view::Rows>,
+    pub change_marks: std::cell::OnceCell<changes::marks::Marks>,
     pub change: usize,
     pub changes_requested: bool,
     /// The list has changed since its lines were counted.
@@ -141,6 +142,7 @@ impl Worktree {
             change_folds: Default::default(),
             change_filter: Default::default(),
             change_rows: Default::default(),
+            change_marks: Default::default(),
             change: 0,
             changes_requested: false,
             counts_requested: false,
@@ -489,11 +491,51 @@ impl Worktree {
             .find_map(|c| new.get(&c.key).copied())
             .unwrap_or(self.change.min(report.items.len().saturating_sub(1)));
         self.change_rows.take();
+        self.change_marks.take();
         self.changes = report;
         self.counts_requested = true;
         self.select_shown();
         true
     }
+    /// Tabs follow a file or a folder that was renamed. True when one did.
+    pub fn moved(&mut self, from: &Path, to: &Path) -> bool {
+        // The new name was free, so a tab that has it shows a file that is gone.
+        self.removed(to);
+        self.files.moved(from, to);
+        for path in &mut self.recent {
+            if let Some(new) = renamed(path, from, to) {
+                *path = new;
+            }
+        }
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            if let Page::File(path) = &mut tab.page
+                && let Some(new) = renamed(path, from, to)
+            {
+                *path = new;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Close the tabs of a file or a folder that was deleted.
+    pub fn removed(&mut self, path: &Path) -> bool {
+        self.recent.retain(|p| !p.starts_with(path));
+        let count = self.tabs.len();
+        for i in (0..count).rev() {
+            if matches!(&self.tabs[i].page, Page::File(p) if p.starts_with(path)) {
+                self.close_at(i);
+            }
+        }
+        self.tabs.len() < count
+    }
+
+    pub fn marks(&self) -> &changes::marks::Marks {
+        let marks = || changes::marks::Marks::new(&self.changes.items);
+        self.change_marks.get_or_init(marks)
+    }
+
     pub fn panel_view(&mut self) -> &mut Viewport {
         match self.panel {
             Panel::Files => &mut self.files.tree_view,

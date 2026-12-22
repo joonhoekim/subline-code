@@ -30,6 +30,12 @@ mod platform {
     pub fn children(_: u32) -> io::Result<Vec<u32>> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub fn front(_: u32) -> Option<u32> {
+        None
+    }
+    pub fn arguments(_: u32) -> Option<Vec<String>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -74,6 +80,16 @@ impl Process {
     /// Whether it still runs, also under another parent.
     pub fn alive(self) -> bool {
         Self::read(self.pid).is_some_and(|p| p.start == self.start)
+    }
+
+    /// The leader of the process group in front on the terminal of `pid`.
+    pub fn front(pid: u32) -> Option<Self> {
+        Self::read(platform::front(pid)?)
+    }
+
+    /// What it was started with, its program first.
+    pub fn arguments(self) -> Option<Vec<String>> {
+        platform::arguments(self.pid).filter(|_| self.alive())
     }
 
     /// The name the system lists it under.
