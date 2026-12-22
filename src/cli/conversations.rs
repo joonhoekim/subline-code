@@ -31,7 +31,7 @@ use std::{
 };
 
 pub(super) const COMMAND: Command = Command {
-    usage: "slc conversations search [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
+    usage: "slc conversations search [--all-projects] [--json] WORD...\nslc conversations read RECORD [--at N]\nslc conversations tokens [--json] [--by day|project|agent|model]\nslc conversations prices\nslc conversations clear",
     notes: "conversations finds words in the conversations agents had on this machine and counts their tokens. See slc conversations --help.",
     own_help: true,
     claims: |args| args[0] == "conversations",
@@ -46,7 +46,8 @@ const HELP: &str = "Usage: slc conversations search [OPTIONS] [--] WORD...
 
 Past conversations of Claude Code, Codex, Gemini CLI and OpenCode on this machine.
 
-search  Messages of the user or an agent that have all of the words, newest first.
+search  Messages of the user or an agent that have all of the words, newest first,
+        in the conversations of the project it runs in.
         A word also finds longer ones that start with it. Quote words that belong
         together: slc conversations search '\"file lock\" daemon'. Without words it
         lists conversations. Each match names the record and the place in it.
@@ -59,17 +60,20 @@ prices  Print the prices as JSON, in dollars for a million tokens. Entries in
         slc/prices.json of the configuration folder replace those of the same model.
 clear   Delete the index. The next search builds it again from the records.
 
+Option for search:
+  --all-projects  Look through the conversations of every project
 Options for search and tokens:
-  --project DIR   Only conversations in this checkout and its worktrees
+  --project DIR   Only conversations in this checkout and its worktrees. Without
+                  it tokens counts every project.
   --agent AGENT   claude, codex, gemini or opencode
   --since WHEN    From a day such as 2026-12-01, or for the last days such as 7d
   --until DAY     Up to and including a day
   --json          Print JSON with all fields
+  --limit N       At most so many matches of a search, 20 unless told otherwise,
+                  up to 1000
 Options for read:
   --at N          The place that search printed after @
   --turns N       At most so many turns of the user, 3 unless told otherwise
-Option for search:
-  --limit N       At most so many matches, 20 unless told otherwise, up to 1000
 
 The first use reads every record, which can take a while. Later ones read what is
 new. The index stays in a private folder on this machine and nothing is sent.";
@@ -95,7 +99,17 @@ fn run(args: &[OsString]) -> Result<()> {
         );
         return read(options, rest);
     }
-    let filter = filter(&mut options)?;
+    let everywhere = options.flag("--all-projects");
+    let mut filter = filter(&mut options)?;
+    ensure!(
+        !everywhere || command == "search" && filter.project.is_none(),
+        "--all-projects is for search, without --project"
+    );
+    if command == "search" && !everywhere && filter.project.is_none() {
+        // What was said about other work is not for every agent that searches.
+        let here = std::env::current_dir().context("Cannot tell which project this is")?;
+        filter.project = Some(query::project(&here));
+    }
     if let Some(unknown) = options.0.iter().find(|w| w.starts_with('-') && w.len() > 1) {
         bail!("Unknown option {unknown}, see slc conversations --help");
     }
@@ -309,7 +323,7 @@ fn search(words: &[String], filter: &Filter, limit: usize, json: bool) -> Result
     );
     let found = query::search(&current(true)?, &query, filter, limit)?;
     if json {
-        return print(&(serde_json::to_string_pretty(&as_json(&found))? + "\n"));
+        return print(&(serde_json::to_string_pretty(&as_json(&found, filter))? + "\n"));
     }
     let mut text = String::new();
     let clean = crate::sessions::clean;
@@ -341,18 +355,25 @@ fn search(words: &[String], filter: &Filter, limit: usize, json: bool) -> Result
         .hits
         .len()
         .max(found.conversations.len().min(found.total));
+    let place = filter.project.as_ref().map_or(String::new(), |project| {
+        format!(" in {}", clean(&project.to_string_lossy()))
+    });
     text += &match found.total {
         0 => "Nothing found".into(),
         n if n > shown => format!("{shown} of {n}, the newest"),
         n => format!("{n} found"),
     };
+    text += &place;
+    if !place.is_empty() {
+        text += ". --all-projects looks everywhere";
+    }
     if found.left_out > 0 {
         text += &format!(". {} older conversations are not searched", found.left_out);
     }
     print(&(text + "\n"))
 }
 
-fn as_json(found: &Found) -> Value {
+fn as_json(found: &Found, filter: &Filter) -> Value {
     let about = |i: usize| {
         let c = &found.conversations[i];
         json!({"agent": c.kind.agent(), "id": c.id, "record": c.path.to_string_lossy(),
@@ -366,7 +387,8 @@ fn as_json(found: &Found) -> Value {
     let hits: Vec<_> = found.hits.iter().map(hit).collect();
     let conversations = 0..found.conversations.len();
     let conversations: Vec<_> = conversations.map(about).collect();
-    json!({"total": found.total, "not_searched": found.left_out, "matches": hits,
+    let project = filter.project.as_ref().map(|p| p.to_string_lossy());
+    json!({"total": found.total, "project": project, "not_searched": found.left_out, "matches": hits,
         "conversations": conversations})
 }
 
@@ -391,7 +413,7 @@ fn tokens(by: By, filter: &Filter, json: bool) -> Result<()> {
             })
             .collect();
         let all = json!({"by": by.name().to_lowercase(), "rows": rows, "total": one(&sum),
-            "prices_dated": prices.dated, "models_without_price": without});
+            "prices_dated": prices.dated, "own_prices_dated": prices.own, "models_without_price": without});
         return print(&(serde_json::to_string_pretty(&all)? + "\n"));
     }
     let mut text = format!(

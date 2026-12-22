@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 use support::*;
 
-fn slc(home: &Path, args: &[&str]) -> std::process::Output {
+fn command(home: &Path) -> std::process::Command {
     let mut all = isolated(home, env!("CARGO_BIN_EXE_subline-code"));
     for name in [
         "CLAUDE_CONFIG_DIR",
@@ -15,7 +15,12 @@ fn slc(home: &Path, args: &[&str]) -> std::process::Output {
     ] {
         all.env_remove(name);
     }
-    all.arg("conversations").args(args).output().unwrap()
+    all.arg("conversations");
+    all
+}
+
+fn slc(home: &Path, args: &[&str]) -> std::process::Output {
+    command(home).args(args).output().unwrap()
 }
 
 fn text(home: &Path, args: &[&str]) -> String {
@@ -49,7 +54,10 @@ fn records(home: &Path) -> String {
 fn a_match_can_be_read_from_its_place_and_the_index_deleted() {
     let home = tempfile::tempdir().unwrap();
     let path = records(home.path());
-    let found = text(home.path(), &["search", "--json", "zebra", "cross"]);
+    let found = text(
+        home.path(),
+        &["search", "--all-projects", "--json", "zebra", "cross"],
+    );
     let found: Value = serde_json::from_str(&found).unwrap();
     let hit = &found["matches"][0];
     let at = hit["at"].as_u64().unwrap();
@@ -86,6 +94,44 @@ fn tokens_need_a_price_of_the_user_for_an_unknown_model() {
         after.contains("$1.10") && !after.contains("No price"),
         "{after}"
     );
+    // The date of the user's prices is not the date of the others.
+    assert!(after.contains("List prices of 2026-") && after.contains("your own of 2027-01-15"));
+}
+
+#[test]
+fn a_search_stays_in_the_project_unless_told_otherwise() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude/projects/-both");
+    fs::create_dir_all(&dir).unwrap();
+    for (i, name) in ["here", "there"].iter().enumerate() {
+        let folder = home.path().join(name);
+        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::create_dir_all(folder.join("below")).unwrap();
+        let line = json!({"type": "user", "cwd": folder, "timestamp": "2026-12-01T10:00:00Z",
+            "message": {"role": "user", "content": format!("zebra {name}")}});
+        let file = format!("0b1c2d3e-0000-4000-8000-00000000000{i}.jsonl");
+        fs::write(dir.join(file), format!("{line}\n")).unwrap();
+    }
+    let below = home.path().join("here/below");
+    let run = |args: &[&str]| {
+        let mut all = command(home.path());
+        let out = all.current_dir(&below).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let own = run(&["search", "zebra"]);
+    assert!(
+        own.contains("zebra here") && !own.contains("zebra there"),
+        "{own}"
+    );
+    assert!(own.contains("--all-projects"));
+    let all = run(&["search", "--all-projects", "zebra"]);
+    assert!(
+        all.contains("zebra here") && all.contains("zebra there"),
+        "{all}"
+    );
+    let other = run(&["search", "--project", "../../there", "zebra"]);
+    assert!(!other.contains("zebra here") && other.contains("zebra there"));
 }
 
 #[test]

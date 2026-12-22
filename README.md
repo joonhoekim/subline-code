@@ -315,12 +315,13 @@ Click **Search** in **Agents**, or press F12 and type `past`, to look through al
 - The buttons narrow the list to this project, one agent or a time. Alt+P, Alt+A and Alt+T do the same.
 - Press ↓ to go to the list and Enter to open the conversation at the match. Ctrl+F goes on from there.
 
-Your messages and the agents' answers are searched, not the output of tools and not what agents said to their helpers. The first search builds an index in the state directory. The newest conversations are there within a second, and the page says how far it is. The index keeps the words of up to 512 MB of text and leaves out the oldest conversations beyond that. It grows only while a page or a command uses it. **Search conversations** in Settings turns searching off and deletes the index, and `slc conversations clear` deletes it until the next search. See [what the workbench may read](docs/boundaries.md).
+Your messages and the agents' answers are searched, not the output of tools and not what agents said to their helpers. The first search builds an index in the state directory. The newest conversations are there within a second, and the page says how far it is. The index keeps the words of up to 512 MB of text and leaves out the oldest conversations beyond that. It grows only while a page or a command uses it, and a page that is open again after a start waits for a click or a key. **Search conversations** in Settings turns searching off and deletes the index, and `slc conversations clear` deletes it until the next search. See [what the workbench may read](docs/boundaries.md).
 
-`slc conversations search` does the same for scripts and agents, and `slc conversations read` prints the messages at a match:
+`slc conversations search` does the same for scripts and agents. It covers the project it runs in unless you add `--all-projects` or name another one, and `slc conversations read` prints the messages at a match:
 
 ```sh
-slc conversations search --project . --since 30d 'file lock'
+slc conversations search --since 30d 'file lock'
+slc conversations search --all-projects --agent codex 'file lock'
 slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
 ```
 
@@ -328,7 +329,7 @@ slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
 
 **Hand off** above a conversation, or in the context menu of a session in **Agents**, starts another agent with a brief. slc drafts it from the record: the first request as the goal, the last request and answer as the state, the files that were edited, room for open points and where the record is. Choose the agent with Tab or a click, edit the brief, and press Ctrl+S to start the agent in this worktree. The first agent goes on undisturbed.
 
-The new agent gets the brief as its first prompt and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
+The new agent gets the brief as its first prompt, in the arguments of its command, and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
 
 #### Tokens and cost
 
@@ -336,7 +337,7 @@ The new agent gets the brief as its first prompt and can read more with `slc con
 
 The cost follows the list prices of the providers, with cheaper cached input and the higher rates for long requests. It is what the requests would cost through the API, not what a subscription costs. Discounts, priority tiers and tools with a price of their own are not in it. A model without a price in the table adds nothing, and the page names it. A **+** beside a cost says that some requests have no price.
 
-The table has a date. To change it, write entries in the form of `slc conversations prices` to `prices.json` in the workbench's configuration folder. They replace the built-in ones for the same model:
+The table has a date. To change it, write entries in the form of `slc conversations prices` to `prices.json` in the workbench's configuration folder. They replace the built-in ones for the same model, and the page names both dates:
 
 ```json
 {

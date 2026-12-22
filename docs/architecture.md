@@ -188,6 +188,10 @@ Reading several gigabytes of records for each search would take many seconds, so
 
 An update compares the records by device, inode and size and goes on where it stopped. A hash of the first bytes notices a file that was written again in place. The newest records come first and each part is committed within half a second, so the page can answer while the rest is read. Up to four threads read and one writes. A lock on the folder keeps windows and commands from doing the same work twice. Nothing depends on the index: one that is damaged, of another version or missing is built again.
 
+A deleted message is only hidden in a full-text index until its parts are merged. After a record is gone, the update merges them, overwrites the freed pages and empties the journal, so that no word of it stays on the disk. Gemini CLI and OpenCode change a conversation with each message, and what that replaces waits for ten minutes, because merging a large index takes seconds. A place that exists and cannot be read at the moment keeps what is known of it.
+
+A copied message is recognised by the one before it. Its text alone would not do: "run the tests" is asked in many conversations, and each is a match. The project of a folder is noted while the folder exists, since worktrees are removed after their work.
+
 The same pass collects the tokens of each request. Agents copy earlier lines into the record of a resumed or split conversation, some with new times and session names, so a request is stored under what stays equal in a copy: the message and request number of Claude Code, the turn with the counter of Codex, the message number of Gemini CLI. OpenCode gives copies new numbers but keeps their time, which lies before the start of the conversation they are in. With searching turned off the database holds only these counts.
 
 The edits of a turn become a diff tab of their own kind. The record is read again from the line that starts the turn, because the page keeps only a part of a long record. Hunks of one file are joined in the order of the edits: applying them to each other would need the file as it was, which most records do not have.
