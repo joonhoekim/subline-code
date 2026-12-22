@@ -1,6 +1,6 @@
 //! A merge, rebase, cherry-pick or revert that waits for the user.
-use super::{Commit, short};
-use crate::changes::repo;
+use super::{Commit, config::Config, short};
+use crate::changes::{base, repo};
 use std::{
     fs::File,
     io::Read,
@@ -79,8 +79,10 @@ fn line(path: PathBuf) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-/// A branch at this commit, or its short hash.
-fn name(root: &Path, id: &str, not: Option<&str>) -> String {
+/// A branch at this commit, or its short hash. New branches often start at
+/// the same one, so the branch that `message` names or that `own` follows or is
+/// compared with comes before any other.
+fn name(root: &Path, id: &str, own: Option<&str>, message: &str) -> String {
     let point = format!("--points-at={id}");
     let args = [
         "for-each-ref",
@@ -90,9 +92,22 @@ fn name(root: &Path, id: &str, not: Option<&str>) -> String {
         "refs/remotes",
     ];
     let refs = repo::line(root, &args).unwrap_or_default();
-    let mut names = refs.lines().filter(|r| !r.ends_with("/HEAD")).map(short);
-    match names.find(|n| Some(*n) != not) {
-        Some(name) => name.into(),
+    let names = refs.lines().filter(|r| !r.ends_with("/HEAD"));
+    let names: Vec<_> = names.filter(|n| Some(short(n)) != own).collect();
+    let said: Vec<_> = message.split([' ', '\'']).collect();
+    let mut found = names.iter().find(|n| said.contains(&short(n))).copied();
+    if found.is_none() && names.len() > 1 {
+        let up = own.and_then(|own| Config::read(root).ok()?.upstream(own)?.tracking);
+        let base = base::find(
+            root,
+            &own.map_or("HEAD".into(), |o| format!("refs/heads/{o}")),
+        );
+        let near = [up, base.map(|b| b.full)];
+        let mut near = near.iter().flatten();
+        found = near.find_map(|full| names.iter().find(|n| **n == full).copied());
+    }
+    match found.or(names.first().copied()) {
+        Some(name) => short(name).into(),
         None => id.chars().take(8).collect(),
     }
 }
@@ -110,17 +125,17 @@ fn describe(root: &Path, rev: &str) -> Option<String> {
     )
 }
 
-/// `branch` is the checked out branch, None while HEAD is detached.
-pub fn read(root: &Path, dir: &Path, branch: Option<&str>) -> Option<Operation> {
+/// The folder with the state of a rebase. `git am` uses one of them too.
+fn rebase(dir: &Path) -> Option<&'static str> {
+    let mut all = ["rebase-merge", "rebase-apply"].into_iter();
+    all.find(|d| dir.join(d).exists() && !dir.join(d).join("applying").exists())
+}
+
+/// What waits, from the files in the Git directory of the checkout.
+pub fn kind(dir: &Path) -> Option<Kind> {
     let has = |name: &str| dir.join(name).exists();
-    let get = |name: &str| line(dir.join(name));
-    let number = |name: &str| get(name)?.parse().ok();
-    let here = branch.unwrap_or("HEAD").to_owned();
     // A rebase uses the files of the others for its single steps.
-    let rebase = ["rebase-merge", "rebase-apply"]
-        .into_iter()
-        .find(|d| has(d) && !has(&format!("{d}/applying")));
-    let kind = if rebase.is_some() {
+    Some(if rebase(dir).is_some() {
         Kind::Rebase
     } else if has("rebase-apply") {
         Kind::Apply
@@ -132,11 +147,20 @@ pub fn read(root: &Path, dir: &Path, branch: Option<&str>) -> Option<Operation> 
         Kind::Revert
     } else {
         // Between two commits of a longer pick only the plan is left.
-        match get("sequencer/todo")?.split(' ').next()? {
+        match line(dir.join("sequencer/todo"))?.split(' ').next()? {
             "revert" => Kind::Revert,
             _ => Kind::Pick,
         }
-    };
+    })
+}
+
+/// `branch` is the checked out branch, None while HEAD is detached.
+pub fn read(root: &Path, dir: &Path, branch: Option<&str>) -> Option<Operation> {
+    let kind = kind(dir)?;
+    let has = |name: &str| dir.join(name).exists();
+    let get = |name: &str| line(dir.join(name));
+    let number = |name: &str| get(name)?.parse().ok();
+    let here = branch.unwrap_or("HEAD").to_owned();
     let at = |name| describe(root, name);
     let mut found = Operation {
         kind,
@@ -151,16 +175,17 @@ pub fn read(root: &Path, dir: &Path, branch: Option<&str>) -> Option<Operation> 
     };
     match kind {
         Kind::Merge => {
-            let other = get("MERGE_HEAD").map(|id| name(root, &id, branch));
+            let message = get("MERGE_MSG").unwrap_or_default();
+            let other = get("MERGE_HEAD").map(|id| name(root, &id, branch, &message));
             found.sides[1] = other.clone().unwrap_or_default();
             found.other = other;
         }
         Kind::Rebase => {
-            let dir = rebase?;
+            let dir = rebase(dir)?;
             let file = |name: &str| format!("{dir}/{name}");
             let own = get(&file("head-name")).filter(|n| n.starts_with("refs/heads/"));
             let own = own.map(|n| short(&n).to_owned());
-            let onto = get(&file("onto")).map(|id| name(root, &id, own.as_deref()));
+            let onto = get(&file("onto")).map(|id| name(root, &id, own.as_deref(), ""));
             let steps = if dir == "rebase-merge" {
                 ("msgnum", "end")
             } else {
@@ -198,7 +223,11 @@ pub fn read(root: &Path, dir: &Path, branch: Option<&str>) -> Option<Operation> 
         }
         Kind::Apply => {
             found.step = number("rebase-apply/next").zip(number("rebase-apply/last"));
-            found.back = get("rebase-apply/orig-head");
+            // Git returns to where it started, unless somebody committed since.
+            let head = repo::line(root, &["rev-parse", "HEAD"]);
+            let safe = get("rebase-apply/abort-safety");
+            let start = get("ORIG_HEAD").filter(|_| safe.is_none() || safe == head);
+            found.back = start;
             found.sides[1] = "the patch".into();
             let start = found.back.as_ref().map(|back| format!("{back}..HEAD"));
             found.made = start.map_or(0, |range| count(root, &range));
@@ -213,6 +242,17 @@ fn count(root: &Path, range: &str) -> usize {
 }
 
 impl Operation {
+    /// The files whose changes an abort or a skip throws away. Only a rebase
+    /// resets those too that were never staged.
+    pub fn loses<'a>(&self, shown: &'a super::Snapshot) -> Vec<&'a PathBuf> {
+        let more = match self.kind {
+            Kind::Rebase => &shown.changed,
+            _ => &shown.staged,
+        };
+        let conflicts = shown.conflicts.iter().map(|c| &c.path);
+        conflicts.chain(more).collect()
+    }
+
     /// Whether it is still at the same place.
     pub fn same(&self, other: &Self) -> bool {
         (self.kind, self.step, &self.at, self.made)

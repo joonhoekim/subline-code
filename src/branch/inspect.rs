@@ -58,6 +58,10 @@ pub struct Snapshot {
     pub conflicts: Vec<Conflict>,
     /// Changed files that Git tracks, without the conflicts.
     pub changed: Vec<PathBuf>,
+    /// Those of them that differ from HEAD in the index.
+    pub staged: Vec<PathBuf>,
+    /// Commits of a detached HEAD that no branch or tag has.
+    pub loose: Range,
     pub fetched: Option<SystemTime>,
 }
 
@@ -116,6 +120,7 @@ struct Files {
     head: Option<String>,
     branch: Option<String>,
     changed: Vec<PathBuf>,
+    staged: Vec<PathBuf>,
     conflicts: Vec<Conflict>,
 }
 
@@ -127,12 +132,15 @@ fn files(root: &Path) -> Result<Files, String> {
         "-z",
         "--untracked-files=no",
         "--no-renames",
+        // Edits inside a submodule are in nobody's way here.
+        "--ignore-submodules=dirty",
     ];
     let bytes = repo::read(root, &args)?;
     let mut files = Files {
         head: None,
         branch: None,
         changed: vec![],
+        staged: vec![],
         conflicts: vec![],
     };
     for record in bytes.split(|&b| b == 0).filter(|r| !r.is_empty()) {
@@ -140,16 +148,23 @@ fn files(root: &Path) -> Result<Files, String> {
             let id = String::from_utf8_lossy(id);
             files.head = (id != "(initial)").then(|| id.into_owned());
         } else if let Some(name) = record.strip_prefix(b"# branch.head ") {
-            let name = String::from_utf8_lossy(name);
-            files.branch = (name != "(detached)").then(|| name.into_owned());
+            // Another spelling of the name would push to another branch.
+            let name = str::from_utf8(name)
+                .map_err(|_| "The name of this branch is not UTF-8. Use a shell for it")?;
+            files.branch = (name != "(detached)").then(|| name.to_owned());
         } else if matches!(record[0], b'1' | b'u') {
             let count = if record[0] == b'1' { 9 } else { 11 };
             let fields: Vec<_> = record.splitn(count, |&b| b == b' ').collect();
             let path = fields.last().filter(|_| fields.len() == count);
             let path = OsStr::from_bytes(path.ok_or("Invalid git status record")?);
-            match Conflict::parse(fields[1], path.into()).filter(|_| count == 11) {
+            match Conflict::parse(&fields, path.into()) {
                 Some(conflict) => files.conflicts.push(conflict),
-                None => files.changed.push(path.into()),
+                None => {
+                    if fields[1].first() != Some(&b'.') {
+                        files.staged.push(path.into());
+                    }
+                    files.changed.push(path.into());
+                }
             }
         }
     }
@@ -248,9 +263,11 @@ fn judge(root: &Path, lost: &mut Range, head: &str, branch: &str) {
 }
 
 fn last_fetch(root: &Path, dir: &Path) -> Option<SystemTime> {
-    // A fetch from a shell leaves this file.
-    let shell = dir.join("FETCH_HEAD").metadata();
-    let shell = shell.and_then(|m| m.modified()).ok();
+    // A fetch from a shell leaves this file, and an empty one when it failed.
+    let shell = dir.join("FETCH_HEAD").metadata().ok();
+    let shell = shell
+        .filter(|m| m.len() > 0)
+        .and_then(|m| m.modified().ok());
     shell.max(super::fetch::last(root))
 }
 
@@ -336,6 +353,8 @@ pub fn inspect(root: &Path, old: Option<&Snapshot>) -> Result<Snapshot, String> 
         operation,
         conflicts: files.conflicts,
         changed: files.changed,
+        staged: files.staged,
+        loose: Range::default(),
         fetched: last_fetch(root, &dir),
         upstream,
         destination,
@@ -344,6 +363,10 @@ pub fn inspect(root: &Path, old: Option<&Snapshot>) -> Result<Snapshot, String> 
     let Some(head) = found.head.clone() else {
         return Ok(found);
     };
+    if found.branch.is_none() && found.operation.is_none() {
+        // Not --all, which has HEAD as well.
+        found.loose = range(root, "--glob=refs/*", &head, &known)?;
+    }
     if let Some(tip) = found.upstream.as_ref().and_then(|u| u.tip.as_deref()) {
         found.incoming = range(root, &head, tip, &known)?;
         found.ahead = range(root, tip, &head, &known)?.count;

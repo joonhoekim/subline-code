@@ -226,6 +226,10 @@ fn changed(text: impl Into<String>) -> Halt {
 
 impl Work {
     fn git(&self, args: &[&str]) -> Result<ExitStatus, Halt> {
+        // A cancel can arrive between two commands.
+        if self.stopped() {
+            return Err(Halt::Git);
+        }
         let config = Config::read(&self.root)?;
         let mut command = command::git(&self.root, &config, false);
         command.args(args);
@@ -261,6 +265,12 @@ impl Work {
             return Err(changed(
                 "The branch has other commits than the ones shown. Nothing was done. Look at them, then try again.",
             ));
+        }
+        if let Some(new) = now.operation.as_ref().filter(|_| shown.operation.is_none()) {
+            return Err(changed(format!(
+                "A {} began in the meantime. Nothing was done.",
+                new.kind.name()
+            )));
         }
         Ok(now)
     }
@@ -337,9 +347,15 @@ impl Work {
         if follows && now.remotes.contains(&to.remote) {
             let key = |name| format!("branch.{branch}.{name}");
             let merge = format!("refs/heads/{}", to.name);
-            repo::update(&self.root, &["config", &key("remote"), &to.remote], b"")?;
-            repo::update(&self.root, &["config", &key("merge"), &merge], b"")?;
-            note = format!(". {branch} follows it now");
+            let set = |name, value: &str| {
+                repo::update(&self.root, &["config", &key(name), value], b"").is_ok()
+            };
+            // The push itself worked, whatever comes of this.
+            note = if set("remote", &to.remote) && set("merge", &merge) {
+                format!(". {branch} follows it now")
+            } else {
+                format!(". {branch} could not be set to follow it")
+            };
         }
         let label = to.label();
         Ok(End::Done(if force {
@@ -381,6 +397,9 @@ impl Work {
                 // Without a network the last known commits still do.
                 let failed = match with {
                     With::Base if shown.base.as_ref().is_some_and(|b| b.remote.is_none()) => None,
+                    With::Upstream if shown.upstream.as_ref().is_some_and(|u| u.remote == ".") => {
+                        None
+                    }
                     _ => match self.fetch() {
                         Ok(()) => None,
                         Err(Halt::End(End::Failed(why))) => Some(why),
@@ -431,6 +450,16 @@ impl Work {
                 {
                     return self.push(&now, to, false);
                 }
+                if self.order.task == Task::Sync && now.outgoing.count > 0 {
+                    let count = commits(now.outgoing.count);
+                    return Ok(End::Paused(match now.target() {
+                        Some(to) if now.lost.count > 0 => format!(
+                            "{count} not pushed. {} has commits that are not here.",
+                            to.label()
+                        ),
+                        _ => format!("Nothing to pull. {count} not pushed. Press Push for that."),
+                    }));
+                }
                 Ok(End::Done("Everything is up to date".into()))
             }
             Task::Push(to) => {
@@ -472,10 +501,11 @@ impl Work {
                         kind.name()
                     )));
                 }
-                let lists = |s: &Snapshot| (s.changed.clone(), s.conflicts.clone());
-                if *step == Step::Abort && lists(&now) != lists(shown) {
+                let lists =
+                    |s: &Snapshot| (s.changed.clone(), s.staged.clone(), s.conflicts.clone());
+                if *step != Step::Continue && lists(&now) != lists(shown) {
                     return Err(changed(
-                        "Other files changed since the question. Nothing was aborted.",
+                        "Other files changed since the question. Nothing was done.",
                     ));
                 }
                 let how = match step {
@@ -501,8 +531,15 @@ impl Work {
                     return Err(changed(format!("{name} is in another conflict now.")));
                 }
                 conflict::take(&self.root, found, *side)?;
+                let module = found.modules[*side as usize].is_some();
                 let side = &now.sides[*side as usize];
-                Ok(End::Done(format!("{name} is as on {side}")))
+                Ok(End::Done(if module {
+                    format!(
+                        "{name} points to the commit of {side}. Its own files are as they were. git submodule update changes them."
+                    )
+                } else {
+                    format!("{name} is as on {side}")
+                }))
             }
             Task::Switch(start) => {
                 let now = self.current()?;
@@ -516,7 +553,7 @@ impl Work {
                 }
                 match start {
                     Start::Local(name) => {
-                        self.must(&["switch", "--no-guess", name])?;
+                        self.must(&["switch", "--no-guess", "--end-of-options", name])?;
                         Ok(End::Done(format!("On {name}")))
                     }
                     Start::Remote { full, name } => {
@@ -580,6 +617,9 @@ impl Work {
         if self.stopped() && failed {
             return End::Stopped(match waits {
                 Some(o) => format!("Stopped. The {} still waits.", o.kind.name()),
+                None if matches!(self.order.task, Task::Push(_) | Task::Force(_) | Task::Sync) => {
+                    "Stopped. The remote can have the commits already. Fetch to see.".into()
+                }
                 None => "Stopped".into(),
             });
         }
@@ -597,6 +637,7 @@ impl Work {
                 crate::app::staging::files(count),
                 if count == 1 { "it" } else { "them" }
             )),
+            End::Failed(why) => End::Failed(format!("The {what} still waits. {why}")),
             end => end,
         }
     }

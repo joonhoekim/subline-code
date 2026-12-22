@@ -279,8 +279,7 @@ impl App {
                 text.push(format!("{} made since then go.", commits(operation.made)));
             }
         }
-        let lost: Vec<_> = shown.conflicts.iter().map(|c| &c.path).collect();
-        let lost: Vec<_> = lost.into_iter().chain(&shown.changed).collect();
+        let lost = operation.loses(shown);
         if !lost.is_empty() {
             text.push(String::new());
             text.push(format!(
@@ -292,6 +291,14 @@ impl App {
             if lost.len() > 500 {
                 text.push(format!("  and {} more", lost.len() - 500));
             }
+        }
+        let kept = shown.conflicts.len() + shown.changed.len() - lost.len();
+        if kept > 0 {
+            text.push(String::new());
+            text.push(format!(
+                "Changes in {} that were never staged stay.",
+                files(kept)
+            ));
         }
         if let Some(company) = self.company(&root) {
             text.push(String::new());
@@ -324,7 +331,11 @@ impl App {
         let shown = shown.clone();
         self.overlay.open(Confirm {
             title,
-            note: "The other side and edits made here are lost.".into(),
+            note: if file.modules.iter().any(Option::is_some) {
+                "Only the recorded commit changes. The files of the submodule stay.".into()
+            } else {
+                "The other side and edits made here are lost.".into()
+            },
             items: vec![file.path.to_string_lossy().into_owned()],
             button: if file.has(side) { "Take" } else { "Delete" },
             run: Box::new(move |app| {
@@ -349,6 +360,15 @@ impl App {
             Start::New { name, at, .. } => (name.clone(), Some(at) == shown.head.as_ref()),
         };
         let mut text = vec![];
+        if !same && shown.loose.count > 0 {
+            text.push(format!(
+                "{} here on no branch. After the switch only the hash leads back:",
+                commits(shown.loose.count)
+            ));
+            list(&mut text, &shown.loose, plain);
+            text.push("To keep them, go back and type a name for a new branch.".into());
+            text.push(String::new());
+        }
         if !same {
             text.extend(self.company(&root));
         }

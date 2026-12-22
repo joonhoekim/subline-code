@@ -65,12 +65,29 @@ pub fn explain(root: &Path, output: &[String]) -> Option<String> {
             .map_or("", |(_, why)| why.trim_end_matches(')'));
         format!("The server refused the push: {why}")
     } else if find(&["would be overwritten by"]).is_some() {
-        let files = output.iter().filter(|l| l.starts_with([' ', '\t']));
-        let files: Vec<_> = files.map(|l| l.trim()).take(3).collect();
+        // The files follow that line, each on a line of its own.
+        let after = output
+            .iter()
+            .skip_while(|l| !l.contains("would be overwritten by"));
+        let files = after.skip(1).take_while(|l| l.starts_with([' ', '\t']));
+        let files: Vec<_> = files.map(|l| l.trim()).collect();
+        let more = files.len().saturating_sub(3);
+        let mut names = files[..files.len().min(3)].join(", ");
+        if more > 0 {
+            names += &format!(" and {more} more");
+        }
         format!(
-            "It would overwrite files that are changed or new here: {}. Nothing changed. Commit or discard them first.",
-            files.join(", ")
+            "It would overwrite files that are changed or new here: {names}. Commit, move or discard them first."
         )
+    } else if let Some(line) = find(&["not uptodate. Cannot merge"]) {
+        let file = line.split('\'').nth(1).unwrap_or("A file");
+        format!(
+            "{file} was edited after it was staged, and Git does not throw that away. Stage or discard it, then try again."
+        )
+    } else if find(&["is now empty, possibly due to conflict resolution"]).is_some() {
+        "Nothing is left of this commit. Skip it to go on.".into()
+    } else if find(&["you have staged changes in your working tree"]).is_some() {
+        "Files are staged that belong to no commit yet. Commit them, then continue.".into()
     } else if find(&["index.lock"]).is_some() {
         repo::busy(root)
     } else if find(&["cannot lock ref", "HEAD.lock"]).is_some() {

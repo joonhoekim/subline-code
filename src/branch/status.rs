@@ -1,6 +1,6 @@
 //! The line of the Changes panel: the branch and how far it is from its
 //! upstream. Cheap enough to read together with the changes, and local.
-use super::operation::Kind;
+use super::operation::{self, Kind};
 use crate::changes::repo;
 use std::{os::unix::ffi::OsStrExt, path::Path};
 
@@ -20,22 +20,8 @@ pub struct Status {
 pub fn read(root: &Path) -> Option<Status> {
     let dir = repo::read(root, &["rev-parse", "--absolute-git-dir"]).ok()?;
     let dir = Path::new(std::ffi::OsStr::from_bytes(dir.strip_suffix(b"\n")?)).to_owned();
-    let has = |name: &str| dir.join(name).exists();
-    let busy = if has("rebase-merge") || has("rebase-apply/rebasing") {
-        Some(Kind::Rebase)
-    } else if has("rebase-apply/applying") {
-        Some(Kind::Apply)
-    } else if has("MERGE_HEAD") {
-        Some(Kind::Merge)
-    } else if has("CHERRY_PICK_HEAD") {
-        Some(Kind::Pick)
-    } else if has("REVERT_HEAD") {
-        Some(Kind::Revert)
-    } else {
-        None
-    };
     let mut status = Status {
-        busy,
+        busy: operation::kind(&dir),
         ..Default::default()
     };
     let Some(full) = repo::line(root, &["symbolic-ref", "--quiet", "HEAD"]) else {

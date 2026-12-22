@@ -508,6 +508,21 @@ fn the_work_of_others_has_a_question_of_its_own() {
 }
 
 #[test]
+fn leaving_a_commit_on_no_branch_asks_first() {
+    let r = remote();
+    git(&r.root, &["switch", "-q", "--detach"]);
+    write(&r.root, "a", "loose");
+    let head = r.head();
+    let mut w = window(r);
+    w.key('b');
+    w.wait(listed);
+    key(&mut w.app, Key::Enter);
+    w.shows("1 commit here on no branch");
+    w.shows("write a loose");
+    assert_eq!(w.r.head(), head);
+}
+
+#[test]
 fn a_task_of_the_user_ends_a_fetch_by_itself() {
     use std::os::unix::fs::PermissionsExt;
     let r = remote();

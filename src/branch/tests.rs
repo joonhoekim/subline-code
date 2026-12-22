@@ -411,7 +411,7 @@ fn an_abort_returns_and_a_skip_goes_on_without_the_commit() {
     commit_nothing_but_edit(&r.root);
     let abort = Task::Go(Kind::Rebase, Step::Abort);
     let end = r.run_shown(abort.clone(), shown);
-    assert!(changed(&end).contains("Nothing was aborted"));
+    assert!(changed(&end).contains("Nothing was done"));
     done(&r.run(abort));
     assert_eq!(r.head(), head);
 
@@ -572,7 +572,11 @@ fn a_command_that_hangs_can_be_cancelled() {
         std::thread::sleep(Duration::from_millis(5));
     }
     run.stop();
-    assert_eq!(r.end(&run).end, End::Stopped("Stopped".into()));
+    let End::Stopped(text) = r.end(&run).end else {
+        panic!()
+    };
+    // The remote decides alone, so nobody can say that it got nothing.
+    assert!(text.contains("can have the commits already"), "{text}");
     assert_eq!(r.there("main"), before);
 }
 
@@ -589,6 +593,12 @@ fn the_panel_line_counts_both_directions() {
     assert_eq!(words(), ("topic".into(), "Not published".into()));
     git(&r.root, &["switch", "-q", "--detach"]);
     assert!(words().0.starts_with("No branch, at "));
+}
+
+/// Run Git for a state that it ends in with a failure.
+fn fails(root: &Path, args: &[&str]) {
+    let out = repo::command(root).args(args).output().unwrap();
+    assert!(!out.status.success(), "{args:?}");
 }
 
 #[test]
@@ -623,6 +633,198 @@ fn without_a_reflog_no_commit_counts_as_the_users_own() {
 }
 
 #[test]
+fn a_side_of_a_submodule_is_the_commit_of_that_side() {
+    let r = remote();
+    let module = r.base.join("module");
+    git(&r.base, &["init", "-q", "-b", "main", "module"]);
+    settle(&module);
+    let first = commit(&module, "x", "1");
+    let ours = commit(&module, "x", "2");
+    git(&module, &["switch", "-q", "-c", "other", &first]);
+    let theirs = commit(&module, "y", "3");
+    let link = |id: &str| format!("160000,{id},module");
+    let record = |id: &str| {
+        git(
+            &r.root,
+            &["update-index", "--add", "--cacheinfo", &link(id)],
+        );
+        git(&r.root, &["commit", "-q", "-m", "module"]);
+    };
+    git(&r.base, &["clone", "-q", "module", "work/module"]);
+    record(&first);
+    git(&r.root, &["push", "-q"]);
+    r.topic();
+    record(&ours);
+    git(&r.root.join("module"), &["checkout", "-q", &ours]);
+    git(&r.root, &["switch", "-q", "main"]);
+    record(&theirs);
+    git(&r.root, &["switch", "-q", "topic"]);
+    for (side, id) in [(Side::First, &ours), (Side::Second, &theirs)] {
+        fails(&r.root, &["merge", "main"]);
+        assert_eq!(r.look().conflicts.len(), 1);
+        done(&r.run(Task::Take("module".into(), side)));
+        let staged = line(&r.root, &["rev-parse", ":module"]);
+        assert_eq!(&staged, id);
+        assert!(r.look().conflicts.is_empty());
+        git(&r.root, &["reset", "-q", "--merge"]);
+    }
+}
+
+#[test]
+fn an_abort_names_only_the_files_it_resets() {
+    let r = remote();
+    commit(&r.root, "other", "1");
+    git(&r.root, &["push", "-q"]);
+    conflicted(&r);
+    let path = r.root.join("other");
+    for (kind, args, kept) in [
+        (Kind::Merge, ["merge", "origin/main"], true),
+        (Kind::Pick, ["cherry-pick", "origin/main"], true),
+        (Kind::Rebase, ["rebase", "origin/main"], false),
+    ] {
+        fails(&r.root, &args);
+        fs::write(&path, "edit").unwrap();
+        let shown = r.look();
+        let lost = shown.operation.as_ref().unwrap().loses(&shown);
+        assert_eq!(lost.contains(&&PathBuf::from("other")), !kept, "{kind:?}");
+        done(&r.run(Task::Go(kind, Step::Abort)));
+        assert_eq!(fs::read_to_string(&path).unwrap() == "edit", kept);
+        git(&r.root, &["checkout", "-q", "other"]);
+    }
+}
+
+#[test]
+fn a_skip_does_nothing_when_other_files_changed_since_the_question() {
+    let r = remote();
+    conflicted(&r);
+    assert!(matches!(r.run(Task::Rebase(With::Base)), End::Paused(_)));
+    let shown = r.look();
+    commit_nothing_but_edit(&r.root);
+    let end = r.run_shown(Task::Go(Kind::Rebase, Step::Skip), shown);
+    assert!(changed(&end).contains("Nothing was done"));
+    assert!(r.root.join("new").exists());
+}
+
+#[test]
+fn a_patch_series_says_where_an_abort_returns_to() {
+    let r = remote();
+    r.topic();
+    commit(&r.root, "new", "1");
+    commit(&r.root, "file", "topic\n");
+    let patches = r.base.join("patches");
+    let to = patches.to_str().unwrap();
+    git(&r.root, &["format-patch", "-q", "main", "-o", to]);
+    git(&r.root, &["switch", "-q", "main"]);
+    let before = commit(&r.root, "file", "main\n");
+    let mut all: Vec<_> = fs::read_dir(&patches).unwrap().collect();
+    all.sort_by_key(|e| e.as_ref().unwrap().file_name());
+    let all: Vec<_> = all.into_iter().map(|e| e.unwrap().path()).collect();
+    let mut args = vec!["am", "-3"];
+    args.extend(all.iter().map(|p| p.to_str().unwrap()));
+    fails(&r.root, &args);
+    let shown = r.look();
+    let found = shown.operation.as_ref().unwrap();
+    assert_eq!((found.kind, found.step), (Kind::Apply, Some((2, 2))));
+    // The first patch is a commit already, and the abort drops it.
+    assert_eq!((found.back.as_ref(), found.made), (Some(&before), 1));
+    assert_eq!(shown.sides, ["main", "the patch"]);
+    done(&r.run(Task::Take("file".into(), Side::Second)));
+    assert_eq!(fs::read_to_string(r.root.join("file")).unwrap(), "topic\n");
+    done(&r.run(Task::Go(Kind::Apply, Step::Abort)));
+    assert_eq!(r.head(), before);
+    fails(&r.root, &args);
+    done(&r.run(Task::Go(Kind::Apply, Step::Skip)));
+    assert_ne!(r.head(), before);
+}
+
+#[test]
+fn a_side_has_the_name_of_the_branch_that_was_asked_for() {
+    let r = remote();
+    conflicted(&r);
+    // Another worktree's branch starts at the same commit.
+    git(&r.root, &["branch", "--no-track", "agent", "origin/main"]);
+    assert!(matches!(r.run(Task::Rebase(With::Base)), End::Paused(_)));
+    assert_eq!(r.look().sides, ["origin/main", "topic"]);
+    done(&r.run(Task::Go(Kind::Rebase, Step::Abort)));
+    fails(&r.root, &["merge", "agent"]);
+    assert_eq!(r.look().sides, ["topic", "agent"]);
+}
+
+#[test]
+fn a_file_in_the_way_is_named_without_the_progress_of_the_fetch() {
+    let r = remote();
+    r.arrives("main", "blocked", "theirs");
+    fs::write(r.root.join("blocked"), "mine").unwrap();
+    let End::Failed(why) = r.run(Task::Pull) else {
+        panic!()
+    };
+    assert!(why.contains("new here: blocked. Commit"), "{why}");
+    let text = fs::read_to_string(r.root.join("blocked")).unwrap();
+    assert_eq!(text, "mine");
+}
+
+#[test]
+fn a_rebase_that_stops_part_way_does_not_claim_that_nothing_changed() {
+    let r = remote();
+    conflicted(&r);
+    assert!(matches!(r.run(Task::Rebase(With::Base)), End::Paused(_)));
+    fs::write(r.root.join("later"), "mine").unwrap();
+    done(&r.run(Task::Take("file".into(), Side::Second)));
+    let go = Task::Go(Kind::Rebase, Step::Continue);
+    let End::Failed(why) = r.run(go.clone()) else {
+        panic!()
+    };
+    assert!(
+        why.contains("rebase still waits") && why.contains("later"),
+        "{why}"
+    );
+    fs::remove_file(r.root.join("later")).unwrap();
+    done(&r.run(go));
+}
+
+#[test]
+fn a_pick_that_became_empty_says_to_skip_it() {
+    let r = remote();
+    conflicted(&r);
+    fails(&r.root, &["cherry-pick", "origin/main"]);
+    done(&r.run(Task::Take("file".into(), Side::First)));
+    let End::Failed(why) = r.run(Task::Go(Kind::Pick, Step::Continue)) else {
+        panic!()
+    };
+    assert!(why.contains("Skip it"), "{why}");
+    done(&r.run(Task::Go(Kind::Pick, Step::Skip)));
+}
+
+#[test]
+fn a_sync_says_what_it_could_not_push() {
+    let r = remote();
+    git(
+        &r.base,
+        &["clone", "-q", "--bare", "origin.git", "fork.git"],
+    );
+    git(&r.root, &["remote", "add", "fork", "../fork.git"]);
+    git(&r.root, &["config", "remote.pushDefault", "fork"]);
+    commit(&r.root, "a", "1");
+    done(&r.run(Task::Push(r.target())));
+    git(&r.root, &["commit", "-q", "--amend", "-m", "better"]);
+    let End::Paused(text) = r.run(Task::Sync) else {
+        panic!()
+    };
+    assert!(text.contains("1 commit not pushed. fork/main"), "{text}");
+}
+
+#[test]
+fn commits_on_no_branch_are_counted_before_a_switch() {
+    let r = remote();
+    git(&r.root, &["switch", "-q", "--detach"]);
+    assert_eq!(r.look().loose.count, 0);
+    commit(&r.root, "a", "1");
+    assert_eq!(r.look().loose.count, 1);
+    git(&r.root, &["tag", "kept"]);
+    assert_eq!(r.look().loose.count, 0);
+}
+
+#[test]
 fn a_password_in_an_address_is_not_shown() {
     let address = "https://user:s3cret@127.0.0.1:1/x";
     assert_eq!(without_password(address), "https://127.0.0.1:1/x");
@@ -645,4 +847,27 @@ fn a_password_in_an_address_is_not_shown() {
     for text in [why, output, r.target().label(), run.task.doing()] {
         assert!(!text.contains("s3cret"), "{text}");
     }
+}
+
+#[test]
+fn edits_inside_a_submodule_do_not_stop_a_rebase() {
+    let r = remote();
+    git(&r.base, &["clone", "-q", "origin.git", "work/module"]);
+    git(&r.root, &["add", "module"]);
+    git(&r.root, &["commit", "-q", "-m", "module"]);
+    fs::write(r.root.join("module/file"), "edit").unwrap();
+    assert_eq!(r.look().changed, Vec::<PathBuf>::new());
+    r.arrives("main", "b", "1");
+    assert_eq!(r.run(Task::Pull), End::Ask(With::Upstream, None));
+    done(&r.run(Task::Rebase(With::Upstream)));
+}
+
+#[test]
+fn a_fetch_that_failed_does_not_count_as_the_last_one() {
+    let r = remote();
+    assert!(r.look().fetched.is_none());
+    git(&r.root, &["remote", "set-url", "origin", "../nowhere"]);
+    assert!(matches!(r.run(Task::Fetch), End::Failed(_)));
+    assert!(r.root.join(".git/FETCH_HEAD").exists());
+    assert!(r.look().fetched.is_none());
 }

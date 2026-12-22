@@ -431,6 +431,7 @@ The first line of **Changes** shows the branch with the commits to push (↑) an
 
 - Only these actions push, and no agent, refresh or file can start one. A push sends the commits on screen. When the branch, the remote branch or the files behind a question changed meanwhile, nothing happens and the tab says so.
 - A force push is refused by the server if the remote branch is not at the commit you were shown.
+- A switch away from commits that no branch has lists them first.
 - Nothing is stashed. A rebase needs a clean worktree. A merge or switch takes changed files along and stops when it would overwrite one.
 - A question names the sessions that work in the same files.
 - Commands run in the background with their output in the tab. Cancel with Alt+X. They get no terminal, so a passphrase or an unknown host key ends them with a hint at what to do in a shell.

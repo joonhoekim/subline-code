@@ -19,11 +19,20 @@ pub struct Conflict {
     pub path: PathBuf,
     /// Whether the common ancestor and each side have the file.
     pub stages: [bool; 3],
+    /// The commit of each side when the path is a submodule there.
+    pub modules: [Option<String>; 2],
 }
 
 impl Conflict {
-    pub fn parse(code: &[u8], path: PathBuf) -> Option<Self> {
-        let stages = match code {
+    /// `fields` are those of an unmerged entry of `git status --porcelain=v2`.
+    pub fn parse(fields: &[&[u8]], path: PathBuf) -> Option<Self> {
+        let [_, code, _, _, ours, theirs, _, _, first, second, _] = fields else {
+            return None;
+        };
+        let module = |mode: &[u8], id: &[u8]| {
+            (mode == b"160000").then(|| String::from_utf8_lossy(id).into_owned())
+        };
+        let stages = match *code {
             b"DD" => [true, false, false],
             b"AU" => [false, true, false],
             b"UA" => [false, false, true],
@@ -33,7 +42,11 @@ impl Conflict {
             b"UU" => [true, true, true],
             _ => return None,
         };
-        Some(Self { path, stages })
+        Some(Self {
+            path,
+            stages,
+            modules: [module(ours, first), module(theirs, second)],
+        })
     }
 
     pub fn has(&self, side: Side) -> bool {
@@ -69,6 +82,16 @@ pub fn take(root: &Path, conflict: &Conflict, side: Side) -> Result<(), repo::Fa
     let top = repo::read(root, &["rev-parse", "--show-toplevel"])?;
     let top = top.strip_suffix(b"\n").unwrap_or(&top);
     let top = PathBuf::from(std::ffi::OsStr::from_bytes(top));
+    // Checking out and adding a submodule would record the commit that is
+    // checked out in it, whatever side was asked for. Its folder stays.
+    if let Some(any) = conflict.modules.iter().flatten().next() {
+        let path = conflict.path.as_os_str().as_bytes();
+        match &conflict.modules[side as usize] {
+            Some(id) => return entry(&top, &format!("160000 {id}"), id.len(), path),
+            None if !conflict.has(side) => return entry(&top, "", any.len(), path),
+            None => {}
+        }
+    }
     if !conflict.has(side) {
         return literal(&top, &["rm", "--quiet", "--force"], &conflict.path);
     }
@@ -78,6 +101,20 @@ pub fn take(root: &Path, conflict: &Conflict, side: Side) -> Result<(), repo::Fa
     };
     literal(&top, &["checkout", "--quiet", which], &conflict.path)?;
     literal(&top, &["add", "--force"], &conflict.path)
+}
+
+/// Replace all entries of a path in the index with one, or with none.
+fn entry(top: &Path, new: &str, digits: usize, path: &[u8]) -> Result<(), repo::Failure> {
+    let mut list = format!("0 {}\t", "0".repeat(digits)).into_bytes();
+    list.extend(path);
+    list.push(0);
+    if !new.is_empty() {
+        list.extend(new.as_bytes());
+        list.push(b'\t');
+        list.extend(path);
+        list.push(0);
+    }
+    repo::update(top, &["update-index", "-z", "--index-info"], &list)
 }
 
 fn literal(top: &Path, args: &[&str], path: &Path) -> Result<(), repo::Failure> {
