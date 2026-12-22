@@ -156,3 +156,18 @@ fn an_empty_brief_or_no_agent_starts_nothing() {
     app.handle(Event::Key(start)).unwrap();
     assert!(app.starting.is_none() && app.overlay.is_open());
 }
+
+#[test]
+fn a_brief_holds_nothing_that_the_user_cannot_see() {
+    let hidden = "a\u{202e}b\u{200b}c\u{e0041}d\u{1b}e";
+    let (_dir, mut app) = window(hidden);
+    assert_eq!(dialog(&app).brief.lines(), ["abcde"]);
+    app.handle(Event::Paste(hidden.into())).unwrap();
+    assert_eq!(dialog(&app).brief.lines(), ["abcdeabcde"]);
+    // Joined signs keep their shape.
+    let (_dir, app) = window("\u{1f469}\u{200d}\u{1f4bb} 한국어");
+    assert_eq!(
+        dialog(&app).brief.lines(),
+        ["\u{1f469}\u{200d}\u{1f4bb} 한국어"]
+    );
+}
