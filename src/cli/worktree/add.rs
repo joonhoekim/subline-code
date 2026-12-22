@@ -2,6 +2,7 @@
 use super::{checkout, one_line, value};
 use crate::{
     add::{Prepared, Program, Request},
+    agent_command,
     cli::terminal,
     include::Progress,
     project_settings::Stores,
@@ -9,7 +10,8 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::OsString,
-    io::{self, IsTerminal},
+    fs::File,
+    io::{self, IsTerminal, Read},
     path::Path,
     sync::{Arc, mpsc},
     time::Duration,
@@ -25,7 +27,10 @@ See slc project settings list.
   --base REF             start the new branch here
   --existing             check out an existing local branch
   --path FOLDER          put the worktree here, relative to the source checkout
-  -- PROGRAM ARGS        start a program in it
+  --agent NAME           start an agent in it: claude, codex, gemini, opencode
+  --prompt TEXT          the agent's first instruction
+  --prompt-file FILE     read the instruction from a file, or - for stdin
+  -- PROGRAM ARGS        start any other program in it
   --no-setup             leave out the setup command
   --approve-setup TEXT   approve the setup command in .slc.toml. TEXT must
                          repeat it exactly. This is the user's decision.
@@ -153,6 +158,7 @@ fn parse(args: &[OsString]) -> Result<(Request, Answers)> {
     let mut repo = Path::new(".");
     let (mut base, mut target) = ("", "");
     let mut existing = false;
+    let (mut agent, mut prompt) = (None, None);
     let mut answers = Answers::default();
     let mut options = options.iter();
     while let Some(arg) = options.next() {
@@ -162,6 +168,16 @@ fn parse(args: &[OsString]) -> Result<(Request, Answers)> {
             "--existing" => existing = true,
             "--base" => base = value(name, &mut options)?,
             "--path" => target = value(name, &mut options)?,
+            "--agent" => agent = Some(value(name, &mut options)?),
+            "--prompt" | "--prompt-file" => {
+                ensure!(prompt.is_none(), "Give one instruction");
+                let given = value(name, &mut options)?;
+                prompt = Some(if name == "--prompt" {
+                    given.to_owned()
+                } else {
+                    read(given)?
+                });
+            }
             "--no-setup" => answers.no_setup = true,
             "--approve-setup" => answers.setup = Some(value(name, &mut options)?.into()),
             "--approve-env" => answers.env = Some(value(name, &mut options)?.into()),
@@ -177,14 +193,30 @@ fn parse(args: &[OsString]) -> Result<(Request, Answers)> {
         !existing || base.is_empty(),
         "Choose either --base or --existing"
     );
-    let program = match command {
-        [_, words @ ..] => {
+    let program = match (agent, command) {
+        (None, [_, words @ ..]) => {
             ensure!(!words.is_empty(), "Name a program after --");
+            ensure!(
+                prompt.is_none(),
+                "--prompt goes with --agent. Put it in the program's own arguments"
+            );
             let words = words.iter().map(|w| w.to_str().map(str::to_owned));
             let words = words.collect::<Option<Vec<_>>>();
             Program::Command(words.context("Expected UTF-8 program arguments")?)
         }
-        [] => Program::None,
+        (Some(_), [_, ..]) => bail!("Choose either --agent or -- PROGRAM"),
+        (None, []) => {
+            ensure!(
+                prompt.is_none(),
+                "--prompt goes with --agent: {}",
+                agent_command::names()
+            );
+            Program::None
+        }
+        (Some(name), []) => Program::Agent {
+            name: name.into(),
+            prompt: prompt.unwrap_or_default(),
+        },
     };
     let mut request = Request::new(checkout(repo)?, Stores::user());
     request.branch = branch
@@ -196,4 +228,17 @@ fn parse(args: &[OsString]) -> Result<(Request, Answers)> {
     request.path = target.into();
     request.program = program;
     Ok((request, answers))
+}
+
+fn read(path: &str) -> Result<String> {
+    // One more than an argument can hold, so that a longer text is refused.
+    let mut text = String::new();
+    let result = if path == "-" {
+        io::stdin().take(200_000).read_to_string(&mut text)
+    } else {
+        File::open(path).and_then(|f| f.take(200_000).read_to_string(&mut text))
+    };
+    result.with_context(|| format!("Cannot read {path}"))?;
+    ensure!(!text.trim().is_empty(), "{path} is empty");
+    Ok(text)
 }

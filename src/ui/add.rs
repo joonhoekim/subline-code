@@ -8,18 +8,23 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     let palette = theme::get();
     let request = &form.request;
     let w = a.width.min(70);
-    let h = if a.height >= 17 { 17 } else { 10 };
+    // The smallest window has room for the rows but not for a border.
+    let h = if a.height >= 21 { 21 } else { a.height.min(12) };
+    let framed = h >= 12;
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(ClearOverlay, r);
-    f.render_widget(
-        Block::bordered()
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .border_style(Style::new().fg(palette.rule))
-            .bg(palette.side),
-        r,
-    );
-    let inner = inset(r, if w < 52 { 2 } else { 3 }, 1);
-    let gap = if h == 17 { 2 } else { 1 };
+    paint(f, r, palette.side);
+    if framed {
+        f.render_widget(
+            Block::bordered()
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(Style::new().fg(palette.rule))
+                .bg(palette.side),
+            r,
+        );
+    }
+    let inner = inset(r, if w < 52 { 2 } else { 3 }, u16::from(framed));
+    let gap = if h == 21 { 2 } else { 1 };
     row(
         f,
         inner,
@@ -70,6 +75,13 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         ),
         (Field::Base, "From", &request.base, base.as_str()),
         (Field::Path, "Folder", &request.path, path.as_str()),
+        (Field::Agent, "Agent", &form.prompt, ""),
+        (
+            Field::Prompt,
+            "Task",
+            &form.prompt,
+            "First instruction, optional",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -77,6 +89,15 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         let r = strip(inner, (i as u16 + 2) * gap);
         if request.existing && field == Field::Base {
             row(f, r, 0, "Uses the local branch tip".fg(palette.muted));
+            continue;
+        }
+        if form.agent.is_none() && field == Field::Prompt {
+            row(
+                f,
+                r,
+                0,
+                "Choose an agent to give it a task".fg(palette.muted),
+            );
             continue;
         }
         let focus = form.field == field && !form.busy();
@@ -87,6 +108,11 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
             title.fg(if focus { palette.mint } else { palette.muted }),
         );
         let box_area = cut(r, 9, r.width - 9);
+        if field == Field::Agent {
+            layout.add(r, Action::Input(field));
+            agent(f, layout, form, box_area, focus);
+            continue;
+        }
         paint(f, box_area, if focus { palette.rule } else { palette.base });
         let slot = inset(box_area, 1, 0);
         if value.is_empty() {
@@ -103,9 +129,9 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     }
     let message = Rect::new(
         inner.x,
-        inner.y + 5 * gap,
+        inner.y + 7 * gap,
         inner.width,
-        if gap == 2 { 3 } else { 2 },
+        if gap == 2 { 4 } else { 2 },
     );
     let hint: Line = if let Some(err) = &form.error {
         err.clone().fg(palette.red).into()
@@ -160,4 +186,34 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         let area = cut(footer, footer.width - 20, 20);
         layout.shortcut(f, area, "Esc", "Stop copying", false, Action::Cancel);
     }
+}
+
+fn agent(f: &mut Frame, layout: &mut Layout, form: &Form, area: Rect, focus: bool) {
+    let palette = theme::get();
+    paint(f, area, if focus { palette.rule } else { palette.base });
+    let name = match form.agent {
+        Some(i) => form.agents[i],
+        None if form.settings.is_some() && form.agents.is_empty() => {
+            row(
+                f,
+                inset(area, 1, 0),
+                0,
+                "None found on PATH".fg(palette.muted),
+            );
+            return;
+        }
+        None => "None",
+    };
+    if form.busy() {
+        row(f, inset(area, 1, 0), 0, name.fg(palette.text));
+        return;
+    }
+    layout.button(f, cut(area, 0, 3), "‹", false, Action::Choice(0));
+    row(
+        f,
+        cut(area, 4, 12),
+        0,
+        Line::from(name.fg(palette.text)).centered(),
+    );
+    layout.button(f, cut(area, 17, 3), "›", false, Action::Choice(1));
 }

@@ -1,4 +1,5 @@
 mod add;
+mod agent_command;
 mod agents;
 mod app;
 mod artifacts;

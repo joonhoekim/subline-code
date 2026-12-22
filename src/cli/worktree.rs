@@ -9,7 +9,7 @@ use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
-slc worktree add BRANCH ... [-- PROGRAM ARGS]
+slc worktree add BRANCH ... [--agent NAME [--prompt TEXT | --prompt-file FILE] | -- PROGRAM ARGS]
 slc worktree setup [FOLDER] [--approve-setup TEXT]
 slc worktree remove FOLDER [--dry-run [--json]] [--delete-branch]",
     notes: "worktree add starts at the project's base setting, or HEAD. Relative paths

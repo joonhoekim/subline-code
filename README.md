@@ -83,7 +83,8 @@ Click a project heading to fold or expand it. Click **+** on that heading to cre
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
 2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
 3. Leave **Folder** blank to use the suggested directory from the project's settings, a sibling by default. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
-4. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
+4. To start an agent in the worktree, choose one under **Agent** with ← →, and type its first instruction under **Task**. The list has the agents found on PATH.
+5. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
 
 From the repository root, the following commands run without an interactive terminal. Each creation prints the new path. Use `r` in an open workbench to pick up changes made outside it.
 
@@ -91,9 +92,10 @@ From the repository root, the following commands run without an interactive term
 ./slc context ../project
 ./slc worktree add feature/search --repo ../project --base main
 ./slc worktree add fix/scroll --repo ../project --existing --path ../scroll
+./slc worktree add fix/login --repo ../project --agent codex --prompt-file task.md
 ./slc worktree add fix/tests --repo ../project -- npm test
-./slc worktree setup ../project-fix-tests
-./slc worktree remove ../project-fix-tests --dry-run
+./slc worktree setup ../project-fix-login
+./slc worktree remove ../project-fix-login --dry-run
 ```
 
 The CLI creates a new checkout and rejects branches already checked out. Check `context` and `git branch --list` after a late Git failure. A branch can survive a failed checkout. The workbench never resets or deletes it.

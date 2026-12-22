@@ -132,3 +132,42 @@ fn a_repositorys_command_and_a_large_copy_wait_for_an_answer() {
     );
     assert!(app.stores.load(&repo).unapproved("setup").is_some());
 }
+
+#[test]
+fn the_form_offers_a_task_only_with_an_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    git(&base, &["init", "-b", "main"]);
+    let mut app = App::new(vec![base.clone()]).unwrap();
+    let source = app.current().tree.clone();
+    let stores = crate::project_settings::Stores::at(&base);
+    let mut form = add::Form::new(source, stores);
+    form.agents = vec!["one", "two"];
+    app.overlay.open(form);
+    for (w, h) in [(44, 10), (60, 12), (120, 24)] {
+        draw(&mut app, w, h);
+    }
+    let form = |app: &App| {
+        let form = app.overlay.get::<add::Form>().unwrap();
+        (form.field, form.agent)
+    };
+    for _ in 0..3 {
+        key(&mut app, Key::Tab);
+    }
+    assert_eq!(form(&app), (add::Field::Agent, None));
+    key(&mut app, Key::Tab);
+    assert_eq!(form(&app).0, add::Field::Branch);
+    key(&mut app, Key::BackTab);
+    key(&mut app, Key::Right);
+    key(&mut app, Key::Right);
+    assert_eq!(form(&app).1, Some(1));
+    key(&mut app, Key::Tab);
+    app.handle(Event::Paste("fix\nthe test\n".into())).unwrap();
+    assert_eq!(
+        app.overlay.get::<add::Form>().unwrap().prompt,
+        "fix the test"
+    );
+    key(&mut app, Key::BackTab);
+    key(&mut app, Key::Right);
+    assert_eq!(form(&app).1, None);
+}

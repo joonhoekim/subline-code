@@ -2,7 +2,7 @@
 //! command: prepare, answer what needs an answer, then create. Nothing exists
 //! before the last step.
 use crate::{
-    Action, App, create,
+    Action, App, agent_command, create,
     include::{self, Progress},
     overlay::{Flow, Overlay},
     project_settings::{Script, Settings, Stores},
@@ -28,6 +28,8 @@ pub enum Field {
     Branch,
     Base,
     Path,
+    Agent,
+    Prompt,
 }
 
 /// What starts in the new worktree.
@@ -35,6 +37,10 @@ pub enum Field {
 pub enum Program {
     #[default]
     None,
+    Agent {
+        name: String,
+        prompt: String,
+    },
     Command(Vec<String>),
 }
 
@@ -47,6 +53,9 @@ pub struct Request {
     pub existing: bool,
     pub path: TextField,
     pub program: Program,
+    /// A worktree of this branch that is already there. Only the program
+    /// starts in it.
+    pub open: Option<PathBuf>,
     /// Keep a shell after the setup command, for a person who watches it.
     pub keep_shell: bool,
 }
@@ -61,6 +70,7 @@ impl Request {
             existing: false,
             path: Default::default(),
             program: Program::None,
+            open: None,
             keep_shell: false,
         }
     }
@@ -76,17 +86,21 @@ impl Request {
     pub fn prepare(self) -> Result<Prepared, String> {
         let command = match &self.program {
             Program::None => vec![],
+            Program::Agent { name, prompt } => agent_command::command(name, prompt)?,
             Program::Command(words) => words.clone(),
         };
         let settings = self.stores.load(&self.source.project);
-        // A bare repository has no checkout of its own to copy from.
-        let main = &self.source.project;
-        let from = if main.join(".git").exists() {
-            main
-        } else {
-            &self.source.root
-        };
-        let copy = include::plan(from, settings.copy())?;
+        let mut copy = include::Plan::default();
+        if self.open.is_none() {
+            // A bare repository has no checkout of its own to copy from.
+            let main = &self.source.project;
+            let from = if main.join(".git").exists() {
+                main
+            } else {
+                &self.source.root
+            };
+            copy = include::plan(from, settings.copy())?;
+        }
         Ok(Prepared {
             request: self,
             settings,
@@ -129,10 +143,14 @@ impl Prepared {
     /// What the repository wants to run or set and the user has not seen yet,
     /// as key and exact text.
     pub fn approval(&self) -> Option<(&'static str, String)> {
-        ["setup", "env"]
-            .into_iter()
-            .filter(|key| !self.answers.contains_key(key))
-            .find_map(|key| Some((key, self.settings.unapproved(key)?)))
+        let keys = if self.request.open.is_some() {
+            &["env"][..]
+        } else {
+            &["setup", "env"]
+        };
+        keys.iter()
+            .filter(|key| !self.answers.contains_key(*key))
+            .find_map(|key| Some((*key, self.settings.unapproved(key)?)))
     }
 
     /// None leaves it out this time.
@@ -169,6 +187,15 @@ impl Prepared {
                     return Err(format!("The {key} setting changed. Try again"));
                 }
             }
+        }
+        if let Some(path) = &self.request.open {
+            let mut created = Created {
+                path: path.clone(),
+                ..Created::default()
+            };
+            let result = setup::program_in(path, &self.settings, self.command);
+            created.started(result);
+            return Ok(created);
         }
         let request = &self.request;
         let base = match (request.existing, &*request.base) {
@@ -273,9 +300,13 @@ pub struct Form {
     pub error: Option<String>,
     /// Defaults for the hints. They are read once the form is open.
     pub settings: Option<Settings>,
+    pub agents: Vec<&'static str>,
+    /// Position in `agents`.
+    pub agent: Option<usize>,
+    pub prompt: TextField,
     /// What is happening, while it is.
     pub status: String,
-    load: Option<mpsc::Receiver<Settings>>,
+    load: Option<mpsc::Receiver<(Settings, Vec<&'static str>)>>,
     work: Option<Work>,
 }
 
@@ -283,7 +314,7 @@ impl Form {
     pub fn new(tree: Tree, stores: Stores) -> Self {
         let project = tree.project.clone();
         let request = Request::new(tree, stores.clone());
-        let load = spawn(move || stores.load(&project));
+        let load = spawn(move || (stores.load(&project), agent_command::installed()));
         Self {
             request: Request {
                 keep_shell: true,
@@ -292,6 +323,9 @@ impl Form {
             field: Field::Branch,
             error: None,
             settings: None,
+            agents: vec![],
+            agent: None,
+            prompt: Default::default(),
             status: String::new(),
             load: Some(load),
             work: None,
@@ -313,7 +347,13 @@ impl Form {
             return;
         }
         self.error = None;
-        let request = self.request.clone();
+        let mut request = self.request.clone();
+        if let Some(i) = self.agent {
+            request.program = Program::Agent {
+                name: self.agents[i].into(),
+                prompt: self.prompt.to_string(),
+            };
+        }
         self.status = "Checking the project…".into();
         self.work = Some(Work::Prepare(spawn(move || request.prepare())));
     }
@@ -321,7 +361,11 @@ impl Form {
         let progress = Arc::new(Progress::default());
         let plan = prepared.copy_plan().clone();
         let shared = progress.clone();
-        self.status = "Creating worktree…".into();
+        self.status = if prepared.request.open.is_some() {
+            "Starting…".into()
+        } else {
+            "Creating worktree…".into()
+        };
         let reply = spawn(move || prepared.run(&shared));
         self.work = Some(Work::Create(reply, progress, plan));
     }
@@ -332,6 +376,9 @@ impl Form {
             field: self.field,
             error: None,
             settings: self.settings.take(),
+            agents: std::mem::take(&mut self.agents),
+            agent: self.agent,
+            prompt: std::mem::take(&mut self.prompt),
             status: String::new(),
             load: self.load.take(),
             work: None,
@@ -345,11 +392,11 @@ impl Form {
     }
     /// The fields that apply now, from the top.
     fn fields(&self) -> impl Iterator<Item = Field> {
-        let existing = self.request.existing;
+        let (existing, agent) = (self.request.existing, self.agent.is_some());
         use Field::*;
-        [Branch, Base, Path]
+        [Branch, Base, Path, Agent, Prompt]
             .into_iter()
-            .filter(move |f| *f != Base || !existing)
+            .filter(move |f| (*f != Base || !existing) && (*f != Prompt || agent))
     }
     pub fn step(&mut self, forward: bool) {
         let fields: Vec<_> = self.fields().collect();
@@ -362,6 +409,8 @@ impl Form {
             Field::Branch => Some(&mut self.request.branch),
             Field::Base => Some(&mut self.request.base),
             Field::Path => Some(&mut self.request.path),
+            Field::Agent => None,
+            Field::Prompt => Some(&mut self.prompt),
         }
     }
     fn edited(&mut self, result: Result<Edit, Refused>) {
@@ -370,6 +419,15 @@ impl Form {
             Ok(_) => {}
             Err(_) => self.error = Some("Use a single line of up to 4096 bytes".into()),
         }
+    }
+    /// No agent comes before the first and after the last.
+    fn cycle_agent(&mut self, forward: bool) {
+        let count = self.agents.len() + 1;
+        let now = self.agent.map_or(0, |i| i + 1);
+        let next = (now + if forward { 1 } else { count - 1 }) % count;
+        self.agent = next.checked_sub(1);
+        self.error = None;
+        self.focus(Field::Agent);
     }
 }
 
@@ -383,7 +441,9 @@ impl Form {
                 self.focus(Field::Branch)
             }
             Action::Input(field) => self.focus(field),
+            Action::Choice(i) => self.cycle_agent(i != 0),
             Action::Submit => {
+                self.request.open = None;
                 let req = &self.request;
                 if req.existing
                     && req.path.is_empty()
@@ -391,10 +451,13 @@ impl Form {
                         w.tree.project == req.source.project && req.branch == *w.tree.branch
                     })
                 {
-                    return reveal(Created {
-                        path: w.tree.root.clone(),
-                        ..Created::default()
-                    });
+                    if self.agent.is_none() {
+                        return reveal(Created {
+                            path: w.tree.root.clone(),
+                            ..Created::default()
+                        });
+                    }
+                    self.request.open = Some(w.tree.root.clone());
                 }
                 self.submit()
             }
@@ -500,6 +563,11 @@ impl Overlay for Form {
         }
         match event {
             Event::Paste(text) => {
+                // An instruction often has several lines. One field shows one.
+                let text = match self.field {
+                    Field::Prompt => text.trim().replace(['\r', '\n', '\t'], " "),
+                    _ => text,
+                };
                 if let Some(input) = self.input() {
                     let result = input.insert(&text).map(|()| Edit::Changed);
                     self.edited(result);
@@ -517,6 +585,9 @@ impl Overlay for Form {
                     Key::F(2) => {
                         let next = !self.request.existing;
                         return Ok(self.choose(app, Action::Existing(next)));
+                    }
+                    Key::Left | Key::Right | Key::Char(' ') if self.field == Field::Agent => {
+                        self.cycle_agent(k.code != Key::Left);
                     }
                     _ => {
                         if let Some(input) = self.input() {
@@ -538,9 +609,10 @@ impl Overlay for Form {
 
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
         let mut changed = None;
-        if let Some(Ok(settings)) = self.load.as_ref().map(mpsc::Receiver::try_recv) {
+        if let Some(Ok((settings, agents))) = self.load.as_ref().map(mpsc::Receiver::try_recv) {
             self.load = None;
             self.settings = Some(settings);
+            self.agents = agents;
             changed = Some(Flow::Stay);
         }
         let error = match self.work.as_ref() {

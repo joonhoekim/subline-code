@@ -67,7 +67,7 @@ Nothing is created until every question has an answer. Then Git makes the worktr
 
 **Setup.** The command runs with `sh -e`, so it stops at the first line that fails. It can read `SLC_MAIN_CHECKOUT`, `SLC_WORKTREE` and `SLC_BRANCH`. A waiting agent takes over the same session afterwards. A failed setup offers `r` to run it again, `c` to go on and `q` to close. The session is a plain shell script, so it survives the workbench.
 
-**Starting a program.** `-- PROGRAM ARGS` starts a program in a session of its own. The new path goes to standard output, everything else to standard error. If a session cannot start, the worktree stays and the command fails.
+**Starting a program.** `--agent NAME` starts a known agent with `--prompt TEXT` or `--prompt-file FILE` as an argument. Nothing is typed into a session. `-- PROGRAM ARGS` starts anything else. The new path goes to standard output, everything else to standard error. If a session cannot start, the worktree stays and the command fails.
 
 ## Removing a worktree
 

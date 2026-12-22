@@ -225,8 +225,16 @@ fn creation_uses_the_settings_and_never_runs_an_unapproved_command() {
     ]);
     assert!(!failed.status.success() && !failed.stdout.is_empty());
     assert!(errors(&failed).contains("The worktree was created"));
-    let nothing = ["worktree", "add", "four", "--repo", "repo", "--"];
-    assert!(p.refused(&nothing).contains("Name a program"));
+    for (args, part) in [
+        (&["--prompt", "x"][..], "--agent"),
+        (&["--agent", "nobody"], "Unknown agent"),
+        (&["--agent", "claude", "--", "true"], "either"),
+        (&["--prompt", "x", "--", "true"], "--prompt goes with"),
+        (&["--"], "Name a program"),
+    ] {
+        let all = [&["worktree", "add", "four", "--repo", "repo"], args].concat();
+        assert!(p.refused(&all).contains(part), "{args:?}");
+    }
 }
 
 #[test]
