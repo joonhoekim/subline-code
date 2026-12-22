@@ -490,6 +490,30 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     settings.agent(&agent.id).launch(&agent, prompt)
 }
 
+/// The same for a start from a phone. A message is a weaker proof of the user
+/// than the keyboard, so the agent asks before it acts.
+pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, String> {
+    let agent = super::catalog::find(name)?;
+    if !agent.installed() {
+        return Err(agent.missing());
+    }
+    settings.readable()?;
+    let options = settings.agent(&agent.id).asking(&agent);
+    asks(&agent)?;
+    options.launch(&agent, prompt)
+}
+
+/// Refuse an agent whose own command skips the questions.
+pub fn asks(agent: &Agent) -> Result<(), String> {
+    match Options::default().skips(agent) {
+        true => Err(format!(
+            "the command of {} never asks for permission, so a phone cannot start it",
+            agent.name
+        )),
+        false => Ok(()),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub name: String,
