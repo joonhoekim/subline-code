@@ -160,11 +160,12 @@ impl App {
             self.collapsed.remove(folder);
         }
         self.focus_right = false;
+        self.diffs.focus = false;
         self.wide = false;
         self.pending = None;
         let w = self.current_mut();
         w.files.refresh();
-        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| t.page.target().is_some()) {
             w.refresh_changes()
         }
         self.load()
@@ -185,6 +186,7 @@ impl App {
     }
 
     pub fn refresh(&mut self) -> Result<(), String> {
+        self.forge.refresh();
         self.rediscover()?;
         if self.trees.is_empty() {
             return Ok(());
@@ -192,7 +194,7 @@ impl App {
         let w = self.current_mut();
         w.files.show(None, 0)?;
         w.files.refresh();
-        if w.panel == Panel::Changes || w.tabs.iter().any(|t| matches!(t.page, Page::Diff(_))) {
+        if w.panel == Panel::Changes || w.tabs.iter().any(|t| t.page.target().is_some()) {
             w.refresh_changes()
         }
         self.load()

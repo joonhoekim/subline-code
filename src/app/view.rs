@@ -128,6 +128,10 @@ fn step(app: &App, delta: i32) -> Action {
     if app.focus_right {
         return Action::View(ViewAction::Move(delta));
     }
+    let page = app.trees.get(app.selected).and_then(Worktree::page);
+    if let Some(action) = page.and_then(|page| page.step(delta)) {
+        return action;
+    }
     let next = app.selected.saturating_add_signed(delta as isize);
     let last = app.trees.len().saturating_sub(1);
     Action::Worktrees(WorktreeAction::Switch(next.min(last)))
@@ -135,6 +139,11 @@ fn step(app: &App, delta: i32) -> Action {
 
 fn enter(app: &App) -> Option<Action> {
     let w = app.trees.get(app.selected)?;
+    if !app.focus_right
+        && let Some(action) = w.page().and_then(|page| page.enter(app))
+    {
+        return Some(action);
+    }
     let terminal = app.terminal().is_some();
     let shown = w.panel == Panel::Agents && w.agent_page(w.agent).as_ref() == w.page();
     Some(if app.focus_right && !(terminal && shown) {
@@ -184,6 +193,7 @@ impl ViewAction {
                 app.remember();
                 app.wide = false;
                 app.focus_right = false;
+                app.diffs.focus = false;
                 app.current_mut().clear_marks();
                 app.current_mut().active = None;
                 app.load()?;
@@ -202,10 +212,21 @@ impl App {
         Ok(())
     }
 
+    /// Open a page, or go to its tab. A new tab starts with the preferences.
+    pub fn open_page(&mut self, page: Page) {
+        let mut view = crate::files::TextView::default();
+        if let Page::File(path) = &page {
+            view = crate::files::first_view(&self.preferences, path);
+        } else if page.target().is_some() {
+            view.wrap = self.preferences.on(&crate::files::WRAP);
+            view.split = self.preferences.on(&crate::diff::SPLIT);
+        }
+        self.current_mut().open_as(page, view);
+    }
+
     pub fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
-        let preferences = self.preferences;
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
@@ -243,22 +264,17 @@ impl App {
                 Page::Diff(c.key.clone())
             }
         };
-        let view = match &page {
-            Page::File(path) => crate::files::first_view(&preferences, path),
-            _ => Default::default(),
-        };
-        w.open_as(page, view);
+        self.open_page(page);
         self.load()
     }
 
     /// Scroll the active tab by keyboard. A terminal has the wheel for that.
     pub fn scroll(&mut self, delta: i32) {
-        let height = self.layout.body.height;
         if let Some(i) = self.current().active
             && self.terminal().is_none()
         {
             let page = self.current().tabs[i].page.clone();
-            page.scroll(self, i, height, delta);
+            page.scroll(self, i, self.layout.body.height, delta);
         }
     }
 }

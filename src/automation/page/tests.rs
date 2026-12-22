@@ -40,7 +40,7 @@ impl Desk {
         };
         desk.record(Outcome::Failed, "Ended with exit code 2");
         draw(&mut desk.app, 120, 24);
-        key(&mut desk.app, Key::Char('A'));
+        key(&mut desk.app, Key::Char('T'));
         desk.settle();
         desk
     }

@@ -150,6 +150,15 @@ pub mod general {
 
 /// In the order of the help page. An area lists its commands here.
 pub const ALL: &[&Command] = &[
+    // Before the keys of the window that a diff uses while it has them.
+    &review::UP,
+    &review::DOWN,
+    &review::SELECT_UP,
+    &review::PAGE_UP,
+    &review::PAGE_DOWN,
+    &review::OLD_SIDE,
+    &review::NEW_SIDE,
+    &review::LEAVE,
     &projects::OPEN,
     &projects::REMOVE,
     &projects::SETTINGS,
@@ -166,6 +175,7 @@ pub const ALL: &[&Command] = &[
     &sessions::TEAMS,
     &changes::TREE,
     &changes::FOLD_PARENT,
+    &review::ENTER,
     &staging::TOGGLE,
     &staging::DISCARD,
     &staging::MARK,
@@ -196,6 +206,9 @@ pub const ALL: &[&Command] = &[
     &DRAG_BORDER,
     &SAVED,
     &automations::OPEN,
+    &forge::PULL,
+    &forge::ISSUES,
+    &forge::SEARCH,
     &files::OPEN,
     &search::SHOW,
     &search::NEXT,
@@ -209,6 +222,23 @@ pub const ALL: &[&Command] = &[
     &files::READ,
     &files::LINKS,
     &files::WRAP,
+    &review::CHOOSE,
+    &review::NEXT_FILE,
+    &review::PREVIOUS_FILE,
+    &review::NEXT_CHANGE,
+    &review::PREVIOUS_CHANGE,
+    &review::START,
+    &review::END,
+    &review::SELECT_DOWN,
+    &review::OUTLINE,
+    &review::FOLD,
+    &review::VIEWED,
+    &review::SPLIT,
+    &review::WRAP,
+    &review::PAN_LEFT,
+    &review::PAN_RIGHT,
+    &review::NOTE,
+    &review::NOTES,
     &SETTINGS,
     &THEME,
     &USAGE,
@@ -260,6 +290,7 @@ mod tests {
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {
         let root = tempfile::tempdir().unwrap();
+        crate::testing::git(root.path(), &["init", "-q", "-b", "main"]);
         let mut app = App::new(vec![root.path().into()]).unwrap();
         let press = |app: &App, code, modifiers| find(app, &KeyEvent::new(code, modifiers));
         let (none, control) = (KeyModifiers::NONE, KeyModifiers::CONTROL);
@@ -283,8 +314,11 @@ mod tests {
             press(&app, Key::Left, control),
             Some(Action::Worktrees(WorktreeAction::Switch(0)))
         );
-        for right in [false, true] {
+        for (right, page) in [(false, None), (true, None), (true, Some(Page::Issues))] {
             app.focus_right = right;
+            if let Some(page) = page {
+                app.current_mut().open(page);
+            }
             for (i, a) in ALL.iter().enumerate() {
                 for b in &ALL[i + 1..] {
                     let same = a.bindings.iter().any(|x| {

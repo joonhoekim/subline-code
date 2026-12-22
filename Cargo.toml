@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 subline-core = {path = "crates/orchestration"}
+subline-forge = {path = "crates/forge"}
 anyhow = "1"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
@@ -25,6 +26,9 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 ratatui-textarea = "0.9.5"
 
+[dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["time"] }
+
 [profile.release]
 strip = true
 opt-level = "s"
@@ -33,5 +37,5 @@ opt-level = "s"
 debug = 0
 
 [workspace]
-members = ["crates/orchestration"]
+members = ["crates/forge", "crates/orchestration"]
 resolver = "3"

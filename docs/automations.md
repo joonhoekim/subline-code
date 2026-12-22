@@ -96,7 +96,7 @@ If the terminal's daemon is not running, a run starts it as slt does. Under syst
 
 ## In the workbench
 
-Press `A`, or right-click a project and choose **Automations…**. The page shows each automation with its schedule, its next run and its last result, and says what went wrong where a run failed.
+Press `T`, or right-click a project and choose **Automations…**. The page shows each automation with its schedule, its next run and its last result, and says what went wrong where a run failed.
 
 | Key | On the list | On the runs of one automation |
 | --- | --- | --- |

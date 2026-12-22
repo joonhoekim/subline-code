@@ -167,7 +167,6 @@ impl Geometry {
 
 pub enum Passive {
     File(Box<Preview>),
-    Diff(Vec<String>),
     Terminal(Box<Live>),
     Error(String),
 }
@@ -175,6 +174,7 @@ pub enum Passive {
 impl App {
     pub fn prepare_panes(&mut self) {
         self.passive.clear();
+        self.diffs.prune(&self.trees);
         let w = &self.trees[self.selected];
         let (Some(active), Some(tree)) = (w.active, &w.dock) else {
             return;
@@ -183,7 +183,7 @@ impl App {
             if i == active || !tree.contains(i) {
                 continue;
             }
-            let Some(result) = tab.page.beside(w, tab) else {
+            let Some(result) = tab.page.beside(tab) else {
                 continue;
             };
             self.passive

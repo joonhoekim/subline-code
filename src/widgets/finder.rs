@@ -23,6 +23,8 @@ pub struct Finder {
     /// there is no query.
     found: Vec<u32>,
     list: List,
+    /// The user chose a row. Until then the first one is selected.
+    moved: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,6 +41,7 @@ impl Finder {
             query: TextField::default(),
             found: vec![],
             list: List::default(),
+            moved: false,
         };
         finder.replace(rows);
         finder
@@ -46,7 +49,8 @@ impl Finder {
 
     /// Take new rows, from a background reader for example, and keep the query.
     pub fn replace(&mut self, rows: Vec<String>) {
-        let selected = self.selected().map(|i| self.rows[i].clone());
+        let selected = self.selected().filter(|_| self.moved);
+        let selected = selected.map(|i| self.rows[i].clone());
         self.rows = rows;
         self.found = (0..self.rows.len() as u32).collect();
         self.search();
@@ -78,6 +82,7 @@ impl Finder {
                 use crossterm::event::KeyCode::{Char, Down, PageDown, PageUp, Up};
                 if matches!(k.code, Up | Down | PageUp | PageDown) {
                     self.list.key(k, self.found.len(), 8);
+                    self.moved = true;
                     return Reply::Handled;
                 }
                 if matches!(k.code, Char(_)) && k.modifiers.contains(KeyModifiers::ALT) {
@@ -100,6 +105,7 @@ impl Finder {
             }
             self.search();
             self.list.reset(0);
+            self.moved = false;
         }
         Reply::Handled
     }
@@ -375,6 +381,17 @@ mod tests {
         assert_eq!(finder.event(&Event::Key(Key::Esc.into())), Reply::Ignored);
         finder.event(&Event::Paste("zzz".into()));
         assert_eq!(finder.selected(), None);
+    }
+
+    #[test]
+    fn rows_that_arrive_above_do_not_take_the_first_row_away_until_one_is_chosen() {
+        let mut finder = finder(&["later"]);
+        let rows = |rows: &[&str]| rows.iter().map(|s| s.to_string()).collect();
+        finder.replace(rows(&["first", "later"]));
+        assert_eq!(finder.selected(), Some(0));
+        finder.event(&Event::Key(Key::Down.into()));
+        finder.replace(rows(&["new", "first", "later"]));
+        assert_eq!(finder.selected(), Some(2));
     }
 
     #[test]

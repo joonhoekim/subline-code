@@ -205,6 +205,32 @@ pub fn pointer_at((column, row): (u16, u16), kind: MouseEventKind) -> Event {
     })
 }
 
+impl App {
+    /// The patch in the active tab, read now, or the reason why there is none.
+    pub fn patch(&mut self) -> Vec<String> {
+        self.current()
+            .active
+            .map_or(vec![], |tab| self.patch_of(tab))
+    }
+
+    pub fn patch_of(&mut self, tab: usize) -> Vec<String> {
+        draw(self, 120, 24);
+        crate::sync::read_git(self);
+        self.shown_patch(tab)
+    }
+
+    /// The patch as last read.
+    pub fn shown_patch(&self, tab: usize) -> Vec<String> {
+        let Some(view) = self.view(tab) else {
+            return vec![];
+        };
+        match view.document() {
+            Some(document) => document.patch.text(),
+            None => view.error().cloned().into_iter().collect(),
+        }
+    }
+}
+
 /// The window's text, one line per row.
 pub fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

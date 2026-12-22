@@ -1292,6 +1292,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "subline-core",
+ "subline-forge",
  "subline-terminal-proto",
  "tempfile",
  "toml_edit",
@@ -1310,6 +1311,18 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sha2",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "subline-forge"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "url",
 ]

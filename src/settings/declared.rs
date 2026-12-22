@@ -12,7 +12,12 @@ use serde_json::Value;
 use std::fmt;
 
 /// Every declared setting, in the order of the page and the file.
-pub const DECLARED: &[&Setting] = &[&crate::files::READ, &crate::files::WRAP];
+pub const DECLARED: &[&Setting] = &[
+    &crate::forge::PULLS,
+    &crate::files::READ,
+    &crate::files::WRAP,
+    &crate::diff::SPLIT,
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -175,7 +180,10 @@ mod tests {
             prefs.choose(setting, setting.options().len() - 1);
         }
         let text = prefs.to_json().unwrap();
-        assert!(text.ends_with("\"wrap_files\": true\n}\n"), "{text}");
+        assert!(
+            text.ends_with("\"wrap_files\": true,\n  \"split_diffs\": true\n}\n"),
+            "{text}"
+        );
         assert_eq!(Preferences::from_json(&text).unwrap(), prefs);
         for (text, message) in [
             ("{\n\"wrap_files\": 1}", "expected a boolean at line 2"),

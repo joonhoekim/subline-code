@@ -1,5 +1,6 @@
 //! Create, prepare and remove worktrees with the same rules as the window.
 mod add;
+mod links;
 mod remove;
 mod setup;
 
@@ -12,12 +13,16 @@ use std::{ffi::OsString, path::Path};
 pub(super) const COMMAND: Command = Command {
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]
 slc worktree add BRANCH ... [--agent NAME [--prompt TEXT | --prompt-file FILE] | -- PROGRAM ARGS]
+slc worktree add --from NUMBER|URL [BRANCH] ...
+slc worktree link|unlink NUMBER|URL [--repo FOLDER]
+slc worktree links [--repo FOLDER] [--json]
 slc worktree setup [FOLDER] [--approve-setup TEXT]
 slc worktree remove FOLDER [--dry-run [--json]] [--delete-branch]",
     notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
 resolve inside the source checkout. With no --path the project's worktrees
 setting names the folder, by default PROJECT-BRANCH beside the main checkout.
-Success prints its path. See worktree add --help and worktree remove --help.",
+Success prints its path. With --from the name and commits come from an issue or
+a pull request, and an existing worktree for it is printed instead. See worktree add --help and worktree remove --help.",
     own_help: true,
     claims: |args| args[0] == "worktree",
     run,
@@ -36,8 +41,12 @@ fn run(args: &[OsString]) -> Result<()> {
         "add" => (add::HELP, add::run),
         "setup" => (setup::HELP, setup::run),
         "remove" => (remove::HELP, remove::run),
+        "link" => (links::HELP, links::link),
+        "links" => (links::HELP, links::list),
+        "unlink" => (links::HELP, links::unlink),
         _ if help => {
             println!("{}\n\n{}\n{}", add::HELP, setup::HELP, remove::HELP);
+            println!("\n{}", links::HELP);
             return Ok(());
         }
         _ => return Err(super::invalid()),

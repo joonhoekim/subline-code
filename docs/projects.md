@@ -65,7 +65,7 @@ Nothing is created until every question has an answer. Then Git makes the worktr
 
 **Copying.** Git decides which files match a pattern, and only ignored files count. Other repositories inside the checkout, links that leave it and special files are left out and named. Nothing in the new worktree is replaced. Files keep their permissions and share their blocks where the file system can. More than `copy_limit_mb`, or 50,000 files, asks first. Without a terminal the command needs `--copy-all` or `--no-copy`.
 
-**Setup.** The command runs with `sh -e`, so it stops at the first line that fails. It can read `SLC_MAIN_CHECKOUT`, `SLC_WORKTREE` and `SLC_BRANCH`. A waiting agent takes over the same session afterwards. A failed setup offers `r` to run it again, `c` to go on and `q` to close. The session is a plain shell script, so it survives the workbench.
+**Setup.** The command runs with `sh -e`, so it stops at the first line that fails. It is left out of a worktree for a pull request from a fork, because most setup commands run code from the checkout. After reading the commits, run `slc worktree setup`. It can read `SLC_MAIN_CHECKOUT`, `SLC_WORKTREE` and `SLC_BRANCH`. A waiting agent takes over the same session afterwards. A failed setup offers `r` to run it again, `c` to go on and `q` to close. The session is a plain shell script, so it survives the workbench.
 
 **Starting a program.** `--agent NAME` starts a known agent with `--prompt TEXT` or `--prompt-file FILE` as an argument. Nothing is typed into a session. `-- PROGRAM ARGS` starts anything else. The new path goes to standard output, everything else to standard error. If a session cannot start, the worktree stays and the command fails.
 
