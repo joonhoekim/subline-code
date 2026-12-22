@@ -107,7 +107,11 @@ pub(super) fn run(db: &mut Store, dir: &Path, binding: Binding, call: Call) -> R
                 session,
                 local_only: binding.local_only,
             });
-            dispatch(db, dir, &parent.root, task, &claim, command, caller)
+            let worker = crate::agents::options::Launch {
+                command: command.to_vec(),
+                vars: vec![],
+            };
+            dispatch(db, dir, &parent.root, task, &claim, &worker, caller)
             .with_context(|| {
                 format!("T{task} R{} delegation failed. Check children and ask the lead before retrying", claim.id)
             })?;

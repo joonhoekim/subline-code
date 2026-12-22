@@ -1,4 +1,4 @@
-use crate::sessions;
+use crate::{agents::options::Launch, sessions};
 use std::{
     env, io,
     path::{self, Path, PathBuf},
@@ -41,7 +41,7 @@ pub fn launch(
     state_dir: &Path,
     run: i64,
     ticket: &str,
-    command: &[String],
+    worker: &Launch,
     parent: Option<Parent<'_>>,
 ) -> Result<(), LaunchError> {
     let error = |e: io::Error| e.to_string();
@@ -59,7 +59,7 @@ pub fn launch(
         .into_string()
         .map_err(|_| "Executable path is not UTF-8".to_string())?;
     let mut argv = vec![exe, "__worker".into()];
-    argv.extend_from_slice(command);
+    argv.extend_from_slice(&worker.command);
 
     let mut vars = wire::env::SessionEnv::default().vars();
     vars.retain(|v| {
@@ -68,12 +68,9 @@ pub fn launch(
             && !v.starts_with(b"SUBLINE_TERMINAL_SESSION=")
             && !v.starts_with(b"SUBLINE_TERMINAL_REMOTE=")
     });
-    let project = crate::projects::direct(std::slice::from_ref(&root))
-        .into_iter()
-        .find(|tree| root.starts_with(&tree.root))
-        .map_or_else(|| root.clone(), |tree| tree.project);
-    let settings = crate::project_settings::Stores::user().load(&project);
+    let settings = crate::project_settings::Stores::user().load(&project(&root));
     sessions::replace_vars(&mut vars, &settings.environment());
+    sessions::replace_vars(&mut vars, &worker.vars);
     for name in ["SUBLINE_CODE_BROWSER", "SUBLINE_CODE_BROWSER_HEADLESS"] {
         if let Some(value) = env::var_os(name) {
             let mut setting = format!("{name}=").into_bytes();

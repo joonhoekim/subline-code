@@ -678,13 +678,13 @@ pub(crate) fn dispatch(
     root: &Path,
     task: i64,
     claim: &subline_core::Claim,
-    command: &[String],
+    worker: &crate::agents::options::Launch,
     parent: Option<launch::Parent<'_>>,
 ) -> Result<()> {
     let Some(ticket) = &claim.ticket else {
         return Ok(());
     };
-    match launch::launch(root, dir, claim.id, ticket, command, parent) {
+    match launch::launch(root, dir, claim.id, ticket, worker, parent) {
         Ok(()) => Ok(()),
         Err(launch::LaunchError::Rejected(e)) => {
             if db.reject_launch(claim.id, &format!("Launch failed: {}", clean(&e)))? {

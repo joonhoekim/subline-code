@@ -2,7 +2,11 @@
 use super::worktree::add::{self, Answers};
 use crate::{
     add::Request,
-    agents::{catalog, options},
+    agents::{
+        catalog,
+        options::{self, Launch, NEVER},
+    },
+    launch,
     project_settings::Stores,
     sessions::clean,
     tasks::{Options, SETUP, dispatch, place, wake},
@@ -79,6 +83,33 @@ fn create(task: i64, from: &Path, wanted: Wanted) -> Result<Place> {
     })
 }
 
+/// The agent and what its command line leaves to the defaults of the user and the
+/// project. The files of a repository cannot choose a permission mode.
+fn agent(name: &str, chosen: options::Options, project: &Path) -> Result<Launch> {
+    let failed = |e: String| anyhow!(clean(&e));
+    let agent = catalog::find(name).map_err(failed)?;
+    ensure!(agent.installed(), clean(&agent.missing()));
+    let settings = Stores::user().load(project);
+    settings.readable().map_err(failed)?;
+    let options = chosen.over(&settings.agent(&agent.id));
+    let launch = options.launch(&agent, "{brief}").map_err(failed)?;
+    if options.skips(&agent) {
+        eprintln!("{} {NEVER}", clean(&agent.name));
+    }
+    Ok(launch)
+}
+
+/// `--model`, `--effort` and `--permissions` of this start.
+fn chosen(options: &mut Options) -> Result<options::Options> {
+    let mut chosen = options::Options::default();
+    for name in ["model", "effort", "permissions"] {
+        if let Some(value) = options.take(&format!("--{name}"))? {
+            chosen.set(name, Some(vec![value])).map_err(Error::msg)?;
+        }
+    }
+    Ok(chosen)
+}
+
 pub(super) fn run(
     db: &mut Store,
     dir: &Path,
@@ -92,33 +123,35 @@ pub(super) fn run(
         .map(|n| n.parse())
         .transpose()?;
     let notify = options.flag("--notify");
-    let agent = options.take("--agent")?;
+    let name = options.take("--agent")?;
+    let chosen = chosen(&mut options)?;
     let wanted = wanted(&mut options)?;
     options.done()?;
-    let command = match (&agent, command) {
+    ensure!(
+        name.is_some() || chosen.is_empty(),
+        "--model, --effort and --permissions go with --agent NAME"
+    );
+    let from = db.task(task)?.root;
+    let mut worker = match (&name, command) {
         (Some(_), [_, ..]) => anyhow::bail!("choose --agent NAME or -- PROGRAM"),
-        (Some(name), []) => {
-            let project = crate::launch::project(&db.task(task)?.root);
-            let settings = Stores::user().load(&project);
-            options::launch(name, "{brief}", &settings)
-                .map_err(Error::msg)?
-                .command
-        }
+        (Some(name), []) => agent(name, chosen, &launch::project(&from))?,
         (None, []) => anyhow::bail!(
             "name the worker: --agent NAME or -- PROGRAM [ARG ...]. Agents: {}",
             catalog::names()
         ),
-        (None, words) => words.to_vec(),
+        (None, words) => Launch {
+            command: words.to_vec(),
+            vars: vec![],
+        },
     };
     let branch = wanted.as_ref().map(|w| w.branch.clone());
     let mut start = Start {
         task,
-        command: &command,
+        command: &worker.command,
         max_workers,
         branch: branch.as_deref(),
         root: None,
     };
-    let from = db.task(task)?.root;
     let mut place = None;
     // A repeated request must not create a second worktree, and a task that
     // cannot start must not leave one behind.
@@ -136,11 +169,10 @@ pub(super) fn run(
         }
     }
     let root = db.task(task)?.root;
-    let mut words = command;
     if let Some(setup) = place.and_then(|p| p.setup) {
-        words.splice(0..0, [SETUP.to_owned(), setup]);
+        worker.command.splice(0..0, [SETUP.to_owned(), setup]);
     }
-    dispatch(db, dir, &root, task, &claim, &words, None)?;
+    dispatch(db, dir, &root, task, &claim, &worker, None)?;
     wake::kick(db, dir, claim.id);
     println!("R{}", claim.id);
     Ok(())

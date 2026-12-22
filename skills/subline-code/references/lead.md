@@ -30,6 +30,10 @@ same works for `reply`, `tell`, `accept`, `stop` and `cancel`.
 project's settings, runs its setup command and starts a known agent there, in
 one step. Use it when edits would conflict in a shared checkout.
 
+`--model`, `--effort` and `--permissions` with `--agent` win over the user's
+defaults for this one worker. Leave the mode to the user's defaults unless they
+asked for another: with `skip` the worker never asks for permission.
+
 Group the tasks of one piece of work with `slc task objective new 'TITLE'` and
 `--objective O1`, then pass `--objective O1` to `list`, `inbox`, `workers` or
 `watch`. Fix an unstarted task with `slc task update T1`, and drop one with

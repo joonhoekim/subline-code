@@ -35,6 +35,7 @@ slc task show TASK [--json]
 slc task read RUN [--turns N | --after CURSOR] [--limit N] [--json]
 slc task preview RUN [--open | --screenshot PATH]
 slc task start TASK [OPTIONS] --agent NAME | -- PROGRAM [ARG ...]
+     [--model MODEL] [--effort LEVEL] [--permissions MODE] (with --agent)
      [--worktree BRANCH [--base REF] [--no-setup] [--copy-all | --no-copy]] [--max-workers N] [--notify] [--request KEY]
 slc task reply QUESTION ANSWER
 slc task tell RUN TEXT [--interrupt]
@@ -70,6 +71,9 @@ input. The shell then changes nothing in it.
 Update changes a task that was never started. Cancel takes one out of the work, also
 after its run was stopped, but not while another task waits for it.
 An objective groups tasks. What a worker delegates and a follow-up join it.
+Start --agent takes the user's defaults of that agent. --model, --effort and --permissions
+win over them for this worker. slc agent list and slc agent models NAME have the names.
+With the mode skip the worker NEVER ASKS PERMISSION, and start says so.
 Start --worktree creates a worktree from the task's checkout as slc worktree add does
 and moves the task there. The setup command runs in the worker's session first.
 Finish --failed says that the work could not be done. Such a report cannot be accepted.

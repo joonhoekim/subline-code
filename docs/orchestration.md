@@ -48,6 +48,14 @@ Replace `PROGRAM ARG` with a trusted local worker program and its arguments. The
 
 `slc task start T1 --agent NAME` starts an agent that the workbench knows, by the names of `slc agent list` and your `agents.json`. An agent that takes its first prompt only after it started cannot get an assignment and is refused.
 
+It starts with your defaults for that agent, which `slc agent defaults` lists, and with those of the task's project. `--model`, `--effort` and `--permissions` win over them for this worker:
+
+```sh
+slc task start T1 --agent codex --model MODEL --effort high --permissions plan
+```
+
+`slc agent models NAME` lists models, and an option the agent does not have is refused. A repository's `.slc.toml` can suggest a model and an effort. It cannot choose a permission mode, so that nobody else's file makes a worker act without asking. With the mode `skip`, or an argument to the same effect in your defaults, `start` prints `NEVER ASKS PERMISSION`. A program after `--` runs exactly as written.
+
 `slc task inbox` lists pending items for all worktrees in the task database, including projects outside the current window. Add `--repo DIR` to select one worktree.
 
 ### Long texts

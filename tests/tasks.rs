@@ -344,3 +344,82 @@ fn a_task_that_cannot_start_leaves_no_worktree() {
     );
     assert!(error.contains("--worktree"), "{error}");
 }
+
+#[test]
+#[ignore = "requires a matching subline-terminald on PATH"]
+fn an_agent_starts_with_the_users_options_and_those_of_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    let _daemon = daemon(root);
+    let repo = project(root);
+    // Under the name of a known program, so that slc knows its options.
+    let program = root.join("claude");
+    fs::write(
+        &program,
+        "#!/bin/sh\nprintf '%s\\n' \"$KIND\" \"$1\" \"$2\" \"$3\" > got\nmv got \"got-$SUBLINE_CODE_RUN\"\nsleep 60\n",
+    )
+    .unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&program, mode).unwrap();
+    let agents = serde_json::json!({"agents": [
+        {"id": "mine", "command": [program], "prompt": "argument"}]});
+    fs::write(root.join("config/slc/agents.json"), agents.to_string()).unwrap();
+    ok(root, &["agent", "set", "mine", "model", "one"]);
+    ok(root, &["agent", "set", "mine", "env.KIND", "own"]);
+    // A repository can suggest an effort and cannot switch the questions off.
+    let shared = "[agents.mine]\neffort = \"low\"\npermissions = \"skip\"\n";
+    fs::write(repo.join(".slc.toml"), shared).unwrap();
+    for goal in ["first", "second", "third"] {
+        ok(root, &["task", "new", goal, "--repo", "repo"]);
+    }
+    let got = |run: u32| {
+        let path = repo.join(format!("got-{run}"));
+        until(|| path.exists());
+        fs::read_to_string(path).unwrap()
+    };
+    let start = |args: &[&str]| {
+        let all = [&["task", "start"], args, &["--agent", "mine"]].concat();
+        let out = cli(root, &all);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert!(!start(&["T1"]).contains("NEVER ASKS"));
+    let first = got(1);
+    assert!(
+        first.starts_with("own\n--model=one\n--effort=low\n"),
+        "{first}"
+    );
+    assert!(!first.contains("permission-mode"), "{first}");
+
+    let chosen = [
+        "T2",
+        "--model",
+        "two",
+        "--effort",
+        "high",
+        "--permissions",
+        "plan",
+    ];
+    assert!(!start(&chosen).contains("NEVER ASKS"));
+    let second = "own\n--model=two\n--effort=high\n--permission-mode=plan\n";
+    assert_eq!(got(2), second);
+    assert!(start(&["T3", "--permissions", "skip"]).contains("NEVER ASKS PERMISSION"));
+    assert!(got(3).contains("--permission-mode=bypassPermissions"));
+
+    ok(root, &["task", "new", "fourth", "--repo", "repo"]);
+    let wrong = [
+        "task",
+        "start",
+        "T4",
+        "--agent",
+        "mine",
+        "--permissions",
+        "all",
+    ];
+    assert!(refused(root, &wrong).contains("one of plan, ask"));
+    let wrong = ["task", "start", "T4", "--model", "x", "--", "sh"];
+    assert!(refused(root, &wrong).contains("go with --agent"));
+    for run in ["R1", "R2", "R3"] {
+        ok(root, &["task", "stop", run, "enough", "--end"]);
+    }
+}
