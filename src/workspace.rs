@@ -37,6 +37,7 @@ pub struct Tab {
     pub view: Viewport,
     pub page: Page,
     pub top: usize,
+    pub text_view: crate::files::TextView,
 }
 
 pub struct Worktree {
@@ -134,6 +135,7 @@ impl Worktree {
                 self.tabs.push(Tab {
                     page,
                     top: 0,
+                    text_view: Default::default(),
                     group,
                     view: Default::default(),
                 });

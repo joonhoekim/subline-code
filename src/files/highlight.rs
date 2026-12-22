@@ -66,10 +66,18 @@ impl Highlight {
 
     // Recolour only the graphemes that fit. Splitting text into spans before
     // clipping could let the next span appear in place of a clipped wide glyph.
-    pub(super) fn paint(&self, buffer: &mut Buffer, row: Rect, index: usize, text: &str) {
+    pub(super) fn paint(
+        &self,
+        buffer: &mut Buffer,
+        row: Rect,
+        index: usize,
+        byte: usize,
+        text: &str,
+    ) {
         let Some(&start) = self.starts.get(index) else {
             return;
         };
+        let start = start + byte as u32;
         let first = self.tokens.partition_point(|token| token.end <= start);
         let mut tokens = &self.tokens[first..];
         let palette = theme::get();

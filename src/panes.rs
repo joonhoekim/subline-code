@@ -165,7 +165,7 @@ impl Geometry {
 }
 
 pub enum Passive {
-    File(Preview),
+    File(Box<Preview>),
     Diff(Vec<String>),
     Terminal(Box<Live>),
     Error(String),
@@ -183,7 +183,10 @@ impl App {
                 continue;
             }
             let result = match &tab.page {
-                Page::File(path) => Preview::load(path, tab.top).map(Passive::File),
+                Page::File(path) => Preview::load(path, tab.top).map(|file| {
+                    file.set_view(tab.text_view);
+                    Passive::File(Box::new(file))
+                }),
                 Page::Diff(path) => w.changes.diff(&w.tree.root, path).map(Passive::Diff),
                 Page::Terminal(_) => Ok(Passive::Terminal(Box::default())),
                 _ => continue,
@@ -192,6 +195,27 @@ impl App {
                 .insert(i, result.unwrap_or_else(|e| Passive::Error(clean(&e))));
         }
         self.preview_at = Instant::now();
+    }
+
+    pub fn file_preview(&self, index: usize) -> Option<&Preview> {
+        if self.current().active == Some(index) {
+            self.current().files.preview()
+        } else if let Some(Passive::File(file)) = self.passive.get(&index) {
+            Some(file)
+        } else {
+            None
+        }
+    }
+
+    pub fn adjust_file(&mut self, index: usize, adjust: impl FnOnce(&Preview)) {
+        let Some(file) = self.file_preview(index) else {
+            return;
+        };
+        adjust(file);
+        let (top, view) = (file.top(), file.view());
+        let tab = &mut self.current_mut().tabs[index];
+        tab.top = top;
+        tab.text_view = view;
     }
 
     pub fn scroll_pane(&mut self, pane: Pane, delta: i32) {
@@ -223,6 +247,7 @@ impl App {
             Some(Passive::File(file)) => {
                 file.scroll(delta);
                 tab.top = file.top();
+                tab.text_view = file.view();
                 return;
             }
             Some(Passive::Diff(lines)) => lines.len().saturating_sub(pane.body().height as usize),

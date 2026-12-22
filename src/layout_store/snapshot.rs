@@ -56,6 +56,8 @@ struct View {
 struct SavedTab {
     page: Resource,
     top: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_view: Option<crate::files::TextView>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -139,7 +141,11 @@ impl View {
                 .iter()
                 .map(|t| {
                     let page = Resource::capture(w, &t.page)?;
-                    Some(SavedTab { page, top: t.top })
+                    Some(SavedTab {
+                        page,
+                        top: t.top,
+                        text_view: (t.text_view != Default::default()).then_some(t.text_view),
+                    })
                 })
                 .collect(),
             active: w.active,
@@ -213,6 +219,7 @@ impl View {
             tabs.push(Tab {
                 page,
                 top: tab.top,
+                text_view: tab.text_view.unwrap_or_default(),
                 group,
                 view: Default::default(),
             });

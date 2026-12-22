@@ -71,6 +71,8 @@ enum Action {
     Select(Panel),
     Open(usize),
     Edit(usize),
+    Wrap(usize),
+    Pan(usize, i32),
     Tab(usize),
     ShowTab(usize),
     CloseTab(usize),
@@ -212,8 +214,10 @@ impl App {
         let w = self.current_mut();
         if let Some(i) = w.active
             && matches!(w.tabs[i].page, Page::File(_))
+            && let Some(file) = w.files.preview()
         {
-            w.tabs[i].top = w.files.top();
+            w.tabs[i].top = file.top();
+            w.tabs[i].text_view = file.view();
         }
     }
     fn load(&mut self) -> Result<(), String> {
@@ -228,6 +232,9 @@ impl App {
         };
         let top = w.active.map_or(0, |i| w.tabs[i].top);
         w.files.show(file.as_deref(), top)?;
+        if let (Some(i), Some(preview)) = (w.active, w.files.preview()) {
+            preview.set_view(w.tabs[i].text_view);
+        }
         if let Some(Page::Diff(path)) = w.page() {
             self.diff = w
                 .changes
@@ -637,6 +644,8 @@ impl App {
                 | Action::Toggle(_)
                 | Action::ToggleTeam(_)
                 | Action::CloseTab(_)
+                | Action::Wrap(_)
+                | Action::Pan(_, _)
                 | Action::Tool(_)
                 | Action::Theme
                 | Action::Wide
@@ -735,6 +744,8 @@ impl App {
                 self.load()?;
                 self.request_focus();
             }
+            Action::Wrap(i) => self.adjust_file(i, files::Preview::toggle_wrap),
+            Action::Pan(i, delta) => self.adjust_file(i, |file| file.scroll_x(delta)),
             Action::Edit(i) => {
                 let Some(Page::File(path)) = self.current().tabs.get(i).map(|t| &t.page) else {
                     return Ok(true);
@@ -1073,6 +1084,22 @@ impl App {
             Key::Backspace if self.focus_right && self.current().panel == Panel::Changes => {
                 self.current_mut().fold_change_parent();
                 return Ok(true);
+            }
+            Key::Char('g' | 'G')
+                if k.modifiers.contains(KeyModifiers::CONTROL)
+                    && k.kind != KeyEventKind::Repeat
+                    && let Some(i) = self.current().active
+                    && matches!(self.current().page(), Some(Page::File(_))) =>
+            {
+                // Legacy terminals encode Ctrl+Shift+G as Ctrl+G.
+                Action::Wrap(i)
+            }
+            Key::Left | Key::Right
+                if k.modifiers == KeyModifiers::CONTROL
+                    && let Some(i) = self.current().active
+                    && matches!(self.current().page(), Some(Page::File(_))) =>
+            {
+                Action::Pan(i, if k.code == Key::Left { -8 } else { 8 })
             }
             Key::Char('e') if matches!(self.current().page(), Some(Page::File(_))) => {
                 Action::Edit(self.current().active.unwrap())

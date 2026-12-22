@@ -647,6 +647,8 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
         ("Drag border", "Resize a pane or sidebar"),
         ("i", "Browse saved project artifacts"),
         ("e", "Edit the current file"),
+        ("Ctrl+←→", "Pan file horizontally · Shift+wheel"),
+        ("Ctrl+Shift+G", "Toggle word wrap in a file"),
         ("t", "Switch slt / terminal colours"),
         ("PgUp PgDn", "Scroll file or diff"),
         if has_tools {
@@ -857,16 +859,42 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                 saved::link(f, cut(crumb, crumb.width - 7, 7), " Reply ", link);
                 cut(crumb, 0, crumb.width - 7)
             } else if matches!(page, Page::File(_)) {
-                let width = if crumb.width >= 24 { 9 } else { 6 };
-                let edit = cut(crumb, crumb.width - width, width);
-                layout.button(
-                    f,
-                    edit,
-                    if width == 9 { "e Edit" } else { "Edit" },
-                    true,
-                    Action::Edit(pane.tab),
-                );
-                cut(crumb, 0, crumb.width - width)
+                let compact = crumb.width < 32;
+                let mut end = crumb.width;
+                let mut control = |width, label, selected, action| {
+                    end = end.saturating_sub(width);
+                    layout.button(f, cut(crumb, end, width), label, selected, action);
+                };
+                if compact {
+                    control(5, "Edit", true, Action::Edit(pane.tab));
+                } else {
+                    control(8, "e Edit", true, Action::Edit(pane.tab));
+                }
+                if let Some(file) = app.file_preview(pane.tab) {
+                    let wrap = file.view().wrap;
+                    control(
+                        if compact { 5 } else { 8 },
+                        if wrap && !compact { "✓ Wrap" } else { "Wrap" },
+                        wrap,
+                        Action::Wrap(pane.tab),
+                    );
+                    if file.max_left() > 0 {
+                        let width = if compact { 2 } else { 3 };
+                        control(width, "›", false, Action::Pan(pane.tab, 8));
+                        control(width, "‹", false, Action::Pan(pane.tab, -8));
+                        if file.view().left > 0 && crumb.width >= 48 {
+                            let position = format!("Col {}", file.view().left + 1);
+                            end -= position.len() as u16 + 1;
+                            row(
+                                f,
+                                cut(crumb, end, position.len() as u16),
+                                0,
+                                position.fg(palette.mint),
+                            );
+                        }
+                    }
+                }
+                cut(crumb, 0, end)
             } else if let Page::Terminal(id) = page
                 && let Some(s) = w.session(*id)
                 && !s.ports.is_empty()

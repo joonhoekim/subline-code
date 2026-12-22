@@ -151,6 +151,7 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     let dock = w.dock.clone();
     app.load().unwrap();
     app.scroll(25);
+    app.current().files.preview().unwrap().toggle_wrap();
     store.save(&mut app).unwrap();
     assert!(!contents(&store).contains("private text"));
     drop(store);
@@ -167,6 +168,7 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
     assert_eq!(w.dock, dock);
     assert_eq!(w.page(), Some(&Page::File(path)));
     assert_eq!(w.files.top(), 25);
+    assert!(w.files.preview().unwrap().view().wrap);
     assert_eq!(w.tabs[1].page, Page::Diff("change".into()));
     assert_eq!(next.trees[1].page(), Some(&diff_page(7)));
     draw(&mut next);

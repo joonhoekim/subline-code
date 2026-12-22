@@ -1786,3 +1786,86 @@ fn opening_saved_does_not_forward_input_to_an_attached_program() {
     app.replace_catalog(vec![], vec![]).unwrap();
     assert!(app.saved.is_none());
 }
+
+#[test]
+fn file_panes_pan_and_wrap_independently_without_changing_focus() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    for name in ["a.rs", "b.md"] {
+        let path = root.join(name);
+        fs::write(&path, "abcdefgh long text ".repeat(200)).unwrap();
+        app.current_mut().open(Page::File(path));
+    }
+    app.current_mut()
+        .place(0, 1, Some(dock::Edge::Right))
+        .unwrap();
+    app.current_mut().select(1);
+    app.load().unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Pan(0, 8));
+    rendered_point(&mut app, "Col 9", 180, 24);
+    draw(&mut app, 120, 24);
+    let body = app
+        .layout
+        .geometry
+        .panes
+        .iter()
+        .find(|p| p.tab == 0)
+        .unwrap()
+        .body();
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: body.x,
+        row: body.y,
+        modifiers: KeyModifiers::SHIFT,
+    }))
+    .unwrap();
+    assert_eq!(app.file_preview(0).unwrap().view().left, 12);
+    pointer_event(&mut app, (body.x, body.y), MouseEventKind::ScrollLeft);
+    assert_eq!(app.file_preview(0).unwrap().view().left, 8);
+    click(&mut app, Action::Wrap(0));
+    pointer_event(&mut app, (body.x, body.y), MouseEventKind::ScrollDown);
+    let passive = app.file_preview(0).unwrap().view();
+    assert!(passive.wrap && passive.byte > 0);
+    assert_eq!(app.current().active, Some(1));
+    assert_eq!(app.file_preview(1).unwrap().view(), Default::default());
+
+    app.handle(Event::Key(KeyEvent::new(Key::Right, KeyModifiers::CONTROL)))
+        .unwrap();
+    assert_eq!(app.file_preview(1).unwrap().view().left, 8);
+    app.handle(Event::Key(KeyEvent::new(
+        Key::Char('G'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    )))
+    .unwrap();
+    assert!(app.file_preview(1).unwrap().view().wrap);
+    app.act(Action::Tab(0)).unwrap();
+    draw(&mut app, 120, 24);
+    assert_eq!(app.file_preview(0).unwrap().view(), passive);
+    click(&mut app, Action::Wrap(1));
+    let view = app.file_preview(1).unwrap().view();
+    assert!(!view.wrap);
+    assert_eq!(view.left, 8);
+}
+
+#[test]
+fn compact_file_preview_has_pan_and_wrap_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("text.md");
+    fs::write(&path, "a long line ".repeat(25)).unwrap();
+    let mut app = App::new(vec![dir.path().into()]).unwrap();
+    app.current_mut().open(Page::File(path));
+    app.load().unwrap();
+    draw(&mut app, 44, 10);
+    click(&mut app, Action::Pan(0, 8));
+    assert_eq!(app.file_preview(0).unwrap().view().left, 8);
+    draw(&mut app, 44, 10);
+    click(&mut app, Action::Wrap(0));
+    assert!(app.file_preview(0).unwrap().view().wrap);
+    draw(&mut app, 44, 10);
+    click(&mut app, Action::Wrap(0));
+    draw(&mut app, 44, 10);
+    click(&mut app, Action::Pan(0, -8));
+    assert_eq!(app.file_preview(0).unwrap().view().left, 0);
+}

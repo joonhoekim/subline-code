@@ -102,6 +102,10 @@ A command with captured stdout cannot draw on its PTY. After checking the attach
 
 ## File views and editing
 
+Long lines used to end at the pane edge with no way to read the rest. File tabs store a source line, a byte position inside a wrapped line, a horizontal cell offset and the wrap setting. A change in pane width recalculates the visual rows from the source position. Horizontal scrolling keeps the gutter fixed and skips partial graphemes.
+
+Older daemons can split a single picture row over several terminal rows on resize. For a standalone image, the workbench checks the placement coordinates and fits the pixels to the available cells. The adjusted grid is used only for display and image transfer. Incoming row updates, mouse input and the cursor still use the original screen.
+
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. It keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.

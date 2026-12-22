@@ -92,7 +92,7 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 ### Files
 
-Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB and clip long lines. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
 
 Click **Edit** beside the file name or press `e` to edit the file. The built-in editor takes the full window. Use Ctrl+S to save, Ctrl+Z to undo, Ctrl+Y to redo and Esc to return to the preview. If you have unsaved changes, choose Save, Discard or Back. Saving stops if the file contents changed on disk.
 
@@ -284,6 +284,8 @@ gold=215
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |
+| Ctrl+Left / Right | Scroll a file horizontally |
+| Ctrl+Shift+G | Toggle word wrap in a file preview |
 | n | Create a shell in the active worktree |
 | r | Rediscover worktrees and refresh the current view |
 | Space | Toggle full width |

@@ -3,7 +3,7 @@ use crossterm::event::{
     KeyModifiers,
     MouseButton::{Left, Right},
     MouseEvent,
-    MouseEventKind::{Down, Drag as Dragging, ScrollDown, ScrollUp, Up},
+    MouseEventKind::{Down, Drag as Dragging, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, Up},
 };
 use ratatui::layout::Position;
 
@@ -135,6 +135,21 @@ impl App {
                 if !release {
                     self.drag = Some(drag)
                 }
+            }
+            ScrollLeft | ScrollRight | ScrollUp | ScrollDown
+                if self.drag.is_none()
+                    && (matches!(m.kind, ScrollLeft | ScrollRight)
+                        || m.modifiers.contains(KeyModifiers::SHIFT))
+                    && let Some(pane) = self.layout.geometry.at(p)
+                    && pane.body().contains(p)
+                    && self.file_preview(pane.tab).is_some() =>
+            {
+                let delta = if matches!(m.kind, ScrollLeft | ScrollUp) {
+                    -4
+                } else {
+                    4
+                };
+                return self.act(Action::Pan(pane.tab, delta));
             }
             ScrollUp | ScrollDown if self.drag.is_none() => {
                 let by = if matches!(m.kind, ScrollUp) { -1 } else { 1 };

@@ -169,20 +169,19 @@ impl FileUpdate {
                 continue;
             }
             let w = app.current();
-            let top = w.tabs[index].top;
+            if let Some(old) = app.file_preview(index)
+                && (w.active != Some(index) || w.files.path() == Some(path.as_path()))
+            {
+                preview.set_top(old.top());
+                preview.set_view(old.view());
+            } else {
+                preview.set_top(w.tabs[index].top);
+                preview.set_view(w.tabs[index].text_view);
+            }
             if w.active == Some(index) {
-                preview.set_top(if w.files.path() == Some(path.as_path()) {
-                    w.files.top()
-                } else {
-                    top
-                });
                 app.current_mut().files.install_preview(preview);
             } else {
-                preview.set_top(match app.passive.get(&index) {
-                    Some(Passive::File(old)) => old.top(),
-                    _ => top,
-                });
-                app.passive.insert(index, Passive::File(preview));
+                app.passive.insert(index, Passive::File(Box::new(preview)));
             }
             changed = true;
         }
@@ -298,7 +297,7 @@ mod tests {
         app.current_mut().open(Page::File(b.clone()));
         app.load().unwrap();
         app.passive
-            .insert(0, Passive::File(Preview::load(&a, 3).unwrap()));
+            .insert(0, Passive::File(Box::new(Preview::load(&a, 3).unwrap())));
         app.layout.geometry.panes = vec![pane(0), pane(1)];
         assert!(!FileJob::visible(&app).unwrap().read().apply(&mut app));
 
@@ -307,8 +306,12 @@ mod tests {
         }
         let update = FileJob::visible(&app).unwrap().read();
         app.current_mut().files.scroll(7);
+        app.file_preview(0).unwrap().toggle_wrap();
+        app.file_preview(1).unwrap().toggle_wrap();
         assert!(update.apply(&mut app));
         assert_eq!(app.current().files.top(), 7);
+        assert!(app.file_preview(0).unwrap().view().wrap);
+        assert!(app.file_preview(1).unwrap().view().wrap);
         assert!(matches!(app.passive.get(&0), Some(Passive::File(p)) if p.top() == 3));
         assert_eq!(app.current().active, Some(1));
         assert!(!FileJob::visible(&app).unwrap().read().apply(&mut app));

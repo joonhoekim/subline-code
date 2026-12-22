@@ -1,4 +1,7 @@
 mod highlight;
+mod text;
+
+pub use text::TextView;
 
 use std::{
     cell::Cell,
@@ -119,6 +122,7 @@ pub struct Preview {
     truncated: bool,
     top: Cell<usize>,
     height: Cell<usize>,
+    layout: text::Layout,
     stamp: FileStamp,
     error: Option<String>,
 }
@@ -184,6 +188,10 @@ impl Files {
             self.preview = Some(Preview::load(path, top)?);
         }
         Ok(())
+    }
+
+    pub fn preview(&self) -> Option<&Preview> {
+        self.preview.as_ref()
     }
 
     pub fn top(&self) -> usize {
@@ -282,6 +290,7 @@ impl Files {
                 Ok(preview) => {
                     preview.top.set(old.top());
                     preview.height.set(old.height.get());
+                    preview.set_view(old.view());
                     self.preview = Some(preview);
                     self.scroll(0);
                 }
@@ -396,6 +405,7 @@ impl Preview {
             truncated: false,
             top: Cell::new(0),
             height: Cell::new(1),
+            layout: Default::default(),
             stamp,
             error: Some(format!("Cannot reload file · {error}")),
         }))
@@ -413,58 +423,6 @@ impl Preview {
 
     pub fn top(&self) -> usize {
         self.top.get()
-    }
-
-    pub fn scroll(&self, delta: i32) {
-        if self.error.is_some() {
-            return;
-        }
-        let total = self.lines.len() + usize::from(self.truncated);
-        let end = total.saturating_sub(self.height.get());
-        self.top
-            .set(self.top().saturating_add_signed(delta as isize).min(end));
-    }
-
-    pub fn draw(&self, frame: &mut Frame, area: Rect) {
-        if area.is_empty() {
-            return;
-        }
-        let theme = theme::get();
-        if let Some(error) = &self.error {
-            frame.render_widget(
-                Line::styled(error.as_str(), Style::new().fg(theme.red)),
-                area,
-            );
-            return;
-        }
-        self.height.set(area.height.into());
-        self.scroll(0);
-        let digits = self.lines.len().to_string().len().max(2);
-        for (row, index) in area.rows().zip(self.top()..) {
-            let Some(text) = self.lines.get(index) else {
-                if self.truncated {
-                    frame.render_widget(
-                        Line::styled(
-                            "  … Preview limited to 512 KiB",
-                            Style::new().fg(theme.muted),
-                        ),
-                        row,
-                    );
-                }
-                break;
-            };
-            let buffer = frame.buffer_mut();
-            let (x, _) = buffer.set_stringn(
-                row.x,
-                row.y,
-                format!(" {:>digits$}  ", index + 1),
-                row.width.into(),
-                theme.muted,
-            );
-            let (end, _) = buffer.set_stringn(x, row.y, text, (row.right() - x).into(), theme.text);
-            self.highlight
-                .paint(buffer, Rect::new(x, row.y, end - x, 1), index, text);
-        }
     }
 }
 
@@ -580,6 +538,7 @@ impl Preview {
             truncated,
             top: Cell::new(0),
             height: Cell::new(1),
+            layout: Default::default(),
             stamp: FileStamp(Some(Stamp::of(meta))),
             error: None,
         })

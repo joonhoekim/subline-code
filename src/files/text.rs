@@ -1,0 +1,391 @@
+//! File positions use source lines and bytes. Only scrolling and drawing use visual rows.
+use super::Preview;
+use crate::theme;
+use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
+use std::cell::{Cell, OnceCell, RefCell};
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TextView {
+    pub left: usize,
+    pub wrap: bool,
+    /// An anchor inside the first visible source line. Never used directly as a slice index.
+    pub byte: usize,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Layout {
+    view: Cell<TextView>,
+    width: Cell<usize>,
+    columns: OnceCell<Columns>,
+    rows: RefCell<Rows>,
+}
+
+#[derive(Debug, Default)]
+struct Columns {
+    widest: usize,
+    // Sparse (line, column, byte) index so scrolling a long line never scans its entire prefix.
+    stops: Vec<(usize, usize, usize)>,
+}
+
+impl Columns {
+    fn new(lines: &[String]) -> Self {
+        let mut columns = Self::default();
+        for (line, text) in lines.iter().enumerate() {
+            if text.is_ascii() {
+                columns.widest = columns.widest.max(text.len());
+                for byte in (256..text.len()).step_by(256) {
+                    columns.stops.push((line, byte, byte));
+                }
+                continue;
+            }
+            let mut col = 0;
+            let mut next = 256;
+            for (byte, glyph) in text.grapheme_indices(true) {
+                if byte >= next {
+                    columns.stops.push((line, col, byte));
+                    next = byte + 256;
+                }
+                col += usize::from(glyph.cell_width());
+            }
+            columns.widest = columns.widest.max(col);
+        }
+        columns
+    }
+
+    // A wide glyph crossing the left edge leaves a gap before the next glyph.
+    fn clip(&self, line: usize, text: &str, left: usize) -> (usize, u16) {
+        if left == 0 {
+            return (0, 0);
+        }
+        let end = self
+            .stops
+            .partition_point(|&(i, col, _)| (i, col) <= (line, left));
+        let (_, mut col, base) = self.stops[..end]
+            .last()
+            .copied()
+            .filter(|&(i, _, _)| i == line)
+            .unwrap_or_default();
+        for (offset, glyph) in text[base..].grapheme_indices(true) {
+            if col >= left {
+                return (base + offset, (col - left) as u16);
+            }
+            col += usize::from(glyph.cell_width());
+        }
+        (text.len(), 0)
+    }
+}
+
+#[derive(Debug, Default)]
+struct Rows {
+    width: usize,
+    starts: Vec<(usize, usize)>,
+}
+
+impl Rows {
+    fn wrap(&mut self, lines: &[String], width: usize) {
+        if self.width == width {
+            return;
+        }
+        self.width = width;
+        self.starts.clear();
+        for (line, text) in lines.iter().enumerate() {
+            self.starts.push((line, 0));
+            if text.len() <= width {
+                continue;
+            }
+            let mut used = 0;
+            let mut word = None;
+            let mut has_text = false;
+            for (byte, glyph) in text.grapheme_indices(true) {
+                let size = usize::from(glyph.cell_width());
+                let space = glyph.trim().is_empty();
+                // A separator after an exactly full row belongs to that row.
+                // Keep indentation and split overlong words only between graphemes.
+                if used > 0 && used + size > width && !(space && has_text && used == width) {
+                    let (start, advance) = word.take().filter(|_| !space).unwrap_or((byte, used));
+                    self.starts.push((line, start));
+                    used -= advance;
+                    has_text = false;
+                }
+                if space {
+                    if has_text {
+                        word = Some((byte + glyph.len(), used + size));
+                    }
+                } else {
+                    has_text = true;
+                }
+                used += size;
+            }
+        }
+    }
+
+    fn at(&self, line: usize, byte: usize) -> usize {
+        self.starts
+            .partition_point(|&p| p <= (line, byte))
+            .saturating_sub(1)
+    }
+}
+
+impl Preview {
+    pub fn view(&self) -> TextView {
+        self.layout.view.get()
+    }
+
+    pub fn set_view(&self, view: TextView) {
+        self.layout.view.set(view);
+    }
+
+    pub fn toggle_wrap(&self) {
+        self.set_view(TextView {
+            wrap: !self.view().wrap,
+            byte: 0,
+            ..self.view()
+        });
+    }
+
+    fn columns(&self) -> &Columns {
+        self.layout
+            .columns
+            .get_or_init(|| Columns::new(&self.lines))
+    }
+
+    pub fn max_left(&self) -> usize {
+        if self.view().wrap {
+            0
+        } else {
+            self.columns()
+                .widest
+                .saturating_sub(self.layout.width.get())
+        }
+    }
+
+    pub fn scroll_x(&self, delta: i32) {
+        let mut view = self.view();
+        if !view.wrap {
+            view.left = view
+                .left
+                .saturating_add_signed(delta as isize)
+                .min(self.max_left());
+            self.set_view(view);
+        }
+    }
+
+    pub fn scroll(&self, delta: i32) {
+        if self.error.is_some() {
+            return;
+        }
+        let move_by = |from: usize, count: usize| {
+            let total = count + usize::from(self.truncated);
+            from.saturating_add_signed(delta as isize)
+                .min(total.saturating_sub(self.height.get()))
+        };
+        let mut view = self.view();
+        if !view.wrap {
+            self.top.set(move_by(self.top(), self.lines.len()));
+            return;
+        }
+        let width = self.layout.width.get();
+        if width == 0 {
+            return;
+        }
+        let mut rows = self.layout.rows.borrow_mut();
+        rows.wrap(&self.lines, width);
+        let next = move_by(self.first_row(&rows), rows.starts.len());
+        let (line, byte) = rows
+            .starts
+            .get(next)
+            .copied()
+            .unwrap_or((self.lines.len(), 0));
+        self.top.set(line);
+        view.byte = byte;
+        self.set_view(view);
+    }
+
+    fn first_row(&self, rows: &Rows) -> usize {
+        if self.top() >= self.lines.len() {
+            rows.starts.len()
+        } else {
+            rows.at(self.top(), self.view().byte)
+        }
+    }
+
+    pub fn draw(&self, frame: &mut Frame, area: Rect) {
+        if area.is_empty() {
+            return;
+        }
+        let theme = theme::get();
+        if let Some(error) = &self.error {
+            frame.render_widget(
+                Line::styled(error.as_str(), Style::new().fg(theme.red)),
+                area,
+            );
+            return;
+        }
+        let digits = self.lines.len().to_string().len().max(2);
+        let width = usize::from(area.width).saturating_sub(digits + 3).max(1);
+        self.layout.width.set(width);
+        self.height.set(area.height.into());
+        self.scroll_x(0);
+        self.scroll(0);
+        let view = self.view();
+        let rows = self.layout.rows.borrow();
+        let first = if view.wrap {
+            self.first_row(&rows)
+        } else {
+            self.top()
+        };
+        for (row, n) in area.rows().zip(first..) {
+            let (index, start) = if view.wrap {
+                rows.starts.get(n).copied().unwrap_or((self.lines.len(), 0))
+            } else {
+                (n, 0)
+            };
+            let Some(text) = self.lines.get(index) else {
+                if self.truncated {
+                    frame.render_widget(
+                        Line::styled(
+                            "  … Preview limited to 512 KiB",
+                            Style::new().fg(theme.muted),
+                        ),
+                        row,
+                    );
+                }
+                break;
+            };
+            let buffer = frame.buffer_mut();
+            let gutter = if start == 0 {
+                format!(" {:>digits$}  ", index + 1)
+            } else {
+                format!(" {:>digits$}  ", "↳")
+            };
+            let (x, _) = buffer.set_stringn(row.x, row.y, gutter, row.width.into(), theme.muted);
+            let (byte, gap, end) = if view.wrap {
+                let end = rows
+                    .starts
+                    .get(n + 1)
+                    .filter(|(i, _)| *i == index)
+                    .map_or(text.len(), |&(_, byte)| byte);
+                (start, 0, end)
+            } else {
+                let (byte, gap) = self.columns().clip(index, text, view.left);
+                (byte, gap, text.len())
+            };
+            let x = x.saturating_add(gap).min(row.right());
+            let visible = &text[byte..end];
+            let (end, _) =
+                buffer.set_stringn(x, row.y, visible, (row.right() - x).into(), theme.text);
+            self.highlight.paint(
+                buffer,
+                Rect::new(x, row.y, end - x, 1),
+                index,
+                byte,
+                visible,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+    use std::fs;
+
+    fn preview(text: &str) -> Preview {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("text.rs");
+        fs::write(&path, text).unwrap();
+        Preview::load(&path, 0).unwrap()
+    }
+
+    fn draw(p: &Preview, width: u16, height: u16) -> Buffer {
+        let mut term = Terminal::new(TestBackend::new(width + 5, height)).unwrap();
+        term.draw(|frame| p.draw(frame, frame.area())).unwrap();
+        term.backend().buffer().clone()
+    }
+
+    fn row(b: &Buffer, n: u16) -> String {
+        (0..b.area.width).map(|x| b[(x, n)].symbol()).collect()
+    }
+
+    #[test]
+    fn horizontal_scroll_preserves_gutter_columns_and_token_colours() {
+        let p = preview("界let a = 42;\nshort");
+        draw(&p, 6, 2);
+        assert_eq!(p.max_left(), 7);
+        p.scroll_x(1);
+        let b = draw(&p, 6, 2);
+        assert_eq!(row(&b, 0), "  1   let a");
+        assert_eq!(row(&b, 1), "  2  hort  ");
+        p.scroll_x(i32::MAX);
+        let b = draw(&p, 6, 2);
+        assert_eq!(row(&b, 0), "  1   = 42;");
+        assert_eq!(b[(8, 0)].fg, theme::get().gold);
+        assert_eq!(p.view().left, 7);
+        draw(&p, 32, 2);
+        assert_eq!(p.view().left, 0);
+    }
+
+    #[test]
+    fn wrap_keeps_words_and_indentation_and_scrolls_one_visual_row_at_a_time() {
+        let p = preview("  fn sample() {\n    let n = 42;\n}");
+        p.toggle_wrap();
+        let b = draw(&p, 8, 2);
+        assert_eq!(row(&b, 0).trim_end(), "  1    fn");
+        assert_eq!(row(&b, 1), "  ↳  sample()");
+        p.scroll(1);
+        assert_eq!(p.top(), 0);
+        assert_eq!(p.view().byte, 5);
+        let b = draw(&p, 8, 2);
+        assert_eq!(row(&b, 0), "  ↳  sample()");
+        assert_eq!(row(&b, 1).trim_end(), "  ↳  {");
+        p.scroll(i32::MAX);
+        let b = draw(&p, 8, 2);
+        assert_eq!(row(&b, 0).trim_end(), "  ↳  n = 42;");
+        assert_eq!(b[(9, 0)].fg, theme::get().gold);
+        assert_eq!(row(&b, 1).trim_end(), "  3  }");
+        p.scroll(i32::MIN);
+        assert_eq!((p.top(), p.view().byte), (0, 0));
+    }
+
+    #[test]
+    fn wrapped_truncated_file_scrolls_back_from_the_notice() {
+        let p = preview(&format!(
+            "{}end!",
+            " ".repeat(crate::files::PREVIEW_LIMIT - 3)
+        ));
+        p.toggle_wrap();
+        draw(&p, 32, 1);
+        p.scroll(i32::MAX);
+        assert!(row(&draw(&p, 32, 1), 0).contains("Preview limited"));
+        p.scroll(-1);
+        assert!(row(&draw(&p, 32, 1), 0).ends_with("end"));
+        assert!(p.view().byte > 65535);
+    }
+
+    #[test]
+    fn wrapping_long_unicode_lines_resizes_around_a_valid_anchor() {
+        let p = preview(&format!("{}end", "e\u{301}👩‍💻".repeat(2000)));
+        draw(&p, 6, 1);
+        p.scroll_x(i32::MAX);
+        assert_eq!(row(&draw(&p, 6, 1), 0), "  1  e\u{301}👩‍💻 end");
+        let before = p.view().left;
+        p.toggle_wrap();
+        p.scroll_x(-3);
+        assert_eq!(p.max_left(), 0);
+        p.scroll(i32::MAX);
+        assert_eq!(row(&draw(&p, 6, 1), 0).trim_end(), "  ↳  end");
+        assert!(row(&draw(&p, 9, 1), 0).contains("end"));
+        p.toggle_wrap();
+        assert_eq!(p.view().left, before);
+        p.set_view(TextView {
+            wrap: true,
+            left: usize::MAX,
+            byte: usize::MAX,
+        });
+        p.set_top(usize::MAX);
+        assert!(row(&draw(&p, 9, 1), 0).contains("end"));
+    }
+}
