@@ -166,6 +166,18 @@ pub const ALL: &[&Command] = &[
     &sessions::TEAMS,
     &changes::TREE,
     &changes::FOLD_PARENT,
+    &staging::TOGGLE,
+    &staging::DISCARD,
+    &staging::MARK,
+    &staging::EXTEND_UP,
+    &staging::EXTEND_DOWN,
+    &staging::CLEAR_MARKS,
+    &commit::OPEN,
+    &commit::WRITE,
+    &commit::COMMIT,
+    &commit::AMEND,
+    &commit::COPY,
+    &commit::END,
     &view::ENTER,
     &F6,
     &tabs::NEXT_PANE,
@@ -183,6 +195,9 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &forge::PULL,
+    &forge::ISSUES,
+    &forge::SEARCH,
     &files::OPEN,
     &incoming::SHOW,
     &search::SHOW,
@@ -248,6 +263,7 @@ mod tests {
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {
         let root = tempfile::tempdir().unwrap();
+        crate::testing::git(root.path(), &["init", "-q", "-b", "main"]);
         let mut app = App::new(vec![root.path().into()]).unwrap();
         let press = |app: &App, code, modifiers| find(app, &KeyEvent::new(code, modifiers));
         let (none, control) = (KeyModifiers::NONE, KeyModifiers::CONTROL);
@@ -271,8 +287,11 @@ mod tests {
             press(&app, Key::Left, control),
             Some(Action::Worktrees(WorktreeAction::Switch(0)))
         );
-        for right in [false, true] {
+        for (right, page) in [(false, None), (true, None), (true, Some(Page::Issues))] {
             app.focus_right = right;
+            if let Some(page) = page {
+                app.current_mut().open(page);
+            }
             for (i, a) in ALL.iter().enumerate() {
                 for b in &ALL[i + 1..] {
                     let same = a.bindings.iter().any(|x| {

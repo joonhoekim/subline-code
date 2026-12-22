@@ -117,6 +117,13 @@ impl WorktreeAction {
                 if !linked(tree) {
                     return Err("The main checkout cannot be removed".into());
                 }
+                if app
+                    .commits
+                    .desk(&tree.root)
+                    .is_some_and(|d| d.run.is_some())
+                {
+                    return Err("A commit runs in this worktree. Wait for it or cancel it".into());
+                }
                 let dialog = remove::dialog::Dialog::new(tree, app.stores.clone());
                 app.overlay.open(dialog);
             }
@@ -178,6 +185,7 @@ impl App {
     }
 
     pub fn refresh(&mut self) -> Result<(), String> {
+        self.forge.refresh();
         self.rediscover()?;
         if self.trees.is_empty() {
             return Ok(());

@@ -1,10 +1,12 @@
 //! Keep the files, folders and Git results on screen current.
 use crate::{
     App, Page, Panel,
+    app::commit::{CommitJob, drafts::SaveJob},
     background::{Job, Pace, Reader, Source},
     changes,
     files::{Known, Listing, Preview, Ready, TreeWatch, Unread},
     find,
+    forge::{issues::IssueJob, pulls::PullJob},
     panes::Passive,
     sessions::clean,
 };
@@ -20,7 +22,11 @@ impl Updates {
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<CommitJob>::start(),
+            Reader::<SaveJob>::start(),
             Reader::<find::Request>::start(),
+            Reader::<PullJob>::start(),
+            Reader::<IssueJob>::start(),
         ])
     }
 
@@ -37,7 +43,7 @@ fn visible(app: &App, panel: Panel) -> bool {
     !app.layout.right.is_empty() && app.current().panel == panel
 }
 
-fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
+pub fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
     app.layout.geometry.panes.iter().filter_map(|pane| {
         let tab = app.current().tabs.get(pane.tab)?;
         Some((pane.tab, &tab.page))
@@ -282,6 +288,7 @@ impl GitUpdate {
             return false;
         }
         let mut changed = app.current_mut().set_changes(self.changes);
+        app.drop_old_marks();
         for (index, path, lines) in self.diffs {
             if !panes(app)
                 .any(|(i, page)| i == index && matches!(page, Page::Diff(p) if p == &path))

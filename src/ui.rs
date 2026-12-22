@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, IncomingAction, ProjectAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    ChangeAction, Command, FileAction, ForgeAction, IncomingAction, ProjectAction, SearchAction,
+    SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -207,13 +207,17 @@ pub(crate) use overlay::ClearOverlay;
 pub(crate) mod add;
 pub(crate) mod ask;
 pub(crate) mod confirm;
+pub(crate) mod document;
 mod help;
 pub(crate) mod project_settings;
 pub(crate) mod projects;
+pub(crate) mod prompt;
+pub(crate) mod pulls;
 pub(crate) mod saved;
 pub(crate) mod settings;
 mod sidebar;
 mod source_control;
+mod staging;
 pub(crate) mod usage;
 pub(crate) use help::Help;
 
@@ -617,7 +621,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         return layout;
     }
     let both = a.width >= 100;
-    let full = app.wide || (a.width < 74 && app.attached);
+    let full = app.wide || (a.width < 74 && (app.attached || app.is_writing()));
     let left = if full || (!both && app.focus_right) {
         0
     } else {
@@ -766,6 +770,8 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
         (label.as_str(), palette.gold)
     } else if app.attached {
         (" Terminal ", palette.mint)
+    } else if app.is_writing() {
+        (" Message ", palette.mint)
     } else if !w.marked.is_empty() {
         label = format!(" {} selected ", w.marked.len());
         (label.as_str(), palette.mint)

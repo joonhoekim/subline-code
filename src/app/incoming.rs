@@ -237,7 +237,7 @@ impl App {
         // A dialog can hold text the user is writing, and a drag a tab.
         let free = !self.overlay.is_open() && !self.interrupted && self.drag.is_none();
         if focus && free {
-            let typing = self.attached;
+            let typing = self.attached || self.is_writing();
             if let Err(e) = self.go_to(&root, item) {
                 return refuse(e);
             }
