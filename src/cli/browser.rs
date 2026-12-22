@@ -364,7 +364,8 @@ fn parse(args: &[String]) -> Result<Task> {
                 };
                 Task::Follow(what, seconds(&mut input, 60)?)
             } else {
-                let limit = input.number("--limit")?.unwrap_or(50);
+                let given = input.number("--limit")?;
+                let limit = given.unwrap_or(50);
                 let (after, action) = (0, |errors| Action::Console {
                     errors,
                     after: 0,
@@ -381,7 +382,11 @@ fn parse(args: &[String]) -> Result<Task> {
                 } else {
                     action(only)
                 };
-                Task::Ask(action, Some(Part::whole()))
+                let room = Part {
+                    limit: if given.is_some() { usize::MAX } else { LIMIT },
+                    ..Part::whole()
+                };
+                Task::Ask(action, Some(room))
             }
         }
         ("network", [n]) => {
@@ -507,22 +512,47 @@ fn print_page(text: &str, part: &Part) -> Result<()> {
     Ok(())
 }
 
-fn print_log(log: &Log) -> Result<()> {
+/// The newest lines that fit. At least one, however long.
+fn fitting(log: &Log, room: usize) -> (Vec<&str>, usize) {
+    let mut left = room;
+    let mut lines: Vec<_> = log
+        .lines
+        .iter()
+        .rev()
+        .map(|l| l.text.as_str())
+        .enumerate()
+        .take_while(|(i, text)| {
+            let size = text.chars().count() + 1;
+            let fits = size <= left;
+            left = left.saturating_sub(size);
+            fits || *i == 0
+        })
+        .map(|(_, text)| text)
+        .collect();
+    lines.reverse();
+    let earlier = log.earlier + log.lines.len() - lines.len();
+    (lines, earlier)
+}
+
+fn print_log(log: &Log, room: usize) -> Result<()> {
     if log.lines.is_empty() {
         println!("Nothing yet.");
         return Ok(());
     }
-    let text: Vec<_> = log.lines.iter().map(|l| l.text.as_str()).collect();
+    let (text, earlier) = fitting(log, room);
     print_page(&text.join("\n"), &Part::whole())?;
-    if log.earlier > 0 {
-        println!("{} earlier. Use a larger --limit.", log.earlier);
+    if earlier > 0 {
+        println!(
+            "{earlier} earlier. Use --limit {} for all.",
+            earlier + text.len()
+        );
     }
     Ok(())
 }
 
 fn print(answer: &Answer, part: Option<&Part>) -> Result<()> {
     if let Some(log) = &answer.log {
-        print_log(log)?;
+        print_log(log, part.map_or(usize::MAX, |p| p.limit))?;
     }
     if let Some(page) = &answer.page {
         print_page(page, part.unwrap_or(&Part::whole()))?;
@@ -825,6 +855,23 @@ mod tests {
         assert_eq!(scroll(&["@e1"]).unwrap(), (Some("@e1".into()), None));
         let (target, by) = scroll(&["#list", "bottom"]).unwrap();
         assert!(target.unwrap() == "#list" && by.unwrap().1 > 1e6);
+    }
+
+    #[test]
+    fn a_log_keeps_its_newest_lines_within_the_room() {
+        let line = |number, text: &str| browser::Line {
+            number,
+            done: true,
+            text: text.into(),
+        };
+        let log = Log {
+            lines: vec![line(1, "één"), line(2, "twee"), line(3, "drie")],
+            earlier: 2,
+            last: 3,
+        };
+        assert_eq!(fitting(&log, 10), (vec!["twee", "drie"], 3));
+        assert_eq!(fitting(&log, 2), (vec!["drie"], 4));
+        assert_eq!(fitting(&log, 100).1, 2);
     }
 
     #[test]

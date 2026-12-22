@@ -13,6 +13,8 @@ pub(crate) use act::Look;
 pub(super) use act::Report;
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use device::View;
+#[cfg(test)]
+pub(crate) use logs::Line;
 pub(crate) use logs::Page as Log;
 use pipe::Pipe;
 use serde_json::{Value, json};

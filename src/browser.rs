@@ -7,6 +7,8 @@ mod users;
 use crate::sessions::clean;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(test)]
+pub(crate) use driver::Line;
 pub(crate) use driver::{Log, Look, View};
 use serde::{Deserialize, Serialize};
 use std::{
