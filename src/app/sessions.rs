@@ -41,15 +41,9 @@ pub const TEAMS: Command = Command {
 };
 pub const NEW: Command = Command {
     name: "New shell",
-    key: "n",
-    bindings: &[char('n')],
-    help: HelpRow::Group(|app| {
-        if (tools::FIRST.available)(app) {
-            ("n  /  r  /  b", "New shell / refresh / first tool")
-        } else {
-            ("n  /  r", "New shell / refresh")
-        }
-    }),
+    key: "N",
+    bindings: &[char('N')],
+    help: HelpRow::Shared,
     action: |_| Some(Action::Sessions(SessionAction::New)),
     available: |_| true,
 };
@@ -116,11 +110,9 @@ impl SessionAction {
             }
             Self::New => {
                 let root = app.current().tree.root.clone();
-                let (tx, rx) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(sessions::new_shell(&root));
+                app.start_session(String::new(), move || {
+                    sessions::start(&root, Default::default()).map_err(|e| e.to_string())
                 });
-                app.starting = Some(rx);
             }
         }
         Ok(())
@@ -153,6 +145,7 @@ impl App {
         if ended.is_empty() {
             return false;
         }
+        let failed = self.launches.ended(ended);
         let mut changed = self.pending.is_some_and(|(id, _)| ended.contains(&id));
         if changed {
             self.pending = None;
@@ -184,6 +177,10 @@ impl App {
         } else if local {
             self.drag = None;
             self.prepare_panes();
+        }
+        if failed.is_some() {
+            self.error = failed;
+            changed = true;
         }
         changed
     }
@@ -272,9 +269,12 @@ impl App {
             if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
                 self.starting = None;
                 match result {
-                    Ok(Ok(id)) => self.pending = Some((id, Instant::now())),
-                    Ok(Err(e)) => self.error = Some(clean(&e.to_string())),
-                    Err(_) => self.error = Some("Shell launcher unavailable".into()),
+                    Ok(Ok(id)) => {
+                        self.launches.started(id);
+                        self.pending = Some((id, Instant::now()));
+                    }
+                    Ok(Err(e)) => self.error = Some(clean(&e)),
+                    Err(_) => self.error = Some("Session launcher unavailable".into()),
                 }
                 return true;
             }
@@ -296,7 +296,7 @@ impl App {
             }
             if time.elapsed() > Duration::from_secs(6) {
                 self.pending = None;
-                self.error = Some("Shell started. Check Agents.".into());
+                self.error = Some("Session started. Check Agents.".into());
                 return true;
             }
         }

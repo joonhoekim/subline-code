@@ -115,13 +115,13 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
 
 fn commands(f: &mut Frame, layout: &mut Layout, area: Rect, keys: bool) {
     let (titles, hints) = match (area.width, keys) {
-        (42.., true) => (["New shell", "Browse files", "Saved"], true),
-        (36.., _) => (["New shell", "Browse files", "Saved"], false),
-        (29.., true) => (["Shell", "Files", "Saved"], true),
-        _ => (["Shell", "Files", "Saved"], false),
+        (44.., true) => (["New session", "Browse files", "Saved"], true),
+        (38.., _) => (["New session", "Browse files", "Saved"], false),
+        (29.., true) => (["New", "Files", "Saved"], true),
+        _ => (["New", "Files", "Saved"], false),
     };
     let actions = [
-        Action::Sessions(SessionAction::New),
+        Action::Agents(AgentAction::Launch),
         Action::View(ViewAction::Select(Panel::Files)),
         Action::Saved,
     ];
@@ -131,7 +131,7 @@ fn commands(f: &mut Frame, layout: &mut Layout, area: Rect, keys: bool) {
         let width = title.width() as u16
             + padding
             + if hints {
-                if area.width >= 43 { 3 } else { 2 }
+                if area.width >= 45 { 3 } else { 2 }
             } else {
                 0
             };
@@ -238,7 +238,7 @@ mod tests {
             assert_eq!(
                 controls(&app, 44, 10),
                 [
-                    ("Shell".into(), Action::Sessions(SessionAction::New)),
+                    ("New".into(), Action::Agents(AgentAction::Launch)),
                     (
                         "Files".into(),
                         Action::View(ViewAction::Select(Panel::Files))
@@ -250,9 +250,9 @@ mod tests {
             assert_eq!(
                 actions[0].0,
                 if shortcuts {
-                    "n New shell"
+                    "n New session"
                 } else {
-                    "New shell"
+                    "New session"
                 }
             );
             assert_eq!(

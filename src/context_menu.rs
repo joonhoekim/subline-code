@@ -1,8 +1,8 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction, ViewAction,
-    WorktreeAction, command,
+    AgentAction, ChangeAction, FileAction, ProjectAction, SessionAction, TabAction, ToolAction,
+    ViewAction, WorktreeAction, command,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -38,6 +38,7 @@ enum Item {
     Range(usize),
     EditFile(usize),
     Shell(usize),
+    Launch(usize),
     Copy(PathBuf),
     Save(PathBuf),
 }
@@ -296,6 +297,7 @@ impl App {
                     "Open worktree",
                     Run(Action::Worktrees(WorktreeAction::Switch(i))),
                 );
+                add("New session here", Launch(i));
                 add("New shell here", Shell(i));
                 if tree.git {
                     add(
@@ -315,6 +317,12 @@ impl App {
             }
             _ => {
                 let pane = self.layout.tab_strip(at)?;
+                add(
+                    command::agents::LAUNCH.name,
+                    Run(pane.map_or(Action::Agents(AgentAction::Launch), |i| {
+                        Action::Agents(AgentAction::LaunchIn(i))
+                    })),
+                );
                 add(
                     command::sessions::NEW.name,
                     Run(pane.map_or(Action::Sessions(SessionAction::New), |i| {
@@ -397,6 +405,10 @@ impl App {
             Item::Shell(i) => {
                 self.switch(i)?;
                 return self.act(Action::Sessions(SessionAction::New));
+            }
+            Item::Launch(i) => {
+                self.switch(i)?;
+                return self.act(Action::Agents(AgentAction::Launch));
             }
             Item::Save(path) => self.overlay.open(
                 crate::saved::Browser::capture(&self.current().tree, &path)

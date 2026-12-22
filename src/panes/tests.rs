@@ -96,12 +96,12 @@ fn stacked_panes_keep_their_own_tabs_selection_and_close_buttons() {
     assert!(visible(
         &app,
         strips[0].0,
-        Action::Sessions(SessionAction::NewIn(3))
+        Action::Agents(crate::app::AgentAction::LaunchIn(3))
     ));
     assert!(visible(
         &app,
         strips[1].0,
-        Action::Sessions(SessionAction::New)
+        Action::Agents(crate::app::AgentAction::Launch)
     ));
     click(&mut app, Action::Tabs(TabAction::Select(1)));
     key(&mut app, Key::Char(']'));

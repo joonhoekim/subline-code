@@ -154,7 +154,7 @@ impl Layout {
         let p = theme::get();
         let mut label = title.to_owned().fg(p.text);
         if selected {
-            if action == Action::Sessions(SessionAction::New) {
+            if action == Action::Agents(AgentAction::Launch) {
                 paint(f, area, p.mint);
                 label = label.fg(p.base).bold();
             } else {

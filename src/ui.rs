@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, ProjectAction, SessionAction, TabAction, ViewAction, WorktreeAction,
-    command,
+    AgentAction, ChangeAction, Command, ProjectAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -373,8 +373,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     }
     let new = pane
         .filter(|&i| Some(i) != w.active)
-        .map_or(Action::Sessions(SessionAction::New), |i| {
-            Action::Sessions(SessionAction::NewIn(i))
+        .map_or(Action::Agents(AgentAction::Launch), |i| {
+            Action::Agents(AgentAction::LaunchIn(i))
         });
     layout.button(f, cut(a, a.width - button, button), "+", false, new);
     if w.tabs.is_empty() {
@@ -781,7 +781,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     }
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
-    offer(&command::sessions::NEW, "Shell");
+    offer(&command::agents::LAUNCH, "New");
     if let Some(tool) = app.tools.list.first() {
         offer(&command::tools::FIRST, tool.name.as_str());
     }

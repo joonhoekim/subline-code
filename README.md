@@ -64,7 +64,7 @@ Use the wheel over a sidebar, the tab bar, the overview, a pane or the project p
 
 ### Sessions
 
-Click **+** in the tab bar or press `n` to open a shell. The terminal daemon chooses an unused name such as `hopper`, falling back to a number. Older random `shell-` names appear as `Shell 12`, for example.
+Click **+** in the tab bar or press `n` to [open a shell or an agent](#starting-an-agent). The terminal daemon chooses an unused name for a shell, such as `hopper`, falling back to a number. Older random `shell-` names appear as `Shell 12`, for example.
 
 Open **Agents** to switch sessions. A session can label its tab with a status report such as `subline-terminal status busy 'Check tab focus'`. A recognised agent’s terminal title can also supply the label. The pane header keeps the session name alongside the title.
 
@@ -106,6 +106,34 @@ Click **Edit** beside the file name or press `e` to edit the file. The built-in 
 The built-in editor handles regular UTF-8 text files up to 512 KiB. Use an external editor for larger files, very long lines, hard links, mixed line endings or special file metadata. To use Neovim, put `nvim` on one line in `$XDG_CONFIG_HOME/slc/editor` (usually `~/.config/slc/editor`). Arguments are allowed. The file path is passed as a separate argument. Close the editor to return to the workbench.
 
 For one launch, `SLC_EDITOR='nvim -u NONE' slc` overrides the file. Use `SLC_EDITOR=builtin` to select the built-in editor.
+
+### Starting an agent
+
+Click **+** beside the tabs, **New session** in Overview or **New** in the status bar, or press `n`. Choose a shell or a coding agent found on `PATH`, optionally type a first prompt, and click **Start** or press Enter. Alt+Enter adds a line to the prompt. The session opens as a tab of the current pane. The dialog selects the last choice made in the project. Press `N` or choose **New shell** in a context menu to open a shell directly.
+
+The workbench knows Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor Agent, Amp, Aider, Goose, Qwen Code, Crush and Droid. The first prompt is an argument of the program, so nothing is typed into the session. Copilot CLI, Amp, Aider, Goose and Crush take their first prompt after they start. If a program ends within ten seconds, the status line shows its command so that you can run it in a shell and read the error.
+
+To add an agent, change a known one or hide it, create `~/.config/slc/agents.json` (or the same file under `$XDG_CONFIG_HOME`):
+
+```json
+{
+  "agents": [
+    { "id": "claude", "command": ["claude", "--permission-mode", "plan"] },
+    { "id": "aider", "hidden": true },
+    {
+      "id": "review",
+      "name": "Codex review",
+      "command": ["codex", "--profile", "review"],
+      "prompt": "argument",
+      "resume": ["codex", "resume", "{id}"]
+    }
+  ]
+}
+```
+
+An entry with the `id` of a known agent changes only the fields it names. `prompt` is `"argument"`, `{"option": "--name"}` or `"none"`. `resume` is the command that continues a conversation, with `{id}` in place of its ID. A mistake in the file appears in the dialog and leaves the known agents available.
+
+`slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
 
 ### Agents
 

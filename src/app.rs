@@ -1,5 +1,6 @@
 //! The window's state, divided into areas. Each area has a file with its
 //! actions, its commands and what they do.
+pub mod agents;
 mod changes;
 mod commands;
 pub mod files;
@@ -12,6 +13,7 @@ pub mod tools;
 pub mod view;
 pub mod worktrees;
 
+pub use agents::AgentAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
@@ -26,7 +28,7 @@ pub use worktrees::WorktreeAction;
 /// The commands of each area, for menus, buttons and the help page.
 pub mod command {
     pub use super::commands::general;
-    pub use super::{files, projects, sessions, tabs, tools, view, worktrees};
+    pub use super::{agents, files, projects, sessions, tabs, tools, view, worktrees};
 }
 
 use crate::{
@@ -54,6 +56,7 @@ pub enum Action {
     Projects(ProjectAction),
     Worktrees(WorktreeAction),
     Sessions(SessionAction),
+    Agents(AgentAction),
     Files(FileAction),
     Changes(ChangeAction),
     Tabs(TabAction),
@@ -71,6 +74,8 @@ pub enum Action {
     Picker(picker::Command),
     Input(add::Field),
     Existing(bool),
+    /// One of the choices a dialog offers, by position.
+    Choice(usize),
     Submit,
     Cancel,
 }
@@ -82,6 +87,7 @@ impl Action {
         match self {
             Action::Projects(a) => a.keeps_terminal(),
             Action::Sessions(a) => a.keeps_terminal(),
+            Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
@@ -124,7 +130,8 @@ pub struct App {
     pub live: Live,
     pub attached: bool,
     pub pending: Option<(u64, Instant)>,
-    pub starting: Option<Receiver<io::Result<u64>>>,
+    pub launches: agents::Launches,
+    pub starting: Option<Receiver<Result<u64, String>>>,
     pub preview_at: Instant,
     pub diff: Vec<String>,
     pub layout: ui::Layout,
@@ -184,6 +191,7 @@ impl App {
             live: Live::default(),
             attached: false,
             pending: None,
+            launches: Default::default(),
             starting: None,
             preview_at: Instant::now(),
             diff: vec![],
@@ -221,6 +229,7 @@ impl App {
             Action::Projects(a) => a.run(self)?,
             Action::Worktrees(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
+            Action::Agents(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Tabs(a) => a.run(self)?,
@@ -241,6 +250,7 @@ impl App {
             | Action::Picker(_)
             | Action::Input(_)
             | Action::Existing(_)
+            | Action::Choice(_)
             | Action::Submit
             | Action::Cancel => {}
         }

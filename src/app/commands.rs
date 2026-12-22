@@ -186,6 +186,7 @@ pub const ALL: &[&Command] = &[
     &USAGE,
     &view::PAGE_UP,
     &view::PAGE_DOWN,
+    &agents::LAUNCH,
     &sessions::NEW,
     &worktrees::REFRESH,
     &tools::FIRST,
