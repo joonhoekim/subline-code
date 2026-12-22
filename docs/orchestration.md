@@ -151,7 +151,7 @@ The worker runs these commands with its assigned prefix. Replace the URL and sel
 - The lead checks the origin with `slc task preview R1`, then runs `slc task preview R1 --open` or `slc task preview R1 --screenshot lead.png`. Without a flag the command prints the submitted origin. Activation asks the window manager to show the original tab. The page is live and may change. A closed tab, a different origin or a lost owner prevents handoff. There is no automatic navigation or replacement.
 - Accepting or stopping the run ends its private browser and removes the temporary profile on normal shutdown. Save any needed screenshots first. This feature cannot restore a tab after a reboot.
 
-Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the worker for screenshot-only review without a visible window. The [driver](../src/tasks/browser/driver/README.md) uses a private pipe and opens no debugging port.
+Use a local Chrome or Chromium installation with its normal sandbox. Set `SUBLINE_CODE_BROWSER` to an absolute executable path if automatic discovery fails. Set `SUBLINE_CODE_BROWSER_HEADLESS=1` before launching the worker for screenshot-only review without a visible window. The [driver](../src/browser/driver/README.md) uses a private pipe and opens no debugging port.
 
 ## Recovery and review
 

@@ -122,7 +122,7 @@ fn current(db: &Store, worker: &Worker<'_>) -> Result<Run> {
 pub(crate) fn command(
     dir: &Path,
     db: &Store,
-    binding: &super::Binding,
+    binding: &crate::tasks::Binding,
     args: &[String],
 ) -> Result<()> {
     let run = current(db, &binding.worker())?;

@@ -1,8 +1,7 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod bridge;
-pub(crate) mod browser;
 pub(crate) mod preview;
-mod process;
+pub(crate) mod process;
 pub(crate) mod watch;
 use crate::{cli, launch, sessions::clean};
 use anyhow::{Context, Result, bail, ensure};

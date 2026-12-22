@@ -1,10 +1,11 @@
 //! Task commands. The lead's are here and an assigned worker's in `worker`.
 use super::{Command, worker};
 use crate::{
+    browser,
     sessions::clean,
     tasks::{
-        Binding, Options, bootstrap, bridge, browser, card, dependencies, dispatch, id, is_worker,
-        preview, print_card, print_inbox, process_note, state_dir, watch, worktree,
+        Binding, Options, bootstrap, bridge, card, dependencies, dispatch, id, is_worker, preview,
+        print_card, print_inbox, process_note, state_dir, watch, worktree,
     },
 };
 use anyhow::{Context, Result, bail, ensure};

@@ -43,7 +43,7 @@ pub(crate) fn run(db: &Store, run: i64, mut options: Options) -> Result<()> {
         else {
             bail!("no live tab for R{run}")
         };
-        super::browser::review(db, run, instance, Some(&path))
+        crate::browser::review(db, run, instance, Some(&path))
     } else if open {
         open_preview(&item)
     } else {
@@ -67,7 +67,7 @@ fn open_preview(item: &InboxItem) -> Result<()> {
         ..
     } = &item.kind
     {
-        return super::browser::review(&db, item.run, instance, None);
+        return crate::browser::review(&db, item.run, instance, None);
     }
     let opener = if cfg!(target_os = "macos") {
         "open"

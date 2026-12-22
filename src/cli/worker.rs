@@ -1,8 +1,8 @@
 //! Commands of a session bound to an assignment.
 use crate::{
-    launch,
+    browser, launch,
     sessions::clean,
-    tasks::{Binding, Options, bridge, brief, browser, card, dispatch, handoff, id, print_card},
+    tasks::{Binding, Options, bridge, brief, card, dispatch, handoff, id, print_card},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
