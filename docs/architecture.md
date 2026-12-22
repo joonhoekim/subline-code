@@ -123,7 +123,7 @@ An order that follows what agents do would move a row under the pointer. `src/li
 
 A finished session counts as a new result until its terminal was in front in this window or somebody used it. The daemon alone cannot tell, because it keeps the state until input. Plain output is no result, or every running program would leave a mark.
 
-`src/facts.rs` reads one worktree with `git status` and asks which default branches contain its head. Only rows on screen are read, or all when merged ones are left out, a few at a time and seldom where Git is slow. A branch that is still at the commit it was made from is contained in the default branch, too, so its reflog decides whether it had anything to merge.
+`src/facts.rs` reads one worktree with `git status` and asks which default branches contain its head. Only rows on screen are read, or all when merged ones are left out, a few at a time and seldom where Git is slow. While nothing changes in a worktree the time to its next read doubles, up to two minutes on screen in a window nobody uses and fifteen minutes for one out of sight, and a branch at the same commit needs one or two Git commands instead of five. Each read has ten seconds. A folder that does not answer is left alone until it does, so a network disk that hangs stops only its own facts. A branch that is still at the commit it was made from is contained in the default branch, too, so its reflog decides whether it had anything to merge.
 
 Names, notes, the order within a project and the time of the last use live in `worktrees.json` in the state directory, by path. Windows send changes rather than the file, so two of them do not undo each other. A visit counts after five seconds, or walking through the list would change the order by last use.
 

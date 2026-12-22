@@ -23,6 +23,8 @@ use subline_terminal_proto::activity::State;
 
 /// The order changes only when nobody has typed or clicked for so long.
 const QUIET: Duration = Duration::from_secs(2);
+/// Looking at hundreds of worktrees on every pass of the loop adds up.
+const PAUSE: Duration = Duration::from_secs(1);
 /// A pointer that rests for so long was left there, perhaps with another
 /// window in front. Nothing tells when it leaves the window.
 const RESTS: Duration = Duration::from_secs(60);
@@ -120,6 +122,8 @@ pub struct Listing {
     choice: Choice,
     /// Something the user did changes the list at once.
     due: bool,
+    /// When the order was last worked out.
+    made: Option<Instant>,
     /// Where the pointer is.
     pointer: Option<(Position, Instant)>,
     touched: Option<Instant>,
@@ -153,6 +157,11 @@ impl Listing {
         if !matches!(e, Event::Mouse(m) if m.kind == MouseEventKind::Moved) {
             self.touched = Some(Instant::now());
         }
+    }
+
+    /// Whether somebody was at the window just now.
+    pub fn is_watched(&self) -> bool {
+        self.touched.is_some_and(|t| t.elapsed() < RESTS)
     }
 
     pub fn unfilter(&mut self) {
@@ -376,9 +385,11 @@ impl App {
     pub fn poll_listing(&mut self) -> bool {
         let choice = self.choice();
         let asked = self.listing.due || self.listing.choice != choice;
-        if !asked && !self.may_move_rows() {
+        let recent = self.listing.made.is_some_and(|at| at.elapsed() < PAUSE);
+        if !asked && (recent || !self.may_move_rows()) {
             return false;
         }
+        self.listing.made = Some(Instant::now());
         self.listing.due = false;
         self.listing.choice = choice;
         let placed = self.in_order();

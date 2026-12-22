@@ -65,6 +65,7 @@ impl Fixture {
     /// As if the user did nothing for a while, with the pointer elsewhere.
     fn rest(&mut self) -> bool {
         self.app.listing.touched = None;
+        self.app.listing.made = None;
         self.app.listing.pointer = None;
         self.app.poll_listing()
     }
@@ -105,11 +106,14 @@ fn rows_stay_while_the_user_points_or_types_and_move_afterwards() {
     f.agent("beta", State::Waiting);
     // The pointer rests in the list.
     pointer_event(&mut f.app, (3, 4), MouseEventKind::Moved);
+    f.app.listing.touched = None;
+    f.app.listing.made = None;
     assert!(!f.app.poll_listing());
     assert_eq!(f.names(), before);
     // It leaves, but a key was just pressed.
     pointer_event(&mut f.app, (60, 12), MouseEventKind::Moved);
     f.app.listing.touched = Some(Instant::now());
+    f.app.listing.made = None;
     assert!(!f.app.poll_listing());
     f.app.listing.touched = Instant::now().checked_sub(QUIET);
     assert!(f.app.poll_listing());

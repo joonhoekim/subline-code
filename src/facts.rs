@@ -9,18 +9,32 @@ use crate::{
     sessions::clean,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+    thread,
     time::{Duration, Instant},
 };
+use subline_terminal_proto::activity::State;
 
-/// A worktree is read again after this, or later when that takes long.
-const AGAIN: Duration = Duration::from_secs(10);
+/// How soon a worktree is read again, from the first after a change to the
+/// last while nothing changes.
+type Rest = [Duration; 2];
+const fn secs(least: u64, most: u64) -> Rest {
+    [Duration::from_secs(least), Duration::from_secs(most)]
+}
+/// An agent works there.
+const BUSY: Rest = secs(10, 10);
+/// The user is at the window.
+const WATCHED: Rest = secs(10, 30);
+const LEFT_OPEN: Rest = secs(10, 120);
 /// One that is not on screen only decides whether it is listed.
-const SELDOM: Duration = Duration::from_secs(60);
+const SELDOM: Rest = secs(60, 900);
 const BATCH: usize = 6;
+/// A folder on a disk that does not answer must not keep the others waiting.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// Where finished work goes.
 const TARGETS: [&str; 5] = [
     "refs/remotes/origin/HEAD",
@@ -42,15 +56,36 @@ pub struct Facts {
     pub commit: u64,
 }
 
+/// What stays true while a branch is at the same commit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tip {
+    branch: String,
+    head: String,
+    commit: u64,
+    untouched: bool,
+}
+
 struct Entry {
     facts: Option<Facts>,
+    tip: Option<Tip>,
     at: Instant,
     took: Duration,
+    /// How long nothing has to change before it is read again.
+    idle: Duration,
+}
+
+impl Entry {
+    fn due(&self, [least, most]: Rest) -> bool {
+        // A large repository rests for longer than it works.
+        self.at.elapsed() >= self.idle.clamp(least, most).max(self.took * 40)
+    }
 }
 
 #[derive(Default)]
 pub struct Known {
     facts: HashMap<PathBuf, Entry>,
+    /// Reads that have not come back, perhaps from a disk that hangs.
+    stuck: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl Known {
@@ -62,8 +97,10 @@ impl Known {
     pub fn set(&mut self, root: &Path, facts: Facts) {
         let read = Entry {
             facts: Some(facts),
+            tip: None,
             at: Instant::now(),
             took: Duration::ZERO,
+            idle: Duration::ZERO,
         };
         self.facts.insert(root.to_owned(), read);
     }
@@ -92,9 +129,6 @@ fn untouched(root: &Path, branch: &str, head: &str) -> bool {
 }
 
 fn merged(root: &Path, branch: &str, head: &str) -> Option<String> {
-    if untouched(root, branch, head) {
-        return None;
-    }
     let mut args = vec!["for-each-ref", "--format=%(refname)", "--contains", head];
     args.extend(TARGETS);
     let refs = String::from_utf8_lossy(&output(root, &args).ok()?).into_owned();
@@ -108,6 +142,12 @@ fn merged(root: &Path, branch: &str, head: &str) -> Option<String> {
 
 /// Read one worktree. None when Git cannot.
 pub fn read(root: &Path) -> Option<Facts> {
+    read_from(root, None).map(|(facts, _)| facts)
+}
+
+/// `known` is from an earlier read. While the branch is at the same commit,
+/// most of it needs no Git command.
+fn read_from(root: &Path, known: Option<Tip>) -> Option<(Facts, Option<Tip>)> {
     let args = ["status", "--porcelain=v2", "--branch", "-z"];
     let status = output(root, &args).ok()?;
     let mut facts = Facts::default();
@@ -140,98 +180,149 @@ pub fn read(root: &Path) -> Option<Facts> {
         }
     }
     if head.starts_with('(') {
-        return Some(facts);
+        return Some((facts, None));
     }
-    let time = output(root, &["log", "-1", "--format=%ct", &head]);
-    let time = time.ok().and_then(|t| String::from_utf8(t).ok());
-    facts.commit = time.and_then(|t| t.trim().parse().ok()).unwrap_or(0);
-    if !branch.starts_with('(') {
-        facts.merged = merged(root, &branch, &head);
+    let known = known.filter(|tip| tip.branch == branch && tip.head == head);
+    let tip = known.unwrap_or_else(|| {
+        let time = output(root, &["log", "-1", "--format=%ct", &head]);
+        let time = time.ok().and_then(|t| String::from_utf8(t).ok());
+        Tip {
+            commit: time.and_then(|t| t.trim().parse().ok()).unwrap_or(0),
+            // Without a branch nothing can be merged.
+            untouched: branch.starts_with('(') || untouched(root, &branch, &head),
+            branch,
+            head,
+        }
+    });
+    facts.commit = tip.commit;
+    if !tip.untouched {
+        facts.merged = merged(root, &tip.branch, &tip.head);
     }
-    Some(facts)
+    Some((facts, Some(tip)))
 }
 
 impl App {
     /// Whether everything on the branch is where it was to go. A pull request
-    /// also tells of one that was squashed.
+    /// also tells of one that was squashed, unless commits came after it.
     pub fn is_merged(&self, index: usize) -> bool {
-        use subline_forge::change::State::Merged;
         let tree = &self.trees[index].tree;
-        let change = self.forge.pulls.change(&tree.project, &tree.root);
-        change.is_some_and(|c| c.state == Merged)
+        self.forge.pulls.is_done(&tree.project, &tree.root)
             || self
                 .facts
                 .of(&tree.root)
                 .is_some_and(|f| f.merged.is_some())
     }
 
-    /// The worktrees whose facts are shown or decide what is shown, and how
-    /// old those may be.
-    fn wants_facts(&self) -> Vec<(&Path, Duration)> {
+    /// The worktrees whose facts are shown or decide what is shown, those on
+    /// screen first.
+    fn wants_facts(&self) -> Vec<(&Path, Rest)> {
         let hides = self.preferences.choice(&listing::SHOWN) == 1;
-        let details = self.preferences.on(&listing::DETAILS);
-        let mut found: Vec<(&Path, Duration)> = vec![];
-        if details {
-            for (area, action) in &self.layout.targets {
-                if let Action::Worktrees(WorktreeAction::Switch(i)) = action
-                    && self.layout.left.intersects(*area)
-                    && let Some(w) = self.trees.get(*i)
-                    && found.iter().all(|(root, _)| *root != w.tree.root)
-                {
-                    found.push((&w.tree.root, AGAIN));
-                }
-            }
+        let mut seen = HashSet::new();
+        if self.preferences.on(&listing::DETAILS) {
+            let targets = self.layout.targets.iter();
+            let targets = targets.filter(|(area, _)| self.layout.left.intersects(*area));
+            seen.extend(targets.filter_map(|(_, action)| match action {
+                Action::Worktrees(WorktreeAction::Switch(i)) => Some(*i),
+                _ => None,
+            }));
         }
-        if hides {
-            let linked = self.trees.iter().filter(|w| linked(&w.tree));
-            for w in linked {
-                if found.iter().all(|(root, _)| *root != w.tree.root) {
-                    found.push((&w.tree.root, SELDOM));
-                }
-            }
-        }
-        found.retain(|(root, _)| {
-            let mut trees = self.trees.iter();
-            trees.any(|w| w.tree.git && w.tree.root == *root)
+        let watched = self.listing.is_watched();
+        let git = |(_, w): &(usize, &crate::Worktree)| w.tree.git;
+        let trees = || self.trees.iter().enumerate().filter(git);
+        let shown = trees().filter(|(i, _)| seen.contains(i)).map(|(_, w)| {
+            let mut states = w.sessions.iter().map(|s| s.activity.state);
+            let rest = if states.any(|s| s == Some(State::Working)) {
+                BUSY
+            } else if watched {
+                WATCHED
+            } else {
+                LEFT_OPEN
+            };
+            (w.tree.root.as_path(), rest)
         });
-        found
+        let others = trees().filter(|(i, w)| hides && linked(&w.tree) && !seen.contains(i));
+        shown
+            .chain(others.map(|(_, w)| (w.tree.root.as_path(), SELDOM)))
+            .collect()
     }
 }
 
-pub struct FactsJob(Vec<PathBuf>);
+pub struct FactsJob {
+    roots: Vec<(PathBuf, Option<Tip>)>,
+    stuck: Arc<Mutex<HashSet<PathBuf>>>,
+}
+
+type Answer = Option<(Facts, Option<Tip>)>;
+
+/// Read on a thread of its own and wait only so long for it.
+fn patiently(
+    root: &Path,
+    stuck: &Arc<Mutex<HashSet<PathBuf>>>,
+    patience: Duration,
+    read: impl FnOnce(&Path) -> Answer + Send + 'static,
+) -> Answer {
+    let (send, reply) = mpsc::channel();
+    let (path, open) = (root.to_owned(), stuck.clone());
+    stuck.lock().unwrap().insert(root.to_owned());
+    thread::spawn(move || {
+        let facts = read(&path);
+        open.lock().unwrap().remove(&path);
+        let _ = send.send(facts);
+    });
+    reply.recv_timeout(patience).ok().flatten()
+}
 
 impl Job for FactsJob {
-    type Reply = Vec<(PathBuf, Option<Facts>, Duration)>;
+    type Reply = Vec<(PathBuf, Answer, Duration)>;
     const PACE: Pace = Pace::fixed(Duration::from_millis(100));
 
     fn visible(app: &App) -> Option<Self> {
-        // A large repository rests for longer than it works.
-        let due = |(root, old): &(&Path, Duration)| {
-            let entry = app.facts.facts.get(*root);
-            entry.is_none_or(|e| e.at.elapsed() >= (*old).max(e.took * 40))
+        let known = &app.facts;
+        let stuck = known.stuck.lock().unwrap();
+        let due = |(root, rest): &(&Path, Rest)| {
+            let entry = known.facts.get(*root);
+            entry.is_none_or(|e| e.due(*rest)) && !stuck.contains(*root)
         };
         let due = app.wants_facts().into_iter().filter(due).take(BATCH);
-        let roots: Vec<_> = due.map(|(root, _)| root.to_owned()).collect();
-        (!roots.is_empty()).then_some(Self(roots))
+        let tip = |root| known.facts.get(root).and_then(|e| e.tip.clone());
+        let roots: Vec<_> = due.map(|(root, _)| (root.to_owned(), tip(root))).collect();
+        (!roots.is_empty()).then(|| Self {
+            roots,
+            stuck: known.stuck.clone(),
+        })
     }
 
     fn read(self) -> Self::Reply {
-        let one = |root: PathBuf| {
+        let one = |(root, tip): (PathBuf, Option<Tip>)| {
             let start = Instant::now();
-            let facts = read(&root);
+            let read = |root: &Path| read_from(root, tip);
+            let facts = patiently(&root, &self.stuck, PATIENCE, read);
             (root, facts, start.elapsed())
         };
-        self.0.into_iter().map(one).collect()
+        self.roots.into_iter().map(one).collect()
     }
 
     fn apply(reply: Self::Reply, app: &mut App) -> bool {
         let mut changed = false;
-        for (root, facts, took) in reply {
-            changed |= app.facts.of(&root) != facts.as_ref();
-            let at = Instant::now();
-            app.facts.facts.insert(root, Entry { facts, at, took });
+        for (root, read, took) in reply {
+            let (facts, tip) = read.unzip();
+            let old = app.facts.facts.get(&root);
+            let same = old.is_some_and(|e| e.facts == facts);
+            changed |= !same;
+            let idle = match old {
+                Some(old) if same => (old.idle.max(BUSY[0]) * 2).min(SELDOM[1]),
+                _ => Duration::ZERO,
+            };
+            let entry = Entry {
+                facts,
+                tip: tip.flatten(),
+                at: Instant::now(),
+                took,
+                idle,
+            };
+            app.facts.facts.insert(root, entry);
         }
-        let roots = &app.roots;
+        let roots: HashSet<_> = app.roots.iter().collect();
         app.facts.facts.retain(|root, _| roots.contains(root));
         changed
     }
@@ -293,5 +384,75 @@ mod tests {
         let facts = read(&two).unwrap();
         assert_eq!((facts.ahead, facts.behind, facts.changes), (2, 1, 2));
         assert_eq!(read(&base), None);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_is_left_alone_until_it_does() {
+        let stuck = Arc::new(Mutex::new(HashSet::new()));
+        let root = Path::new("/far/away");
+        let (answer, wait) = mpsc::channel::<()>();
+        let hangs = move |_: &Path| {
+            let _ = wait.recv();
+            Some((Facts::default(), None))
+        };
+        assert_eq!(patiently(root, &stuck, Duration::ZERO, hangs), None);
+        assert!(stuck.lock().unwrap().contains(root));
+        answer.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while stuck.lock().unwrap().contains(root) {
+            assert!(Instant::now() < end);
+            thread::yield_now();
+        }
+        let reads = |_: &Path| Some((Facts::default(), None));
+        assert!(patiently(root, &stuck, PATIENCE, reads).is_some());
+    }
+
+    #[test]
+    fn a_worktree_where_nothing_changes_is_read_less_and_less() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut app = App::new(vec![root.clone()]).unwrap();
+        let reply = |changes| {
+            let facts = Facts {
+                changes,
+                ..Facts::default()
+            };
+            vec![(root.clone(), Some((facts, None)), Duration::ZERO)]
+        };
+        let idle = |app: &App| app.facts.facts[&root].idle.as_secs();
+        assert!(FactsJob::apply(reply(0), &mut app));
+        assert_eq!(idle(&app), 0);
+        for expected in [20, 40, 80, 160, 320, 640, 900, 900] {
+            assert!(!FactsJob::apply(reply(0), &mut app));
+            assert_eq!(idle(&app), expected);
+        }
+        let entry = &mut app.facts.facts.get_mut(&root).unwrap();
+        entry.at = Instant::now().checked_sub(LEFT_OPEN[1]).unwrap();
+        assert!(entry.due(BUSY) && entry.due(WATCHED) && entry.due(LEFT_OPEN));
+        assert!(!entry.due(SELDOM));
+        assert!(FactsJob::apply(reply(1), &mut app));
+        assert_eq!(idle(&app), 0);
+    }
+
+    #[test]
+    fn what_an_earlier_read_knew_is_used_only_at_the_same_commit() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let repo = base.join("repo");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        commit(&repo, "one");
+        git(&repo, &["worktree", "add", "-q", "-b", "topic", "../topic"]);
+        let topic = base.join("topic");
+        let (_, tip) = read_from(&topic, None).unwrap();
+        assert!(tip.as_ref().unwrap().untouched);
+        commit(&topic, "two");
+        git(&repo, &["merge", "-q", "topic"]);
+        let (facts, tip) = read_from(&topic, tip).unwrap();
+        assert_eq!(facts.merged.as_deref(), Some("main"));
+        // The base can move without the branch.
+        git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+        let (facts, _) = read_from(&topic, tip).unwrap();
+        assert_eq!(facts.merged, None);
     }
 }

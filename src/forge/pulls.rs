@@ -100,6 +100,12 @@ impl Pulls {
         self.projects.get(project)?.changes.get(root)
     }
 
+    /// Whether a merged pull request had all commits of the worktree.
+    pub fn is_done(&self, project: &Path, root: &Path) -> bool {
+        let project = self.projects.get(project);
+        project.is_some_and(|p| p.done.contains(root))
+    }
+
     pub fn refresh(&mut self) {
         self.projects.values_mut().for_each(Project::hurry);
     }
