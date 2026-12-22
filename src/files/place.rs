@@ -325,6 +325,26 @@ mod tests {
     }
 
     #[test]
+    fn coming_back_to_a_long_file_leaves_reading_it_to_the_background() {
+        let line = "0123456789abcde\n";
+        let count = 2 * PREVIEW_LIMIT / line.len();
+        let (dir, path) = file(&line.repeat(count));
+        let mut files = crate::files::Files::new(dir.path());
+        let first = Preview::load(&path, 0).unwrap();
+        first.load_all();
+        let full = Preview::changed(&path, Some(first.known())).unwrap();
+        full.adopt(&first);
+        full.set_top(count - 9);
+        let version = full.version;
+        files.install_preview(full);
+        files.refresh();
+        let kept = files.preview().unwrap();
+        assert_eq!((kept.version, kept.top()), (version, count - 9));
+        fs::write(&path, line).unwrap();
+        assert!(Preview::changed(&path, Some(kept.known())).is_some());
+    }
+
+    #[test]
     fn a_reload_follows_the_text_on_screen() {
         let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
         let old = lines("a\nb\nc\nd\ne");

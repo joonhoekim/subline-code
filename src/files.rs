@@ -350,7 +350,8 @@ impl Files {
         if let Some(listing) = self.watch().scan() {
             self.install_tree(listing);
         }
-        if let Some(old) = self.preview.take() {
+        // The background reader looks at a long file, and keeps it when it is the same.
+        if let Some(old) = self.preview.take_if(|p| p.limit <= PREVIEW_LIMIT) {
             match Preview::read(&old.path, old.limit) {
                 Ok(preview) => {
                     preview.adopt(&old);
