@@ -131,6 +131,10 @@ All windows attached to a session send input to the same PTY and see the same ou
 
 Inside the focused terminal, applications requesting mouse tracking receive cell-based clicks, releases, motion and wheel events according to their terminal modes. Otherwise the wheel scrolls terminal history. Typing returns to the latest output. You can also scroll another terminal's preview without focusing it. Touch works when the outer terminal converts gestures into mouse reports. Pixel mouse mode, pinch and direct multitouch are unsupported.
 
+### Preparing a worktree
+
+A new worktree has only the files in Git. [Project settings](docs/projects.md) can name ignored files to copy, such as `.env`.
+
 ### CLI usage
 
 The status bar shows the higher percentage used for each CLI, marked **CX** for Codex and **CL** for Claude. The period is five hours (`5h`) or seven days (`7d`). In narrow windows the summary shrinks to fit, down to a single **Usage** button.

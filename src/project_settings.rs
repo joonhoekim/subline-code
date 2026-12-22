@@ -239,6 +239,21 @@ impl Settings {
         self.text("base")
     }
 
+    pub fn copy(&self) -> &[String] {
+        match self.value("copy").0 {
+            Some(Value::List(list)) => list,
+            _ => &[],
+        }
+    }
+
+    /// In bytes.
+    pub fn copy_limit(&self) -> u64 {
+        match self.value("copy_limit_mb").0 {
+            Some(Value::Number(mb)) => mb.saturating_mul(1 << 20),
+            _ => keys::COPY_LIMIT_MB << 20,
+        }
+    }
+
     /// The setup or archive command.
     pub fn script(&self, key: &str) -> Script {
         let (Some(text), source) = (self.text(key), self.value(key).1) else {

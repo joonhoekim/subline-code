@@ -33,10 +33,7 @@ fn the_private_file_wins_key_by_key_and_variable_by_variable() {
     let settings = stores.load(&project);
     assert_eq!(settings.problems, []);
     assert_eq!(settings.base(), Some("main"));
-    assert_eq!(
-        settings.value("copy").0,
-        Some(&Value::List(vec![".env".into()]))
-    );
+    assert_eq!(settings.copy(), [".env"]);
     assert_eq!(
         settings.value("wait_for_setup").0,
         Some(&Value::Switch(false))

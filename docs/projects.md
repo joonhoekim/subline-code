@@ -58,3 +58,9 @@ A `setup` or `archive` command and the variables in `.slc.toml` do nothing until
 - Without a terminal, `--text` must repeat the text exactly. An agent should ask the user first. No flag approves whatever is there.
 
 Your own file needs no approval.
+
+## Creating a worktree
+
+Nothing is created until every question has an answer. Then Git makes the worktree and the files are copied.
+
+**Copying.** Git decides which files match a pattern, and only ignored files count. Other repositories inside the checkout, links that leave it and special files are left out and named. Nothing in the new worktree is replaced. Files keep their permissions and share their blocks where the file system can. More than `copy_limit_mb`, or 50,000 files, asks first. Without a terminal the command needs `--copy-all` or `--no-copy`.

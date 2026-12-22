@@ -133,25 +133,31 @@ fn settings_are_set_listed_and_approved_by_command() {
 }
 
 #[test]
-fn creation_uses_the_base_and_folder_from_the_settings() {
+fn creation_uses_the_settings_and_copies_files() {
     let p = Project::new();
-    p.git(&["-C", "repo", "branch", "release"]);
-    p.git(&["-C", "repo", "rm", "-q", ".gitignore"]);
-    p.git(&[
-        "-C",
-        "repo",
-        "commit",
-        "-q",
-        "--no-gpg-sign",
-        "-m",
-        "second",
-    ]);
-    let shared = "worktrees = \"../trees/{branch}\"\nbase = \"release\"\n";
-    fs::write(p.repo().join(".slc.toml"), shared).unwrap();
-    let path = p.ok(&["worktree", "add", "fix/one", "--repo", "repo"]);
+    fs::write(p.repo().join(".env"), "KEY=1").unwrap();
+    fs::write(
+        p.repo().join(".slc.toml"),
+        "worktrees = \"../trees/{branch}\"\ncopy = [\".env\"]\n",
+    )
+    .unwrap();
+    let add = ["worktree", "add", "fix/one", "--repo", "repo"];
+    let path = p.ok(&add);
     let tree = p.base.join("trees/fix-one");
     assert_eq!(path.trim(), tree.to_str().unwrap());
-    assert!(tree.join(".gitignore").exists());
-    p.ok(&["worktree", "add", "two", "--repo", "repo", "--base", "main"]);
-    assert!(!p.base.join("trees/two/.gitignore").exists());
+    assert_eq!(read(&tree.join(".env")), "KEY=1");
+    p.ok(&[
+        "project",
+        "settings",
+        "set",
+        "copy_limit_mb",
+        "0",
+        "--repo",
+        "repo",
+    ]);
+    let big = ["worktree", "add", "two", "--repo", "repo"];
+    assert!(p.refused(&big).contains("--copy-all or --no-copy"));
+    assert!(!p.base.join("trees/two").exists());
+    p.ok(&[&big[..], &["--no-copy"]].concat());
+    assert!(!p.base.join("trees/two/.env").exists());
 }

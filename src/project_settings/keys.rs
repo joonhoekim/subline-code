@@ -40,6 +40,7 @@ pub struct Key {
 }
 
 pub const WORKTREES: &str = "../{project}-{branch}";
+pub const COPY_LIMIT_MB: u64 = 1024;
 
 pub const KEYS: &[Key] = &[
     Key {

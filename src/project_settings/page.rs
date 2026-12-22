@@ -445,7 +445,7 @@ mod tests {
         app.handle(Event::Paste(".env, a b".into())).unwrap();
         key(&mut app, Key::Enter);
         settle(&mut app);
-        assert_eq!(page(&app).row().unwrap().value, ".env, a b");
+        assert_eq!(stores.load(&repo).copy(), [".env", "a b"]);
         go(&mut app, "wait_for_setup");
         key(&mut app, Key::Enter);
         settle(&mut app);
@@ -491,8 +491,7 @@ mod tests {
         fs::write(&path, "base = 3\ncopy_limit_mb = 5\n").unwrap();
         settle(&mut app);
         assert!(page(&app).problem().unwrap().to_string().contains(":1"));
-        let settings = stores.load(&repo);
-        assert_eq!(settings.value("copy_limit_mb").0, Some(&Value::Number(5)));
+        assert_eq!(stores.load(&repo).copy_limit(), 5 << 20);
         for (w, h) in [(44, 10), (60, 14)] {
             draw(&mut app, w, h);
             go(&mut app, "");

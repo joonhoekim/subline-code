@@ -1,7 +1,8 @@
-//! Create a worktree with the same rules as the form in the window.
+//! Create a worktree with the same rules as the window.
+mod add;
+
 use super::Command;
-use crate::{add, project_settings::Stores, sessions::clean};
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Error, Result, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
@@ -9,70 +10,38 @@ pub(super) const COMMAND: Command = Command {
     notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
 resolve inside the source checkout. With no --path the project's worktrees
 setting names the folder, by default PROJECT-BRANCH beside the main checkout.
-Success prints its path.",
-    own_help: false,
+Success prints its path. See worktree add --help.",
+    own_help: true,
     claims: |args| args[0] == "worktree",
     run,
 };
 
 fn run(args: &[OsString]) -> Result<()> {
-    let request = parse(&args[1..])?;
-    for problem in request.stores.load(&request.source.project).problems {
-        eprintln!("slc: {}", clean(&problem.to_string()));
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", add::HELP);
+        return Ok(());
     }
-    let path = request
-        .run()
-        .map_err(|e| anyhow!(clean(&e.replace('\n', " "))))?;
-    println!("{}", path.display());
-    Ok(())
+    match args.get(1) {
+        Some(op) if op == "add" => add::run(&args[2..]),
+        _ => Err(super::invalid()),
+    }
 }
 
-fn parse(args: &[OsString]) -> Result<add::Request> {
-    let fail = super::invalid;
-    let [op, name, rest @ ..] = args else {
-        return Err(fail());
-    };
-    if op != "add" {
-        return Err(fail());
-    }
-    let mut repo = Path::new(".");
-    let mut base = None;
-    let mut target = None;
-    let mut existing = false;
-    let mut options = rest.iter();
-    while let Some(arg) = options.next() {
-        match arg.to_str() {
-            Some("--repo") => repo = Path::new(options.next().ok_or_else(fail)?),
-            Some("--existing") if base.is_none() => existing = true,
-            Some("--base") if !existing && base.is_none() => {
-                base = Some(
-                    options
-                        .next()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(fail)?,
-                )
-            }
-            Some("--path") if target.is_none() => {
-                target = Some(
-                    options
-                        .next()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(fail)?,
-                )
-            }
-            _ => return Err(fail()),
-        }
-    }
-    let (i, trees) = super::discover(repo)?;
+/// The value after an option.
+fn value<'a>(name: &str, args: &mut std::slice::Iter<'a, OsString>) -> Result<&'a str> {
+    let value = args.next().and_then(|s| s.to_str());
+    value
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::msg(format!("{name} needs a value")))
+}
+
+/// An error text from Git or a file, on one line.
+fn one_line(error: impl AsRef<str>) -> Error {
+    Error::msg(crate::sessions::clean(&error.as_ref().replace('\n', " ")))
+}
+
+fn checkout(folder: &Path) -> Result<crate::projects::Tree> {
+    let (i, mut trees) = super::discover(folder)?;
     ensure!(trees[i].git, "A Git checkout is required");
-    Ok(add::Request {
-        stores: Stores::user(),
-        source: trees[i].clone(),
-        branch: name.to_str().ok_or_else(fail)?.into(),
-        base: base.unwrap_or_default().into(),
-        existing,
-        path: target.unwrap_or_default().into(),
-    })
+    Ok(trees.swap_remove(i))
 }

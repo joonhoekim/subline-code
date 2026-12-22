@@ -112,7 +112,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     } else if form.busy() {
         layout
             .indicators
-            .progress(message, "Creating worktree…", palette.blue)
+            .progress(message, &form.status, palette.blue)
     } else if let Some(problem) = form.settings.as_ref().and_then(|s| s.problems.first()) {
         clean(&problem.short()).fg(palette.gold).into()
     } else if request.existing && request.path.is_empty() {
@@ -156,5 +156,8 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
             true,
             Action::Submit,
         );
+    } else if form.copying() {
+        let area = cut(footer, footer.width - 20, 20);
+        layout.shortcut(f, area, "Esc", "Stop copying", false, Action::Cancel);
     }
 }

@@ -4,7 +4,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn git(root: &Path) -> Command {
+/// Git in a checkout, without a prompt and without the caller's own overrides.
+pub(crate) fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     // Ignore inherited repository, index and command-line config overrides.
     for (key, _) in std::env::vars_os() {
