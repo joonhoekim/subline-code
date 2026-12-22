@@ -57,7 +57,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/service.rs`, `src/notify.rs` | Commands that the user's service manager runs, and messages to the user through the terminal's `push` |
 | `src/telegram.rs`, `src/telegram/`, `crates/connectors/` | The user's way in from a phone. The crate speaks a service's interface through `curl`. |
-| `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
+| `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests, and the changes a user sends to them. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
 
 The desktop compositor is optional. A standalone terminal can run `slc`. The graphical integration starts `slc --window` for each local window and remembers its host session by ID. A second set of pane controls made it unclear which layout a click would change. The host hides its own list and splits until the user returns to the terminal.
@@ -211,6 +211,16 @@ A handoff passes a text and never a record. The formats of the agents hold signa
 One GraphQL request covers all branches of a project. Each project has its own next time in `forge::pulls`, because the reader's shared pace would ask about a quiet project as often as about one with running checks. The last answer is also in the state directory, so a new window has marks at once. Other windows look for a new answer ten seconds after the window that asked, and ask themselves only when there is none. A request limit stops all projects on that host until it ends.
 
 A branch name alone does not identify a pull request. Another fork can use the same name, and a name can be used again after a merge. A pull request belongs to a worktree when its source is one of the remotes or the fork that this branch follows. A merged or closed one also needs to contain the worktree's commit. When its own commit is not in the checkout, the worktree's has to be older than its last change. A stored link comes before both.
+
+The page of one pull request is a request of its own, because threads, steps and what a merge needs are too much to ask for every branch. Logs and diffs have a second reader, so a slow one does not hold the page back. A diff of the service has the same `Scope` as a local one, with the pull request as its set. Git skips it and `forge::requests` reads it again when the newest commit changes.
+
+`forge::act` is the only place that changes something on a service. One change is one run of `gh` or `glab`, with the body on standard input. Only an answer of the service, or a connection that never came about, counts as a refusal. After anything else the change may have happened, so it reads the pull request and looks for it. It does not send again, since a second comment or merge cannot be taken back. A merge names the commit the user saw, and the service refuses another one. The services do not compare the base branch, so it is read once more right before the merge.
+
+A text is saved in the private state folder before it is sent and marked as sent. The mark goes with a refusal, and the text with a success. After a window or a connection ended in between, the next dialog says that the text may have arrived.
+
+An action on the page names a thread or a job by a hash of its identity. A position would point to the next one when an answer arrives between drawing and the click. Whether a change is allowed comes from the service with the page. What it does not allow has no button. When an answer changes the page, the first row on screen that is still there keeps its place.
+
+Squashed commits are on no branch, so the look before a removal would only call them lost. It merges the branch into the main branch in memory, with a temporary folder for the objects. If the result is the main branch as it is, that branch has their changes. The commits stay in the list, because the fact is only as new as the last fetch.
 
 A branch from a fork gets another local name when a remote has a branch of that name or when it starts with the name of a remote. A local `origin/main` would otherwise stand for the real one in every later Git command.
 
