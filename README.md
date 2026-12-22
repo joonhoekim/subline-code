@@ -281,7 +281,7 @@ Sessions that you closed are not offered. slc has to be running to see that, so 
 
 #### Reading a conversation
 
-For Claude Code and Codex, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
+For Claude Code, Codex, Gemini CLI and OpenCode, a past conversation opens as its turns: your messages, the answers, tool calls with their results, thinking, edits as diffs, errors, and after each turn the model and its tokens where the record has them. To read the conversation of a live session, open its tab and press `m`, or choose **Read conversation** in the context menu of the list. Other agents show only metadata.
 
 - Answers look like Markdown files do. The web addresses of their links follow below the text.
 - Tool calls and thinking are folded. Click one to unfold it, or press `z` for all of them.
@@ -289,7 +289,7 @@ For Claude Code and Codex, a past conversation opens as its turns: your messages
 - **Find** or `Ctrl+F` searches the whole record. Enter or **↑** looks upwards, and the down arrow or **↓** looks downwards. Esc stops a search and closes the line.
 - At the end the view follows new messages. After scrolling up it stays where it is, and **↓ Latest** goes to the end.
 
-slc reads the file from its end and loads earlier parts as you scroll, so large records open quickly. It keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
+slc reads the file of Claude Code or Codex from its end and loads earlier parts as you scroll, so large records open quickly. Gemini CLI and OpenCode change what they wrote before, so their conversations are read whole, up to 64 MB, and OpenCode's from its database without writing to it. slc keeps no copy and sends nothing. Records of a kind it does not know are skipped and counted in the last row.
 
 An open terminal tab stays in its worktree in this window, including after `cd` into another checkout or outside the workspace. Closing the tab releases that association. Sessions without a tab belong to the most specific worktree matching their reported directory or working directory. Unmatched children inherit their parent's worktree. Past conversations use their own reported directory when available. The hosting session is hidden.
 

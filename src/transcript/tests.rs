@@ -71,7 +71,8 @@ fn a_tool_call_gets_its_result_and_its_edit() {
         ("Edit", "/x/a.rs", false)
     );
     assert_eq!(text.as_deref(), Some("done"));
-    assert_eq!(&**diff, "@@ -1,1 +1,1 @@\n-old\n+new\n");
+    let patch = "diff --git a/file b/file\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+    assert_eq!(&**diff, patch);
     assert_eq!(all.len(), 3);
     // Its call can be in a part that is not loaded.
     let alone = bodies(Kind::Claude, &[result]);

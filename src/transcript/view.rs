@@ -174,6 +174,7 @@ impl View {
                     self.following = true;
                 }
             }
+            Change::Refresh => self.lines = loaded.lines,
             Change::Before => {
                 self.lines.splice(0..0, loaded.lines);
             }

@@ -15,7 +15,7 @@ pub const STEP: u64 = 512 * 1024;
 const LINE_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Id(u64, u64);
+pub struct Id(pub u64, pub u64);
 
 /// One line that has something to show or that could not be read.
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +236,10 @@ pub fn has(line: &[u8], query: &str, format: &dyn Format) -> bool {
     let Some(Some(events)) = decode(line, format) else {
         return false;
     };
+    shows(&events, query)
+}
+
+pub fn shows(events: &[Event], query: &str) -> bool {
     let holds = |s: &str| s.len() <= 2 * TEXT_LIMIT && s.to_lowercase().contains(query);
     events.iter().any(|event| match event {
         Event::User(s) | Event::Answer(s) | Event::Thinking(s) => holds(s),
@@ -247,6 +251,7 @@ pub fn has(line: &[u8], query: &str, format: &dyn Format) -> bool {
             ..
         } => holds(name) || holds(summary) || holds(input) || holds(diff),
         Event::Result { text, diff, .. } => holds(text) || holds(diff),
+        Event::Edit { diff, .. } => holds(diff),
         Event::Note(s) | Event::Error(s) => holds(s),
         Event::Usage { .. } => false,
     })
@@ -262,5 +267,9 @@ pub fn starts_turn(line: &[u8], format: &dyn Format) -> bool {
     (holds(line, b"user") || holds(line, b"queued_command"))
         && decode(line, format)
             .flatten()
-            .is_some_and(|events| events.iter().any(|e| matches!(e, Event::User(_))))
+            .is_some_and(|events| asks(&events))
+}
+
+pub fn asks(events: &[Event]) -> bool {
+    events.iter().any(|e| matches!(e, Event::User(_)))
 }

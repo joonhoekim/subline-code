@@ -1287,6 +1287,7 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "ratatui-textarea",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

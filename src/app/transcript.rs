@@ -183,9 +183,6 @@ impl Session {
 impl crate::workspace::Record {
     /// The file and its format, when slc can show it.
     pub fn readable(&self) -> Option<(PathBuf, Kind)> {
-        let path = self.transcript.as_deref()?;
-        let kind = Kind::of(self.resume.as_deref(), Some(path))?;
-        let path = PathBuf::from(path);
-        path.is_absolute().then_some((path, kind))
+        Kind::of(self.resume.as_deref(), self.transcript.as_deref())
     }
 }

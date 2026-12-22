@@ -125,6 +125,22 @@ pub fn build(lines: &[Line]) -> Vec<Entry> {
                         diff: diff.clone(),
                     }
                 }
+                Event::Edit { id, diff: made } => {
+                    if let Some(entry) = calls.get(id.as_str()).and_then(|&i| all.get_mut(i))
+                        && let Body::Tool { diff, .. } = &mut entry.body
+                    {
+                        *diff = made.clone();
+                        continue;
+                    }
+                    Body::Tool {
+                        name: "Edit".into(),
+                        summary: super::edits::names(made),
+                        input: "".into(),
+                        result: Some("".into()),
+                        failed: false,
+                        diff: made.clone(),
+                    }
+                }
                 Event::Result {
                     id,
                     text,

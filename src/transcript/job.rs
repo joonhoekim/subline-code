@@ -3,6 +3,7 @@ use super::{
     Kind,
     reader::{self, Id, Line, Record},
     view::View,
+    whole,
 };
 use crate::{
     App, Page,
@@ -60,6 +61,8 @@ pub struct Request {
 pub enum Change {
     None,
     Replace,
+    /// The same record with other contents. The position stays.
+    Refresh,
     Before,
     After,
 }
@@ -85,7 +88,12 @@ pub struct Reply {
 impl Request {
     pub fn read(self) -> Reply {
         Reply {
-            result: self.load().map_err(|e| e.to_string()),
+            result: if self.kind.whole() {
+                whole::load(&self)
+            } else {
+                self.load()
+            }
+            .map_err(|e| e.to_string()),
             path: self.path,
             serial: self.serial,
             have: self.have,

@@ -1,5 +1,7 @@
 //! The records of Codex, `sessions/YEAR/MONTH/DAY/rollout-TIME-ID.jsonl`.
-use super::{Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, parts, summary, text};
+use super::{
+    Decoded, Event, Format, TEXT_LIMIT, TOOL_LIMIT, arguments, cut, edits, parts, summary, text,
+};
 use serde_json::Value;
 
 pub struct Codex;
@@ -29,7 +31,14 @@ impl Format for Codex {
                 wrote: 0,
             }),
             "compacted" => Some(Event::Note("Earlier messages were summarised".into())),
-            "session_meta" | "world_state" | "inter_agent_communication_metadata" => None,
+            "session_meta"
+            | "world_state"
+            | "inter_agent_communication"
+            | "inter_agent_communication_metadata"
+            | "token_usage_record"
+            | "retained_context"
+            | "security_risk_score"
+            | "dynamic_tools_updated" => None,
             _ => return Decoded::Unknown,
         };
         event.map_or(Decoded::Hidden, |e| Decoded::Events(vec![e]))
@@ -92,7 +101,7 @@ fn item(payload: &Value) -> Decoded {
                     cut(input, TOOL_LIMIT)
                 },
                 diff: if patch {
-                    cut(input, TOOL_LIMIT)
+                    edits::proposed(input)
                 } else {
                     "".into()
                 },
@@ -154,6 +163,11 @@ fn event(payload: &Value) -> Decoded {
         "error" => Some(Event::Error(
             text(&payload["message"]).chars().take(2000).collect(),
         )),
+        // The patch that was applied, with the numbers of its lines.
+        "patch_apply_end" if payload["success"] != false => Some(Event::Edit {
+            id: text(&payload["call_id"]).into(),
+            diff: edits::applied(&payload["changes"]),
+        }),
         // Some records hold finished items in place of messages. A message
         // found in both is shown once.
         "item_completed" => {
@@ -162,6 +176,12 @@ fn event(payload: &Value) -> Decoded {
             match text(&item["type"]) {
                 "UserMessage" => message("user", &words),
                 "AgentMessage" => message("assistant", &words),
+                "FileChange" if item["status"] != "failed" && item["status"] != "declined" => {
+                    Some(Event::Edit {
+                        id: text(&item["id"]).into(),
+                        diff: edits::applied(&item["changes"]),
+                    })
+                }
                 _ => None,
             }
         }
