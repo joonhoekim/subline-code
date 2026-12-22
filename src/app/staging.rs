@@ -12,7 +12,7 @@ use crate::{
     overlay::Flow,
     widgets::Confirm,
 };
-use std::{path::Path, thread};
+use std::{path::Path, thread, time::SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StagingAction {
@@ -383,16 +383,19 @@ impl App {
             return Ok(());
         }
         let trash = self.staging.trash.is_some();
+        // A section can have thousands of files.
+        let status: HashMap<_, _> = (w.changes.items.iter())
+            .map(|c| (&c.key, c.status.as_str()))
+            .collect();
         let restores = |path: &Path| {
-            let mut items = w.changes.items.iter();
-            items.any(|c| c.key.kind == Kind::Staged && c.key.path == path)
+            let (path, kind) = (path.to_owned(), Kind::Staged);
+            status.contains_key(&changes::Key { path, kind })
         };
         let mut lost = false;
         let items = keys
             .iter()
             .map(|key| {
-                let mut items = w.changes.items.iter();
-                let status = items.find(|c| c.key == *key).map_or("", |c| &c.status);
+                let status = status.get(key).copied().unwrap_or_default();
                 let name = key.path.to_string_lossy();
                 lost |= status != "D";
                 let what = match status {
@@ -405,7 +408,7 @@ impl App {
             })
             .collect();
         let mut request = Request::new(verb, w.changes.split(&folder, keys));
-        request.permanent = !trash;
+        request.permanent = (!trash).then(SystemTime::now);
         let count = files(request.count());
         self.overlay.open(Confirm {
             title: format!("Discard changes in {count}?"),
@@ -458,7 +461,7 @@ impl App {
                 }
             }
             Problem::Trash { mut left, .. } => {
-                left.permanent = true;
+                left.permanent = Some(SystemTime::now());
                 Confirm {
                     title: "Delete without the trash?".into(),
                     note: "Their contents are lost for good.".into(),

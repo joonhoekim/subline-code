@@ -11,9 +11,10 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     io::{ErrorKind, Read},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
+    time::{Duration, SystemTime},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,8 +30,9 @@ pub struct Request {
     pub parts: Vec<(Repo, Vec<Key>)>,
     /// The user answered the question this request led to.
     pub sure: bool,
-    /// Discard without the trash, after the user agreed to that.
-    pub permanent: bool,
+    /// When the user was asked to discard without the trash. A file that
+    /// changed after that stays, because its contents would be lost unseen.
+    pub permanent: Option<SystemTime>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -226,6 +228,14 @@ fn reachable(root: &Path, path: &Path) -> bool {
     true
 }
 
+/// The change time also moves when a program restores an old modified time.
+fn changed_since(path: &Path, asked: SystemTime) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| {
+        let time = Duration::new(meta.ctime().max(0) as u64, meta.ctime_nsec() as u32);
+        SystemTime::UNIX_EPOCH + time > asked
+    })
+}
+
 fn exists(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
@@ -245,7 +255,7 @@ impl Request {
             verb,
             parts,
             sure: false,
-            permanent: false,
+            permanent: None,
         }
     }
 
@@ -287,7 +297,7 @@ impl Request {
                     unstage(&root, prefix, keys)?;
                 }
                 Verb::Discard => {
-                    let trash = trash.filter(|_| !self.permanent);
+                    let trash = trash.filter(|_| self.permanent.is_none());
                     if let Some((reason, left)) =
                         discard(&root, prefix, keys, trash, self.permanent, &mut notes)?
                     {
@@ -317,7 +327,7 @@ fn own_repository(path: &Path) -> bool {
 
 fn stage(root: &Path, prefix: &[u8], keys: &[Key], notes: &mut Vec<String>) -> Result<(), Failure> {
     let found = entries(root, prefix, keys)?;
-    let mut paths = vec![];
+    let (mut paths, mut hidden) = (vec![], vec![]);
     for key in keys {
         let path = key.path.as_path();
         let Some((path, entry)) = found.get_key_value(path) else {
@@ -330,9 +340,19 @@ fn stage(root: &Path, prefix: &[u8], keys: &[Key], notes: &mut Vec<String>) -> R
             && entry.worktree == b'M'
         {
             notes.push(format!("Commit the changes inside {name} first"));
+        } else if entry.index == CONFLICT && key.kind != Kind::Conflicts {
+            // Staging would resolve it without looking for markers.
+            notes.push(format!("{name} is in conflict now"));
+        } else if entry.worktree == b'D' && !reachable(root, path) {
+            hidden.push(path.as_path());
         } else if entry.worktree != b'.' {
             paths.push(path.as_path());
         }
+    }
+    if !hidden.is_empty() {
+        // Git refuses to look below a link that took the place of a folder.
+        let args = ["update-index", "--force-remove", "-z", "--stdin"];
+        repo::update(root, &args, &list(&hidden))?;
     }
     if paths.is_empty() {
         return Ok(());
@@ -348,9 +368,23 @@ fn stage(root: &Path, prefix: &[u8], keys: &[Key], notes: &mut Vec<String>) -> R
     repo::update(root, &args, &list(&paths))
 }
 
+/// A commit made meanwhile would turn the old versions into staged reversals,
+/// so go back to the new HEAD then.
 fn unstage(root: &Path, prefix: &[u8], keys: &[Key]) -> Result<(), Failure> {
+    let mut head = repo::head_or_empty(root)?;
+    for _ in 0..5 {
+        unstage_to(root, prefix, keys, &head)?;
+        let now = repo::head_or_empty(root)?;
+        if now == head {
+            break;
+        }
+        head = now;
+    }
+    Ok(())
+}
+
+fn unstage_to(root: &Path, prefix: &[u8], keys: &[Key], tree: &str) -> Result<(), Failure> {
     let wanted: HashSet<_> = keys.iter().map(|k| k.path.as_path()).collect();
-    let tree = repo::head_or_empty(root)?;
     let args = [
         "diff-index",
         "--cached",
@@ -358,7 +392,7 @@ fn unstage(root: &Path, prefix: &[u8], keys: &[Key]) -> Result<(), Failure> {
         "-z",
         "--no-renames",
         "--ignore-submodules=none",
-        &tree,
+        tree,
         "--",
     ];
     let bytes = repo::read(root, &args)?;
@@ -398,7 +432,7 @@ fn discard(
     prefix: &[u8],
     keys: &[Key],
     trash: Option<&Trash>,
-    permanent: bool,
+    permanent: Option<SystemTime>,
     notes: &mut Vec<String>,
 ) -> Result<Option<(String, Vec<Key>)>, Problem> {
     let found = entries(root, prefix, keys)?;
@@ -414,6 +448,8 @@ fn discard(
             notes.push(format!("{name} is a submodule. Discard inside it"));
         } else if entry.index == CONFLICT || entry.worktree == b'.' {
             notes.push(format!("{name} changed meanwhile"));
+        } else if permanent.is_some_and(|asked| changed_since(&root.join(path), asked)) {
+            notes.push(format!("{name} changed after the question, so it stays"));
         } else if !reachable(root, path)
             || root.join(path).symlink_metadata().is_ok_and(|m| m.is_dir())
         {
@@ -448,14 +484,14 @@ fn discard(
                 .copied()
                 .filter(|p| tracked.contains(p) && !left.contains(p))
                 .collect();
-            check_out(root, &back).map_err(|e| {
+            check_out(root, &back, false).map_err(|e| {
                 Problem::Other(format!("{e}. The previous contents are in the trash"))
             })?;
         }
         let present: HashSet<_> = gone.iter().copied().collect();
         let missing: Vec<_> = tracked.difference(&present).copied().collect();
-        check_out(root, &missing)?;
-    } else if permanent {
+        check_out(root, &missing, false)?;
+    } else if permanent.is_some() {
         for path in &remove {
             match fs::remove_file(root.join(path)) {
                 Err(e) if e.kind() != ErrorKind::NotFound => {
@@ -464,7 +500,7 @@ fn discard(
                 _ => {}
             }
         }
-        check_out(root, &restore)?;
+        check_out(root, &restore, true)?;
     } else {
         reason = "No program for the trash found".into();
         left.extend(gone);
@@ -495,12 +531,16 @@ fn discard(
     Ok(Some((reason, left.collect())))
 }
 
-/// Write the index's version. This needs no lock on the index.
-fn check_out(root: &Path, paths: &[&Path]) -> Result<(), String> {
+/// Write the index's version. This needs no lock on the index. Without
+/// `replace`, a file another program wrote there meanwhile stays.
+fn check_out(root: &Path, paths: &[&Path], replace: bool) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
-    let args = ["checkout-index", "--force", "-z", "--stdin"];
+    let mut args = vec!["checkout-index", "-z", "--stdin"];
+    if replace {
+        args.push("--force");
+    }
     repo::update(root, &args, &list(paths)).map_err(|e| match e {
         Failure::Busy(text) | Failure::Other(text) => text,
     })

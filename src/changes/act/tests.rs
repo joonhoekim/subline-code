@@ -200,7 +200,13 @@ fn a_file_the_trash_refuses_stays_until_the_user_agrees_to_lose_it() {
     assert_eq!(fs::read(f.root.join("stuck")).unwrap(), b"edited");
     assert_eq!(f.state(), ["Changes ?? stuck-new", "Changes M stuck"]);
     assert!(matches!(left.run(None), Err(Problem::Trash { .. })));
-    left.permanent = true;
+    // An agent goes on with one of them while the question is open.
+    left.permanent = Some(SystemTime::now() - Duration::from_secs(3600));
+    let notes = left.run(None).unwrap();
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].contains("changed after the question"), "{notes:?}");
+    assert_eq!(fs::read(f.root.join("stuck")).unwrap(), b"edited");
+    left.permanent = Some(SystemTime::now() + Duration::from_secs(1));
     left.run(None).unwrap();
     assert!(f.state().is_empty());
     assert_eq!(fs::read(f.root.join("stuck")).unwrap(), b"base");
@@ -312,4 +318,57 @@ fn an_entry_that_is_gone_is_skipped_and_another_checkout_is_refused() {
     fs::rename(f.root.join("two"), f.root.join("one")).unwrap();
     let refused = request.run(None);
     assert_eq!(refused, Err(Problem::Other("Git checkout changed".into())));
+}
+
+#[test]
+fn a_folder_that_became_a_link_is_staged_with_the_rest_of_its_section() {
+    let f = fixture();
+    f.write("dir/file", "text");
+    f.write("other", "text");
+    f.commit();
+    fs::remove_dir_all(f.root.join("dir")).unwrap();
+    symlink(&f.bin, f.root.join("dir")).unwrap();
+    f.write("other", "edited");
+    let keys: [(&[u8], Kind); 3] = [(b"dir/file", NEW), (b"dir", NEW), (b"other", NEW)];
+    assert_eq!(f.run(Verb::Stage, &keys), Ok(vec![]));
+    assert_eq!(
+        f.state(),
+        ["Staged A dir", "Staged D dir/file", "Staged M other"]
+    );
+}
+
+#[test]
+fn a_file_that_came_into_conflict_since_the_list_was_read_is_not_resolved() {
+    let f = fixture();
+    f.write("file", "base\n");
+    f.commit();
+    git(&f.root, &["checkout", "-q", "-b", "side"]);
+    f.write("file", "side\n");
+    f.commit();
+    git(&f.root, &["checkout", "-q", "main"]);
+    f.write("file", "main\n");
+    let request = f.request(Verb::Stage, &[(b"file", NEW)]);
+    f.commit();
+    let merge = repo::command(&f.root).args(["merge", "side"]).output();
+    assert!(!merge.unwrap().status.success());
+    assert_eq!(request.run(None).unwrap(), ["file is in conflict now"]);
+    assert_eq!(f.state(), ["Conflicts UU file"]);
+}
+
+#[test]
+fn a_file_written_while_the_old_one_goes_to_the_trash_is_kept() {
+    let mut f = fixture();
+    f.write("file", "base");
+    f.commit();
+    f.write("file", "edited");
+    // An agent writes the file again before Git brings back the old one.
+    let program = f.bin.with_file_name("racing");
+    let script = "#!/bin/sh\nmv -- \"$1\" \"$(dirname \"$0\")/bin/\"; echo agent > \"$1\"\n";
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    f.trash.program = program;
+    let result = f.run(Verb::Discard, &[(b"file", NEW)]);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(fs::read(f.root.join("file")).unwrap(), b"agent\n");
+    assert_eq!(fs::read(f.bin.join("file")).unwrap(), b"edited");
 }
