@@ -66,7 +66,37 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// Files left out of a copy that are named one by one.
+pub(crate) const MOST_NOTES: usize = 20;
+
+/// What a report says about the files a copy left out. A package folder can
+/// have thousands of links.
+pub fn notes(left: Vec<String>) -> Vec<String> {
+    let hidden = left.len().saturating_sub(MOST_NOTES);
+    let shown = left.into_iter().take(MOST_NOTES);
+    let mut notes: Vec<_> = shown.map(|n| format!("Not copied: {n}")).collect();
+    if hidden > 0 {
+        notes.push(format!("Not copied: {hidden} more"));
+    }
+    notes
+}
+
 impl Plan {
+    pub fn from(&self) -> &Path {
+        &self.from
+    }
+
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
+    /// `1 ignored file, 12 B`
+    pub fn summary(&self) -> String {
+        let count = self.files.len();
+        let s = if count == 1 { "" } else { "s" };
+        format!("{count} ignored file{s}, {}", size(self.bytes))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }

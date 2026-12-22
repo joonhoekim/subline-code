@@ -17,6 +17,7 @@ These limits hold for every feature. A feature's own document says how it behave
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
 - From a paired chat, only an agent in a project the user allowed on the computer can be started.
 - A repository can propose a setup command and quick commands in its settings file. The user approves the exact text once for each project, and again when the text changes.
+- Ignored files of a project, such as `.env`, are copied into a worktree of a fork's pull request only after the user saw their names and agreed.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
 - Only the user's own action on the branch tab pushes, and a force push names the commits it removes. Fetching by itself is a setting that is off, and changes no branch or file.

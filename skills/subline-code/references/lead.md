@@ -30,8 +30,9 @@ key. A run still marked `starting` may register later.
 ## Issues and pull requests
 
 `slc worktree add --from 12` creates a worktree for an issue or a pull request
-and prints its path. For a pull request from a fork the setup command is left
-out. Run `slc worktree setup` there only when the user agrees.
+and prints its path. For a pull request from a fork the setup command and
+ignored files such as `.env` are left out. Run `slc worktree setup` there only
+when the user agrees, and with `--copy` only when they agree to the files too.
 `slc issue show 12` prints the issue.
 
 After a push, run `slc pr watch --until checks --timeout 1800` in the background.
