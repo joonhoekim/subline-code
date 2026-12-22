@@ -97,6 +97,8 @@ fn a_skill_from_another_version_is_named_and_replaced_on_request() {
     let (_, all) = doctor(root);
     let mut checks = all["checks"].as_array().unwrap().iter();
     assert!(checks.any(|c| c["command"] == "slc skill update"));
-    ok(root, &["skill", "update"]);
+    let told = slc(root, &["skill", "update"]);
+    let told = String::from_utf8(told.stderr).unwrap();
+    assert!(told.contains("SKILL.md.before-subline-code"), "{told}");
     assert_eq!(fs::read_to_string(&main).unwrap(), ours);
 }

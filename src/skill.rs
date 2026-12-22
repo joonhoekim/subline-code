@@ -2,6 +2,7 @@
 //! each version has its own. Copies are written into the folders that agents
 //! read, and compared with the one here.
 use crate::state_file::Directory;
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, Write},
@@ -19,6 +20,12 @@ macro_rules! files {
 /// Every file of the skill, the main one first.
 pub const FILES: [(&str, &str); 3] =
     files!["SKILL.md", "references/browser.md", "references/lead.md"];
+
+/// The digest of each file as it was installed. A file with another one has
+/// been edited.
+const INSTALLED: &str = ".installed";
+/// What the copy of an edited file is named after it.
+const COPY: &str = ".before-subline-code";
 
 /// The program of an agent, the folder of its settings and the one it reads
 /// skills from, below the user's folder.
@@ -55,6 +62,60 @@ pub struct Copy {
     pub differs: Vec<&'static str>,
 }
 
+/// What an install or an update wrote.
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    pub folder: PathBuf,
+    /// Each file the user had edited, as it was.
+    pub kept: Vec<PathBuf>,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Replace a file whole. A link in its place is not followed.
+fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    temp.write_all(bytes)?;
+    temp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+/// Keep a file beside itself. An earlier copy stays, and this one gets a number.
+fn keep(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut number = 1;
+    loop {
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push(COPY);
+        if number > 1 {
+            name.push(format!("-{number}"));
+        }
+        let copy = path.with_file_name(name);
+        if fs::read(&copy).is_ok_and(|there| there == bytes) {
+            return Ok(copy);
+        }
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
+            Ok(mut file) => {
+                file.set_permissions(fs::metadata(path)?.permissions())?;
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                return Ok(copy);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 fn is_skill(folder: &Path) -> bool {
     let text = fs::read_to_string(folder.join("SKILL.md")).unwrap_or_default();
     let mut lines = text.lines();
@@ -72,7 +133,8 @@ fn copy(folder: PathBuf) -> Option<Copy> {
         let differs = FILES.iter().filter(|(name, text)| !same(name, text));
         // The skills folder can be the link as well, or each file.
         let files = FILES.iter().map(|(name, _)| folder.join(name));
-        let places = files.chain([folder.clone(), folder.join("references")]);
+        let others = ["references", INSTALLED].map(|name| folder.join(name));
+        let places = files.chain(others).chain([folder.clone()]);
         let link = places
             .chain(folder.parent().map(Path::to_owned))
             .find(|place| place.is_symlink())
@@ -85,11 +147,13 @@ fn copy(folder: PathBuf) -> Option<Copy> {
     })
 }
 
-/// Write the skill as `skills/subline-code`. Another skill of that name stays.
-pub fn install(skills: &Path) -> Result<PathBuf, String> {
+/// Write the skill as `skills/subline-code`. Another skill of that name stays,
+/// and a file that the user edited is kept beside the new one.
+pub fn install(skills: &Path) -> Result<Written, String> {
     let folder = skills.join(NAME);
     let failed = |e: io::Error| format!("{} · {e}", folder.display());
-    let mut places = vec![folder.clone(), folder.join("references")];
+    let record = folder.join(INSTALLED);
+    let mut places = vec![folder.clone(), folder.join("references"), record.clone()];
     places.extend(FILES.iter().map(|(name, _)| folder.join(name)));
     if let Some(link) = places.iter().find(|place| place.is_symlink()) {
         return Err(format!(
@@ -100,22 +164,28 @@ pub fn install(skills: &Path) -> Result<PathBuf, String> {
     if folder.join("SKILL.md").exists() && !is_skill(&folder) {
         return Err(format!("{} holds another skill", folder.display()));
     }
+    let installed = fs::read_to_string(&record).unwrap_or_default();
+    let mut kept = vec![];
     for (name, text) in FILES {
         let path = folder.join(name);
-        let parent = path.parent().unwrap_or(&folder);
-        let dir = Directory::config(parent).map_err(failed)?;
-        let write = || -> io::Result<()> {
-            use std::os::unix::fs::PermissionsExt;
-            let mut temp = tempfile::NamedTempFile::new_in(dir.path())?;
-            temp.write_all(text.as_bytes())?;
-            temp.as_file()
-                .set_permissions(fs::Permissions::from_mode(0o644))?;
-            temp.persist(&path)?;
-            Ok(())
+        Directory::config(path.parent().unwrap_or(&folder)).map_err(failed)?;
+        let old = match fs::read(&path) {
+            Ok(old) => Some(old),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(failed(e)),
         };
-        write().map_err(failed)?;
+        if let Some(old) = old.filter(|old| old != text.as_bytes()) {
+            let line = format!("{} {name}", digest(&old));
+            if !installed.lines().any(|l| l == line) {
+                kept.push(keep(&path, &old).map_err(failed)?);
+            }
+        }
+        put(&path, text.as_bytes()).map_err(failed)?;
     }
-    Ok(folder)
+    // After the files: without it the next update keeps a copy.
+    let lines = FILES.map(|(name, text)| format!("{} {name}\n", digest(text.as_bytes())));
+    put(&record, lines.concat().as_bytes()).map_err(failed)?;
+    Ok(Written { folder, kept })
 }
 
 impl Home {
@@ -187,12 +257,12 @@ impl Home {
         Ok(folders.into_iter().filter(lacks).collect())
     }
 
-    pub fn install_for_agents(&self) -> Result<Vec<PathBuf>, String> {
+    pub fn install_for_agents(&self) -> Result<Vec<Written>, String> {
         self.lacking()?.iter().map(|f| install(f)).collect()
     }
 
     /// Replace the copies that differ. Links stay as they are.
-    pub fn update(&self) -> Result<Vec<PathBuf>, String> {
+    pub fn update(&self) -> Result<Vec<Written>, String> {
         let old = self.copies().into_iter();
         let old = old.filter(|c| c.link.is_none() && !c.differs.is_empty());
         old.map(|c| install(c.folder.parent().unwrap_or(&c.folder)))
@@ -263,8 +333,14 @@ mod tests {
         let of = |folder: &Path| copies.iter().find(|c| c.folder == folder).unwrap();
         assert_eq!(of(&claude).differs, ["SKILL.md", "references/lead.md"]);
         assert_eq!(of(&shared).link.as_deref(), Some(real.as_path()));
-        assert_eq!(home.update().unwrap(), std::slice::from_ref(&claude));
+        let edited = fs::read(&main).unwrap();
+        let written = home.update().unwrap();
+        assert_eq!((written.len(), &written[0].folder), (1, &claude));
+        let kept = claude.join("SKILL.md.before-subline-code");
+        assert_eq!(written[0].kept, std::slice::from_ref(&kept));
+        assert_eq!(fs::read(&kept).unwrap(), edited);
         assert_eq!(fs::read_to_string(main).unwrap(), FILES[0].1);
+        assert!(!real.join("SKILL.md.before-subline-code").exists());
         let linked = fs::read_to_string(real.join("SKILL.md")).unwrap();
         assert!(linked.ends_with("mine"));
 
@@ -276,6 +352,30 @@ mod tests {
         let skills = claude.parent().unwrap();
         assert!(install(skills).unwrap_err().contains("is a link"));
         assert!(claude.join("SKILL.md").is_symlink());
+    }
+
+    #[test]
+    fn only_a_file_that_was_edited_is_kept_and_no_copy_is_written_over() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = install(temp.path()).unwrap().folder;
+        let (main, lead) = (folder.join("SKILL.md"), folder.join("references/lead.md"));
+        let mine = format!("{}\nmine", FILES[0].1);
+        for (text, copy) in [
+            (mine.clone(), "SKILL.md.before-subline-code"),
+            (format!("{mine} too"), "SKILL.md.before-subline-code-2"),
+            (mine, "SKILL.md.before-subline-code"),
+        ] {
+            fs::write(&main, &text).unwrap();
+            let kept = install(temp.path()).unwrap().kept;
+            assert_eq!(kept, [folder.join(copy)]);
+            assert_eq!(fs::read_to_string(&kept[0]).unwrap(), text);
+        }
+        // As an earlier version left it.
+        fs::write(&lead, "earlier").unwrap();
+        let line = format!("{} references/lead.md\n", digest(b"earlier"));
+        fs::write(folder.join(INSTALLED), line).unwrap();
+        assert!(install(temp.path()).unwrap().kept.is_empty());
+        assert_eq!(fs::read_to_string(lead).unwrap(), FILES[2].1);
     }
 
     #[test]

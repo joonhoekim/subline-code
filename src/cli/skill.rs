@@ -2,7 +2,7 @@
 use super::Command;
 use crate::{
     sessions::clean,
-    skill::{self, FILES, Home, install},
+    skill::{self, FILES, Home, Written, install},
 };
 use anyhow::{Error, Result, bail};
 use std::{ffi::OsString, fs, path::Path};
@@ -14,7 +14,8 @@ slc skill check
 slc skill update",
     notes: "skill prints what teaches an agent to use slc. skill install writes it for the
 agents found here, or into DIR. skill check shows what differs in the copies
-there and ends with 1 when any does. skill update replaces those, except behind a link.",
+there and ends with 1 when any does. skill update replaces those, except behind a link.
+A file you edited is kept beside the new one, and the command says where.",
     own_help: false,
     claims: |args| args[0] == "skill",
     run: |args| run(&args[1..]),
@@ -22,11 +23,14 @@ there and ends with 1 when any does. skill update replaces those, except behind 
 
 fn run(args: &[OsString]) -> Result<()> {
     let home = || Home::user().map_err(Error::msg);
-    let written = |folders: Vec<std::path::PathBuf>| {
-        for folder in &folders {
-            println!("{}", clean(&folder.to_string_lossy()));
+    let written = |all: Vec<Written>| {
+        for one in &all {
+            println!("{}", clean(&one.folder.to_string_lossy()));
+            for copy in &one.kept {
+                eprintln!("Your version is kept in {}", clean(&copy.to_string_lossy()));
+            }
         }
-        folders.is_empty()
+        all.is_empty()
     };
     match args {
         [] => print!("{}", FILES[0].1),
@@ -51,7 +55,16 @@ fn run(args: &[OsString]) -> Result<()> {
             }
         }
         [op] if op == "update" => {
-            if written(home()?.update().map_err(Error::msg)?) {
+            let home = home()?;
+            let mut linked = false;
+            for copy in home.copies().iter().filter(|c| !c.differs.is_empty()) {
+                if let Some(link) = &copy.link {
+                    let (at, to) = (copy.folder.to_string_lossy(), link.to_string_lossy());
+                    eprintln!("{} is a link to {} and stays", clean(&at), clean(&to));
+                    linked = true;
+                }
+            }
+            if written(home.update().map_err(Error::msg)?) && !linked {
                 eprintln!("No copy needs an update");
             }
         }
