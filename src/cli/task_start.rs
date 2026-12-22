@@ -1,5 +1,8 @@
 //! `slc task start`.
-use super::worktree::add::{self, Answers};
+use super::{
+    agent::may_skip,
+    worktree::add::{self, Answers},
+};
 use crate::{
     add::Request,
     agents::{
@@ -91,8 +94,10 @@ fn agent(name: &str, chosen: options::Options, project: &Path) -> Result<Launch>
     ensure!(agent.installed(), clean(&agent.missing()));
     let settings = Stores::user().load(project);
     settings.readable().map_err(failed)?;
-    let options = chosen.over(&settings.agent(&agent.id));
+    let below = settings.agent(&agent.id);
+    let options = chosen.clone().over(&below);
     let launch = options.launch(&agent, "{brief}").map_err(failed)?;
+    may_skip(&agent, &chosen, &below)?;
     if options.skips(&agent) {
         eprintln!("{} {NEVER}", clean(&agent.name));
     }

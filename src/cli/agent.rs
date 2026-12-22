@@ -1,6 +1,6 @@
 //! List the agents this machine can start, say how they start, and start one
 //! in a session.
-use super::Command;
+use super::{Command, telegram::by_the_user};
 use crate::{
     agents::{
         catalog, launcher,
@@ -31,7 +31,9 @@ agent set keeps a default for every project, --project one for this project,
 and --shared one in its .slc.toml. OPTION is model, effort, permissions, args or
 env.NAME. The nearest file wins, and options of agent start win over all.
 Permissions are plan, ask, edits, auto or skip, as far as the agent has them.
-With skip it NEVER ASKS PERMISSION. A shared file only sets model and effort.",
+With skip it NEVER ASKS PERMISSION, so only the user chooses that or an argument
+to the same effect. An agent is refused, unless it is the user's default already.
+A shared file only sets model and effort.",
     own_help: false,
     claims: |args| args[0] == "agent" && args.get(1).is_some_and(|a| OPS.iter().any(|op| a == op)),
     run: |args| run(&args[1..]),
@@ -143,10 +145,12 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
     };
     let settings = Stores::user().load(&tree.project);
     settings.readable().map_err(|e| anyhow!(clean(&e)))?;
-    let options = chosen.over(&settings.agent(&agent.id));
+    let below = settings.agent(&agent.id);
+    let options = chosen.clone().over(&below);
     let launch = options
         .launch(agent, prompt.unwrap_or_default())
         .map_err(|e| anyhow!(clean(&e)))?;
+    may_skip(agent, &chosen, &below)?;
     let id =
         launcher::start(agent, &tree.project, &root, launch).map_err(|e| anyhow!(clean(&e)))?;
     println!("#{id}");
@@ -154,6 +158,23 @@ fn start(name: &OsString, args: &[OsString]) -> Result<()> {
         eprintln!("{} {NEVER}", clean(&agent.name));
     }
     Ok(())
+}
+
+/// Refuse an agent that chooses for another one to ask nobody. A default of the
+/// user that says so already is their choice.
+pub(super) fn may_skip(agent: &catalog::Agent, chosen: &Options, below: &Options) -> Result<()> {
+    if !chosen.adds_skipping(below, agent) || by_the_user().is_ok() {
+        return Ok(());
+    }
+    let default = match options::abilities(agent).mode(options::SKIP) {
+        Some(mode) => format!("permissions {}", mode.id),
+        None => "args ARGUMENT".into(),
+    };
+    bail!(
+        "{} would never ask for permission with this, and only the user chooses that. Ask them. They can make it the default with slc agent set {} {default}, or give this command in a shell of their own",
+        clean(&agent.name),
+        clean(&agent.id)
+    )
 }
 
 fn find(name: &OsString) -> Result<catalog::Agent> {
@@ -335,6 +356,12 @@ fn change(args: &[OsString], set: bool) -> Result<()> {
     };
     let place = place.unwrap_or(Place::Everywhere);
     let values = set.then(|| values.to_vec());
+    // Else an agent could make the default that `may_skip` accepts.
+    let mut alone = Options::default();
+    if alone.set(option, values.clone()).is_ok() && alone.adds_skipping(&Options::default(), &agent)
+    {
+        by_the_user()?;
+    }
     let changed = Stores::user().change_agent(&project, place, &agent.id, |options| {
         options.set(option, values)?;
         // Only the option named here. Another one may be for a newer version.

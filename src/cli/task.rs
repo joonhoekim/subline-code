@@ -73,7 +73,8 @@ after its run was stopped, but not while another task waits for it.
 An objective groups tasks. What a worker delegates and a follow-up join it.
 Start --agent takes the user's defaults of that agent. --model, --effort and --permissions
 win over them for this worker. slc agent list and slc agent models NAME have the names.
-With the mode skip the worker NEVER ASKS PERMISSION, and start says so.
+With the mode skip the worker NEVER ASKS PERMISSION, and start says so. Only the user
+chooses it. An agent is refused, unless it is the user's default for that agent.
 Start --worktree creates a worktree from the task's checkout as slc worktree add does
 and moves the task there. The setup command runs in the worker's session first.
 Finish --failed says that the work could not be done. Such a report cannot be accepted.
