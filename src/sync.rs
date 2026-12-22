@@ -1,7 +1,10 @@
 //! Keep the files, folders and Git results on screen current.
 use crate::{
     App, Page, Panel,
-    app::commit::{CommitJob, drafts::SaveJob},
+    app::{
+        commit::{CommitJob, drafts::SaveJob},
+        resources::SampleJob,
+    },
     background::{Job, Pace, Reader, Source},
     changes::{self, load::Target},
     diff::{Document, scope::Scopes},
@@ -30,6 +33,7 @@ impl Updates {
             Reader::<find::Request>::start(),
             Reader::<PullJob>::start(),
             Reader::<IssueJob>::start(),
+            Reader::<SampleJob>::start(),
         ])
     }
 

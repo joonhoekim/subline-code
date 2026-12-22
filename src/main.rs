@@ -35,6 +35,7 @@ mod projects;
 mod quick_open;
 mod registry;
 mod remove;
+mod resources;
 mod saved;
 mod search;
 mod sessions;

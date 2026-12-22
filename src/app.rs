@@ -7,6 +7,7 @@ pub mod files;
 pub mod forge;
 mod input;
 pub mod projects;
+pub mod resources;
 pub mod review;
 mod run;
 pub mod search;
@@ -23,6 +24,7 @@ pub use commit::CommitAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use projects::ProjectAction;
+pub use resources::ResourceAction;
 pub use review::ReviewAction;
 pub use run::run;
 pub use search::SearchAction;
@@ -37,7 +39,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        commit, files, forge, projects, review, search, sessions, tabs, tools, view, worktrees,
+        commit, files, forge, projects, resources, review, search, sessions, tabs, tools, view,
+        worktrees,
     };
 }
 
@@ -78,6 +81,7 @@ pub enum Action {
     View(ViewAction),
     Tools(ToolAction),
     Forge(ForgeAction),
+    Resources(ResourceAction),
     Usage,
     Settings,
     Saved,
@@ -163,6 +167,7 @@ pub struct App {
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
     pub forge: crate::forge::Forge,
+    pub resources: resources::Resources,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
@@ -230,6 +235,7 @@ impl App {
             drag: None,
             tools: tools::Tools::load(),
             forge: Default::default(),
+            resources: Default::default(),
             staging: Default::default(),
             commits: Default::default(),
             passive: Default::default(),
@@ -272,6 +278,7 @@ impl App {
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
             Action::Forge(a) => a.run(self)?,
+            Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
             Action::Saved => {
@@ -311,6 +318,7 @@ impl App {
             || self.poll_notes()
             || self.poll_staging()
             || self.poll_commits()
+            || self.poll_resources()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

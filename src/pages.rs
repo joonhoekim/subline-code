@@ -8,6 +8,7 @@ mod file;
 mod issue;
 mod issues;
 mod pull;
+mod resources;
 mod saved;
 mod search;
 mod terminal;
@@ -17,7 +18,7 @@ pub use saved::Saved;
 
 use crate::{
     Action, App, Worktree,
-    app::ForgeAction,
+    app::{ForgeAction, ResourceAction},
     changes::{
         self,
         load::{Scope, Target},
@@ -50,6 +51,8 @@ pub enum Page {
     Commit(PathBuf),
     /// The search of the worktree, which has one.
     Search,
+    /// What the sessions and worktrees of all projects use.
+    Resources,
 }
 
 impl Page {
@@ -65,6 +68,7 @@ impl Page {
             | Self::Issues
             | Self::Issue(_)
             | Self::Pull
+            | Self::Resources
             | Self::Search => None,
         }
     }
@@ -82,6 +86,7 @@ impl Page {
             Self::Issue(number) => format!("#{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => search::title(w),
+            Self::Resources => "Resources".into(),
         }
     }
 
@@ -98,6 +103,7 @@ impl Page {
             Self::Issue(number) => format!("Issue #{number}"),
             Self::Pull => "Pull request".into(),
             Self::Search => "Search in files".into(),
+            Self::Resources => "Resources of all projects".into(),
         }
     }
 
@@ -119,6 +125,7 @@ impl Page {
             Self::Issues => issues::controls(f, layout, app, line),
             Self::Issue(number) => issue::controls(f, layout, app, *number, line),
             Self::Pull => pull::controls(f, layout, app, line),
+            Self::Resources => resources::controls(f, layout, app, line),
         }
     }
 
@@ -135,6 +142,7 @@ impl Page {
             Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
             Self::Pull => pull::draw(f, layout, app, index, area),
             Self::Search => search::draw(f, layout, app, index, area),
+            Self::Resources => resources::draw(f, layout, app, area),
         }
     }
 
@@ -149,7 +157,7 @@ impl Page {
                 Ok(())
             }
             Self::Terminal(_) | Self::Conversation(_) | Self::Search => Ok(()),
-            Self::Issues | Self::Issue(_) | Self::Pull => Ok(()),
+            Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => Ok(()),
         }
     }
 
@@ -166,6 +174,7 @@ impl Page {
             | Self::Search
             | Self::Issues
             | Self::Issue(_)
+            | Self::Resources
             | Self::Pull => None,
         }
     }
@@ -180,7 +189,7 @@ impl Page {
             | Self::Conversation(_)
             | Self::Commit(_)
             | Self::Search => None,
-            Self::Issues | Self::Issue(_) | Self::Pull => None,
+            Self::Issues | Self::Issue(_) | Self::Pull | Self::Resources => None,
         }
     }
 
@@ -196,6 +205,7 @@ impl Page {
             Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
             Self::Pull => pull::scroll(app, index, height, delta),
             Self::Search => search::scroll(app, delta),
+            Self::Resources => app.resources.list.scroll(delta),
         }
     }
 
@@ -207,7 +217,7 @@ impl Page {
             Self::Diff(key) => diff::save(key),
             Self::Review(scope) => diff::save_review(scope),
             Self::Commit(dir) => commit::save(dir),
-            Self::Conversation(_) | Self::Search => None,
+            Self::Conversation(_) | Self::Search | Self::Resources => None,
             Self::Issues => Some(Saved::Issues {}),
             Self::Issue(number) => Some(Saved::Issue { number: *number }),
             Self::Pull => Some(Saved::Pull {}),
@@ -216,13 +226,18 @@ impl Page {
 
     /// What ↑ and ↓ do on the page itself. None leaves them to the sidebar.
     pub fn step(&self, delta: i32) -> Option<Action> {
-        matches!(self, Self::Issues).then_some(Action::Forge(ForgeAction::Step(delta)))
+        match self {
+            Self::Issues => Some(Action::Forge(ForgeAction::Step(delta))),
+            Self::Resources => Some(Action::Resources(ResourceAction::Step(delta))),
+            _ => None,
+        }
     }
 
     /// What Enter does on the page itself.
     pub fn enter(&self, app: &App) -> Option<Action> {
         match self {
             Self::Issues => issues::selected(app).map(|n| Action::Forge(ForgeAction::Issue(n))),
+            Self::Resources => Some(Action::Resources(ResourceAction::Enter)),
             _ => None,
         }
     }

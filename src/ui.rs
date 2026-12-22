@@ -822,6 +822,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     ] {
         offer(command, command.name);
     }
+    offer(&command::resources::SHOW, "Resources");
     offer(&command::general::THEME, "Theme");
     // Keep a pointer path back to the host terminal even in a narrow window.
     let show = app.show_keys() && bottom.width >= 65;

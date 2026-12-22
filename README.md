@@ -207,6 +207,20 @@ A new worktree has only the files in Git. [Project settings](docs/projects.md) c
 
 Press `D` or right-click a linked worktree and choose **Remove worktree…**. The question lists uncommitted and untracked files, running sessions, open tasks and ignored files that differ from the main checkout. The branch stays unless you choose **With branch**. Commits that nothing else has are then listed first. The workbench ends the sessions, runs the project's archive command and lets Git remove the folder. See [what removal checks](docs/projects.md#removing-a-worktree).
 
+### Resources
+
+Press `M`, click **Resources** in the status bar or right-click empty space in Agents to see what each session uses together with every program it started, the session daemon and this window. Memory on Linux is the proportional set size (PSS), which divides shared pages among the processes that use them. On macOS it is the footprint that Activity Monitor shows. 100% processor time is one processor. Click **CPU** or **Memory** to sort. Click a selected row, or press Enter, to list its programs. Sessions of workers share one row. The page measures every two seconds while it is visible.
+
+**End…**, `K` or Delete ends the selected program or session after a question that names it. A program is asked to end first. If it is still there after four seconds, ending it again offers to use force. The daemon, this window, the session it runs in and workers cannot be ended there.
+
+**Measure disk** or `d` adds up the worktrees of all projects in the background, and the folders in them that a build or a package manager fills again, such as `target` and `node_modules`. Nothing is measured before you ask. Select a worktree and choose **Remove…** to [remove it](#removing-a-worktree).
+
+```bash
+slc resources               # sessions and the daemon
+slc resources --json        # every process, in bytes and percent
+slc resources --disk        # worktrees of this project and their build folders
+```
+
 ### CLI usage
 
 The status bar shows the higher percentage used for each CLI, marked **CX** for Codex and **CL** for Claude. The period is five hours (`5h`) or seven days (`7d`). In narrow windows the summary shrinks to fit, down to a single **Usage** button.
@@ -461,6 +475,8 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | e | Edit the current file |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
+| M | Open Resources |
+| K or Delete / d | End the selection / measure the disk in Resources |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
 | F6 | Move keyboard focus from the terminal to the workbench |

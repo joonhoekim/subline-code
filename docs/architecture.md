@@ -44,6 +44,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
 | `src/usage.rs`, `src/usage/rollout.rs` | Local usage reports, expiry and optional status line input |
+| `src/resources.rs`, `src/resources/` | Processor, memory and disk use and ending processes |
 | `src/tasks.rs`, `src/launch.rs`, `crates/orchestration/` | Task commands, launch supervision and SQLite state transitions |
 | `src/forge.rs`, `src/forge/`, `crates/forge/` | Links, issues and pull requests. The crate runs `gh` and `glab` and parses their answers. |
 | Sibling terminal checkout | Protocol crate, daemon, PTYs, terminal rendering and the graphical slc button |
@@ -172,6 +173,14 @@ A branch from a fork gets another local name when a remote has a branch of that 
 Links are in the worktree's own Git directory. Git moves and deletes it with the worktree, so nothing else has to follow a moved path.
 
 `slc pr watch` keeps its position in the cursor it prints. A file would need a name for each watcher and would lose events when a watcher dies between saving and printing.
+
+## Resources
+
+Each process counts for one owner. The tree of a session ends where a program with a row of its own begins, so a workbench or a daemon started in a session is not counted twice. Processor time needs two looks. The meter keeps the times of the last one and waits a moment only when it has none.
+
+Linux shows PSS because resident memory counts a shared library once for each process, and the sum over a tree would be too high. The kernel gives PSS only for processes the user may trace. Others show their resident memory and the page says so.
+
+A process is named by its number, start time and boot, and on Linux signalled through a handle taken before that name is checked. A number used again by another program is never signalled.
 
 ## File views and editing
 

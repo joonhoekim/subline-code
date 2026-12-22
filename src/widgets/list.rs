@@ -53,7 +53,12 @@ impl List {
 
     /// The first row to draw. Call it with the rows and height of each frame.
     pub fn first(&self, count: usize, capacity: usize) -> usize {
-        self.view.layout(count, capacity, self.index)
+        self.first_of(count, capacity, self.index)
+    }
+
+    /// For a list with lines that are no rows: `line` is that of the selection.
+    pub fn first_of(&self, count: usize, capacity: usize, line: usize) -> usize {
+        self.view.layout(count, capacity, line)
     }
 }
 

@@ -66,6 +66,11 @@ impl Process {
         self.pid
     }
 
+    /// The process that started it, None for the first one.
+    pub fn parent(self) -> Option<u32> {
+        (self.parent != 0).then_some(self.parent)
+    }
+
     /// Whether it still runs, also under another parent.
     pub fn alive(self) -> bool {
         Self::read(self.pid).is_some_and(|p| p.start == self.start)
@@ -105,12 +110,16 @@ pub(crate) fn roots(socket: &Stream, list: &[SessionInfo]) -> Roots {
 }
 
 fn descendants(root: Process) -> io::Result<Vec<Process>> {
+    walk(root, platform::children)
+}
+
+fn walk(root: Process, children: fn(u32) -> io::Result<Vec<u32>>) -> io::Result<Vec<Process>> {
     let mut tree = vec![root];
     let mut seen = HashSet::from([root.pid]);
     let mut i = 0;
     while i < tree.len() {
         let parent = tree[i].pid;
-        for pid in platform::children(parent)? {
+        for pid in children(parent)? {
             if seen.insert(pid)
                 && let Some(child) = Process::read(pid)
                 && child.parent == parent
@@ -123,12 +132,15 @@ fn descendants(root: Process) -> io::Result<Vec<Process>> {
     Ok(tree)
 }
 
-/// A process and what it started that is still below it, itself first.
+/// A process and what it started that is still below it, itself first and each
+/// parent before its children.
 pub(crate) fn tree(pid: u32) -> Vec<Process> {
-    let Some(root) = Process::read(pid) else {
-        return Vec::new();
-    };
-    descendants(root).unwrap_or_else(|_| vec![root])
+    Process::read(pid).map(below).unwrap_or_default()
+}
+
+/// Leaves out what ends meanwhile, unlike [`descendants`].
+pub(crate) fn below(root: Process) -> Vec<Process> {
+    walk(root, |pid| Ok(platform::children(pid).unwrap_or_default())).unwrap_or_default()
 }
 
 /// Only publish results for the same live process and parent chain.

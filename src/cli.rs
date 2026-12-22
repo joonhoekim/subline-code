@@ -9,6 +9,7 @@ mod open;
 mod ports;
 mod project;
 mod pull;
+mod resources;
 mod task;
 mod terminal;
 mod usage;
@@ -40,6 +41,7 @@ pub struct Command {
 const COMMANDS: &[Command] = &[
     artifact::COMMAND,
     ports::COMMAND,
+    resources::COMMAND,
     project::COMMAND,
     context::COMMAND,
     notes::COMMAND,
