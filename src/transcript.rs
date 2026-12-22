@@ -9,6 +9,7 @@ pub mod excerpt;
 pub mod find;
 pub(crate) mod gemini;
 pub mod job;
+pub mod last;
 pub mod layout;
 mod markdown;
 pub(crate) mod opencode;

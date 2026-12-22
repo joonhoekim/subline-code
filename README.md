@@ -246,7 +246,49 @@ To add an agent, change a known one or hide it, create `~/.config/slc/agents.jso
 
 An entry with the `id` of a known agent changes only the fields it names. `prompt` is `"argument"`, `{"option": "--name"}` or `"none"`. `resume` is the command that continues a conversation, with `{id}` in place of its ID. A mistake in the file appears in the dialog and leaves the known agents available.
 
+#### Model, effort and permissions
+
+In the dialog, press Tab or click **Options** to choose how the agent starts: its model, effort and permissions, further arguments and variables. slc asks Codex, OpenCode and Cursor Agent for their models when you open the page. For the others, type a name as the agent knows it. The list of agents shows the command that each will run.
+
+**Keep for** decides what happens next. *This time only* changes one start. *This project* and *Every project* make it a default, which also applies to an agent started with a worktree, by an automation or from the command line. A conversation that is resumed keeps its own model and effort and gets the rest.
+
+| Permissions | Meaning |
+| --- | --- |
+| `plan` | Plans, changes nothing |
+| `ask` | Asks first |
+| `edits` | Edits files, asks for the rest |
+| `auto` | Decides itself what to ask |
+| `skip` | **Never asks permission.** Shown in red wherever it applies |
+
+An agent offers only the modes its own command line has. The warning also appears when an argument you wrote does the same, such as `--dangerously-skip-permissions`, as far as slc knows the arguments of that agent.
+
+An agent does not start while the file with your defaults has a mistake that makes it unreadable, because a mode such as `plan` would be lost. The message names the line.
+
+The same from a shell:
+
+```sh
+slc agent set claude model opus                    # a default for every project
+slc agent set claude permissions plan --project    # for this project
+slc agent set codex env.RUST_LOG debug
+slc agent unset claude model
+slc agent defaults claude                          # what applies here, and which file says so
+slc agent models codex
+slc agent start claude --model sonnet --effort high ~/project
+```
+
+The defaults are the tables `[agents.NAME]` in `~/.config/slc/defaults.toml` and in the [project's settings](docs/projects.md). A repository's `.slc.toml` can suggest a model and an effort. It cannot set arguments, variables or permissions.
+
+#### From the command line
+
 `slc agent list` prints the installed agents. `slc agent start claude --prompt "Fix the failing test" ~/project` starts one from the command line and prints its session number.
+
+### Checking the setup
+
+`slc doctor` looks at what slc and its agents need: programs and their versions, the hook of each agent, the skills, the session daemon, notifications and push messages, automations, and folders that have to be private. It changes nothing. Each problem comes with the command that puts it right, and with `--json` the result is for a program. The command ends with 1 when there is a problem.
+
+The same list opens with **Setup** in the settings, or `s` there. Where a program can make the change, such as putting in a hook or updating a skill, the page has a button. It first shows the exact change to each file. Only the change you saw is made, so if a file has changed meanwhile, the page shows it again. `r` checks again. Both keys can be changed like any other.
+
+The hook of an agent tells slc what the agent does. Without it, the state is guessed from the screen. `subline-terminal hook claude --install` puts it in from a shell and `--remove` takes it out. Both keep the rest of the file with its comments, and a copy of the file as it was.
 
 ### Quick commands
 
@@ -298,7 +340,7 @@ An agent can send you a message with `slc notify 'TEXT'` when nobody is at the w
 
 [A Telegram bot of your own](docs/telegram.md) brings questions to your phone and takes your answers. From there you can also see your sessions, send an agent a line and start an agent in a project you allowed. Permission requests can be answered there too once you turn that on. Set it up with `slc telegram setup`.
 
-To give a lead or worker the [subline-code skill](skills/subline-code/SKILL.md), copy or link the `skills/subline-code` directory into the agent's skills directory. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
+To give your agents the [subline-code skill](skills/subline-code/SKILL.md), run `slc skill install`. It writes the skill for the agents it finds, or into a folder you name. After an update of slc, `slc skill check` shows which copies are from another version and what differs. `slc skill update` replaces them, except behind a link. It covers assignments, questions, review and handoffs. Opening the workbench alone does not start a lead.
 
 Any session can open, read and operate a web page with [`slc browser`](docs/browser.md). The sessions of a worktree share one browser without a window. Run `slc browser show` to look at its page and `slc browser list` to see what runs. Workers use [a browser of their own](docs/orchestration.md#browser-previews) over HTTP or HTTPS within their assignment. Each managed browser uses a fresh profile. Set `SUBLINE_CODE_BROWSER_LOCAL_ONLY=1` to restrict browser commands and preview actions to local pages.
 
@@ -307,6 +349,14 @@ Any session can open, read and operate a web page with [`slc browser`](docs/brow
 The list includes live sessions and the conversation records reported by subline-terminal. The newest conversation for a session in this worktree appears with its live session. Older reports show metadata, including the folder and a transcript path when provided.
 
 Open a past conversation and click **Resume** or press `O` to continue it with the agent's own command in its folder. It opens as a new tab. The context menu of the list has the same command. If the conversation is running in a session, slc goes there, also when another window has just resumed it. slc cannot see an agent in a terminal outside subline-terminal or on another machine, so end it there first. slc never runs a reported command line: it reads which agent and which conversation it names, and uses the command of that agent in `slc agent list`. If the folder is gone or the agent is not installed, slc says so.
+
+#### Context and usage limits
+
+The line above an open session of Claude Code or Codex shows how full its context is. The figure comes from the record that the agent writes, so it needs the agent's hook, and nothing is estimated. Codex also records how much fits. Claude Code tells that only to its status line, so without `slc usage claude` there (see [CLI usage](#cli-usage)) the line shows tokens and no percentage.
+
+When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`. `slc continue` lists the sessions it is on for.
+
+A helper in the background then waits for the reset and types this once: `The usage limit has reset. Continue where you stopped.` It does so only while the limit is still the last thing in the record, the agent is in front, and no question or unsent text of yours is there. It waits one minute after the reset, and five for Claude Code, which can continue by itself. When the line could not go in within 30 minutes after the reset, it gives up. The line above the session says so either way, and a click there turns it off.
 
 #### After a reboot
 
@@ -436,7 +486,7 @@ Click or tap the summary to see both periods, their reset dates and times in you
 The workbench checks local reports every 30 seconds. A percentage can lag behind the service until the CLI reports again. Each figure disappears after its reset time. Values are shared across projects and reflect the last local report, including after a change of account. The workbench never signs in or makes a usage request.
 
 - Codex usage comes from rate limit events near the end of recent session files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
-- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages and reset times in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
+- Claude Code can share its [status line input](https://code.claude.com/docs/en/statusline) with `slc usage claude`. This optional command reads JSON from stdin, stores only percentages, reset times and how many tokens fit in the context of each conversation in the workbench state directory and prints nothing. In an existing Bash status line script, add the following before the script reads stdin. Keep the rest of the script in place.
 
   ```bash
   exec < <(tee >(slc usage claude))

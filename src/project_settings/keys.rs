@@ -242,6 +242,7 @@ fn pattern_ok(pattern: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a session can get this variable.
 pub fn variable(name: &str, value: &str) -> Result<(), String> {
     let mut chars = name.chars();
     let first = chars

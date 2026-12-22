@@ -182,6 +182,13 @@ fn start(db: &Store, dir: &Path, lead: i64) -> Result<bool> {
     for name in ["RUN", "TOKEN", "TICKET", "TASK", "BIN", "PARENT"] {
         command.env_remove(format!("SUBLINE_CODE_{name}"));
     }
+    detach(&mut command);
+    command.spawn()?.wait()?;
+    Ok(true)
+}
+
+/// Make a helper that outlives the session it is started from.
+pub(crate) fn detach(command: &mut Command) {
     // SAFETY: setsid, fork and _exit are async-signal-safe. The helper leaves the
     // session that is about to end, and the process tree of a worker that starts
     // it, which `stop --end` ends and reports on.
@@ -197,8 +204,6 @@ fn start(db: &Store, dir: &Path, lead: i64) -> Result<bool> {
             }
         });
     }
-    command.spawn()?.wait()?;
-    Ok(true)
 }
 
 /// The helper itself.

@@ -1,7 +1,10 @@
 //! One TOML file of settings. An edit changes only the value it names, so
 //! comments and keys of a newer version stay.
-use super::keys::{self, Key, Kind, Value};
-use crate::state_file::Directory;
+use super::{
+    agents,
+    keys::{self, Key, Kind, Value},
+};
+use crate::{agents::options::Options, state_file::Directory};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -64,6 +67,8 @@ impl fmt::Display for Problem {
 #[derive(Clone, Debug, Default)]
 pub struct Contents {
     pub values: BTreeMap<&'static str, Value>,
+    /// The options of agents by the agent's name.
+    pub agents: BTreeMap<String, Options>,
     pub problems: Vec<Problem>,
     pub unknown: Vec<Problem>,
 }
@@ -179,6 +184,21 @@ impl Contents {
             if name == "quick" {
                 continue;
             }
+            if name == agents::TABLE {
+                for (key, item) in item.as_table_like().into_iter().flat_map(|t| t.iter()) {
+                    let (options, wrong) = agents::read(item, shared);
+                    for (option, span, message) in wrong {
+                        let name = format!("{name}.{key}{option}");
+                        contents.problems.push(problem(span, &name, message));
+                    }
+                    contents.agents.insert(key.to_owned(), options);
+                }
+                if item.as_table_like().is_none() {
+                    let message = "Expected table".into();
+                    contents.problems.push(problem(at, name, message));
+                }
+                continue;
+            }
             let Some(key) = keys::find(name) else {
                 let note = "Unknown key, kept as it is".into();
                 contents.unknown.push(problem(at, name, note));
@@ -215,7 +235,7 @@ impl Contents {
     }
 }
 
-fn plain(item: &Item) -> Option<String> {
+pub(super) fn plain(item: &Item) -> Option<String> {
     item.as_str()
         .map(str::to_owned)
         .or_else(|| item.as_integer().map(|n| n.to_string()))
@@ -237,7 +257,7 @@ fn value(key: &Key, item: &Item) -> Option<Value> {
     })
 }
 
-fn put(table: &mut dyn TableLike, name: &str, value: Value) {
+pub(super) fn put(table: &mut dyn TableLike, name: &str, value: Value) {
     let mut new: toml_edit::Value = match value {
         Value::Text(text) => text.into(),
         Value::List(list) => list.into_iter().collect::<Array>().into(),
@@ -255,6 +275,36 @@ fn put(table: &mut dyn TableLike, name: &str, value: Value) {
     }
 }
 
+/// A file to change. One with a mistake is for the user to correct.
+fn open(path: &Path, text: &str) -> Result<DocumentMut, String> {
+    text.parse().map_err(|e| {
+        let problem = syntax(path, text, &e);
+        format!("{problem}. Correct the file first")
+    })
+}
+
+fn written(document: &DocumentMut) -> Result<String, String> {
+    let new = document.to_string();
+    if new.len() as u64 > LIMIT {
+        return Err("The value is too large".into());
+    }
+    Ok(new)
+}
+
+/// Store the options of an agent. What they do not name leaves the file.
+pub fn edit_agent(
+    path: &Path,
+    text: &str,
+    shared: bool,
+    agent: &str,
+    options: &Options,
+) -> Result<String, String> {
+    let mut document = open(path, text)?;
+    agents::write(document.as_table_mut(), shared, agent, options)
+        .map_err(|e| format!("{} · {e}", path.display()))?;
+    written(&document)
+}
+
 pub fn edit(
     path: &Path,
     text: &str,
@@ -262,10 +312,7 @@ pub fn edit(
     name: &str,
     value: Option<Value>,
 ) -> Result<String, String> {
-    let mut document: DocumentMut = text.parse().map_err(|e| {
-        let problem = syntax(path, text, &e);
-        format!("{problem}. Correct the file first")
-    })?;
+    let mut document = open(path, text)?;
     if let Some(variable) = name.strip_prefix("env.") {
         if document.get("env").is_none() {
             if value.is_none() {
@@ -295,11 +342,7 @@ pub fn edit(
             None => drop(document.remove(name)),
         }
     }
-    let new = document.to_string();
-    if new.len() as u64 > LIMIT {
-        return Err("The value is too large".into());
-    }
-    Ok(new)
+    written(&document)
 }
 
 pub fn unknown(name: &str) -> String {

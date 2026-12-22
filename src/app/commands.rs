@@ -105,6 +105,16 @@ pub const SETTINGS: Command = Command {
     action: |_| Some(Action::Settings),
     available: |_| true,
 };
+/// Reached from the settings and by name.
+pub const SETUP: Command = Command {
+    id: "window.setup",
+    name: "Check the setup",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |_| Some(Action::Setup),
+    available: |_| true,
+};
 pub const THEME: Command = Command {
     id: "window.theme",
     name: "Switch colours",
@@ -303,6 +313,8 @@ pub const ALL: &[&Command] = &[
     &review::NOTE,
     &review::NOTES,
     &SETTINGS,
+    &SETUP,
+    &room::CONTINUE,
     &KEYS,
     &THEME,
     &USAGE,

@@ -4,8 +4,10 @@ use super::{
     worktree::{one_line, read_text as read, value},
 };
 use crate::{
+    agents::options::NEVER,
     automation::{
         Changes, Definition, Overlap, Program, SERVICE, Store,
+        page::skips,
         runner::{self, Claim},
         runs::Run,
         schedule, scheduler, supervise,
@@ -289,6 +291,9 @@ fn show(store: &Store, args: &[OsString]) -> Result<()> {
     match &d.program {
         Program::Agent(agent) => {
             row("Agent", agent);
+            if skips(&d, &Stores::user(), &mut Default::default()) {
+                row("", NEVER);
+            }
             for (i, line) in d.prompt.trim().lines().enumerate() {
                 row(if i == 0 { "Prompt" } else { "" }, line);
             }

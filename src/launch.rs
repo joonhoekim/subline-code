@@ -1,7 +1,7 @@
 use crate::sessions;
 use std::{
     env, io,
-    path::{self, Path},
+    path::{self, Path, PathBuf},
 };
 use subline_terminal_proto::{self as wire, Notice, Request, Size};
 
@@ -26,6 +26,14 @@ impl From<String> for LaunchError {
     fn from(error: String) -> Self {
         Self::Rejected(error)
     }
+}
+
+/// The project whose settings count for a checkout or another folder.
+pub fn project(root: &Path) -> PathBuf {
+    crate::projects::direct(&[root.to_owned()])
+        .into_iter()
+        .find(|tree| root.starts_with(&tree.root))
+        .map_or_else(|| root.to_owned(), |tree| tree.project)
 }
 
 pub fn launch(

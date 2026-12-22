@@ -2,7 +2,7 @@
 use super::worktree::add::{self, Answers};
 use crate::{
     add::Request,
-    agents::catalog,
+    agents::{catalog, options},
     project_settings::Stores,
     sessions::clean,
     tasks::{Options, SETUP, dispatch, place, wake},
@@ -97,7 +97,13 @@ pub(super) fn run(
     options.done()?;
     let command = match (&agent, command) {
         (Some(_), [_, ..]) => anyhow::bail!("choose --agent NAME or -- PROGRAM"),
-        (Some(name), []) => catalog::command(name, "{brief}").map_err(Error::msg)?,
+        (Some(name), []) => {
+            let project = crate::launch::project(&db.task(task)?.root);
+            let settings = Stores::user().load(&project);
+            options::launch(name, "{brief}", &settings)
+                .map_err(Error::msg)?
+                .command
+        }
         (None, []) => anyhow::bail!(
             "name the worker: --agent NAME or -- PROGRAM [ARG ...]. Agents: {}",
             catalog::names()

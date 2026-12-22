@@ -250,3 +250,26 @@ fn an_empty_page_says_how_to_begin() {
     }
     assert!(desk.page().past.is_none());
 }
+
+#[test]
+fn an_automation_whose_agent_asks_nothing_says_so() {
+    let mut desk = Desk::new();
+    let agent: Changes = vec![("command", None), ("agent", Some("claude".into()))];
+    let prompt = ("prompt", Some("tidy up".into()));
+    let changes = agent.into_iter().chain([prompt]).collect();
+    desk.store.change("build", changes, &|_| Ok(())).unwrap();
+    let project = desk.app.current().tree.project.clone();
+    assert!(!desk.fresh().rows[0].skips);
+    let stores = desk.app.stores.clone();
+    let everywhere = crate::project_settings::Place::Everywhere;
+    let skip =
+        |o: &mut crate::agents::options::Options| o.set("permissions", Some(vec!["skip".into()]));
+    stores
+        .change_agent(&project, everywhere, "claude", skip)
+        .unwrap();
+    assert!(desk.fresh().rows[0].skips);
+    for (width, height) in [(44, 10), (80, 24)] {
+        let text = crate::testing::screen(&mut desk.app, width, height).join("\n");
+        assert!(text.contains("NEVER ASKS PERMISSION"), "{text}");
+    }
+}

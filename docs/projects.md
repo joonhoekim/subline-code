@@ -49,6 +49,25 @@ A value that cannot be used is reported with file, line and key, and the rest of
 
 A shared folder may start with one `../`, next to the main checkout. A private one can be anywhere.
 
+### How agents start
+
+The table `[agents.NAME]` holds the options an agent starts with in this project. `NAME` is its name in `slc agent list`.
+
+```toml
+[agents.claude]
+model = "opus"
+effort = "high"
+permissions = "plan"
+args = ["--add-dir", "../shared"]
+
+[agents.claude.env]
+MAX_THINKING_TOKENS = "8000"
+```
+
+An option comes from the first place that has it: the choice made for one start, the private file, `.slc.toml`, then `~/.config/slc/defaults.toml` for every project. An empty text means the agent's own default. Variables are merged one by one, and come after those in `env`.
+
+`.slc.toml` may set only `model` and `effort`. Anything else there is reported and ignored, because arguments, variables and permissions decide what an agent runs without a question. `slc agent set` and `slc agent defaults` edit and show these tables, and so does **Options** in the dialog for a new session.
+
 ## Approving what a repository proposes
 
 A `setup` or `archive` command and the variables in `.slc.toml` do nothing until you approve their exact text. Variables need it because some of them make other programs run. The approval is kept in the state directory for this project. A changed text asks again.

@@ -3,10 +3,12 @@
 use super::{
     catalog::{self, Agent, Prompt},
     launcher::{self, shown},
+    options::{NEVER, Options},
 };
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
+    project_settings::{Settings, Stores},
     projects::Tree,
     sessions::clean,
     theme,
@@ -119,6 +121,7 @@ pub fn draft(path: &Path, kind: Kind, folder: Option<&str>, root: &Path) -> Resu
 
 struct Found {
     agents: Vec<Agent>,
+    settings: Option<Settings>,
     problem: Option<String>,
     brief: Result<String, String>,
 }
@@ -130,6 +133,8 @@ pub struct Handoff {
     before: Kind,
     read: Option<mpsc::Receiver<Found>>,
     agents: Vec<Agent>,
+    /// How the user has agents start here.
+    settings: Option<Settings>,
     index: usize,
     brief: TextArea<'static>,
     original: String,
@@ -164,12 +169,14 @@ impl Handoff {
         let (path, kind) = record.readable()?;
         let (tx, rx) = mpsc::channel();
         let (root, folder) = (tree.root.clone(), record.cwd.clone());
+        let project = tree.project.clone();
         thread::spawn(move || {
             let (agents, problem) = catalog::all();
             // The others get their first words from the user, not from here.
             let takes = |a: &Agent| a.prompt != Prompt::None && a.installed();
             let _ = tx.send(Found {
                 agents: agents.into_iter().filter(takes).collect(),
+                settings: Some(Stores::user().load(&project)),
                 problem,
                 brief: draft(&path, kind, folder.as_deref(), &root),
             });
@@ -190,6 +197,7 @@ impl Handoff {
             before,
             read: None,
             agents,
+            settings: None,
             index: other.unwrap_or(0),
             original: brief.lines().join("\n"),
             brief,
@@ -208,6 +216,7 @@ impl Handoff {
             root: self.root.clone(),
             project: self.project.clone(),
             message: failure.or(found.problem),
+            settings: found.settings,
             ..next
         };
     }
@@ -218,6 +227,11 @@ impl Handoff {
             self.index = (self.index as isize + delta).rem_euclid(count) as usize;
         }
         self.message = None;
+    }
+
+    fn options(&self, agent: &Agent) -> Options {
+        let settings = self.settings.as_ref();
+        settings.map(|s| s.agent(&agent.id)).unwrap_or_default()
     }
 
     fn start(&mut self) -> Flow {
@@ -233,8 +247,9 @@ impl Handoff {
             self.message = Some("The brief is empty".into());
             return Flow::Stay;
         }
-        let command = match agent.start(&text) {
-            Ok(command) => command,
+        let readable = self.settings.as_ref().map_or(Ok(()), Settings::readable);
+        let launch = match readable.and_then(|()| self.options(&agent).launch(&agent, &text)) {
+            Ok(launch) => launch,
             Err(error) => {
                 self.message = Some(error);
                 return Flow::Stay;
@@ -242,8 +257,8 @@ impl Handoff {
         };
         let (root, project) = (self.root.clone(), self.project.clone());
         Flow::then(move |app| {
-            app.start_session(shown(&command), move || {
-                launcher::start(&agent, &project, &root, command)
+            app.start_session(shown(&launch.command), move || {
+                launcher::start(&agent, &project, &root, launch)
             });
             Ok(true)
         })
@@ -368,9 +383,12 @@ impl Overlay for Handoff {
             area.set_cursor_style(Style::new().fg(p.base).bg(p.mint));
             f.render_widget(&area, text);
         }
+        let agent = self.agents.get(self.index);
+        let skips = agent.is_some_and(|a| self.options(a).skips(a));
         let (note, ink) = match &self.message {
             _ if self.leaving => ("Esc again discards the changed brief".into(), p.gold),
             Some(message) => (clean(message), p.red),
+            None if skips => (NEVER.into(), p.red),
             None => (
                 "Edit the brief. A new session gets it as its first prompt.".into(),
                 p.muted,

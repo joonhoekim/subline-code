@@ -4,7 +4,7 @@ pub(crate) mod bridge;
 pub(crate) mod conversation;
 pub(crate) mod end;
 pub(crate) mod files;
-mod into;
+pub(crate) mod into;
 pub(crate) mod json;
 pub(crate) mod observe;
 pub(crate) mod place;

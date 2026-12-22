@@ -21,6 +21,7 @@ pub mod projects;
 pub mod quick;
 pub mod resources;
 pub mod review;
+pub mod room;
 mod run;
 pub mod search;
 pub mod selection;
@@ -51,6 +52,7 @@ pub use projects::ProjectAction;
 pub use quick::QuickAction;
 pub use resources::ResourceAction;
 pub use review::ReviewAction;
+pub use room::RoomAction;
 pub use run::run;
 pub use search::SearchAction;
 pub use selection::SelectionAction;
@@ -67,8 +69,8 @@ pub mod command {
     pub use super::commands::general;
     pub use super::{
         agents, automations, before, blame, branch, commit, explorer, files, forge, history,
-        projects, quick, resources, review, search, selection, sessions, tabs, tools, transcript,
-        view, worktrees,
+        projects, quick, resources, review, room, search, selection, sessions, tabs, tools,
+        transcript, view, worktrees,
     };
 }
 
@@ -125,6 +127,8 @@ pub enum Action {
     Resources(ResourceAction),
     Usage,
     Settings,
+    Setup,
+    Room(RoomAction),
     Keys,
     Automations,
     Saved,
@@ -170,6 +174,8 @@ impl Action {
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
+            | Action::Setup
+            | Action::Room(_)
             | Action::Keys
             | Action::Automations
             | Action::Saved
@@ -238,6 +244,7 @@ pub struct App {
     pub pictures: crate::pictures::Pictures,
     pub board: crate::decisions::Board,
     pub resources: resources::Resources,
+    pub room: room::Room,
     /// The session that got the last selection.
     pub sent_to: Option<String>,
     pub staging: staging::Staging,
@@ -323,6 +330,7 @@ impl App {
             pictures: Default::default(),
             board: Default::default(),
             resources: Default::default(),
+            room: Default::default(),
             sent_to: None,
             staging: Default::default(),
             commits: Default::default(),
@@ -378,6 +386,8 @@ impl App {
             Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
+            Action::Room(action) => action.run(self)?,
+            Action::Setup => self.overlay.open(crate::doctor::page::Page::open()),
             Action::Keys => self.overlay.open(keys::Page::new()),
             Action::Automations => self.open_automations()?,
             Action::Saved => {
