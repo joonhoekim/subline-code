@@ -7,6 +7,7 @@ use crate::{
     sessions::{self, clean},
 };
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs,
     io::{self, Seek, Write},
@@ -105,6 +106,8 @@ pub struct Report {
     /// merge.
     landed: Option<String>,
     ignored: Vec<String>,
+    /// Other ignored files and folders that no build is known to make again.
+    pub stray: Vec<String>,
     pub sessions: Vec<Running>,
     tasks: Vec<String>,
     /// This process runs in one of the sessions there.
@@ -189,6 +192,7 @@ pub fn look(
             commits,
             commit_count,
             ignored: vec![],
+            stray: vec![],
             sessions,
             tasks: vec![],
             own,
@@ -237,14 +241,16 @@ pub fn look(
     let tree = tree(&entry.branch, &entry.head);
     let (commits, commit_count) = commits(&project, entry)?;
     let (sessions, own) = running(root)?;
+    let (ignored, stray) = if exists {
+        ignored(root, &project, settings)?
+    } else {
+        (vec![], vec![])
+    };
     Ok(Report {
         status: if exists { status(root)? } else { vec![] },
         submodules: exists && submodules(root)?,
-        ignored: if exists {
-            ignored(root, &project, settings)?
-        } else {
-            vec![]
-        },
+        ignored,
+        stray,
         tasks: tasks(state, root)?,
         stashes: stashes(&project, entry.branch.as_deref())?,
         landed: landed(&project, &entry.head, commit_count),
@@ -260,6 +266,22 @@ pub fn look(
         resumed_branch: false,
         tree,
     })
+}
+
+/// Worktrees that Git lists and whose folder is not there, with their branch
+/// or the start of their commit.
+pub fn absent(project: &Path) -> Vec<(PathBuf, String)> {
+    let list = entries(project).unwrap_or_default().into_iter().skip(1);
+    let gone = |e: &Entry| {
+        let found = e.root.symlink_metadata();
+        found.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    };
+    list.filter(gone)
+        .map(|e| {
+            let head = e.head.chars().take(7).collect();
+            (e.root, e.branch.unwrap_or(head))
+        })
+        .collect()
 }
 
 /// Refuse a path that reaches its folder through a link.
@@ -414,6 +436,12 @@ fn commits(project: &Path, entry: &Entry) -> Result<(Vec<String>, usize), String
     Ok((rows, count))
 }
 
+/// The main branch that has the changes of a worktree's own commits in others.
+pub fn squashed(root: &Path, project: &Path) -> Option<String> {
+    let head = create::run(create::git(root).args(["rev-parse", "--verify", "HEAD"])).ok()?;
+    landed(project, &head, 1)
+}
+
 /// A main branch that would not change if `head` were merged into it. The
 /// service leaves nothing else behind when it squashes or rebases commits. A
 /// change that was reverted there would come back, so it does not count.
@@ -538,8 +566,13 @@ fn search(root: &Path, dir: &[u8], depth: usize, left: &mut usize, names: &mut V
 
 /// Ignored files worth a word: personal ones and those the project copies,
 /// unless the main checkout has the same contents, and repositories with work
-/// of their own.
-fn ignored(root: &Path, project: &Path, settings: &Settings) -> Result<Vec<String>, String> {
+/// of their own. Beside them the other ignored files and folders, without the
+/// output of known builds.
+fn ignored(
+    root: &Path,
+    project: &Path,
+    settings: &Settings,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let list = |extra: Option<&Path>| {
         let mut git = create::git(root);
         git.args(["ls-files", "-z", "--others", "--ignored", "--directory"]);
@@ -555,7 +588,8 @@ fn ignored(root: &Path, project: &Path, settings: &Settings) -> Result<Vec<Strin
     };
     let mut names: Vec<Vec<u8>> = vec![];
     let mut left = 20_000;
-    for name in list(None)?.split(|&b| b == 0) {
+    let all = list(None)?;
+    for name in all.split(|&b| b == 0) {
         let file = name.rsplit(|&b| b == b'/').next().unwrap_or_default();
         if name.ends_with(b"/") {
             if name != b"node_modules/" && !name.ends_with(b"/node_modules/") {
@@ -582,13 +616,29 @@ fn ignored(root: &Path, project: &Path, settings: &Settings) -> Result<Vec<Strin
     names.sort();
     names.dedup();
     let mut rows = vec![];
-    for name in names {
-        let path = Path::new(OsStr::from_bytes(&name));
+    for name in &names {
+        let path = Path::new(OsStr::from_bytes(name));
         if name.ends_with(b"/") || !same(&root.join(path), &project.join(path)) {
             rows.push(clean(&path.to_string_lossy()));
         }
     }
-    Ok(rows)
+    let names: HashSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    // Comparing many files would take longer than the names are worth.
+    let mut compare = 200;
+    let stray = all.split(|&b| b == 0).filter(|name| {
+        let path = Path::new(OsStr::from_bytes(name));
+        let file = !name.ends_with(b"/");
+        let copy = file && compare > 0 && {
+            compare -= 1;
+            same(&root.join(path), &project.join(path))
+        };
+        let personal = names.contains(name);
+        let made = !file && crate::resources::disk::built(&root.join(path));
+        !name.is_empty() && !name.ends_with(b".DS_Store") && !copy && !personal && !made
+    });
+    let stray = stray.map(|name| clean(&String::from_utf8_lossy(name)));
+    let stray = stray.collect();
+    Ok((rows, stray))
 }
 
 fn same(one: &Path, other: &Path) -> bool {
@@ -661,7 +711,9 @@ fn tasks(state: &Path, root: &Path) -> Result<Vec<String>, String> {
         return Ok(vec![]);
     };
     let tasks = store.list(root).map_err(failed)?;
-    let open = tasks.iter().filter(|t| t.state() != "closed");
+    let open = tasks
+        .iter()
+        .filter(|t| !matches!(t.state(), "closed" | "cancelled"));
     Ok(open
         .map(|t| {
             format!(
@@ -679,6 +731,12 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 impl Report {
+    /// Whether the changes of the commits that only this branch has are in the
+    /// main branch.
+    pub fn has_landed(&self) -> bool {
+        self.landed.is_some()
+    }
+
     /// What this removal would lose, the hardest to get back first.
     pub fn losses(&self, delete_branch: bool) -> Vec<Loss> {
         let mut losses = vec![];
@@ -726,7 +784,24 @@ impl Report {
         losses
     }
 
-    /// What stays, where someone might expect it to go.
+    /// The names of ignored files that go without a question of their own.
+    pub fn strays(&self) -> Option<String> {
+        const MOST: usize = 4;
+        let names = self.stray.iter().take(MOST).map(String::as_str);
+        let names = names.collect::<Vec<_>>().join(", ");
+        match self.stray.len() {
+            0 => None,
+            n if n > MOST => Some(format!("{names} and {} more", n - MOST)),
+            _ => Some(names),
+        }
+    }
+
+    pub fn stashes(&self) -> usize {
+        self.stashes
+    }
+
+    /// What stays, where someone might expect it to go, and what goes that is
+    /// rarely missed.
     pub fn notes(&self, delete_branch: bool) -> Vec<String> {
         let mut notes = vec![];
         if let Some(branch) = &self.branch
@@ -745,6 +820,9 @@ impl Report {
             } else {
                 format!("Branch {branch} stays")
             });
+        }
+        if let Some(stray) = self.strays() {
+            notes.push(format!("Ignored files go too: {stray}"));
         }
         if self.stashes > 0 {
             let stashes = count(self.stashes, "stash", "stashes");

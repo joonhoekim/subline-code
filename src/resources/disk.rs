@@ -35,7 +35,7 @@ impl Tree {
 
 /// Folders that a tool fills again by itself. `target` and `build` can also be
 /// names somebody chose, so those need a sign of the tool.
-fn built(path: &Path) -> bool {
+pub fn built(path: &Path) -> bool {
     let has = |dir: &Path, name: &str| dir.join(name).symlink_metadata().is_ok();
     let beside = |name| path.parent().is_some_and(|dir| has(dir, name));
     match path.file_name().and_then(OsStr::to_str) {

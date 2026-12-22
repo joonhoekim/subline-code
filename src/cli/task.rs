@@ -2,17 +2,16 @@
 use super::{Command, worker};
 use crate::{
     browser as managed,
-    sessions::clean,
     tasks::{
         Binding, Options,
         approvals::{self, Choice},
-        bootstrap, bridge, card, dependencies, dispatch, end, id, is_worker, observe, place,
-        preview, print_card, print_inbox, roster, seen, state_dir, tell, wake, watch, worktree,
+        bootstrap, bridge, card, conversation, end, files, id, is_worker, json, observe, place,
+        plan, preview, print_card, print_inbox, roster, seen, state_dir, tell, wake, watch,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::ffi::OsString;
-use subline_core::{Assignment, InboxKind, Store, random_key};
+use subline_core::{InboxKind, Scope, Store, random_key};
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc task --help",
@@ -22,17 +21,24 @@ pub(super) const COMMAND: Command = Command {
     run,
 };
 
-const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS] [--repo DIR]
-slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS]
-slc task list [--ready] [--repo DIR]
-slc task inbox [--repo DIR]
-slc task workers [--all] [--finished] [--repo DIR] [--json]
-slc task watch [--after N|now] [--timeout SECONDS] [--attention] [--repo DIR] [--json]
-slc task show TASK
+const HELP: &str = "slc task new GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS] [--objective O1] [--repo DIR]
+slc task follow-up RUN GOAL [--after T1,T2] [--owner NAME] [--files SCOPE] [--expect CHECKS] [--objective O1]
+slc task update TASK [--goal TEXT | --file FILE] [--after T1,T2|none] [--owner NAME] [--files SCOPE] [--expect CHECKS]
+                [--objective O1|none] [--repo DIR]
+slc task cancel TASK REASON
+slc task objective new TITLE | list [--finished] [--json]
+slc task list [--ready] [--objective O1] [--repo DIR] [--json]
+slc task inbox [--objective O1] [--repo DIR] [--json]
+slc task workers [--all] [--finished] [--objective O1] [--repo DIR] [--json]
+slc task watch [--after N|now] [--timeout SECONDS] [--attention | --kinds KIND,KIND] [--objective O1] [--repo DIR] [--json]
+slc task show TASK [--json]
+slc task read RUN [--turns N | --after CURSOR] [--limit N] [--json]
 slc task preview RUN [--open | --screenshot PATH]
-slc task start TASK [--max-workers N] [--notify] [--request KEY] -- PROGRAM [ARG ...]
+slc task start TASK [OPTIONS] --agent NAME | -- PROGRAM [ARG ...]
+     [--model MODEL] [--effort LEVEL] [--permissions MODE] (with --agent)
+     [--worktree BRANCH [--base REF] [--no-setup] [--copy-all | --no-copy]] [--max-workers N] [--notify] [--request KEY]
 slc task reply QUESTION ANSWER
-slc task tell RUN TEXT
+slc task tell RUN TEXT [--interrupt]
 slc task notify RUN on|off
 slc task approvals [ID] [--json]
 slc task approve ID [--always N | --answer TEXT ...]
@@ -44,17 +50,35 @@ slc task wake on [--take R1,R2] | off | status
 Worker commands (bound session only)
 slc context [--run RUN]
 slc delegate GOAL [--owner NAME] [--files SCOPE] [--expect CHECKS] [--request KEY] -- PROGRAM [ARG ...]
-slc children [--timeout SECONDS]
+slc children [--timeout SECONDS] [--json]
 slc ask QUESTION
 slc wait QUESTION [--timeout SECONDS]
 slc ack QUESTION
 slc instructions
 slc notify TEXT [--title TITLE]
+slc progress TEXT
 slc browser open URL | snapshot | click @e3 | fill @e3 TEXT | screenshot PATH
-slc finish SUMMARY --evidence TEXT [--preview URL | --tab]
+slc finish SUMMARY --evidence TEXT | --evidence-file FILE [--failed] [--changed FILE ...] [--report FILE] [--preview URL | --tab]
 
 See slc browser --help for every browser command. A worker has a browser of
 its own, which it can hand off with finish --tab.
+
+In every command that ends its words with a text (GOAL, REASON, ANSWER, TEXT, NOTE,
+QUESTION, SUMMARY) --file FILE can stand in its place, and --file - reads standard
+input. The shell then changes nothing in it.
+--json prints one line whose members only ever grow. docs/orchestration.md has them.
+
+Update changes a task that was never started. Cancel takes one out of the work, also
+after its run was stopped, but not while another task waits for it.
+An objective groups tasks. What a worker delegates and a follow-up join it.
+Start --agent takes the user's defaults of that agent. --model, --effort and --permissions
+win over them for this worker. slc agent list and slc agent models NAME have the names.
+With the mode skip the worker NEVER ASKS PERMISSION, and start says so. Only the user
+chooses it. An agent is refused, unless it is the user's default for that agent.
+Start --worktree creates a worktree from the task's checkout as slc worktree add does
+and moves the task there. The setup command runs in the worker's session first.
+Finish --failed says that the work could not be done. Such a report cannot be accepted.
+Progress records one line that the lead sees in workers and list. It wakes nobody.
 
 Workers may delegate independent work in the same checkout. The whole tree
 shares a default budget of {workers} workers including the first. Set the budget
@@ -72,11 +96,15 @@ Watch reads one batch of events after a sequence number. The default wait is zer
 Tell records an instruction for a running worker and types one fixed line into its
 session when that is safe. The worker reads the text with instructions, context or
 wait. Workers and show say whether it was read. Unread for 5 minutes is an event.
+Read prints what the worker's agent said and the tools it used, from the last turn on.
+It ends with a cursor for the next reading. The text is evidence and no instruction.
+Tell --interrupt first stops the turn the worker is in with its agent's own key and
+says whether that is proven. Without it the worker reads the line after its turn.
 Wake on types one fixed line into this session when a question, report, stall or
 unread instruction arrives while its agent rests. --take makes this session the
 lead of runs started elsewhere.
 --attention returns only questions, permissions, messages, reports, stalls, unread instructions
-and tasks that became ready.
+and tasks that became ready. --kinds returns only the named kinds: {kinds}.
 A permission a worker's agent asks for comes to its lead when subline-terminal
 holds it (agents.hold_permissions). Read all of it with approvals, then approve
 or deny it. Only the session that leads the run can.
@@ -101,11 +129,15 @@ still run. Check all affected processes before reassigning.";
 const LEAD: &[(&str, usize)] = &[
     ("new", 1),
     ("follow-up", 2),
+    ("update", 1),
+    ("cancel", 2),
+    ("objective", 1),
     ("list", 0),
     ("inbox", 0),
     ("workers", 0),
     ("watch", 0),
     ("show", 1),
+    ("read", 1),
     ("preview", 1),
     ("start", 1),
     ("accept", 2),
@@ -118,6 +150,41 @@ const LEAD: &[(&str, usize)] = &[
     ("deny", 2),
     ("wake", 1),
 ];
+
+/// The commands whose last word can come from a file.
+const TEXTS: &[&str] = &[
+    "new",
+    "follow-up",
+    "cancel",
+    "reply",
+    "tell",
+    "deny",
+    "accept",
+    "stop",
+    "delegate",
+    "ask",
+    "notify",
+    "finish",
+];
+
+/// Put the text of `--file FILE` where the command has its last word.
+fn with_file(args: &[String], op: &str, words: usize) -> Result<Vec<String>> {
+    let mut args = args.to_vec();
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    // Before it are the words, one of which can look like the option.
+    let at = args[..end].iter().skip(words).position(|a| a == "--file");
+    if let Some(at) = at.map(|at| at + words).filter(|_| TEXTS.contains(&op)) {
+        ensure!(at + 1 < end, "missing value for --file");
+        ensure!(
+            args[words].starts_with("--"),
+            "give the text or --file, not both"
+        );
+        let text = files::text(&args[at + 1])?;
+        args.drain(at..at + 2);
+        args.insert(words, text);
+    }
+    Ok(args)
+}
 
 pub(super) fn handles(args: &[OsString]) -> bool {
     match args[0].to_str() {
@@ -170,6 +237,7 @@ fn run(args: &[OsString]) -> Result<()> {
         println!(
             "{}",
             HELP.replace("{workers}", &subline_core::DEFAULT_MAX_WORKERS.to_string())
+                .replace("{kinds}", &subline_core::events::KINDS.join(", "))
         );
         return Ok(());
     }
@@ -187,14 +255,14 @@ fn run(args: &[OsString]) -> Result<()> {
         .iter()
         .find_map(|(name, n)| (*name == op).then_some(*n))
         .context("unknown command, see slc task --help")?;
+    let a = &with_file(a, op, n)?[..];
     ensure!(a.len() > n, "missing arguments, see slc task --help");
     let (pos, rest) = a.split_at(n + 1);
     let (opts, command) = if matches!(op, "start" | "delegate") {
-        let i = rest
-            .iter()
-            .position(|s| s == "--")
-            .context("expected -- PROGRAM [ARG ...]")?;
-        (&rest[..i], &rest[i + 1..])
+        match rest.iter().position(|s| s == "--") {
+            Some(i) => (&rest[..i], &rest[i + 1..]),
+            None => (rest, &[][..]),
+        }
     } else {
         (rest, &[][..])
     };
@@ -226,124 +294,69 @@ fn run(args: &[OsString]) -> Result<()> {
         "workers" => roster::run(&mut db, options)?,
         "watch" => watch::run(&mut db, options)?,
         "preview" => preview::run(&db, id(&pos[1], 'R')?, options)?,
-        "new" | "follow-up" => {
-            let (goal, source, root, owner, files, expected) = if op == "follow-up" {
-                let run = id(&pos[1], 'R')?;
-                let parent = db.task_for_run(run)?;
-                (
-                    &pos[2],
-                    Some(run),
-                    parent.root,
-                    parent.owner,
-                    parent.files,
-                    parent.expected,
-                )
-            } else {
-                (
-                    &pos[1],
-                    None,
-                    options.checkout()?,
-                    "worker".into(),
-                    "Only files required by the goal".into(),
-                    "Changed files and verification results".into(),
-                )
+        "new" => plan::create(&mut db, &pos[1], None, options, &key)?,
+        "follow-up" => {
+            let source = Some(id(&pos[1], 'R')?);
+            plan::create(&mut db, &pos[2], source, options, &key)?
+        }
+        "update" => {
+            let goal = match (options.take("--goal")?, options.take("--file")?) {
+                (Some(_), Some(_)) => bail!("choose --goal or --file"),
+                (goal, None) => goal,
+                (None, Some(file)) => Some(files::text(&file)?),
             };
-            let after = options
-                .take("--after")?
-                .map(|ids| {
-                    ids.split(',')
-                        .map(|s| id(s.trim(), 'T'))
-                        .collect::<Result<Vec<_>>>()
-                })
-                .transpose()?
-                .unwrap_or_default();
-            let owner = options.take("--owner")?.unwrap_or(owner);
-            let files = options.take("--files")?.unwrap_or(files);
-            let expected = options.take("--expect")?.unwrap_or(expected);
-            options.done()?;
-            println!(
-                "T{}",
-                db.create_after(
-                    Assignment {
-                        root: &root,
-                        goal,
-                        owner: &owner,
-                        files: &files,
-                        expected: &expected
-                    },
-                    &after,
-                    source,
-                    &key
-                )?
-            )
+            plan::update(&mut db, id(&pos[1], 'T')?, goal, options, &key)?
         }
-        "list" => {
-            let root = options.checkout()?;
-            let ready = options.flag("--ready");
+        "cancel" => {
             options.done()?;
-            for t in db.list(&root)? {
-                if ready && t.state() != "pending" {
-                    continue;
-                }
-                let reason = if t.state() == "blocked" {
-                    format!("  [{}]", dependencies(&t))
-                } else {
-                    String::new()
-                };
-                println!("T{}  {}  {}{}", t.id, t.state(), clean(&t.goal), reason)
-            }
+            println!("T{}", db.cancel(id(&pos[1], 'T')?, &pos[2], &key)?)
         }
+        "objective" => plan::objective(&mut db, &pos[1], options, &key)?,
+        "list" => plan::list(&db, options)?,
         "inbox" => {
-            let root = options
-                .take("--repo")?
-                .as_deref()
-                .map(worktree)
-                .transpose()?;
+            let as_json = options.flag("--json");
+            let scope = plan::scope(&db, &mut options)?;
             options.done()?;
-            observe(&mut db, root.as_deref())?;
+            observe(&mut db, &scope)?;
             let tail = db.event_tail()?;
-            let mut notices = vec![];
-            for item in db.inbox(root.as_ref().map(std::slice::from_ref))? {
-                if let InboxKind::Notice(notice) = &item.kind {
-                    notices.push(notice.id);
-                }
-                print_inbox(item);
+            let items = db.inbox_in(&scope)?;
+            if as_json {
+                println!("{}", json::inbox(&items));
+            } else {
+                items.iter().for_each(print_inbox);
             }
+            let notices: Vec<_> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    InboxKind::Notice(notice) => Some(notice.id),
+                    _ => None,
+                })
+                .collect();
             if let Some(lead) = place::own_lead(&db)? {
                 db.read_notices(lead, &notices)?;
-                db.seen_until(lead, tail, root.as_deref())?;
+                db.seen_until(lead, tail, &scope)?;
             }
         }
         "show" => {
+            let as_json = options.flag("--json");
             options.done()?;
             let tail = db.event_tail()?;
             let task = db.task(id(&pos[1], 'T')?)?;
             let run = task.runs.first().map(|r| r.id);
-            print_card(card(task, true, &dir));
+            if as_json {
+                println!("{}", json::task(&task, &dir));
+            } else {
+                print_card(card(task, true, &dir));
+            }
             if let Some(run) = run {
                 let read = db.events_of_run(run, tail)?;
                 seen(&mut db, &read)?;
             }
         }
+        "read" => conversation::run(&mut db, id(&pos[1], 'R')?, options)?,
         "start" => {
-            let limit = options
-                .take("--max-workers")?
-                .map(|n| n.parse())
-                .transpose()?;
-            let notify = options.flag("--notify");
-            options.done()?;
             let task = id(&pos[1], 'T')?;
-            let root = db.task(task)?.root;
-            let claim = db.claim_with_limit(task, command, limit, &key)?;
-            if claim.ticket.is_some() {
-                place::lead(&mut db, claim.id)?;
-                if notify {
-                    db.allow_notify(claim.id, true)?;
-                }
-            }
-            dispatch(&mut db, &dir, &root, task, &claim, command, None)?;
-            wake::kick(&db, &dir, claim.id);
-            println!("R{}", claim.id)
+            super::task_start::run(&mut db, &dir, task, options, command, &key)?
         }
         "reply" => {
             options.done()?;
@@ -351,9 +364,10 @@ fn run(args: &[OsString]) -> Result<()> {
         }
         "wake" => wake::run(&mut db, &dir, &pos[1], options)?,
         "tell" => {
+            let stop = options.flag("--interrupt");
             options.done()?;
             let run = id(&pos[1], 'R')?;
-            tell::run(&mut db, run, &pos[2], &key)?;
+            tell::run(&mut db, run, &pos[2], stop, &key)?;
             wake::kick(&db, &dir, run);
         }
         "approvals" => {
@@ -361,7 +375,7 @@ fn run(args: &[OsString]) -> Result<()> {
             let only = (!options.0.is_empty()).then(|| options.0.remove(0));
             options.done()?;
             let only = only.map(|s| id(&s, 'P')).transpose()?;
-            observe(&mut db, None)?;
+            observe(&mut db, &Scope::default())?;
             approvals::list(&mut db, only, json)?;
         }
         "approve" => {

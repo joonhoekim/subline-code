@@ -495,7 +495,13 @@ impl Options {
             || self.args.as_deref().is_some_and(written)
     }
 
-    /// The same for a conversation that goes on, with the command for that.
+    /// Whether these are what makes the agent ask nobody, and not `below` or
+    /// its command, which are the user's.
+    pub fn adds_skipping(&self, below: &Self, agent: &Agent) -> bool {
+        !below.skips(agent) && self.clone().over(below).skips(agent)
+    }
+
+    /// The same as `skips` for a conversation that goes on, with the command for that.
     pub fn resume_skips(&self, agent: &Agent) -> bool {
         self.skips_with(agent, &agent.resume)
     }
@@ -817,6 +823,9 @@ mod tests {
             let asking = chosen.asking(&agent);
             assert!(!asking.skips(&agent));
             assert_eq!(asking.permissions.as_deref(), Some(ASKS), "{args}");
+            // Nor is it what an agent is refused to choose for another one.
+            assert!(by_args.adds_skipping(&Options::default(), &agent));
+            assert!(!asking.adds_skipping(&Options::default(), &agent));
             assert_eq!(asking.text("args").as_deref(), Some(left));
         }
         let mut own = agent_named("claude");

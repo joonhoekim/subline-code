@@ -1,6 +1,6 @@
 //! Committed task transitions for lead observers.
-use crate::{Stall, Store};
-use anyhow::{Context, Result, ensure};
+use crate::{Scope, Stall, Store, stalls};
+use anyhow::{Result, ensure};
 use rusqlite::{Transaction, params};
 use std::path::Path;
 
@@ -48,14 +48,34 @@ pub struct Event {
     pub approval: Option<i64>,
 }
 
-/// Which events a reader wants.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Want {
-    #[default]
-    All,
-    /// Only those the lead has to act on.
-    Attention,
-}
+/// Every kind of event.
+pub const KINDS: &[&str] = &[
+    "create",
+    "update",
+    "cancelled",
+    "ready",
+    "start",
+    "register",
+    "ask",
+    "reply",
+    "delivery",
+    "ack",
+    "tell",
+    "read",
+    "unread",
+    "notice",
+    "approval",
+    "stall",
+    "limit",
+    "review",
+    "accepted",
+    "stopped",
+];
+
+/// Those the lead has to act on.
+pub const ATTENTION: &[&str] = &[
+    "ask", "review", "stall", "limit", "unread", "notice", "approval", "ready",
+];
 
 impl Store {
     /// Highest committed sequence, or zero before the first transition.
@@ -69,27 +89,38 @@ impl Store {
     /// Return up to BATCH_SIZE events after the exclusive cursor, optionally
     /// limited to a canonical worktree. Resume from the last returned sequence.
     pub fn events(&self, after: i64, root: Option<&Path>) -> Result<Vec<Event>> {
-        self.events_of(after, root, Want::All)
+        let scope = Scope {
+            root: root.map(Path::to_owned),
+            ..Scope::default()
+        };
+        self.events_of(after, &scope, None)
     }
 
-    pub fn events_of(&self, after: i64, root: Option<&Path>, want: Want) -> Result<Vec<Event>> {
+    /// Those of some kinds, or of all with None.
+    pub fn events_of(
+        &self,
+        after: i64,
+        scope: &Scope,
+        kinds: Option<&[String]>,
+    ) -> Result<Vec<Event>> {
         ensure!(after >= 0, "expected a non-negative event cursor");
-        let root = root
-            .map(|p| p.to_str().context("expected UTF-8 worktree path"))
-            .transpose()?;
-        let mut stmt = self.0.prepare_cached(
+        let root = scope.root.as_deref().map(crate::utf8).transpose()?;
+        let kinds = kinds.map(serde_json::to_string).transpose()?;
+        let stall = stalls::columns(&self.0)?;
+        let mut stmt = self.0.prepare_cached(&format!(
             "SELECT e.seq,e.kind,e.task,e.run,e.question,
-                    s.kind,s.reason,s.screen,s.raised_ms,e.message,e.notice,e.approval
+                    e.message,e.notice,e.approval,{stall}
              FROM task_events e LEFT JOIN run_stalls s ON s.id=e.stall
              WHERE e.seq > ?1 AND (?2 IS NULL OR EXISTS (
                SELECT 1 FROM tasks t WHERE t.id=e.task AND t.root=?2
-             )) AND (NOT ?4 OR e.kind IN ('ask','review','stall','unread','notice','approval','ready'))
-             ORDER BY e.seq LIMIT ?3",
-        )?;
+             )) AND (?4 IS NULL OR e.kind IN (SELECT value FROM json_each(?4)))
+             AND (?5 IS NULL OR e.task IN (SELECT task FROM task_objectives WHERE objective=?5))
+             ORDER BY e.seq LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(
-            params![after, root, BATCH_SIZE, want == Want::Attention],
+            params![after, root, BATCH_SIZE, kinds, scope.objective],
             |row| {
-                let stall: Option<String> = row.get(5)?;
+                let stall: Option<String> = row.get(8)?;
                 Ok(Event {
                     seq: row.get(0)?,
                     kind: row.get(1)?,
@@ -97,17 +128,12 @@ impl Store {
                     run: row.get(3)?,
                     question: row.get(4)?,
                     stall: match stall {
-                        Some(kind) => Some(Stall {
-                            kind,
-                            reason: row.get(6)?,
-                            screen: row.get(7)?,
-                            raised_ms: row.get(8)?,
-                        }),
+                        Some(_) => Some(Stall::read(row, 8)?),
                         None => None,
                     },
-                    message: row.get(9)?,
-                    notice: row.get(10)?,
-                    approval: row.get(11)?,
+                    message: row.get(5)?,
+                    notice: row.get(6)?,
+                    approval: row.get(7)?,
                 })
             },
         )?;

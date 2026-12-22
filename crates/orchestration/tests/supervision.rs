@@ -120,7 +120,7 @@ fn a_lead_owns_the_whole_tree_and_a_reused_number_is_another_lead() {
     let runs = |lead| {
         let scope = Scope {
             lead: Some(lead),
-            root: None,
+            ..Scope::default()
         };
         db.assigned(&scope).unwrap()
     };
@@ -155,16 +155,28 @@ fn a_stall_is_raised_once_and_ends_with_work_a_decision_or_a_new_attempt() {
             })
             .collect()
     };
-    assert!(db.stall(run, "running", "idle", "rests", "screen").unwrap());
-    assert!(!db.stall(run, "running", "idle", "rests on", "").unwrap());
+    assert!(
+        db.stall(run, "running", "idle", "rests", "screen", None)
+            .unwrap()
+    );
+    assert!(
+        !db.stall(run, "running", "idle", "rests on", "", None)
+            .unwrap()
+    );
     // Another reason replaces it.
-    assert!(db.stall(run, "running", "waiting", "asks", "").unwrap());
+    assert!(
+        db.stall(run, "running", "waiting", "asks", "", None)
+            .unwrap()
+    );
     assert_eq!(open(&db), ["waiting"]);
     // An observation from before a transition is out of date.
-    assert!(!db.stall(run, "starting", "unregistered", "", "").unwrap());
+    assert!(
+        !db.stall(run, "starting", "unregistered", "", "", None)
+            .unwrap()
+    );
     let q = db.ask(&worker, "which", "ask").unwrap();
     assert!(open(&db).is_empty(), "asking is work");
-    db.stall(run, "running", "waiting", "asks again", "")
+    db.stall(run, "running", "waiting", "asks again", "", None)
         .unwrap();
     db.reply(q, "this", "reply").unwrap();
     assert_eq!(open(&db), ["waiting"], "a reply is not the worker's work");
@@ -207,7 +219,7 @@ fn stopping_a_parent_leaves_no_stall_of_its_children() {
     let (_, child) = db
         .delegate(&parent, work(root), &["agent".into()], "child")
         .unwrap();
-    db.stall(child.id, "starting", "unregistered", "", "")
+    db.stall(child.id, "starting", "unregistered", "", "", None)
         .unwrap();
     db.decide(run, false, "wrong way", "stop").unwrap();
     assert!(db.inbox(None).unwrap().is_empty());
@@ -281,12 +293,12 @@ fn only_events_that_still_wait_for_this_lead_wake_it() {
     assert_eq!(count(&db), 0, "a launch is the lead's own act");
 
     let q = db.ask(&worker, "which", "ask").unwrap();
-    db.stall(foreign, "running", "idle", "", "").unwrap();
+    db.stall(foreign, "running", "idle", "", "", None).unwrap();
     assert_eq!(count(&db), 1);
     db.reply(q, "this", "reply").unwrap();
     assert_eq!(count(&db), 0, "answered without a wake");
 
-    db.stall(run, "running", "waiting", "", "").unwrap();
+    db.stall(run, "running", "waiting", "", "", None).unwrap();
     let earlier = db.claim_wake(lead).unwrap().unwrap();
     assert_eq!(count(&db), 0);
     assert_eq!(db.claim_wake(lead).unwrap(), None, "one line");
@@ -295,14 +307,37 @@ fn only_events_that_still_wait_for_this_lead_wake_it() {
     db.end_stall(run).unwrap();
     assert_eq!(count(&db), 0);
 
-    db.stall(run, "running", "idle", "", "").unwrap();
+    db.stall(run, "running", "idle", "", "", None).unwrap();
     let tail = db.event_tail().unwrap();
-    db.seen_until(other, tail, None).unwrap();
+    db.seen_until(
+        other,
+        tail,
+        &Scope {
+            root: None,
+            ..Scope::default()
+        },
+    )
+    .unwrap();
     assert_eq!(count(&db), 1, "another lead read it");
-    db.seen_until(lead, tail, Some(&root.join("state")))
-        .unwrap();
+    db.seen_until(
+        lead,
+        tail,
+        &Scope {
+            root: Some(root.join("state")),
+            ..Scope::default()
+        },
+    )
+    .unwrap();
     assert_eq!(count(&db), 1, "read for another worktree only");
-    db.seen_until(lead, tail, None).unwrap();
+    db.seen_until(
+        lead,
+        tail,
+        &Scope {
+            root: None,
+            ..Scope::default()
+        },
+    )
+    .unwrap();
     assert_eq!(count(&db), 0);
     db.set_waking(lead, None, None).unwrap();
     assert_eq!(db.lead_to_wake(run).unwrap(), None);

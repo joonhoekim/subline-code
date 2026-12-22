@@ -1,7 +1,7 @@
 use crate::app::{
     AgentAction, ChangeAction, Command, DecisionAction, ExplorerAction, FileAction, ForgeAction,
-    IncomingAction, PastAction, ProjectAction, ResourceAction, SearchAction, SessionAction,
-    TabAction, ViewAction, WorktreeAction, command,
+    IncomingAction, ListingAction, PastAction, ProjectAction, ResourceAction, SearchAction,
+    SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -451,7 +451,7 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     let limit = (space / capacity as u16).min(24);
     let mut x = start + inset;
     for &index in indices.iter().skip(first).take(capacity) {
-        let name = w.tabs[index].page.title(w);
+        let name = w.tab_title(index);
         let width = (name.width() + 5).clamp(11, 24).min(usize::from(limit)) as u16;
         let r = cut(a, x, width);
         x += width;
@@ -504,7 +504,11 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
         };
         row(f, text, 0, if active || shown { line.bold() } else { line });
         layout.add(r, Action::Tabs(TabAction::Select(index)));
-        if shown {
+        if w.tabs[index].pinned {
+            let at = width - if shown { 2 } else { 1 };
+            let ink = if shown { palette.text } else { palette.muted };
+            row(f, cut(r, at, 1), 0, "◆".fg(ink));
+        } else if shown {
             let close = if active {
                 Action::Tabs(TabAction::CloseActive)
             } else {

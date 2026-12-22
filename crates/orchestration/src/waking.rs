@@ -1,7 +1,6 @@
 //! Whether a lead wants to be woken, and for which events it still needs that.
-use super::{Place, Result, Store};
+use super::{Place, Result, Scope, Store};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::path::Path;
 
 #[derive(Clone, Debug)]
 pub struct Waking {
@@ -31,6 +30,7 @@ const PENDING: &str = "SELECT e.seq, coalesce(e.at_ms,0) FROM task_events e
       WHEN 'ask' THEN r.state='running' AND q.answer IS NULL
       WHEN 'review' THEN r.state='review'
       WHEN 'stall' THEN s.cleared_ms IS NULL
+      WHEN 'limit' THEN s.cleared_ms IS NULL
       WHEN 'approval' THEN a.over_ms IS NULL AND r.state='running'
       WHEN 'notice' THEN n.read_ms IS NULL AND r.state!='closed'
       WHEN 'unread' THEN m.read_ms IS NULL AND r.state IN ('starting','running')
@@ -147,16 +147,17 @@ impl Store {
         Ok(())
     }
 
-    /// The lead read everything about its runs up to an event, in one worktree
-    /// or all.
-    pub fn seen_until(&mut self, lead: i64, seq: i64, root: Option<&Path>) -> Result<()> {
-        let root = root.map(super::utf8).transpose()?;
+    /// The lead read everything about its runs up to an event, in one worktree,
+    /// one objective or all.
+    pub fn seen_until(&mut self, lead: i64, seq: i64, scope: &Scope) -> Result<()> {
+        let root = scope.root.as_deref().map(super::utf8).transpose()?;
         self.0.execute(
             "UPDATE task_events SET seen=1 WHERE seen=0 AND seq<=?2
                AND run IN (SELECT rr.run FROM run_roots rr
                            JOIN run_leads l ON l.root_run=rr.root WHERE l.lead=?1)
-               AND (?3 IS NULL OR task IN (SELECT id FROM tasks WHERE root=?3))",
-            params![lead, seq, root],
+               AND (?3 IS NULL OR task IN (SELECT id FROM tasks WHERE root=?3))
+               AND (?4 IS NULL OR task IN (SELECT task FROM task_objectives WHERE objective=?4))",
+            params![lead, seq, root, scope.objective],
         )?;
         Ok(())
     }

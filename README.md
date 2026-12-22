@@ -28,6 +28,31 @@ Open a regular folder to keep its own files and sessions alongside the Git proje
 
 A live agent appears below its **folder** or branch. Click its name to open the session. The number beside the arrow counts the lead and its linked agents. Click the arrow to show or hide the whole tree, or press `o` with Workspace focused to toggle all teams in the selected worktree. Expanding a team leaves terminal input where it is.
 
+### Finding and arranging worktrees
+
+Press `G` with Workspace focused and type part of a project, branch, name or note. Each word must match. ↑ ↓ choose a row, Enter opens it and Esc shows everything again.
+
+**≡** above the list, or `V`, has everything about how it looks:
+
+- **Order**: your own, by name, by last use, or those that need you first. In your own order, drag a worktree within its project, or a project by its heading. The right-click menu has **Move up** and **Move down**. The main checkout comes first in the orders that sort. The order of projects is shared by all windows, like the list itself.
+- **Group by** project or by state: **Needs you**, **New results**, **Working** and **Quiet**.
+- **Show** all worktrees, all but merged ones, or only those with sessions. The last line says how many are left out, and a click shows them. The selected worktree and those that need you always stay.
+- **Details** adds a second line: the branch of a named worktree, commits to push **↑** and pull **↓**, changed files **±**, whether it is merged, ports and your note.
+
+These choices last as long as the window. **Settings** has the defaults. Rows never move while the pointer is over the list, while you type or shortly after. They take their new places once you look elsewhere.
+
+**Name and note…** in the right-click menu gives a worktree a name to show in place of its branch, and a note. Both stay when its sessions end, and every window shows them. Overview shows them, too, and **Jump** finds the name.
+
+A **•** marks a worktree whose agent finished while you were elsewhere. Opening its terminal clears the mark. **Mark as unread** in the menu sets it by hand until you come back, and **Mark as read** clears it. The heading of a folded project shows the mark and how many worktrees wait for you.
+
+**←** and **→** above the list, or Alt+Left and Alt+Right, go back and forward among the worktrees and tabs you were at.
+
+### Several worktrees at once
+
+Ctrl-click worktrees to select them, or press `K` on the current one. Shift-click selects a range where the terminal passes Shift on. Right-click one of them to remove all or to end their sessions. Esc clears the selection.
+
+**Clean up worktrees…** in **≡** looks through all projects and proposes what can go, with the reason: its pull request or branch is merged, also with a squash, its folder is gone, or nobody used it for 30 days. A pull request is no reason when commits came after its merge. Each row also says what a removal would lose. Finished ones without a loss are selected already. You select the others yourself: long unused ones, those with ignored files that no build makes again, and those whose folder may be on a disk that is not mounted. One with uncommitted work, an unfinished merge or rebase, commits that are nowhere else, running programs or an archive command you have not approved cannot be removed together with others. Press `d` on it for the [usual question](#removing-a-worktree) about that one. Before anything goes, slc asks once and offers to delete the branches whose commits or changes are elsewhere, and each worktree is compared again with what you saw.
+
 An agent working in a child repository stays under its lead in this tree. Opening the agent selects its own worktree. Independent sessions each get a row. The tree follows parent links reported by the terminal daemon. Work inside a single session has no separate rows.
 
 Discovery leaves the shared project list unchanged. A separately added repository appears once under its parent and stays available if you remove the parent. Removing only the repository's registration leaves it visible through the parent. Press `r` to check for changes immediately, including in isolated mode.
@@ -394,7 +419,7 @@ Open a past conversation and click **Resume** or press `O` to continue it with t
 
 The line above an open session of Claude Code or Codex shows how full its context is. The figure comes from the record that the agent writes, so it needs the agent's hook, and nothing is estimated. Codex also records how much fits. Claude Code tells that only to its status line, so without `slc usage claude` there (see [CLI usage](#cli-usage)) the line shows tokens and no percentage.
 
-When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`. `slc continue` lists the sessions it is on for.
+When the last turn ended at a usage limit, the same line shows when the limit resets, with a button to continue then. This is off unless you turn it on, and it counts for that one session. You can also turn it on before a limit is reached, with **Continue after a usage limit** in the menu of the tab, or `slc continue on SESSION`, which also works for the session of a worker. `slc continue` lists the sessions it is on for.
 
 A helper in the background then waits for the reset and types this once: `The usage limit has reset. Continue where you stopped.` It does so only while the limit is still the last thing in the record, the agent is in front, and no question or unsent text of yours is there. It waits one minute after the reset, and five for Claude Code, which can continue by itself. When the line could not go in within 30 minutes after the reset, it gives up. The line above the session says so either way, and a click there turns it off.
 
@@ -715,6 +740,8 @@ Click one tab and Shift-click another to select the range. Ctrl-click or Alt-cli
 
 Right-click a selected tab to close the group, close the other tabs or close everything to its right. Right-click an unselected tab to act on it separately. The **×** on the active tab, Ctrl+W and `x` close the selection. Closing tabs leaves terminal sessions running. Esc clears the selection first.
 
+`X` or **Reopen closed tab** brings back the tab you closed last in this worktree, at the same place, then the one before. A terminal comes back while its session runs. **Pin tab** marks a tab with **◆**: closing other tabs leaves it, and it has to be unpinned before it closes. **Name tab…** gives a tab a name of its own, for example to tell two shells apart. Pins and names are part of a [saved layout](docs/layouts.md).
+
 Press F6 to return to the workbench before using its keyboard shortcuts. In terminal input mode Ctrl+W goes to the running program. Ctrl+Shift+W belongs to the host terminal and may close a pane or window.
 
 ## Pictures in a terminal
@@ -874,6 +901,9 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| G / V | Filter worktrees / order, groups and details of the list |
+| K | Select several worktrees |
+| Alt+Left / Alt+Right | Back / forward among the places you were at |
 | D | Remove the selected worktree, after a question |
 | P | Open the settings of the current project |
 | Tab | Switch sidebar |
@@ -916,6 +946,7 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | u | Keep only the focused pane visible |
 | Shift+Left / Shift+Right | Extend or shrink a tab selection |
 | Ctrl+W / x | Close the selected tabs |
+| X | Reopen the tab closed last |
 | b | Open the first configured tool |
 | Esc | Dismiss a menu, clear a selection or show the worktree overview |
 | PgUp / PgDn | Scroll a file or diff |

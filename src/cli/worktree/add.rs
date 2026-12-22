@@ -1,7 +1,7 @@
 //! `slc worktree add`.
 use super::{checkout, one_line, value};
 use crate::{
-    add::{Prepared, Program, Request},
+    add::{Created, Prepared, Program, Request},
     agents::catalog,
     cli::terminal,
     forge::start,
@@ -49,12 +49,13 @@ named on standard error. By default the program waits for the setup command.
 For a pull request from a fork the ignored files and the setup command are
 left out, also with --copy-all. See slc worktree setup.";
 
+/// What the command line decides ahead of the questions.
 #[derive(Default)]
-struct Answers {
-    no_setup: bool,
-    setup: Option<String>,
-    env: Option<String>,
-    copy: Option<bool>,
+pub struct Answers {
+    pub no_setup: bool,
+    pub setup: Option<String>,
+    pub env: Option<String>,
+    pub copy: Option<bool>,
 }
 
 pub fn run(args: &[OsString]) -> Result<()> {
@@ -63,6 +64,25 @@ pub fn run(args: &[OsString]) -> Result<()> {
         println!("{}", open.display());
         return Ok(());
     }
+    let created = create(request, answers)?;
+    println!("{}", created.path.display());
+    for note in &created.notes {
+        eprintln!("slc: {}", one_line(note));
+    }
+    if let Some(id) = created.setup {
+        eprintln!("slc: Setup runs in session #{id}");
+    }
+    if let Some(id) = created.session {
+        eprintln!("slc: Started session #{id}");
+    }
+    if let Some(failure) = created.failure {
+        bail!("The worktree was created. {}", one_line(failure));
+    }
+    Ok(())
+}
+
+/// Ask what is open, then create it and show how far the copy is.
+pub fn create(request: Request, answers: Answers) -> Result<Created> {
     let mut prepared = request.prepare().map_err(one_line)?;
     for problem in prepared.problems() {
         eprintln!("slc: {}", one_line(problem));
@@ -73,7 +93,10 @@ pub fn run(args: &[OsString]) -> Result<()> {
     let plan = prepared.copy_plan().clone();
     let (tx, rx) = mpsc::channel();
     let shared = progress.clone();
-    std::thread::spawn(move || tx.send(prepared.run(&shared)));
+    std::thread::spawn(move || {
+        // Nobody waits for it after an interruption.
+        let _ = tx.send(prepared.run(&shared));
+    });
     let shows = io::stderr().is_terminal();
     let mut shown = false;
     let created = loop {
@@ -91,20 +114,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
     if shown {
         eprintln!();
     }
-    println!("{}", created.path.display());
-    for note in &created.notes {
-        eprintln!("slc: {}", one_line(note));
-    }
-    if let Some(id) = created.setup {
-        eprintln!("slc: Setup runs in session #{id}");
-    }
-    if let Some(id) = created.session {
-        eprintln!("slc: Started session #{id}");
-    }
-    if let Some(failure) = created.failure {
-        bail!("The worktree was created. {}", one_line(failure));
-    }
-    Ok(())
+    Ok(created)
 }
 
 fn answer(prepared: &mut Prepared, answers: Answers) -> Result<()> {
@@ -275,14 +285,20 @@ fn look_up(request: &mut Request, from: &str) -> Result<()> {
 
 /// An instruction from a file, or `-` for standard input.
 pub fn read(path: &str) -> Result<String> {
-    // One more than an argument can hold, so that a longer text is refused.
-    let mut text = String::new();
+    // More than an argument can hold.
+    const LIMIT: usize = 200_000;
+    let mut bytes = vec![];
     let result = if path == "-" {
-        io::stdin().take(200_000).read_to_string(&mut text)
+        io::stdin().take(LIMIT as u64).read_to_end(&mut bytes)
     } else {
-        File::open(path).and_then(|f| f.take(200_000).read_to_string(&mut text))
+        File::open(path).and_then(|f| f.take(LIMIT as u64).read_to_end(&mut bytes))
     };
     result.with_context(|| format!("Cannot read {path}"))?;
+    // Before the text is looked at, as the cut can go through a character.
+    ensure!(bytes.len() < LIMIT, "{path} is longer than {LIMIT} bytes");
+    let text = String::from_utf8(bytes)
+        .ok()
+        .with_context(|| format!("{path} is not UTF-8 text"))?;
     ensure!(!text.trim().is_empty(), "{path} is empty");
     Ok(text)
 }

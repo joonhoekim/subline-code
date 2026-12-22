@@ -40,6 +40,10 @@ pub(super) fn attach(
         after.insert(id);
     }
     for id in after {
+        ensure!(
+            super::changes::cancelled(tx, id)?.is_none(),
+            "T{id} was cancelled, so nothing can wait for it"
+        );
         let run = if source == Some(id) { follow_up } else { None };
         let n = tx.execute(
             "INSERT INTO task_dependencies(task,predecessor,follow_up)

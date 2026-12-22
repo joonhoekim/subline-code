@@ -22,6 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use subline_terminal_proto::activity;
 use subline_terminal_proto::{self as wire, Activity, SessionInfo};
 
 /// How often an agent's own report is read.
@@ -31,6 +32,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const CLOSED: &str = "Its session was closed";
 const LOG_ROWS: usize = 5000;
 const LOG_LIMIT: usize = 1024 * 1024;
+
+/// Set for the agent of a run and the commands it gives.
+pub const BY_AGENT: &str = "SUBLINE_CODE_AUTOMATED_AGENT";
 
 /// What to run. In a file, because an instruction can be long and private.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -433,6 +437,11 @@ pub fn run(name: &str, id: u64) -> Result<(), String> {
     let mut main = command(&work.command);
     for name in ["SLC_MAIN_CHECKOUT", "SLC_WORKTREE", "SLC_BRANCH"] {
         main.env_remove(name);
+    }
+    // The session shows slc as its program, and not every agent has a hook.
+    let program = work.command[0].rsplit('/').next().unwrap_or_default();
+    if work.agent || activity::agent(program) {
+        main.env(BY_AGENT, "1");
     }
     if let Some(status) = supervisor.step(main, work.agent, limit, &events) {
         // The result first: a session that is being closed has a second left.

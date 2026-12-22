@@ -1,6 +1,7 @@
 //! `slc telegram`: set up a bot and run the server for it.
 use super::{Command, cut_off, words};
 use crate::{
+    automation::supervise::BY_AGENT,
     phone,
     service::Service,
     sessions::{agent_program, clean},
@@ -13,6 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Error, Result, bail, ensure};
 use std::{
+    env,
     ffi::OsString,
     io::{self, IsTerminal, Read, Write},
 };
@@ -150,10 +152,12 @@ fn send(accounts: &Accounts, files: &[&str], text: &str) -> Result<()> {
     Ok(())
 }
 
-/// What opens a way in from outside is the user's to do. This guards against
-/// mistakes of an agent. It is no security boundary.
+/// What opens a way in from outside, or lets an agent act without a question, is
+/// the user's to do. This guards against mistakes of an agent. It is no security
+/// boundary.
 pub(super) fn by_the_user() -> Result<()> {
-    let agent = own_place().is_some_and(|(_, info)| agent_program(&info).is_some());
+    let agent = env::var_os(BY_AGENT).is_some()
+        || own_place().is_some_and(|(_, info)| agent_program(&info).is_some());
     let db = subline_core::Store::reader(&state_dir()?)?;
     let user = matches!(
         here(db.as_ref()),

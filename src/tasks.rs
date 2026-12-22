@@ -1,10 +1,14 @@
 //! Task commands for the lead and assigned workers.
 pub(crate) mod approvals;
 pub(crate) mod bridge;
+pub(crate) mod conversation;
 pub(crate) mod end;
+pub(crate) mod files;
 pub(crate) mod into;
+pub(crate) mod json;
 pub(crate) mod observe;
 pub(crate) mod place;
+pub(crate) mod plan;
 pub(crate) mod preview;
 pub(crate) mod process;
 pub(crate) mod roster;
@@ -38,6 +42,9 @@ pub(crate) struct Card {
     detail: Vec<String>,
 }
 
+/// The characters of a goal in a list or a title.
+const TITLE: usize = 200;
+
 pub(crate) fn dependencies(task: &Task) -> String {
     task.dependencies
         .iter()
@@ -48,11 +55,22 @@ pub(crate) fn dependencies(task: &Task) -> String {
 
 pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
     let state = task.state().to_owned();
-    let mut detail = vec![
+    let mut detail = vec![];
+    // A worker's brief has it already.
+    if lead && short(&task.goal, TITLE) != task.goal {
+        detail.push(format!("Goal  {}", task.goal));
+    }
+    detail.extend([
         format!("Owner  {}", task.owner),
         format!("Files  {}", task.files),
         format!("Expected  {}", task.expected),
-    ];
+    ]);
+    if let Some(objective) = task.objective {
+        detail.push(format!("Objective  O{objective}"));
+    }
+    if let Some(cancelled) = &task.cancelled {
+        detail.push(format!("Cancelled  {}", cancelled.reason));
+    }
     if let Some(parent) = task.parent_run {
         detail.push(format!("Delegated by R{parent}"));
     }
@@ -63,7 +81,7 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
         detail.push(format!("Prerequisites  {}", dependencies(&task)));
     }
     if lead && state == "pending" {
-        detail.push(format!("slc task start T{} -- PROGRAM", task.id));
+        detail.push(format!("slc task start T{} --agent NAME", task.id));
     }
     for (i, run) in task.runs.iter().enumerate() {
         let current = i == 0;
@@ -89,9 +107,9 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
         {
             detail.push(process_note(dir, run).into());
         }
-        if lead && current && run.state == "stopped" {
+        if lead && current && run.state == "stopped" && task.cancelled.is_none() {
             detail.push("Check for unfinished edits and background jobs before retrying.".into());
-            detail.push(format!("slc task start T{} -- PROGRAM", task.id));
+            detail.push(format!("slc task start T{} --agent NAME", task.id));
         }
         // A finished run no longer needs what it once waited for.
         if lead
@@ -129,12 +147,20 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
                 message.id, message.body
             ));
         }
+        for line in &run.progress {
+            detail.push(format!("Progress  {}", plan::said(&line.body, line.at_ms)));
+        }
         if let Some(result) = &run.result {
-            detail.push(format!("Result  {result}"))
+            let label = match run.outcome.failed {
+                true => "Could not finish",
+                false => "Result",
+            };
+            detail.push(format!("{label}  {result}"))
         }
         if let Some(evidence) = &run.evidence {
             detail.push(format!("Evidence  {evidence}"))
         }
+        detail.extend(report_files(&run.outcome));
         if let Some(url) = &run.preview {
             let label = if run.tab.is_some() {
                 "Live tab"
@@ -153,7 +179,7 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
             if run.state == "closed" {
                 detail.push(format!("slc task follow-up R{} 'GOAL'", run.id))
             }
-            if run.state == "review" {
+            if run.state == "review" && !run.outcome.failed {
                 detail.push(format!("slc task accept R{} 'NOTE'", run.id))
             }
             if run.state == "running" {
@@ -173,10 +199,21 @@ pub(crate) fn card(task: Task, lead: bool, dir: &Path) -> Card {
         .collect();
     Card {
         id: task.id,
-        title: clean(&task.goal.replace('\n', " ")),
+        title: short(&task.goal, TITLE),
         state,
         detail,
     }
+}
+
+fn report_files(outcome: &subline_core::Outcome) -> Vec<String> {
+    let mut lines = vec![];
+    if !outcome.files.is_empty() {
+        lines.push(format!("Changed  {}", outcome.files.join("  ")));
+    }
+    if let Some(file) = &outcome.file {
+        lines.push(format!("Report file  {file}"));
+    }
+    lines
 }
 
 pub(crate) fn process_note(dir: &Path, run: &subline_core::Run) -> &'static str {
@@ -282,13 +319,30 @@ impl Binding {
     }
 }
 
-pub(crate) fn brief(task: &Task, run: i64, prefix: &str, local_only: bool) -> String {
+/// A longer assignment is read with a command. As an argument the program may cut
+/// it, and every process list would show it.
+const LONG: usize = 2000;
+
+fn long(task: &Task) -> bool {
+    task.goal.len() + task.files.len() + task.expected.len() > LONG
+}
+
+/// The assignment with the commands. `whole` has all of it, whatever its length.
+pub(crate) fn brief(task: &Task, run: i64, prefix: &str, local_only: bool, whole: bool) -> String {
+    let cut = !whole && long(task);
+    let part = |text: &str| match cut {
+        true => short(text, 200),
+        false => text.to_owned(),
+    };
     let browser_scope = if local_only {
         "Local-only mode is enabled. Use HTTP or HTTPS with localhost, 127.0.0.1 or [::1] for browser actions and preview links."
     } else {
         "Use local or remote HTTP and HTTPS pages within the assignment without per-site approval."
     };
     let mut handover = String::new();
+    if cut {
+        handover.push_str(&format!("This is only the start of the assignment. Before anything else read all of it with {prefix} context --run R{run}\n"));
+    }
     if let Some(source) = task.follow_up {
         handover.push_str(&format!("Follow-up to R{source}. Read its accepted report with the context command below before editing.\n"));
     }
@@ -312,7 +366,10 @@ Use these exact command prefixes in this session. Replace placeholders with actu
 {prefix} ack Q_NUMBER
 {prefix} instructions
 {prefix} notify 'TEXT' --request unique-message-id
-{prefix} finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final
+{prefix} progress 'WHERE YOU ARE'
+{prefix} finish 'SUMMARY' --evidence 'CHECKS AND RESULTS' --changed FILE FILE --request final
+
+For a longer text write a file and put --file FILE in place of the text, or --file - to read it from standard input. finish also takes --evidence-file FILE, and --report FILE names a report for the lead to read. When you cannot do the work, finish with --failed and say why in the summary.
 
 Delegate only when an independent subtask improves quality or saves time. Use a trusted program in this checkout and keep scopes separate. Check children for the shared number of remaining slots. If none remain, do the work yourself. The lead answers and reviews every worker. Wait for all your children to be closed, verify their accepted results and integrate them before finish. Ask the lead about stopped or unconfirmed runs.
 
@@ -322,10 +379,10 @@ Send all questions, blockers and results to the lead. Resolve routine details wi
 
 The lead can change the assignment while you work. When a line in your session says so, or a command reports unread instructions, run instructions and follow them. Unread instructions block finish.
 
-Use notify for something the lead should know that needs no answer.
+Use notify for something the lead should know that needs no answer. Use progress at each larger step of long work. The lead sees the last line in its list and is not interrupted.
 
 Use the question ID returned by ask. Repeat wait after a timeout. Acknowledge only after reading a reply. Use the same request ID for retries, a new one for each new question. Never share session credentials.",
-        task.id,task.root.display(),task.goal,task.owner,task.files,task.expected)
+        task.id,task.root.display(),part(&task.goal),task.owner,part(&task.files),part(&task.expected))
 }
 
 // Keep prior evidence out of process arguments. Only the explicitly linked report
@@ -355,7 +412,26 @@ pub(crate) fn handoff(db: &Store, task: &Task) -> Result<()> {
     Ok(())
 }
 
+/// Before the text of a setup command and the worker's own command.
+pub(crate) const SETUP: &str = "--setup";
+
+/// Run the setup command of a new worktree before its worker.
+fn set_up(root: &Path, text: &str) -> Result<()> {
+    let trees = crate::projects::direct(&[root.to_owned()]);
+    // The main checkout comes first.
+    let tree = trees.iter().find(|tree| tree.root == root);
+    let tree = tree.context("worktree unavailable")?;
+    let status = crate::setup::run_here(tree, text).context("could not run it")?;
+    ensure!(status.success(), "{status}");
+    println!("\nSetup finished.");
+    Ok(())
+}
+
 pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
+    let (setup, command) = match command {
+        [flag, text, command @ ..] if flag == SETUP => (Some(text), command),
+        command => (None, command),
+    };
     let (program, args) = command.split_first().context("missing worker command")?;
     let run = env::var("SUBLINE_CODE_RUN")?.parse()?;
     let session = session()?;
@@ -369,6 +445,7 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
         let _ = db.runs_in(run, place, &name.to_string_lossy());
     }
     let mut monitor = None;
+    let mut failed_setup = None;
     let result = (|| -> Result<_> {
         let task = db.context(&Worker {
             run,
@@ -405,12 +482,25 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
             run,
             &bridge::prefix(&bridge.path)?,
             binding.local_only,
+            false,
         );
+        if let Some(text) = setup
+            && let Err(e) = set_up(&task.root, text)
+        {
+            failed_setup = place.as_ref().map(observe::own_last_lines);
+            return Err(e.context(format!(
+                "the setup command failed. Another start does not run it again, and slc worktree setup {} does",
+                task.root.display()
+            )));
+        }
         let mut cmd = Command::new(program);
         let mut inserted = false;
         for arg in args {
             if arg == "{brief}" {
                 cmd.arg(&text);
+                inserted = true
+            } else if let Some(option) = arg.strip_suffix("={brief}") {
+                cmd.arg(format!("{option}={text}"));
                 inserted = true
             } else {
                 cmd.arg(arg);
@@ -432,7 +522,11 @@ pub(crate) fn bootstrap(command: &[String]) -> Result<()> {
             if let Some(monitor) = monitor {
                 let _ = monitor.exited();
             }
-            db.ended(run, &format!("Worker setup failed: {e:#}"), "")?;
+            db.ended(
+                run,
+                &format!("Worker setup failed: {e:#}"),
+                &failed_setup.unwrap_or_default(),
+            )?;
             wake::kick(&db, &dir, run);
             return Err(e);
         }
@@ -475,7 +569,7 @@ pub(crate) fn print_card(c: Card) {
     )
 }
 
-pub(crate) fn print_inbox(item: InboxItem) {
+pub(crate) fn print_inbox(item: &InboxItem) {
     let line = |s: &str| clean(&s.replace('\n', " "));
     println!(
         "T{}  R{}  {}  {}  {}",
@@ -483,21 +577,29 @@ pub(crate) fn print_inbox(item: InboxItem) {
         item.run,
         line(&item.root.to_string_lossy()),
         line(&item.owner),
-        line(&item.goal)
+        short(&item.goal, 100)
     );
-    match item.kind {
-        InboxKind::Question { id, body } => println!("  Q{id}  question  {}", line(&body)),
+    match &item.kind {
+        InboxKind::Question { id, body } => println!("  Q{id}  question  {}", line(body)),
         InboxKind::Review {
             result,
             evidence,
             preview,
             tab,
+            outcome,
         } => {
-            println!("  review  {}", line(&result));
-            println!("  Evidence  {}", line(&evidence));
+            let label = match outcome.failed {
+                true => "review  could not finish",
+                false => "review",
+            };
+            println!("  {label}  {}", line(result));
+            println!("  Evidence  {}", line(evidence));
+            for part in report_files(outcome) {
+                println!("  {}", line(&part));
+            }
             if let Some(url) = preview {
                 let label = if tab.is_some() { "Live tab" } else { "Preview" };
-                println!("  {label}  {}", line(&url));
+                println!("  {label}  {}", line(url));
             }
         }
         InboxKind::Undelivered {
@@ -506,13 +608,13 @@ pub(crate) fn print_inbox(item: InboxItem) {
             answer,
             delivered,
         } => {
-            let status = if delivered {
+            let status = if *delivered {
                 "delivered, unacknowledged"
             } else {
                 "undelivered"
             };
-            println!("  Q{id}  stopped  {}", line(&body));
-            println!("  Reply · {status}  {}", line(&answer));
+            println!("  Q{id}  stopped  {}", line(body));
+            println!("  Reply · {status}  {}", line(answer));
         }
         InboxKind::Unread(message) => println!(
             "  M{}  unread for {}  {}",
@@ -530,7 +632,7 @@ pub(crate) fn print_inbox(item: InboxItem) {
             observe::age((observe::now_ms() as i64 - notice.sent_ms).max(0) as u64),
             line(&notice.body)
         ),
-        InboxKind::Stalled(stall) => print!("{}", stall_lines(&stall)),
+        InboxKind::Stalled(stall) => print!("{}", stall_lines(stall)),
     }
 }
 
@@ -539,11 +641,17 @@ pub(crate) fn print_inbox(item: InboxItem) {
 fn stall_lines(stall: &subline_core::Stall) -> String {
     let now = observe::now_ms() as i64;
     let ago = observe::age((now - stall.raised_ms).max(0) as u64);
-    let mut text = format!(
-        "  stalled  {}: {}  (noticed {ago} ago)\n",
-        clean(&stall.kind),
-        clean(&stall.reason)
-    );
+    let mut text = match stall.limit() {
+        true => format!(
+            "  limit  {}  (noticed {ago} ago)\n",
+            until_reset(&stall.reason, stall.resets_ms)
+        ),
+        false => format!(
+            "  stalled  {}: {}  (noticed {ago} ago)\n",
+            clean(&stall.kind),
+            clean(&stall.reason)
+        ),
+    };
     if !stall.screen.is_empty() {
         text.push_str("  Last lines of its screen (untrusted output)\n");
         for line in stall.screen.lines() {
@@ -551,6 +659,13 @@ fn stall_lines(stall: &subline_core::Stall) -> String {
         }
     }
     text
+}
+
+/// Why a worker waits, with the time at which its usage limit resets.
+fn until_reset(reason: &str, resets_ms: Option<i64>) -> String {
+    let at = resets_ms.and_then(|ms| u64::try_from(ms / 1000).ok());
+    let at = at.map_or("?".into(), crate::after_limit::clock);
+    format!("{} · resets {at}", clean(reason))
 }
 
 /// The lead of this session read these events, so they need not wake it.
@@ -564,12 +679,8 @@ pub(crate) fn seen(db: &mut Store, events: &[i64]) -> Result<()> {
 }
 
 /// Look at every session before the inbox is read.
-pub(crate) fn observe(db: &mut Store, root: Option<&Path>) -> Result<()> {
-    let scope = subline_core::Scope {
-        lead: None,
-        root: root.map(Path::to_owned),
-    };
-    observe::pass(db, &scope).map(drop)
+pub(crate) fn observe(db: &mut Store, scope: &subline_core::Scope) -> Result<()> {
+    observe::pass(db, scope).map(drop)
 }
 
 pub(crate) fn worktree(path: &str) -> Result<PathBuf> {
@@ -583,13 +694,13 @@ pub(crate) fn dispatch(
     root: &Path,
     task: i64,
     claim: &subline_core::Claim,
-    command: &[String],
+    worker: &crate::agents::options::Launch,
     parent: Option<launch::Parent<'_>>,
 ) -> Result<()> {
     let Some(ticket) = &claim.ticket else {
         return Ok(());
     };
-    match launch::launch(root, dir, claim.id, ticket, command, parent) {
+    match launch::launch(root, dir, claim.id, ticket, worker, parent) {
         Ok(()) => Ok(()),
         Err(launch::LaunchError::Rejected(e)) => {
             if db.reject_launch(claim.id, &format!("Launch failed: {}", clean(&e)))? {
@@ -641,6 +752,19 @@ impl Options {
         ensure!(i + 1 < self.0.len(), "missing value for {flag}");
         self.0.remove(i);
         Ok(Some(self.0.remove(i)))
+    }
+    /// Every word after the option up to the next one.
+    pub(crate) fn take_words(&mut self, flag: &str) -> Result<Vec<String>> {
+        let mut words = vec![];
+        while let Some(i) = self.0.iter().position(|s| s == flag) {
+            self.0.remove(i);
+            let before = words.len();
+            while self.0.get(i).is_some_and(|s| !s.starts_with("--")) {
+                words.push(self.0.remove(i));
+            }
+            ensure!(words.len() > before, "missing value for {flag}");
+        }
+        Ok(words)
     }
     pub(crate) fn checkout(&mut self) -> Result<PathBuf> {
         worktree(self.take("--repo")?.as_deref().unwrap_or("."))

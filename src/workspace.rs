@@ -10,6 +10,8 @@ use crate::{
 use std::path::{Path, PathBuf};
 
 const RECENT: usize = 50;
+/// Closed tabs that can come back.
+const CLOSED: usize = 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
@@ -30,6 +32,10 @@ pub struct Tab {
     pub preview: bool,
     /// Where to go in the file when the tab is shown.
     pub goal: Option<Place>,
+    /// Closing other tabs leaves it, and it is not closed by mistake.
+    pub pinned: bool,
+    /// What the user calls it.
+    pub name: Option<String>,
 }
 
 /// How many panes the window shows.
@@ -51,6 +57,8 @@ impl Tab {
             text_view: Default::default(),
             preview: false,
             goal: None,
+            pinned: false,
+            name: None,
         }
     }
 }
@@ -63,6 +71,9 @@ pub struct Worktree {
     pub marked: std::collections::BTreeSet<usize>,
     pub anchor: Option<usize>,
     pub dock: Option<Dock>,
+    /// Tabs the user closed, the last one at the end, and for a terminal its
+    /// process, since a number can come back.
+    closed: Vec<(Tab, Option<String>)>,
     pub panel: Panel,
     pub tab_view: Viewport,
     pub overview: Viewport,
@@ -124,6 +135,7 @@ impl Worktree {
             marked: Default::default(),
             anchor: None,
             dock: None,
+            closed: vec![],
             panel: Panel::Files,
             tab_view: Default::default(),
             overview: Default::default(),
@@ -422,14 +434,80 @@ impl Worktree {
     }
 
     pub fn close_at(&mut self, index: usize) {
+        self.take_out(index);
+    }
+
+    /// Close a tab for the user, who can have it back.
+    pub fn put_away(&mut self, index: usize) {
+        let process = match self.tabs[index].page {
+            Page::Terminal(id) => self.session(id).and_then(|s| s.identity.clone()),
+            _ => None,
+        };
+        let tab = self.take_out(index);
+        if self.closed.len() == CLOSED {
+            self.closed.remove(0);
+        }
+        self.closed.push((tab, process));
+    }
+
+    fn take_out(&mut self, index: usize) -> Tab {
         self.clear_marks();
         self.tab_view.follow();
         self.take_from_group(index);
-        if let Page::Terminal(id) = self.tabs.remove(index).page {
+        let tab = self.tabs.remove(index);
+        if let Page::Terminal(id) = tab.page {
             self.disconnected.remove(&id);
             self.restored.remove(&id);
         }
         self.remap(|n| if n > index { n - 1 } else { n });
+        tab
+    }
+
+    /// Whether a closed tab still has something to show. A session that ended
+    /// cannot come back, and one that is open again needs no second tab.
+    fn can_reopen(&self, (tab, process): &(Tab, Option<String>)) -> bool {
+        let open = self.tabs.iter().any(|t| t.page == tab.page);
+        let there = match tab.page {
+            Page::Terminal(id) => self
+                .session(id)
+                .is_some_and(|s| process.is_none() || s.identity == *process),
+            _ => true,
+        };
+        !open && there
+    }
+
+    pub fn has_closed(&self) -> bool {
+        self.closed.iter().any(|tab| self.can_reopen(tab))
+    }
+
+    /// Open the tab that was closed last, where the user was in it.
+    pub fn reopen(&mut self) -> bool {
+        while let Some(closed) = self.closed.pop() {
+            if self.can_reopen(&closed) {
+                let (tab, _) = closed;
+                self.open_as(tab.page, tab.text_view);
+                let new = self.tabs.last_mut().expect("a new tab is the last");
+                (new.top, new.name) = (tab.top, tab.name);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The name on a tab: the user's own or that of its page.
+    pub fn tab_title(&self, index: usize) -> String {
+        let tab = &self.tabs[index];
+        match (&tab.name, &tab.page) {
+            // The mark of a terminal also tells what its program does.
+            (Some(name), Page::Terminal(_)) => format!("> {name}"),
+            (Some(name), _) => name.clone(),
+            (None, page) => page.title(self),
+        }
+    }
+
+    pub fn title_of(&self, page: &Page) -> String {
+        let index = self.tabs.iter().position(|t| t.page == *page);
+        index.map_or_else(|| page.title(self), |i| self.tab_title(i))
     }
     pub fn session(&self, id: u64) -> Option<&Session> {
         if self.disconnected.contains_key(&id) {

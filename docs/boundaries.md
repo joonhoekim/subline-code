@@ -15,6 +15,7 @@ These limits hold for every feature. A feature's own document says how it behave
 ## Running
 
 - A command runs because the user chose it, or because a definition the user wrote says when to run it. A saved layout, a conversation record or a repository's contents alone never start a program.
+- Only the user chooses that an agent acts without asking for permission, by a default or by a command of their own. An agent that asks `slc` for this is refused. This guards against mistakes and is no security boundary.
 - From a paired chat, only an agent in a project the user allowed on the computer can be started.
 - A repository can propose a setup command, quick commands and instructions for agents in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - An agent that drafts a text for a field runs without a window, so nobody could answer its questions. It gets no tool that writes: only agents whose own command line can say so are used, with fixed arguments. The user's own arguments and permissions for that agent do not apply. It starts in an empty folder, so no file of the repository instructs it. It has a time limit, and it ends with everything it started when it is cancelled or the window is closed. If slc is killed, what a wrapper script started can go on until its answer. The result goes into a field and is never committed or published by itself.

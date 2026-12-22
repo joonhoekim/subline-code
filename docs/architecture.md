@@ -42,6 +42,8 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
 | `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/cleanup.rs`, `src/cleanup/` | Proposing worktrees to remove and removing several |
+| `src/listing.rs`, `src/facts.rs`, `src/labels.rs` | The order, groups and filter of Workspace, what Git says about each worktree, and the user's names and notes |
 | `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
 | `src/sessions.rs`, `src/live.rs`, `src/daemon.rs` | Protocol client, session metadata, snapshots, input and local startup |
@@ -114,6 +116,18 @@ Put tests in `tests.rs` beside the module and start them with `use crate::testin
 - A shell can leave a project without ending its session. An open tab keeps its session in that worktree by ID in this window. Other sessions follow directories and parent links. A confirmed exit closes the matching tabs without transferring input to another session. An unexpected disappearance still pauses input.
 - An ordinary nested shell can supply a parent’s displayed state. The session feed retains the source ID so a click opens the right session across worktrees. Recent output can expire without another daemon update.
 - Shell creation leaves name allocation to the daemon. The workbench resolves the assigned name to its session ID while still attached, following renames and stopping on exit. Tabs and input use that ID. Labels use the session's own report even when a descendant supplies its displayed activity, so a question cannot rename the lead.
+
+## The list of worktrees
+
+An order that follows what agents do would move a row under the pointer. `src/listing.rs` therefore keeps the rows as they were last placed and makes a new order only when the pointer is outside the list, no dialog or filter is open and the last input is two seconds old. A choice of the user applies at once. Rows of sessions still come and go. The event loop therefore handles waiting input before it takes news from sessions, so a press meets the frame it was made on, and a press and release on one line is a click even when another row is there by then. A new worktree joins its project without moving the others, and one that is gone leaves. The line with details is there before anything is known, so an answer of Git never moves a row.
+
+A finished session counts as a new result until its terminal was in front in this window or somebody used it. The daemon alone cannot tell, because it keeps the state until input. Plain output is no result, or every running program would leave a mark.
+
+`src/facts.rs` reads one worktree with `git status` and asks which default branches contain its head. Only rows on screen are read, or all when merged ones are left out, a few at a time and seldom where Git is slow. While nothing changes in a worktree the time to its next read doubles, up to two minutes on screen in a window nobody uses and fifteen minutes for one out of sight, and a branch at the same commit needs one or two Git commands instead of five. Each read has ten seconds. A folder that does not answer is left alone until it does, so a network disk that hangs stops only its own facts. A branch that is still at the commit it was made from is contained in the default branch, too, so its reflog decides whether it had anything to merge.
+
+Names, notes, the order within a project and the time of the last use live in `worktrees.json` in the state directory, by path. Windows send changes rather than the file, so two of them do not undo each other. A visit counts after five seconds, or walking through the list would change the order by last use.
+
+Cleaning up uses the look of a single removal for each worktree and keeps its report. `remove::run` compares it again right before the removal, so work that appears after the question stays. What would lose something needs its own question, with the losses named. The list of a window has no worktrees without a folder, so the page asks Git for those. An empty or missing parent folder can be the place of a disk that is not mounted, so such a worktree is shown and left for the user to select.
 
 ## Agent coordination and visibility
 
@@ -293,7 +307,7 @@ The built-in editor reads the complete file independently because previews can b
 
 `src/jump.rs` builds its list from what the window already holds when it opens and asks no disk, service or daemon. Commands come from the table that keys and menus use, so a new command appears there without another line. A command is offered only where its key would work.
 
-Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
+Every pass of the event loop compares the worktree and the page in front with the latest of up to 60 places, so no action has to report where it led. The places live as long as the window. They hold pages rather than tab numbers, so a file whose tab was closed opens again. A second list keeps them in the order of the visits for going back and forward. Groups keep a fixed order while nothing is typed. With a query the group of the best match comes first, and use within the window and a waiting session count towards a match.
 
 Names of all files are left to **Open file**, which reads them on a thread. The last row hands the query over.
 
