@@ -194,6 +194,10 @@ A place in a file is a request until the pane is drawn. Only then are the height
 
 Preview loading classifies sanitised text with limn-hl once. Drawing resolves token colours from the current palette so changing colours or scrolling does not require another parse. Synchronous loading also runs on the input thread. Highlighting stops at 128 KiB, 8,192 lines, a line over 4,096 bytes or 32,768 coloured tokens. The remaining preview stays plain.
 
+An agent can add, move or delete files while a menu is open. A row number would then belong to another file, so the menu and the dialogs of the tree hold the path that was clicked and check it again on the thread that does the work. A new name is taken with a rename that fails when the name exists, because a check before the rename leaves a gap. A duplicate is written under a temporary name first, so a half-copied folder never has the final name. What Git ignores is asked from `git check-ignore` on the thread that lists the folders, and unfolding a folder shows its names at once and drops the ignored ones a moment later.
+
+The marks of the tree come from the same scan as Changes and are reduced to one state for each path. While only Files is open, a slower scan keeps them current. It backs off when nothing changes.
+
 The built-in editor reads the complete file independently because previews can be clipped or sanitised. Colours come from a thread that reads the whole text. Until it answers, each line keeps its colours and moves with the text around it, so typing in a long file never waits. Another thread watches the file. A change there is compared with the text the editor last read. Lines changed on one side only are merged, and the others are left to the person. The editor keeps line endings, checks the on-disk contents before replacing the file and preserves permission bits. The replacement has a new inode. Use an external editor for files with extended attributes or ACLs that must be retained. External editors run directly in the worktree and borrow the terminal until they exit. Returning invalidates pending preview reads.
 
 ## Jumping

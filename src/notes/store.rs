@@ -7,6 +7,7 @@ use crate::{
         load::{self, Scope},
         patch::{Hash, display},
     },
+    files::renamed,
     state_file::{Directory, StateFile},
 };
 use std::{
@@ -41,6 +42,8 @@ pub enum Op {
     Resolve(Vec<u64>, bool),
     /// The notes with the text that was sent, and the session.
     Sent(Vec<(u64, String)>, String),
+    /// A file or a folder has a new name.
+    Move(PathBuf, PathBuf),
     /// Mark a file as read at this hash, or take the mark away.
     Viewed(Scope, PathBuf, Option<u64>),
 }
@@ -155,6 +158,14 @@ pub fn apply(state: &Path, root: &Path, op: Op) -> Result<(Book, Option<u64>), S
                     if let Some(note) = notes.find(|n| n.id == id && n.text == text) {
                         let session = session.clone();
                         note.sent = Some(Sent { at, session });
+                    }
+                }
+            }
+            Op::Move(from, to) => {
+                let notes = book.notes.iter_mut().filter(|n| n.side == Side::New);
+                for path in notes.map(|n| &mut n.path) {
+                    if let Some(new) = renamed(path, &from, &to) {
+                        *path = new;
                     }
                 }
             }

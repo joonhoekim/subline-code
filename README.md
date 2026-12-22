@@ -161,7 +161,19 @@ Issues and pull requests appear once the window has read them for the marks besi
 
 ### Files
 
-Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and, at first, what Git ignores. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.
+
+Click **New** above the tree to make a file or a folder in the selected folder. Right-click a row, or press Shift+F10 or the Menu key, for everything that can be done with it:
+
+- **Rename…** (F2) and **Duplicate** never replace an existing file. The dialog names the problem while you type. Open tabs and review notes follow a renamed file or folder.
+- **Delete…** (Del) asks first and moves the file or folder to the system trash. Without a trash program it says so and offers to delete for good.
+- **New shell here** starts a shell in that folder.
+- **Copy path** and **Copy relative path** copy where it is. The menu of a line in an open file has **Copy path and line** for `src/a.rs:12`.
+- **Show hidden files** and **Show ignored files** are in the menu of the free space below the tree and in the list of commands (F12). They change this window. Settings hold the starting choice.
+
+An action applies to the file you clicked, even when an agent changes the tree at that moment. If that file is gone, nothing happens and the status bar says so.
+
+A mark after a name shows its state in Git as in **Changes**, and **•** marks a folder with changes inside. The tree opens the folders of the file in the active tab and selects it. Turn off **Follow open file** in Settings to keep the tree as it is, and choose **Show in Files** from the menu of a tab when you need it.
 
 Click **Open** above the tree or press Ctrl+P with workbench focus to open a file by name. Type letters of its name or path in order, or several parts separated by spaces. A capital letter makes the search match case. Files you had open come first, and the list fills while the worktree is still being read. Click a row or press Enter to open it. Add `:12` or `:12:5` to go to a line and column. You can also paste an absolute path inside the worktree or compiler output such as `src/a.rs:12:5: error`. Files that Git ignores are left out until you click **Ignored files** or press Alt+I. A file named by its whole path opens either way. The list comes from `rg`, or from Git when `rg` is not installed.
 
@@ -449,6 +461,8 @@ Click **Settings** at the right end of the status bar, even with no projects ope
 - **Working text** defaults to Highlight. Colour travels across working session names and tab titles. In Overview and Agents it follows the session’s report, or the state label when there is no report. Folder searches, imports and worktree creation use the same effect.
 - **Waiting text** defaults to Breathe. A steady **?** and a warm tint distinguish a session waiting for input. Other inactive sessions stay still.
 - Click either text sample or press Space to compare Highlight, Aurora, Breathe, Echo, Reveal and Finish on a sentence. Choose **Off** to disable just that text effect. Click **Back** or press Esc to leave the gallery without choosing. In a short window, use **More ↓** or the mouse wheel to see the last settings.
+- **Hidden files** and **Ignored files** set what the tree in Files shows at first.
+- **Follow open file** selects the file of the active tab in Files.
 - **Read Markdown** opens Markdown files for reading rather than as source. Use **Read** or `m` to change one tab.
 - **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
 
@@ -507,6 +521,8 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | Ctrl+F | Find text in the open file |
 | F3 / Shift+F3 | Next / previous match in the file |
 | e | Edit the current file |
+| F2 / Del | Rename / delete the selected file in Files |
+| Shift+F10 / Menu | Actions for the selected file in Files |
 | t | Switch the workbench palette |
 | U | Show or hide usage details when available |
 | , | Open Settings |

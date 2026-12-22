@@ -1,8 +1,9 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
 use crate::app::{
-    ChangeAction, CommitAction, FileAction, ForgeAction, ProjectAction, ReviewAction, SearchAction,
-    SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction, command,
+    ChangeAction, CommitAction, ExplorerAction, FileAction, ForgeAction, ProjectAction,
+    ReviewAction, SearchAction, SessionAction, TabAction, ToolAction, ViewAction, WorktreeAction,
+    command, explorer::Verb,
 };
 use crate::{Action, App, Page, Panel, Worktree, theme};
 use crate::{
@@ -36,7 +37,8 @@ enum Item {
     Run(Action),
     CloseTabs(usize, Close),
     Range(usize),
-    EditFile(usize),
+    /// A path of the tree of files, and whether it is a folder.
+    Explore(Verb, PathBuf, bool),
     Shell(usize),
     SearchBelow(PathBuf),
     Copy(PathBuf),
@@ -80,6 +82,8 @@ struct Choices {
     root: PathBuf,
     pages: Vec<Page>,
     tabs: Option<TabScope>,
+    /// Every item names its path. Rows that move under the menu do not matter.
+    paths: bool,
     rows: Vec<(String, Item)>,
 }
 
@@ -88,12 +92,31 @@ pub struct Menu {
     choices: Choices,
     area: Rect,
     hover: Option<usize>,
+    /// The first item on screen, where the window is too low for all.
+    first: usize,
 }
 
 impl Menu {
     fn row(&self, p: Position) -> Option<usize> {
         let inner = self.area.inner(ratatui::layout::Margin::new(1, 1));
-        inner.contains(p).then(|| (p.y - inner.y) as usize)
+        inner
+            .contains(p)
+            .then(|| self.first + (p.y - inner.y) as usize)
+    }
+
+    fn height(&self) -> usize {
+        usize::from(self.area.height.saturating_sub(2)).max(1)
+    }
+
+    fn scroll(&mut self, delta: isize) {
+        let last = self.choices.rows.len().saturating_sub(self.height());
+        self.first = self.first.saturating_add_signed(delta).min(last);
+    }
+
+    fn step(&mut self, next: usize) {
+        self.hover = Some(next);
+        let least = (next + 1).saturating_sub(self.height());
+        self.first = self.first.clamp(least, next);
     }
 
     fn render(&self, f: &mut Frame) {
@@ -107,13 +130,24 @@ impl Menu {
             self.area,
         );
         let inner = self.area.inner(ratatui::layout::Margin::new(1, 1));
-        for (i, (r, (label, _))) in inner.rows().zip(&self.choices.rows).enumerate() {
+        let rows = self.choices.rows.iter().enumerate().skip(self.first);
+        for (r, (i, (label, _))) in inner.rows().zip(rows) {
             let style = if self.hover == Some(i) {
                 Style::new().bg(t.selected).fg(t.mint).bold()
             } else {
                 Style::new().fg(t.text)
             };
             f.render_widget(Paragraph::new(format!(" {label}")).style(style), r);
+        }
+        let (count, end) = (self.choices.rows.len(), self.first + self.height());
+        let corner = |y| Rect::new(self.area.right().saturating_sub(3), y, 1, 1);
+        for (more, mark, y) in [
+            (self.first > 0, "↑", self.area.y),
+            (end < count, "↓", self.area.bottom().saturating_sub(1)),
+        ] {
+            if more {
+                f.render_widget(ratatui::text::Span::from(mark).fg(t.mint), corner(y));
+            }
         }
     }
 }
@@ -160,6 +194,7 @@ impl App {
         let w = self.trees.get(self.selected)?;
         let mut pages = vec![];
         let mut tabs = None;
+        let mut paths = false;
         let mut rows = vec![];
         let mut add = |label: &str, item| rows.push((label.to_owned(), item));
         use Item::*;
@@ -207,27 +242,28 @@ impl App {
                     );
                     add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
+                    add(
+                        command::explorer::COPY_RELATIVE.name,
+                        Explore(Verb::CopyRelative, path.clone(), false),
+                    );
+                    add(
+                        command::explorer::REVEAL.name,
+                        Run(Action::Explorer(ExplorerAction::Reveal(i))),
+                    );
                 }
             }
             Some(Action::View(ViewAction::Open(i))) => match w.panel {
                 Panel::Files => {
-                    let (path, directory, expanded) = w.files.entry_at(i)?;
+                    let (path, directory, _) = w.files.entry_at(i)?;
+                    paths = true;
+                    for (label, verb) in self.explorer_menu(path, directory) {
+                        add(label, Explore(verb, path.into(), directory));
+                    }
                     if directory {
-                        add(
-                            if expanded {
-                                "Collapse folder"
-                            } else {
-                                "Expand folder"
-                            },
-                            Run(Action::View(ViewAction::Open(i))),
-                        );
                         add("Search in folder", SearchBelow(path.into()));
                     } else {
-                        add("Open file", Run(Action::View(ViewAction::Open(i))));
-                        add(command::files::EDIT.name, EditFile(i));
                         add("Save snapshot", Save(path.into()));
                     }
-                    add("Copy path", Copy(path.into()));
                 }
                 Panel::Changes => {
                     let key = &w.changes.items.get(i)?.key;
@@ -370,6 +406,13 @@ impl App {
                 );
                 add("New shell here", Shell(owner));
             }
+            None | Some(Action::Explorer(ExplorerAction::New)) if self.in_explorer(at) => {
+                paths = true;
+                let root = w.files.root();
+                for (label, verb) in self.explorer_menu(root, true) {
+                    add(label, Explore(verb, root.into(), true));
+                }
+            }
             _ => {
                 let pane = self.layout.tab_strip(at)?;
                 add(
@@ -410,6 +453,7 @@ impl App {
             root: w.tree.root.clone(),
             pages,
             tabs,
+            paths,
             rows,
         })
     }
@@ -427,10 +471,7 @@ impl App {
             .unwrap_or(0) as u16
             + 4)
         .min(a.width);
-        let height = choices.rows.len() as u16 + 2;
-        if height > a.height {
-            return;
-        }
+        let height = (choices.rows.len() as u16 + 2).min(a.height);
         let area = Rect::new(
             origin.x.min(a.right() - width),
             origin.y.min(a.bottom() - height),
@@ -442,22 +483,27 @@ impl App {
             choices,
             area,
             hover: None,
+            first: 0,
         });
     }
 
     fn choose(&mut self, origin: Position, mut choices: Choices, i: usize) -> Result<bool, String> {
-        if self.choices(origin).as_ref() != Some(&choices) {
+        let same = if choices.paths {
+            // The menu of one worktree must not act on another.
+            self.current().tree.root == choices.root
+        } else {
+            self.choices(origin).as_ref() == Some(&choices)
+        };
+        if !same {
             return Ok(true);
         }
         match choices.rows.remove(i).1 {
             Item::Run(action) => return self.act(action),
             Item::CloseTabs(i, how) => self.close_tabs(i, how)?,
             Item::Range(i) => self.mark_tab(i, true)?,
-            Item::EditFile(i) => {
-                self.act(Action::View(ViewAction::Open(i)))?;
-                if let Some(tab) = self.current().active {
-                    return self.act(Action::Files(FileAction::Edit(tab)));
-                }
+            Item::Explore(verb, path, directory) => {
+                self.leave_terminal();
+                self.explore(verb, &path, directory)?;
             }
             Item::Shell(i) => {
                 self.switch(i)?;
@@ -501,17 +547,23 @@ impl Overlay for Menu {
                         self.hover = self.row(p);
                         None
                     }
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                        let up = m.kind == MouseEventKind::ScrollUp;
+                        self.scroll(if up { -1 } else { 1 });
+                        self.hover = self.row(p);
+                        None
+                    }
                     _ => None,
                 }
             }
             Event::Key(k) => match k.code {
                 Key::Esc => return Ok(Flow::Close),
                 Key::Down => {
-                    self.hover = Some(self.hover.map_or(0, |i| (i + 1) % n));
+                    self.step(self.hover.map_or(0, |i| (i + 1) % n));
                     None
                 }
                 Key::Up => {
-                    self.hover = Some((self.hover.unwrap_or(0) + n - 1) % n);
+                    self.step((self.hover.unwrap_or(0) + n - 1) % n);
                     None
                 }
                 Key::Enter => self.hover,

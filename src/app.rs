@@ -4,6 +4,7 @@ pub mod automations;
 mod changes;
 pub mod commands;
 pub mod commit;
+pub mod explorer;
 pub mod files;
 pub mod forge;
 pub mod incoming;
@@ -24,6 +25,7 @@ pub use crate::jump::JumpAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
+pub use explorer::ExplorerAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
 pub use incoming::IncomingAction;
@@ -42,8 +44,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        automations, commit, files, forge, projects, review, search, sessions, tabs, tools, view,
-        worktrees,
+        automations, commit, explorer, files, forge, projects, review, search, sessions, tabs,
+        tools, view, worktrees,
     };
 }
 
@@ -75,6 +77,7 @@ pub enum Action {
     Worktrees(WorktreeAction),
     Sessions(SessionAction),
     Files(FileAction),
+    Explorer(ExplorerAction),
     Changes(ChangeAction),
     Review(ReviewAction),
     Staging(StagingAction),
@@ -114,6 +117,7 @@ impl Action {
             Action::Projects(a) => a.keeps_terminal(),
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
+            Action::Explorer(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
@@ -179,6 +183,7 @@ pub struct App {
     pub links: links::Links,
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
+    pub explorer: explorer::Explorer,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
     pub passive: HashMap<usize, panes::Passive>,
@@ -249,6 +254,7 @@ impl App {
             links: Default::default(),
             jump: Default::default(),
             forge: Default::default(),
+            explorer: Default::default(),
             staging: Default::default(),
             commits: Default::default(),
             passive: Default::default(),
@@ -270,18 +276,14 @@ impl App {
             return Ok(true);
         }
         if !action.keeps_terminal() {
-            self.starting = None;
-            self.error = None;
-            self.pending = None;
-            if self.attached {
-                self.detach()
-            }
+            self.leave_terminal();
         }
         match action {
             Action::Projects(a) => a.run(self)?,
             Action::Worktrees(a) => a.run(self)?,
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
+            Action::Explorer(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
@@ -321,6 +323,7 @@ impl App {
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
             || self.staging.busy()
+            || self.explorer.progress().is_some()
             || self.find_waits()
             || self.links.waiting()
             || crate::sync::reads(self)
@@ -335,6 +338,7 @@ impl App {
         self.poll_tools()
             || self.poll_notes()
             || self.poll_staging()
+            || self.poll_explorer()
             || self.poll_commits()
             || self.poll_overlay()
             || !self.trees.is_empty()

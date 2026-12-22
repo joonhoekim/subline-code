@@ -845,11 +845,20 @@ mod tests {
         draw(&mut app);
         click(&mut app, Control::Choose(Field::TerminalColors, 2));
         draw(&mut app);
-        click(
-            &mut app,
-            Control::Jump(Field::Declared(&crate::diff::SPLIT)),
-        );
-        draw(&mut app);
+        let last = Control::Choose(Field::Declared(&crate::diff::SPLIT), 1);
+        let shown = |app: &App, control| {
+            let mut targets = app.layout.targets.iter();
+            targets.any(|(_, action)| *action == Action::Preference(control))
+        };
+        while !shown(&app, last) {
+            let mut targets = app.layout.targets.iter();
+            let more = targets.find_map(|(_, action)| match action {
+                Action::Preference(Control::Jump(to)) if *to != Field::Theme => Some(*to),
+                _ => None,
+            });
+            click(&mut app, Control::Jump(more.expect("a next page")));
+            draw(&mut app);
+        }
         click(
             &mut app,
             Control::Choose(Field::Declared(&crate::diff::SPLIT), 1),
@@ -857,16 +866,21 @@ mod tests {
         assert!(app.preferences.on(&crate::diff::SPLIT));
         click(&mut app, Control::Jump(Field::Theme));
         draw(&mut app);
-        settings_event(
-            &mut app,
-            Event::Mouse(MouseEvent {
-                kind: MouseEventKind::ScrollDown,
-                row: 4,
-                column: 10,
-                modifiers: KeyModifiers::NONE,
-            }),
-        );
-        draw(&mut app);
+        for _ in 0..Field::visible(&app.preferences).count() {
+            if shown(&app, last) {
+                break;
+            }
+            settings_event(
+                &mut app,
+                Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::ScrollDown,
+                    row: 4,
+                    column: 10,
+                    modifiers: KeyModifiers::NONE,
+                }),
+            );
+            draw(&mut app);
+        }
         click(
             &mut app,
             Control::Choose(Field::Declared(&crate::diff::SPLIT), 0),

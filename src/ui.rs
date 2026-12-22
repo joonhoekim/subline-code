@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, FileAction, ForgeAction, IncomingAction, ProjectAction, SearchAction,
-    SessionAction, TabAction, ViewAction, WorktreeAction, command,
+    ChangeAction, Command, ExplorerAction, FileAction, ForgeAction, IncomingAction, ProjectAction,
+    SearchAction, SessionAction, TabAction, ViewAction, WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -229,6 +229,7 @@ fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
     for (label, action) in [
         ("Search", Action::Search(SearchAction::Show)),
         ("Open", Action::Files(FileAction::Open)),
+        ("New", Action::Explorer(ExplorerAction::New)),
     ] {
         let width = label.len() as u16 + 2;
         end = end.saturating_sub(width);
@@ -277,7 +278,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         let mut line = strip(a, 1);
         let title = if w.panel == Panel::Files {
             line = files_toolbar(f, layout, line);
-            "EXPLORER"
+            app.explorer.progress().unwrap_or("EXPLORER")
         } else {
             "CONVERSATIONS"
         };
@@ -305,7 +306,7 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
         Panel::Files => {
             // Separate the tree lines from the resizable pane divider.
             w.files
-                .draw_tree(f, cut(body, 1, body.width), app.focus_right);
+                .draw_tree(f, cut(body, 1, body.width), app.focus_right, w.marks());
             for (i, r) in body.rows().enumerate() {
                 if w.files.entry_at(i).is_none() {
                     break;

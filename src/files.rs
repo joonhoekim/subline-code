@@ -1,12 +1,17 @@
 mod find;
 mod highlight;
 pub mod link;
+mod listing;
 mod markdown;
+pub mod operate;
 mod place;
 mod reading;
 mod text;
 
 pub(crate) use highlight::{Highlight, Ink};
+pub use listing::Filter;
+use listing::{Entry, Ignored, Stamps};
+pub(crate) use listing::{Listing, TreeWatch};
 pub use place::{Column, Place};
 pub(crate) use place::{expand, follow};
 pub use reading::{READ, first_view};
@@ -27,6 +32,7 @@ use std::{
 };
 
 use crate::{
+    changes::marks::Marks,
     settings::{Kind, Setting},
     theme, tree,
 };
@@ -50,15 +56,6 @@ pub const WRAP: Setting = Setting {
 const PREVIEW_LIMIT: usize = 512 * 1024;
 /// What a background read adds when something past the first part is wanted.
 pub const FULL_LIMIT: usize = 8 * 1024 * 1024;
-
-#[derive(PartialEq)]
-struct Entry {
-    path: PathBuf,
-    label: String,
-    levels: Vec<bool>,
-    directory: bool,
-    expanded: bool,
-}
 
 // Track replacements and same-size writes, including editors that restore mtime.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,62 +100,6 @@ fn next() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-pub(crate) struct TreeWatch {
-    root: PathBuf,
-    expanded: Vec<PathBuf>,
-    stamps: Vec<Stamp>,
-}
-
-pub(crate) struct Listing {
-    entries: Vec<Entry>,
-    error: Option<String>,
-    stamps: Vec<Stamp>,
-}
-
-impl TreeWatch {
-    pub(crate) fn scan(self) -> Option<Listing> {
-        let stamps = std::iter::once(&self.root)
-            .chain(&self.expanded)
-            .map(|p| {
-                check_path(p)?;
-                p.symlink_metadata().map(Stamp::of)
-            })
-            .collect::<io::Result<Vec<_>>>()
-            .unwrap_or_default();
-        if !stamps.is_empty() && stamps == self.stamps {
-            return None;
-        }
-        let expanded: HashSet<_> = self.expanded.into_iter().collect();
-        let mut listing = Listing {
-            entries: vec![],
-            error: None,
-            stamps,
-        };
-        match children(&self.root, None) {
-            Ok(entries) => listing.entries = entries,
-            Err(e) => {
-                listing.error = Some(format!("Cannot read folder · {e}"));
-                listing.stamps.clear();
-            }
-        }
-        let mut i = 0;
-        while i < listing.entries.len() {
-            let e = &listing.entries[i];
-            if e.directory && expanded.contains(&e.path) {
-                match children(&e.path, Some(&e.levels)) {
-                    Ok(items) => {
-                        listing.entries[i].expanded = true;
-                        listing.entries.splice(i + 1..i + 1, items);
-                    }
-                    Err(_) => listing.stamps.clear(),
-                }
-            }
-            i += 1;
-        }
-        Some(listing)
-    }
-}
-
 #[derive(Debug)]
 pub struct Preview {
     path: PathBuf,
@@ -195,7 +136,14 @@ pub struct Files {
     pub tree_view: crate::viewport::Viewport,
     preview: Option<Preview>,
     error: Option<String>,
-    stamps: Vec<Stamp>,
+    expanded: HashSet<PathBuf>,
+    filter: Filter,
+    stamps: Option<Stamps>,
+    ignored: Ignored,
+    /// What to select once the tree has it, and whether the user asked.
+    goal: Option<(PathBuf, bool)>,
+    /// The file that was shown in the tree last.
+    revealed: Option<PathBuf>,
     generation: u64,
 }
 
@@ -208,7 +156,12 @@ impl Files {
             tree_view: Default::default(),
             preview: None,
             error: None,
-            stamps: vec![],
+            expanded: HashSet::new(),
+            filter: Filter::default(),
+            stamps: None,
+            ignored: None,
+            goal: None,
+            revealed: None,
             generation: 0,
         };
         files.refresh();
@@ -227,9 +180,24 @@ impl Files {
             .min(self.entries.len().saturating_sub(1));
     }
 
+    /// The path in a row on screen, whether it is a folder and whether that is
+    /// open.
     pub fn entry_at(&self, row: usize) -> Option<(&Path, bool, bool)> {
-        let entry = self.entries.get(self.tree_view.first() + row)?;
+        self.entry(self.tree_view.first() + row)
+    }
+
+    fn entry(&self, index: usize) -> Option<(&Path, bool, bool)> {
+        let entry = self.entries.get(index)?;
         Some((&entry.path, entry.directory, entry.expanded))
+    }
+
+    pub fn selected(&self) -> Option<(&Path, bool, bool)> {
+        self.entry(self.selected)
+    }
+
+    /// The row on screen of the selected entry.
+    pub fn selected_row(&self) -> Option<usize> {
+        self.selected.checked_sub(self.tree_view.first())
     }
 
     pub fn select_row(&mut self, row: usize) -> bool {
@@ -277,20 +245,106 @@ impl Files {
             self.preview = Some(Preview::load(&entry.path, 0)?);
             return Ok(true);
         }
-        self.stamps.clear();
-        if entry.expanded {
-            let start = self.selected + 1;
-            let count = self.entries[start..]
-                .iter()
-                .take_while(|child| child.levels.len() > entry.levels.len())
-                .count();
-            self.entries.drain(start..start + count);
-            self.entries[self.selected].expanded = false;
-        } else {
-            self.expand(self.selected)
-                .map_err(|e| format!("Cannot open folder · {e}"))?;
-        }
+        let path = entry.path.clone();
+        self.toggle(&path)?;
         Ok(false)
+    }
+
+    /// Open or fold a folder of the tree.
+    pub fn toggle(&mut self, path: &Path) -> Result<(), String> {
+        self.invalidate();
+        if !self.expanded.remove(path) {
+            check_path(path)
+                .and_then(|()| fs::read_dir(path).map(drop))
+                .map_err(|e| format!("Cannot open folder · {e}"))?;
+            self.expanded.insert(path.into());
+        }
+        self.look();
+        Ok(())
+    }
+
+    pub fn is_expanded(&self, path: &Path) -> bool {
+        self.expanded.contains(path)
+    }
+
+    /// Whether the tree has a row for the path.
+    pub fn lists(&self, path: &Path) -> bool {
+        self.entries.iter().any(|e| e.path == path)
+    }
+
+    /// Read the folders again, and leave the open file alone.
+    pub fn refresh_tree(&mut self) {
+        self.invalidate();
+        self.stamps = None;
+        self.look();
+    }
+
+    pub fn filter(&self) -> Filter {
+        self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: Filter) {
+        self.invalidate();
+        self.filter = filter;
+        self.look();
+    }
+
+    /// List the tree at once. A refresh in the background completes it.
+    fn look(&mut self) {
+        let listing = self.watch().peek();
+        self.install_tree(listing);
+    }
+
+    /// Whether the tree waits for its first refresh after a change.
+    pub(crate) fn unsettled(&self) -> bool {
+        self.stamps.is_none() && self.error.is_none()
+    }
+
+    /// Open the folders above a path and select it as soon as it is listed.
+    /// Without `asked` this happens once for a file, so that it does not undo
+    /// what the user folds.
+    pub fn reveal(&mut self, path: &Path, asked: bool) {
+        if !asked && self.revealed.as_deref() == Some(path) {
+            return;
+        }
+        if !asked {
+            self.revealed = Some(path.into());
+        }
+        let Some(parent) = path.parent().filter(|p| p.starts_with(&self.root)) else {
+            return;
+        };
+        self.invalidate();
+        let above = parent.ancestors().take_while(|p| *p != self.root);
+        self.expanded.extend(above.map(Path::to_owned));
+        // Opening a file that was just made must not forget the question.
+        let asked = asked
+            || self
+                .goal
+                .as_ref()
+                .is_some_and(|(p, asked)| *asked && p == path);
+        self.goal = Some((path.into(), asked));
+        self.stamps = None;
+    }
+
+    /// A path that was asked for and is not in the tree.
+    pub(crate) fn missing(&mut self) -> Option<PathBuf> {
+        if self.stamps.is_none() {
+            return None;
+        }
+        let (path, asked) = self.goal.take()?;
+        asked.then_some(path)
+    }
+
+    /// Follow a file or a folder that was renamed.
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        let old = std::mem::take(&mut self.expanded);
+        let new = old.into_iter().map(|p| renamed(&p, from, to).unwrap_or(p));
+        self.expanded = new.collect();
+        // The open file is the same one.
+        let file = self.revealed.as_deref();
+        if let Some(new) = file.and_then(|p| renamed(p, from, to)) {
+            self.revealed = Some(new);
+        }
     }
 
     /// Load a file that need not be in the tree. On an error the old preview stays.
@@ -299,14 +353,6 @@ impl Files {
         if self.path() != Some(path) {
             self.preview = Some(Preview::load(path, 0)?);
         }
-        Ok(())
-    }
-
-    fn expand(&mut self, index: usize) -> io::Result<()> {
-        let entry = &self.entries[index];
-        let children = children(&entry.path, Some(&entry.levels))?;
-        self.entries[index].expanded = true;
-        self.entries.splice(index + 1..index + 1, children);
         Ok(())
     }
 
@@ -326,19 +372,21 @@ impl Files {
     pub(crate) fn watch(&self) -> TreeWatch {
         TreeWatch {
             root: self.root.clone(),
-            expanded: self
-                .entries
-                .iter()
-                .filter(|e| e.expanded)
-                .map(|e| e.path.clone())
-                .collect(),
+            expanded: self.expanded.clone(),
+            filter: self.filter,
             stamps: self.stamps.clone(),
+            ignored: self.ignored.clone(),
         }
     }
 
     pub(crate) fn install_tree(&mut self, listing: Listing) -> bool {
         self.stamps = listing.stamps;
-        if self.entries == listing.entries && self.error == listing.error {
+        self.ignored = listing.ignored;
+        let goal = self.goal.as_ref().and_then(|(path, _)| {
+            let mut entries = listing.entries.iter();
+            entries.position(|e| e.path == *path)
+        });
+        if self.entries == listing.entries && self.error == listing.error && goal.is_none() {
             return false;
         }
         let restore = |index: usize| {
@@ -347,8 +395,16 @@ impl Files {
                 .and_then(|entry| listing.entries.iter().position(|e| e.path == entry.path))
                 .unwrap_or(index.min(listing.entries.len().saturating_sub(1)))
         };
-        self.selected = restore(self.selected);
+        self.selected = goal.unwrap_or_else(|| restore(self.selected));
         self.tree_view.restore(restore(self.tree_view.first()));
+        if goal.is_some() {
+            self.tree_view.follow();
+            self.goal = None;
+        }
+        // A first look keeps folders that are still to be read.
+        if self.stamps.is_some() {
+            self.expanded = listing.expanded;
+        }
         self.entries = listing.entries;
         self.error = listing.error;
         true
@@ -363,11 +419,7 @@ impl Files {
     }
 
     pub fn refresh(&mut self) {
-        self.invalidate();
-        self.stamps.clear();
-        if let Some(listing) = self.watch().scan() {
-            self.install_tree(listing);
-        }
+        self.refresh_tree();
         // The background reader looks at a long file, and keeps it when it is the same.
         if let Some(old) = self.preview.take_if(|p| p.limit <= PREVIEW_LIMIT) {
             match Preview::read(&old.path, old.limit) {
@@ -391,7 +443,7 @@ impl Files {
         self.preview.as_ref().map(|preview| preview.path.as_path())
     }
 
-    pub fn draw_tree(&self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub fn draw_tree(&self, frame: &mut Frame, area: Rect, focused: bool, marks: &Marks) {
         let theme = theme::get();
         if area.is_empty() {
             return;
@@ -428,7 +480,16 @@ impl Files {
                 "─ "
             };
             let guides = tree::guides(&entry.levels, row.width.saturating_sub(12));
-            let room = row.width.saturating_sub(2 + guides.width() as u16);
+            let mark = entry.path.strip_prefix(&self.root).ok();
+            let mark = mark.and_then(|path| marks.get(path));
+            let letters = mark.map(|m| if entry.directory { "•" } else { &m.status });
+            let end = letters.map_or(0, |letters| letters.width() as u16 + 1);
+            let room = row.width.saturating_sub(2 + guides.width() as u16 + end);
+            let tint = mark.map(|mark| mark.state.ink(theme));
+            if let (Some(letters), Some(tint)) = (letters, tint) {
+                let line = Line::styled(format!("{letters} "), Style::new().fg(tint));
+                frame.render_widget(line.right_aligned(), row);
+            }
             let line = Line::from(vec![
                 Span::styled(guides, Style::new().fg(theme.muted)),
                 Span::styled(
@@ -443,12 +504,15 @@ impl Files {
                     tree::fit(&entry.label, room),
                     Style::new().fg(if current || active {
                         theme.mint
+                    } else if entry.ignored {
+                        theme.muted
                     } else {
-                        theme.text
+                        tint.filter(|_| !entry.directory).unwrap_or(theme.text)
                     }),
                 ),
             ]);
-            frame.render_widget(line, row);
+            let width = row.width.saturating_sub(end);
+            frame.render_widget(line, Rect { width, ..row });
         }
     }
 
@@ -563,66 +627,22 @@ impl Preview {
 
 // Paths come only from direct children of the canonical root. Reject any
 // component replaced by a symlink since the directory was listed.
-fn check_path(path: &Path) -> io::Result<()> {
+pub(crate) fn check_path(path: &Path) -> io::Result<()> {
     if path.canonicalize()? != path {
         return Err(io::Error::other("Path changed"));
     }
     Ok(())
 }
 
-fn children(path: &Path, parent: Option<&[bool]>) -> io::Result<Vec<Entry>> {
-    check_path(path)?;
-    let mut entries = Vec::new();
-    for item in fs::read_dir(path)? {
-        let item = item?;
-        let kind = item.file_type()?;
-        if !kind.is_dir() && !kind.is_file() {
-            continue;
-        }
-        let name = item.file_name();
-        let label = name.to_string_lossy();
-        if label == ".git" {
-            continue;
-        }
-        if kind.is_dir()
-            && matches!(
-                &*label,
-                ".hg"
-                    | ".svn"
-                    | "target"
-                    | "node_modules"
-                    | "dist"
-                    | "build"
-                    | ".next"
-                    | ".cache"
-                    | "__pycache__"
-                    | ".venv"
-            )
-        {
-            continue;
-        }
-        entries.push(Entry {
-            path: item.path(),
-            label: clean(&label).replace(crate::sessions::reorders, "�"),
-            levels: Vec::new(),
-            directory: kind.is_dir(),
-            expanded: false,
-        });
-    }
-    entries.sort_by(|a, b| {
-        b.directory
-            .cmp(&a.directory)
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    if let Some(parent) = parent {
-        let count = entries.len();
-        for (i, entry) in entries.iter_mut().enumerate() {
-            entry.levels.reserve(parent.len() + 1);
-            entry.levels.extend_from_slice(parent);
-            entry.levels.push(i + 1 < count);
-        }
-    }
-    Ok(entries)
+/// The new name of a path at or below one that was renamed.
+pub fn renamed(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(from).ok()?;
+    // Joining nothing would end the path with a slash.
+    Some(if rest.as_os_str().is_empty() {
+        to.into()
+    } else {
+        to.join(rest)
+    })
 }
 
 fn clean(text: &str) -> String {
@@ -789,7 +809,7 @@ mod tests {
         let first_line = |files: &Files| {
             let mut terminal = Terminal::new(TestBackend::new(22, 1)).unwrap();
             terminal
-                .draw(|f| files.draw_tree(f, f.area(), true))
+                .draw(|f| files.draw_tree(f, f.area(), true, &Marks::default()))
                 .unwrap();
             terminal
                 .backend()

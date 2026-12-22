@@ -24,6 +24,7 @@ impl Updates {
             Reader::<FileJob>::start(),
             Reader::<DocumentJob>::start(),
             Reader::<GitJob>::start(),
+            Reader::<MarksJob>::start(),
             Reader::<NotesJob>::start(),
             Reader::<CommitJob>::start(),
             Reader::<SaveJob>::start(),
@@ -133,7 +134,9 @@ impl Job for FileJob {
     const PACE: Pace = Pace::fixed(Duration::from_millis(700));
 
     fn urgent(app: &App) -> bool {
-        !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i))
+        !app.trees.is_empty()
+            && (panes(app).any(|(i, _)| waiting(app, i))
+                || visible(app, Panel::Files) && app.current().files.unsettled())
     }
 
     fn visible(app: &App) -> Option<Self> {
@@ -338,6 +341,45 @@ impl GitUpdate {
             app.drop_old_marks();
         }
         changed
+    }
+}
+
+/// The Git state for the marks in the tree of files, while no other reader
+/// brings the same report. It slows down in a worktree where nothing happens.
+struct MarksJob(GitJob);
+
+impl Job for MarksJob {
+    type Reply = GitUpdate;
+    const PACE: Pace = Pace {
+        least: Duration::from_secs(3),
+        most: Duration::from_secs(20),
+    };
+
+    fn urgent(app: &App) -> bool {
+        let tree = app.trees.get(app.selected);
+        tree.is_some_and(|w| w.changes_requested)
+    }
+
+    fn visible(app: &App) -> Option<Self> {
+        let w = app.trees.get(app.selected)?;
+        if !visible(app, Panel::Files) || GitJob::visible(app).is_some() {
+            return None;
+        }
+        Some(Self(GitJob {
+            generation: w.files.generation(),
+            root: w.tree.root.clone(),
+            children: w.git_children(&app.trees),
+            diffs: vec![],
+            asked: app.diffs.asked(),
+        }))
+    }
+
+    fn read(self) -> GitUpdate {
+        self.0.read()
+    }
+
+    fn apply(reply: GitUpdate, app: &mut App) -> bool {
+        GitJob::apply(reply, app)
     }
 }
 

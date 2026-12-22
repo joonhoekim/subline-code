@@ -15,6 +15,9 @@ use std::fmt;
 pub const DECLARED: &[&Setting] = &[
     &crate::forge::PULLS,
     &crate::files::READ,
+    &crate::app::explorer::HIDDEN_FILES,
+    &crate::app::explorer::IGNORED_FILES,
+    &crate::app::explorer::FOLLOW,
     &crate::files::WRAP,
     &crate::diff::SPLIT,
 ];

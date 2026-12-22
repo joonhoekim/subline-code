@@ -3,6 +3,7 @@ pub mod commit;
 mod committed;
 pub mod follow;
 pub mod load;
+pub mod marks;
 mod output;
 pub mod patch;
 pub mod path;

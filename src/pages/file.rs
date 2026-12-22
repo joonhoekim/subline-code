@@ -111,7 +111,11 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
 }
 
 pub fn show(app: &mut App, index: usize, path: &Path) -> Result<(), String> {
+    let follow = app.preferences.on(&crate::app::explorer::FOLLOW);
     let w = app.current_mut();
+    if follow {
+        w.files.reveal(path, false);
+    }
     let tab = &mut w.tabs[index];
     w.files.show(Some(path), tab.top)?;
     if let Some(preview) = w.files.preview() {

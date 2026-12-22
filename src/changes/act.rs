@@ -88,7 +88,7 @@ impl Trash {
 
     /// Returns why the last one stayed, if any did. Look at the files to
     /// learn which.
-    fn put(&self, files: &[PathBuf]) -> Result<(), String> {
+    pub fn put(&self, files: &[PathBuf]) -> Result<(), String> {
         let mut command = Command::new(&self.program);
         command.args(&self.args).args(files);
         let out = repo::detached(&mut command)
@@ -229,7 +229,7 @@ fn reachable(root: &Path, path: &Path) -> bool {
 }
 
 /// The change time also moves when a program restores an old modified time.
-fn changed_since(path: &Path, asked: SystemTime) -> bool {
+pub fn changed_since(path: &Path, asked: SystemTime) -> bool {
     path.symlink_metadata().is_ok_and(|meta| {
         let time = Duration::new(meta.ctime().max(0) as u64, meta.ctime_nsec() as u32);
         SystemTime::UNIX_EPOCH + time > asked
