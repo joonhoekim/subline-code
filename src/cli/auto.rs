@@ -5,14 +5,13 @@ use super::{
 };
 use crate::{
     automation::{
-        Changes, Definition, Overlap, Program, Store,
+        Changes, Definition, Overlap, Program, SERVICE, Store,
         runner::{self, Claim},
         runs::Run,
-        schedule, scheduler,
-        service::{self, Service},
-        supervise,
+        schedule, scheduler, supervise,
     },
     project_settings::Stores,
+    service::Service,
     sessions::clean,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -688,7 +687,7 @@ fn hint(store: &Store) {
 
 fn service(store: &Store, args: &[OsString]) -> Result<()> {
     let words: Vec<_> = args.iter().map(|a| a.to_str().unwrap_or("?")).collect();
-    let service = Service::user().map_err(one_line)?;
+    let service = Service::user(&SERVICE).map_err(one_line)?;
     match words[..] {
         ["install", ref options @ ..] => {
             let known = |o: &&str| ["--dry-run", "--yes"].contains(o);
@@ -725,7 +724,9 @@ fn service(store: &Store, args: &[OsString]) -> Result<()> {
                     }
                 }
             }
-            service.install(&files, &service::call).map_err(one_line)?;
+            service
+                .install(&files, &|words| SERVICE.call(words))
+                .map_err(one_line)?;
             println!("Automations now start on time while you are logged in.");
             if cfg!(target_os = "linux") {
                 println!("To start them without a login too, run loginctl enable-linger");
@@ -733,7 +734,9 @@ fn service(store: &Store, args: &[OsString]) -> Result<()> {
             Ok(())
         }
         ["uninstall"] => {
-            let gone = service.uninstall(&service::call).map_err(one_line)?;
+            let gone = service
+                .uninstall(&|words| SERVICE.call(words))
+                .map_err(one_line)?;
             if gone.is_empty() {
                 println!("The timer was not installed");
             }
@@ -743,16 +746,16 @@ fn service(store: &Store, args: &[OsString]) -> Result<()> {
             Ok(())
         }
         ["status"] | ["status", "--json"] => {
-            let timer = service.active(&service::call);
+            let timer = service.active(&|words| SERVICE.call(words));
             if words.len() == 2 {
                 print(
-                    &json!({"timer": timer, "installed": service::installed(), "serve": scheduler::serving(store)}),
+                    &json!({"timer": timer, "installed": service.installed(), "serve": scheduler::serving(store)}),
                 );
                 return Ok(());
             }
             println!(
                 "{}",
-                match (timer, service::installed(), scheduler::serving(store)) {
+                match (timer, service.installed(), scheduler::serving(store)) {
                     (true, ..) => "The timer starts automations on time",
                     (_, _, true) => "slc auto serve starts automations on time",
                     (_, true, _) => {

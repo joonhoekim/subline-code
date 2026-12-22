@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 subline-core = {path = "crates/orchestration"}
 subline-forge = {path = "crates/forge"}
+subline-connectors = {path = "crates/connectors"}
 anyhow = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -38,5 +39,5 @@ opt-level = "s"
 debug = 0
 
 [workspace]
-members = ["crates/forge", "crates/orchestration"]
+members = ["crates/connectors", "crates/forge", "crates/orchestration"]
 resolver = "3"

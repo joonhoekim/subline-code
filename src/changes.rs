@@ -1,16 +1,19 @@
 pub mod act;
+pub mod base;
+pub mod child;
 pub mod commit;
 mod committed;
 pub mod follow;
 pub mod load;
 pub mod marks;
-mod output;
+pub mod output;
 pub mod patch;
 pub mod path;
 pub mod repo;
 pub mod view;
 pub mod words;
 
+use crate::branch::status::{self, Status};
 use std::{
     ffi::OsStr,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -75,6 +78,8 @@ pub struct Change {
 pub struct Report {
     pub items: Vec<Change>,
     pub groups: Vec<Group>,
+    /// The branch of the worktree, when it is a checkout itself.
+    pub branch: Option<Status>,
     pub error: Option<String>,
 }
 
@@ -83,6 +88,7 @@ pub struct Group {
     pub dir: PathBuf,
     pub range: std::ops::Range<usize>,
     pub error: Option<String>,
+    pub branch: Option<Status>,
     checkout: Option<Checkout>,
 }
 
@@ -130,6 +136,7 @@ pub fn scan(root: &Path, children: Option<&[PathBuf]>) -> Report {
             Ok(items) => report.items = items,
             Err(error) => report.error = Some(error),
         }
+        report.branch = status::read(root);
         return report;
     };
     if children.is_empty() {
@@ -151,6 +158,9 @@ pub fn scan(root: &Path, children: Option<&[PathBuf]>) -> Report {
         report.groups.push(Group {
             dir: dir.clone(),
             range: start..report.items.len(),
+            branch: checkout
+                .as_ref()
+                .and_then(|_| status::read(&root.join(dir))),
             error,
             checkout,
         });

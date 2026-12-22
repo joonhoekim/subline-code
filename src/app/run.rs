@@ -16,6 +16,7 @@ pub fn run(
     let mut updates = sync::Updates::start();
     app.staging.trash = crate::changes::act::Trash::find();
     app.commits.store = crate::tasks::state_dir().ok();
+    app.board.watch = Some(crate::decisions::requests::Watch::start());
     let mut dirty = true;
     loop {
         if let Some(request) = app.edit.take() {
@@ -85,7 +86,10 @@ pub fn run(
         if !app.trees.is_empty() {
             previews.schedule(&mut app);
         }
-        let wait = match (app.waits(), app.attached || app.commits.running()) {
+        let wait = match (
+            app.waits(),
+            app.attached || app.commits.running() || app.branches.running(),
+        ) {
             (true, _) => 15,
             (_, true) => 25,
             _ => 160,

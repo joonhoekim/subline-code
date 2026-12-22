@@ -62,7 +62,9 @@ pub(super) fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
         layout.button(f, button, &text, true, show);
     }
 
-    let top = if roomy { 6 } else { 4 } + u16::from(shown);
+    let used = if roomy { 5 } else { 3 } + u16::from(shown);
+    let rest = Rect::new(area.x, area.y + used, area.width, area.height - used);
+    let top = used + 1 + card::waiting(f, layout, app, rest);
     let capacity = ((area.height - top) / 2) as usize;
     let count = w.sessions.len();
     let first = w.overview.layout(count, capacity, 0);

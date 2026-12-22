@@ -13,19 +13,23 @@ use std::{
     time::Duration,
 };
 
+mod approvals;
 pub mod artifacts;
 mod delegation;
 pub use delegation::{Child, DEFAULT_MAX_WORKERS};
 mod dependencies;
 pub mod events;
 mod messages;
+mod notices;
 mod preview;
 mod read;
 mod stalls;
 mod supervision;
 mod waking;
+pub use approvals::{Approval, Held};
 pub use dependencies::Dependency;
 pub use messages::{Message, UNREAD_MS};
+pub use notices::Notice;
 pub use preview::{browser_origin, tab_origin, validate_preview};
 pub use read::{InboxItem, InboxKind, Question, Run, Task};
 pub use stalls::Stall;
@@ -64,6 +68,7 @@ pub fn fingerprint(bytes: &[u8]) -> String {
 fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
+
 fn required(s: &str) -> Result<()> {
     ensure!(
         !s.trim().is_empty() && s.len() <= 65536,
@@ -121,6 +126,12 @@ impl Store {
             tx.execute_batch(include_str!("supervision.sql"))?;
         }
         events::install(&tx)?;
+        if !tx.table_exists(None, "run_notices")? {
+            tx.execute_batch(include_str!("notices.sql"))?;
+        }
+        if !tx.table_exists(None, "run_approvals")? {
+            tx.execute_batch(include_str!("approvals.sql"))?;
+        }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS run_previews (
                 run INTEGER PRIMARY KEY REFERENCES runs(id),

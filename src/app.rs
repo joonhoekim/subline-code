@@ -3,9 +3,11 @@
 pub mod agents;
 pub mod automations;
 pub mod before;
+pub mod branch;
 mod changes;
 pub mod commands;
 pub mod commit;
+pub mod decisions;
 pub mod explorer;
 pub mod files;
 pub mod forge;
@@ -30,9 +32,11 @@ pub mod worktrees;
 pub use crate::jump::JumpAction;
 pub use agents::AgentAction;
 pub use before::BeforeAction;
+pub use branch::BranchAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
+pub use decisions::DecisionAction;
 pub use explorer::ExplorerAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
@@ -56,8 +60,8 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, commit, explorer, files, forge, projects, quick, resources,
-        review, search, selection, sessions, tabs, tools, transcript, view, worktrees,
+        agents, automations, before, branch, commit, explorer, files, forge, projects, quick,
+        resources, review, search, selection, sessions, tabs, tools, transcript, view, worktrees,
     };
 }
 
@@ -99,6 +103,7 @@ pub enum Action {
     Selection(SelectionAction),
     Staging(StagingAction),
     Commit(CommitAction),
+    Branch(BranchAction),
     Search(SearchAction),
     Tabs(TabAction),
     View(ViewAction),
@@ -106,6 +111,7 @@ pub enum Action {
     Incoming(IncomingAction),
     Jump(JumpAction),
     Forge(ForgeAction),
+    Decisions(DecisionAction),
     Resources(ResourceAction),
     Usage,
     Settings,
@@ -141,6 +147,7 @@ impl Action {
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
             Action::Commit(a) => a.keeps_terminal(),
+            Action::Branch(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Incoming(a) => a == IncomingAction::Dismiss,
@@ -148,6 +155,7 @@ impl Action {
             Action::Jump(_) => true,
             Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
+            | Action::Decisions(_)
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
@@ -215,11 +223,13 @@ pub struct App {
     pub forge: crate::forge::Forge,
     pub explorer: explorer::Explorer,
     pub pictures: crate::pictures::Pictures,
+    pub board: crate::decisions::Board,
     pub resources: resources::Resources,
     /// The session that got the last selection.
     pub sent_to: Option<String>,
     pub staging: staging::Staging,
     pub commits: commit::Commits,
+    pub branches: branch::Branches,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -297,10 +307,12 @@ impl App {
             forge: Default::default(),
             explorer: Default::default(),
             pictures: Default::default(),
+            board: Default::default(),
             resources: Default::default(),
             sent_to: None,
             staging: Default::default(),
             commits: Default::default(),
+            branches: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -337,6 +349,7 @@ impl App {
             Action::Selection(a) => a.run(self)?,
             Action::Staging(a) => a.run(self)?,
             Action::Commit(a) => a.run(self)?,
+            Action::Branch(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
@@ -344,6 +357,7 @@ impl App {
             Action::Incoming(a) => a.run(self)?,
             Action::Jump(a) => a.run(self),
             Action::Forge(a) => a.run(self)?,
+            Action::Decisions(a) => a.run(self),
             Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
@@ -387,6 +401,7 @@ impl App {
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
+            || self.poll_requests()
             || self.poll_sending()
             || self.poll_reopening()
             || self.poll_notes()
@@ -394,6 +409,7 @@ impl App {
             || self.poll_explorer()
             || self.poll_pictures()
             || self.poll_commits()
+            || self.poll_branches()
             || self.poll_resources()
             || self.poll_overlay()
             || !self.trees.is_empty()

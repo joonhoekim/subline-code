@@ -2,6 +2,7 @@
 //! and what it does. The table below is the only place that lists them.
 mod agent;
 pub(crate) mod artifact;
+mod ask;
 mod auto;
 mod browser;
 mod context;
@@ -9,6 +10,7 @@ mod forge;
 mod issue;
 mod logs;
 mod notes;
+mod notify;
 mod open;
 mod ports;
 mod project;
@@ -17,6 +19,7 @@ mod quick;
 mod resources;
 mod show;
 mod task;
+mod telegram;
 mod terminal;
 mod usage;
 mod windows;
@@ -58,6 +61,9 @@ const COMMANDS: &[Command] = &[
     quick::COMMAND,
     context::COMMAND,
     notes::COMMAND,
+    ask::COMMAND,
+    telegram::COMMAND,
+    notify::COMMAND,
     usage::COMMAND,
     forge::COMMAND,
     issue::COMMAND,
@@ -97,6 +103,14 @@ fn no_flags(options: &Options) -> Result<()> {
         true => Err(invalid()),
         false => Ok(()),
     }
+}
+
+/// For a command that reaches the user, run in a worker's session without the
+/// worker's binding.
+fn cut_off(command: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "this session belongs to a worker, and its messages go to the lead. Use the command prefix from the brief: PREFIX {command}"
+    )
 }
 
 /// None once a command has done its work, or the window to open.
