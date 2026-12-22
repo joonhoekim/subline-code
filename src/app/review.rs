@@ -318,21 +318,20 @@ command!(
     |app| diff(app).map(|i| Action::Review(ReviewAction::Split(i))),
     |app| diff(app).is_some()
 );
-command!(
-    SPACE,
-    "Hide white space changes",
-    "W",
-    char('W'),
-    HelpRow::Group(|_| ("W  /  Z", "Hide white space changes / whole file")),
-    |app| diff(app).map(|i| Action::Review(ReviewAction::Space(i))),
-    |app| diff(app).is_some()
-);
+pub const SPACE: Command = Command {
+    name: "Hide white space changes",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| diff(app).map(|i| Action::Review(ReviewAction::Space(i))),
+    available: |app| diff(app).is_some(),
+};
 command!(
     WHOLE,
     "Show the whole file",
     "Z",
     char('Z'),
-    HelpRow::Shared,
+    HelpRow::Group(|_| ("Z", "Show the whole file in a diff / only changes")),
     |app| diff(app).map(|i| Action::Review(ReviewAction::Whole(i))),
     |app| diff(app).is_some()
 );

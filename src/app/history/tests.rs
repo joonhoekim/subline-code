@@ -127,7 +127,7 @@ fn a_worktree_begins_at_the_selected_commit() {
     settle(&mut app, 120, 30);
     key(&mut app, Key::Down);
     let id = app.history().unwrap().1.selected().unwrap().id.to_string();
-    key(&mut app, Key::Char('W'));
+    key(&mut app, Key::Char('w'));
     let form = app.overlay.get::<crate::add::Form>().unwrap();
     assert_eq!(&*form.request.base, id);
     key(&mut app, Key::Esc);

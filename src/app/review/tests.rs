@@ -414,7 +414,7 @@ fn unchanged_lines_unfold_by_pointer_and_keyboard_and_fold_again() {
 fn hidden_white_space_is_said_and_notes_and_marks_see_the_file() {
     let (_temp, mut app) = long_window();
     open(&mut app, Set::Changes);
-    press(&mut app, Key::Char('W'));
+    act(&mut app, ReviewAction::Space(0));
     read_git(&mut app);
     let lines = screen(&mut app, 120, 24);
     let has = |lines: &[String], text: &str| lines.iter().any(|l| l.contains(text));
@@ -427,14 +427,14 @@ fn hidden_white_space_is_said_and_notes_and_marks_see_the_file() {
     assert!(has(&lines, "+3 −3"), "{lines:?}");
     // A mark holds for the file with and without them.
     press(&mut app, Key::Char('m'));
-    press(&mut app, Key::Char('W'));
+    act(&mut app, ReviewAction::Space(0));
     read_git(&mut app);
     draw(&mut app, 120, 24);
     assert!(app.view(0).unwrap().folded(Path::new("a.rs")));
     press(&mut app, Key::Char('m'));
 
     // The line is there again when it is unfolded, with its text of now.
-    press(&mut app, Key::Char('W'));
+    act(&mut app, ReviewAction::Space(0));
     press(&mut app, Key::Char('Z'));
     read_git(&mut app);
     draw(&mut app, 120, 24);

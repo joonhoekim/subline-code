@@ -228,7 +228,8 @@ impl History {
         match key.code {
             Key::Enter if self.selected().is_some() => return Reply::Open,
             Key::Char('y') => return Reply::Copy,
-            Key::Char('W') => return Reply::Worktree,
+            // The key that adds a worktree elsewhere.
+            Key::Char('w') => return Reply::Worktree,
             Key::Char(' ') if self.selected().is_some() => self.message = Some(0),
             Key::Char('o') => self.show_all(!self.all),
             Key::Char('/') => self.focus(true),

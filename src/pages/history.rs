@@ -228,7 +228,7 @@ fn message(
             HistoryAction::Message,
         ),
         ("y", "Copy ID", HistoryAction::Copy),
-        ("W", "New worktree", HistoryAction::Worktree),
+        ("w", "New worktree", HistoryAction::Worktree),
     ] {
         let key = if keys && area.width >= 76 { key } else { "" };
         let keycap = if key.is_empty() { 0 } else { key.width() + 3 };

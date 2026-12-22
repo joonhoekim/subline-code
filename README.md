@@ -404,7 +404,7 @@ Click **Review** in **Changes** or press `A` to read all files of a section, of 
 - A refresh keeps the text you are reading in place while files change around it.
 
 - Click **↑ 20**, **↓ 20** or **All** between two parts of a file to show the unchanged lines there, or press Enter on that row. `Z` shows the whole file and folds it back.
-- `W` hides changes that are only white space. The diff then says how many lines that concerns, and **Space hidden** above it shows them again. Staging, notes, line counts and **Viewed** always go by the real changes.
+- **Diff view…** in the `⋯` menu, or **Jump** (F12), has **Hide white space changes**. The diff then says how many lines that concerns, and **Space hidden** above it shows them again. Staging, notes, line counts and **Viewed** always go by the real changes.
 
 **Split** or `d` puts old and new text side by side in a pane of at least 90 columns. **Wrap** wraps long lines. **Settings** has the defaults for new tabs. `⋯` above a diff has all actions, also in a small window. The ways to show it are under **Diff view…**.
 
@@ -415,7 +415,7 @@ Click a line or press Enter to move through a diff with ↑ and ↓. Side by sid
 Choose **All commits…** at the end of the list under **Review** (`A`), or **History** under **Jump** (F12), for the commits of all branches and tags as a graph. **All branches** or `o` changes between them and what is checked out. The list reads further as you move down it, so it opens at once in a repository with hundreds of thousands of commits. It follows branches that move while it is open.
 
 - Enter shows the changes of the selected commit in one tab. **Message** above them leads back to it.
-- Space shows the whole message, `y` copies the ID and `W` starts a new worktree at this commit. The context menu has the same actions.
+- Space shows the whole message, `y` copies the ID and `w` starts a new worktree at this commit. The context menu has the same actions.
 - `/` searches. Words match the message, and `"quoted words"` match as they are. `author:NAME` and `path:NAME` narrow it, also together, and a commit ID starts the list there. Esc clears the search. A search reads the whole history, so it takes seconds in a very large one. Its results appear as they are found.
 
 **File history** in the context menu of a file lists the commits of that file, also under its former names. Rewriting history is left to Git.

@@ -58,7 +58,7 @@ pub const FILE: Command = Command {
 /// The keys of the page itself.
 pub const KEYS: Command = super::commands::gesture(|_| {
     (
-        "Enter Space y W",
+        "Enter Space y w",
         "In History: changes, message, copy ID, worktree",
     )
 });
