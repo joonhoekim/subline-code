@@ -325,3 +325,25 @@ fn a_repository_of_a_folder_has_its_own_tab_and_a_click_places_the_cursor() {
     let subject = repo::line(&root, &["log", "--format=%s"]);
     assert_eq!(subject.as_deref(), Some("한글! ab second"));
 }
+
+#[test]
+fn typing_before_the_old_draft_is_read_does_not_replace_it() {
+    let w = window();
+    let old = Draft::new(&w.root, "old".into(), None);
+    drafts::save(&w.store, vec![old]).unwrap();
+    let Window {
+        mut app,
+        _temp,
+        root,
+        store,
+        ..
+    } = w;
+    key(&mut app, Key::Char('c'));
+    draw(&mut app, 120, 24);
+    app.handle(Event::Paste("new".into())).unwrap();
+    assert_eq!(app.commits.unsaved().count(), 0);
+    // The window closes before the background reader answers.
+    drop(app);
+    let draft = drafts::load(&store, &root).unwrap().unwrap();
+    assert_eq!(draft.message, "old\nnew");
+}

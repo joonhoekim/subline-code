@@ -323,8 +323,10 @@ impl Commits {
         self.asked += 1;
     }
 
+    /// Until the old draft is read, saving would replace it with less.
     pub fn unsaved(&self) -> impl Iterator<Item = (Draft, (PathBuf, u64))> {
-        let desks = self.desks.iter().filter(|(_, d)| d.edit != d.saved);
+        let desks = self.desks.iter();
+        let desks = desks.filter(|(_, d)| d.edit != d.saved && d.loaded);
         desks.map(|(root, d)| (d.draft(), (root.clone(), d.edit)))
     }
 
@@ -339,13 +341,22 @@ impl Commits {
     }
 }
 
-/// However the window ends, hooks end with it and the drafts stay.
+/// Leaving the workbench ends its hooks and keeps the drafts. When the window
+/// is killed instead, Git finishes or fails by itself, as in a shell.
 impl Drop for Commits {
     fn drop(&mut self) {
         let runs: Vec<_> = self.desks.values().filter_map(|d| d.run.as_ref()).collect();
         runs.iter().for_each(|run| run.stop());
         runs.iter()
             .for_each(|run| run.finish(Duration::from_secs(7)));
+        if let Some(dir) = &self.store {
+            let late = self.desks.iter_mut();
+            for (root, desk) in late.filter(|(_, d)| !d.loaded && d.edit != d.saved) {
+                if let Ok(draft) = drafts::load(dir, root) {
+                    desk.restore(draft);
+                }
+            }
+        }
         let drafts: Vec<_> = self.unsaved().map(|(draft, _)| draft).collect();
         if let Some(dir) = &self.store
             && !drafts.is_empty()
@@ -410,10 +421,12 @@ impl Job for CommitJob {
     fn read(self) -> CommitUpdate {
         let found = |wanted: Wanted| {
             let root = wanted.repo.root();
+            // Before the slower part, while the user may already type.
+            let draft = wanted.drafts.map(|dir| drafts::load(&dir, &root));
             let shown = wanted.repo.verify();
             Found {
                 shown: shown.and_then(|()| commit::inspect(&root, wanted.amend)),
-                draft: wanted.drafts.map(|dir| drafts::load(&dir, &root)),
+                draft,
                 repo: wanted.repo,
                 amend: wanted.amend,
             }
