@@ -102,7 +102,23 @@ fn a_cancelled_task_leaves_the_work_for_good() {
 }
 
 #[test]
-fn a_client_that_does_not_know_of_cancelling_cannot_start_the_task() {
+fn a_cancelled_task_never_becomes_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path());
+    let first = create(&mut db, dir.path(), "first", &[]);
+    let dropped = create(&mut db, dir.path(), "dropped", &[first]);
+    let kept = create(&mut db, dir.path(), "kept", &[first]);
+    db.cancel(dropped, "no", "a").unwrap();
+    let run = start(&mut db, first);
+    db.finish(&worker(&run), "done", "checked", "b").unwrap();
+    db.decide(run.0, true, "good", "c").unwrap();
+    let events = db.events(0, None).unwrap();
+    let ready = events.iter().filter(|e| e.kind == "ready");
+    assert_eq!(ready.map(|e| e.task).collect::<Vec<_>>(), [kept]);
+}
+
+#[test]
+fn a_client_that_does_not_know_of_cancelling_can_neither_start_nor_await_the_task() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = open(dir.path());
     let task = create(&mut db, dir.path(), "first", &[]);
@@ -113,6 +129,12 @@ fn a_client_that_does_not_know_of_cancelling_cannot_start_the_task() {
         [task],
     );
     assert!(start.unwrap_err().to_string().contains("cancelled"));
+    let next = create(&mut db, dir.path(), "next", &[]);
+    let wait = raw.execute(
+        "INSERT INTO task_dependencies(task,predecessor) VALUES(?,?)",
+        [next, task],
+    );
+    assert!(wait.unwrap_err().to_string().contains("cancelled"));
 }
 
 #[test]

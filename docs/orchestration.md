@@ -467,6 +467,6 @@ The database is `tasks.sqlite3` under `$XDG_STATE_HOME/subline-code` (default `~
 
 SQLite stores assignments, questions, answers, evidence, decisions and request receipts. The launcher exchanges a single-use ticket for a worker credential at registration. Only fingerprints of these credentials are stored in the database. Terminal buffers and full transcripts stay outside it, except for the last lines of a stalled worker.
 
-An earlier version of slc can go on using a database that a later one opened. It does not show what it does not know, such as outcomes and progress, and it can accept a report that says it failed. It cannot start a cancelled task, because the database refuses that itself.
+An earlier version of slc can go on using a database that a later one opened. It does not show what it does not know, such as outcomes and progress, and it can accept a report that says it failed. It cannot start a cancelled task or make another one wait for it, because the database refuses that itself.
 
 Use trusted programs under one local OS account. The binding checks prevent accidental cross-run writes. Anyone with direct access to the database or an unbound lead CLI can change task state. File scope is guidance for the worker. The launcher provides no filesystem sandbox.
