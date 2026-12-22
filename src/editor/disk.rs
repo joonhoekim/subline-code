@@ -60,6 +60,17 @@ pub fn save(
     permissions: &Permissions,
     text: &str,
 ) -> io::Result<Saved> {
+    save_with(path, seen, permissions, text, || ())
+}
+
+/// `written` runs when the new text is on the disk under its temporary name.
+fn save_with(
+    path: &Path,
+    seen: &Content,
+    permissions: &Permissions,
+    text: &str,
+    written: impl Fn(),
+) -> io::Result<Saved> {
     if text.len() as u64 > LIMIT {
         return Err(io::Error::other(
             "File exceeds the built-in editor limit of 512 KiB",
@@ -79,24 +90,35 @@ pub fn save(
             Err(e) => Err(e.error),
         };
     }
-    let (current, meta) = match read(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Saved::Changed(None)),
-        found => found?,
-    };
-    if Some(&current) != seen.as_ref() {
-        return Ok(Saved::Changed(Some(current)));
+    let mut ready = None;
+    loop {
+        let (current, meta) = match read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Saved::Changed(None)),
+            found => found?,
+        };
+        if Some(&current) != seen.as_ref() {
+            return Ok(Saved::Changed(Some(current)));
+        }
+        let state = (meta.ino(), meta.mode(), meta.uid(), meta.gid());
+        // Bringing the text to the disk can take a while, in which another
+        // program can write. So the last look comes right before the rename.
+        if ready == Some(state) {
+            break;
+        }
+        let replacement = temp.as_file().metadata()?;
+        if meta.mode() & 0o6200 != 0o200
+            || replacement.uid() != meta.uid()
+            || replacement.gid() != meta.gid()
+        {
+            return Err(io::Error::other(
+                "Use an external editor for protected files",
+            ));
+        }
+        temp.as_file().set_permissions(meta.permissions())?;
+        temp.as_file().sync_all()?;
+        ready = Some(state);
+        written();
     }
-    let replacement = temp.as_file().metadata()?;
-    if meta.mode() & 0o6200 != 0o200
-        || replacement.uid() != meta.uid()
-        || replacement.gid() != meta.gid()
-    {
-        return Err(io::Error::other(
-            "Use an external editor for protected files",
-        ));
-    }
-    temp.as_file().set_permissions(meta.permissions())?;
-    temp.as_file().sync_all()?;
     temp.persist(path)?;
     Ok(Saved::Done)
 }
@@ -149,5 +171,36 @@ impl Watch {
     /// The last state of the file, if there is news.
     pub fn news(&self) -> Option<Result<Content, String>> {
         self.news.try_iter().last()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn what_another_program_writes_during_a_save_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("a");
+        fs::write(&path, "old").unwrap();
+        let (text, meta) = read(&path).unwrap();
+        let seen = Some(text);
+        let save = |written: &dyn Fn()| {
+            save_with(&path, &seen, &meta.permissions(), "mine", written).unwrap()
+        };
+        let Saved::Changed(found) = save(&|| fs::write(&path, "theirs").unwrap()) else {
+            panic!("it was replaced");
+        };
+        assert_eq!(found.as_deref(), Some("theirs"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+        assert!(matches!(
+            save(&|| fs::remove_file(&path).unwrap()),
+            Saved::Changed(_)
+        ));
+        fs::write(&path, "old").unwrap();
+        assert!(matches!(save(&|| ()), Saved::Done));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

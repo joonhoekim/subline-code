@@ -357,6 +357,7 @@ impl<'a> Editor<'a> {
         };
         let base = self.seen.as_deref().map(parse);
         let Some(Ok((_, base))) = base else {
+            self.message = "A line is too long to merge. Compare, then take or keep".into();
             return;
         };
         let merged = merge::merge(&base, self.buffer.lines(), &theirs);
