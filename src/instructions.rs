@@ -1,7 +1,9 @@
 //! What the buttons that hand something to an agent say: one instruction for
 //! each kind of work. slc puts the facts of the moment below it. The user can
 //! change every instruction and choose its agent, for a project or for all.
+pub mod comments;
 pub mod draft;
+pub mod facts;
 mod given;
 pub mod page;
 

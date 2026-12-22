@@ -68,6 +68,8 @@ pub struct Request {
     pub open: Option<PathBuf>,
     /// Keep a shell after the setup command, for a person who watches it.
     pub keep_shell: bool,
+    /// The agent asks permission, also where the user has it never ask.
+    pub asks: bool,
 }
 
 impl Request {
@@ -83,6 +85,7 @@ impl Request {
             program: Program::None,
             open: None,
             keep_shell: false,
+            asks: false,
         }
     }
 
@@ -100,7 +103,10 @@ impl Request {
         let command = match &self.program {
             Program::None => vec![],
             Program::Agent { name, prompt } => {
-                let launch = options::launch(name, prompt, &settings)?;
+                let launch = match self.asks {
+                    true => options::launch_asking(name, prompt, &settings)?,
+                    false => options::launch(name, prompt, &settings)?,
+                };
                 vars = launch.vars;
                 launch.command
             }
@@ -355,6 +361,8 @@ pub struct Form {
     /// Position in `agents`.
     pub agent: Option<usize>,
     pub prompt: TextField,
+    /// A brief the user has written already, instead of `prompt`.
+    pub brief: Option<String>,
     /// What is happening, while it is.
     pub status: String,
     load: Option<mpsc::Receiver<(Settings, Vec<Agent>)>>,
@@ -377,10 +385,18 @@ impl Form {
             agents: vec![],
             agent: None,
             prompt: Default::default(),
+            brief: None,
             status: String::new(),
             load: Some(load),
             work: None,
         }
+    }
+    /// Start this agent with a brief that the user has read.
+    pub fn hand(&mut self, agent: Agent, brief: String) {
+        self.agents = vec![agent];
+        self.agent = Some(0);
+        self.brief = Some(brief);
+        self.request.asks = true;
     }
     pub fn busy(&self) -> bool {
         self.work.is_some()
@@ -402,7 +418,10 @@ impl Form {
         if let Some(i) = self.agent {
             request.program = Program::Agent {
                 name: self.agents[i].id.clone(),
-                prompt: self.prompt.to_string(),
+                prompt: match &self.brief {
+                    Some(brief) => brief.clone(),
+                    None => self.prompt.to_string(),
+                },
             };
         }
         self.status = "Checking the project…".into();
@@ -430,6 +449,7 @@ impl Form {
             agents: std::mem::take(&mut self.agents),
             agent: self.agent,
             prompt: std::mem::take(&mut self.prompt),
+            brief: self.brief.take(),
             status: String::new(),
             load: self.load.take(),
             work: None,
@@ -443,7 +463,8 @@ impl Form {
     }
     /// The fields that apply now, from the top.
     fn fields(&self) -> impl Iterator<Item = Field> {
-        let (existing, agent) = (self.request.existing, self.agent.is_some());
+        let existing = self.request.existing;
+        let agent = self.agent.is_some() && self.brief.is_none();
         use Field::*;
         [Branch, Base, Path, Agent, Prompt]
             .into_iter()
@@ -666,7 +687,15 @@ impl Overlay for Form {
         if let Some(Ok((settings, agents))) = self.load.as_ref().map(mpsc::Receiver::try_recv) {
             self.load = None;
             self.settings = Some(settings);
+            let chosen = self.agent.map(|i| self.agents[i].clone());
             self.agents = agents;
+            if let Some(agent) = chosen {
+                let at = self.agents.iter().position(|a| a.id == agent.id);
+                self.agent = at.or_else(|| {
+                    self.agents.push(agent);
+                    Some(self.agents.len() - 1)
+                });
+            }
             changed = Some(Flow::Stay);
         }
         let error = match self.work.as_ref() {

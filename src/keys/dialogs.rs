@@ -61,6 +61,10 @@ dialogs! {
     hand_off HandOff {
         START "hand-off.start" "Start" [ctrl('s')];
     }
+    hand_comments HandComments {
+        CHECK "hand-comments.check" "Select or deselect" [char(' ')];
+        ALL "hand-comments.all" "Select all" [char('a')];
+    }
     instructions Instructions {
         SAVE "instructions.save" "Save" [ctrl('s')];
         BUILT_IN "instructions.built-in" "The built-in text" [other(Key::F(2))];

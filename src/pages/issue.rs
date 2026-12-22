@@ -2,7 +2,7 @@
 use super::issues::ago;
 use crate::{
     Action, App,
-    app::{ForgeAction, forge::Target},
+    app::{ForgeAction, HandAction, forge::Target},
     forge::issues::Detail,
     ui::{
         Layout, cut,
@@ -22,19 +22,25 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, number: u64, crum
         return crumb;
     }
     let wide = crumb.width >= 48;
-    let (start, open) = if wide {
-        ("New worktree", "Open in browser")
+    let (start, hand, open) = if wide {
+        ("New worktree", "Hand to an agent…", "Open in browser")
     } else {
-        ("Worktree", "Browser")
+        ("Worktree", "Agent…", "Browser")
     };
+    let mut all = vec![(start, true, Action::Forge(ForgeAction::Start(number)))];
+    if app.can_hand_issue(number) {
+        all.push((hand, false, Action::Hand(HandAction::Issue(number))));
+    }
+    let open_page = ForgeAction::Open(Target::Issue(number));
+    all.push((open, false, Action::Forge(open_page)));
     let mut end = crumb.width;
-    for (title, on, action) in [
-        (start, true, ForgeAction::Start(number)),
-        (open, false, ForgeAction::Open(Target::Issue(number))),
-    ] {
-        let width = title.len() as u16 + 2;
-        end = end.saturating_sub(width);
-        layout.button(f, cut(crumb, end, width), title, on, Action::Forge(action));
+    for (title, on, action) in all {
+        let width = title.chars().count() as u16 + 2;
+        if width > end {
+            break;
+        }
+        end -= width;
+        layout.button(f, cut(crumb, end, width), title, on, action);
     }
     cut(crumb, 0, end)
 }

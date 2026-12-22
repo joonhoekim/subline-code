@@ -278,7 +278,7 @@ impl App {
     }
 
     /// The pull request of a tab, once the service has described it.
-    fn known(&self, tab: usize) -> Result<(Address, Pull), String> {
+    pub fn known(&self, tab: usize) -> Result<(Address, Pull), String> {
         let address = self.request_at(tab).ok_or("No pull request here")?;
         let pull = self.forge.requests.pull(&address).cloned();
         let pull = pull.ok_or("Still asking the service. Try again in a moment")?;

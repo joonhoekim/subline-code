@@ -419,3 +419,36 @@ fn a_draft_replaces_the_message_after_a_yes_and_can_be_taken_back() {
     assert_eq!(w.message(), "mine");
     assert!(!w.shows("Draft from claude"));
 }
+
+#[test]
+fn a_refused_commit_is_handed_over_with_its_output_and_a_stopped_one_is_not() {
+    let mut w = window();
+    w.app.stores = crate::project_settings::Stores::at(w.root.parent().unwrap());
+    w.app.hands.agents = vec![crate::agents::catalog::Agent {
+        prompt: crate::agents::catalog::Prompt::Argument,
+        ..agent_named("no-such-agent")
+    }];
+    w.stage("file", "text");
+    w.hook("echo 'lint: file is wrong'; exit 3");
+    w.open();
+    assert!(!w.shows("Hand to an agent"));
+    w.write("message");
+    w.control('s').unwrap();
+    w.finish();
+    hand(&mut w, HandAction::Commit(0));
+    w.wait(|app| !app.overlay.has(|o| o.waits()));
+    let text = screen(&mut w.app, 120, 60).join("\n");
+    assert!(
+        text.contains("> lint: file is wrong") && text.contains("`git commit`"),
+        "{text}"
+    );
+    key(&mut w.app, Key::Esc);
+    w.hook("touch started; sleep 300");
+    w.control('s').unwrap();
+    let started = w.root.join("started");
+    w.wait(|_| started.exists());
+    draw(&mut w.app, 120, 24);
+    click(&mut w.app, act(CommitAction::Stop(0)));
+    w.finish();
+    assert!(!w.shows("Hand to an agent"));
+}

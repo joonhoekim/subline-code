@@ -447,6 +447,23 @@ slc conversations read ~/.claude/projects/…/ID.jsonl --at 48213
 
 The new agent gets the brief as its first prompt, in the arguments of its command, and can read more with `slc conversations read`. The conversation itself is not converted. Agents that take no prompt at the start are not offered.
 
+#### Handing over what is on screen
+
+Some pages have a button that turns what they show into a brief for an agent. It is there only while there is something to hand over and an agent to take it. Every button is also a command in the [jump list](#jumping).
+
+| Page | Button | What the brief has |
+| --- | --- | --- |
+| Commit tab, after a hook or Git refused the commit | **Hand to an agent…** | The reason and the end of the output |
+| Branch tab, after a push, pull or another command failed | **Hand to an agent…** | The command, the reason and the end of the output |
+| Branch tab, while files are in conflict | **Hand to an agent…** | The stopped operation, the names of both sides and the files |
+| Pull request with failed checks, or the log of one | **Hand to an agent…** | The failed jobs and steps, and the lines around the failure of up to three logs |
+| Pull request with open review comments | **Hand comments to an agent…** | The comments you choose from a list, with file and line |
+| Issue | **Hand to an agent…** | Its address and the command that prints it. The form for a new worktree follows and starts the agent there |
+
+The dialog is the one described above. It also lists the agents that run in this worktree already, marked with `▸`: choose one to send it the brief instead of starting another. Checks and comments need a worktree that has the pull request.
+
+Output, logs and comments come from programs and other people. They are quoted line by line and the brief says that they are data. Read them before you send them. An agent started this way always asks permission, even if you let it start without questions elsewhere, and one that runs with the questions turned off is refused. slc sees only how that agent was started, not a mode you changed inside it.
+
 #### Drafts of short texts
 
 **Draft** on the commit tab writes a commit message from the staged changes. **Draft** (Alt+D) in the dialog for a new pull request writes its title and description from the commits and the changes against the base branch as it was last fetched. **Draft it…** on the page of a branch without a pull request opens that dialog with a draft on its way.
@@ -457,7 +474,7 @@ Drafts work with Claude Code and Codex, which can be told on the command line to
 
 #### Instructions for agents
 
-**Instructions for agents…** in the jump list has the text and the agent for each draft, for this project or for every project. slc puts the facts below your text. A repository can suggest texts, see [project settings](docs/projects.md#instructions-for-agents).
+**Instructions for agents…** in the jump list has the text and the agent for each of these buttons and drafts, for this project or for every project. slc puts the facts below your text. A repository can suggest texts, see [project settings](docs/projects.md#instructions-for-agents).
 
 #### Tokens and cost
 

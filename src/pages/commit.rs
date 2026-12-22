@@ -174,7 +174,17 @@ pub fn draw(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, dir: &P
         if desk.report.is_some() {
             button(f, "", "Dismiss", false, act(CommitAction::Dismiss));
         }
-        if !failed && desk.drafts() && app.hands.drafts() {
+        if failed {
+            if desk.refused().is_some() && app.hands.takes_work() {
+                let wide = a.width >= 60;
+                let title = if wide {
+                    "Hand to an agent…"
+                } else {
+                    "Fix…"
+                };
+                button(f, "", title, false, hand(HandAction::Commit));
+            }
+        } else if desk.drafts() && app.hands.drafts() {
             let title = match desk.placed() {
                 true => "Undo draft",
                 false => desk.drafting.button(),

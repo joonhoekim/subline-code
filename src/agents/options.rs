@@ -481,6 +481,26 @@ pub fn launch(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, S
     settings.agent(&agent.id).launch(&agent, prompt)
 }
 
+/// The same for a brief with text of others in it. The agent asks before it
+/// acts, whatever the user chose for other starts.
+pub fn launch_asking(name: &str, prompt: &str, settings: &Settings) -> Result<Launch, String> {
+    let agent = super::catalog::find(name)?;
+    if !agent.installed() {
+        return Err(agent.missing());
+    }
+    settings.readable()?;
+    begin_asking(&agent, prompt, settings)
+}
+
+fn begin_asking(agent: &Agent, prompt: &str, settings: &Settings) -> Result<Launch, String> {
+    let options = settings.agent(&agent.id).asking(agent);
+    if options.skips(agent) {
+        let name = &agent.name;
+        return Err(format!("The command for {name} never asks permission"));
+    }
+    options.launch(agent, prompt)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub name: String,
@@ -572,6 +592,27 @@ mod tests {
             options.set(name, Some(program::words(value))).unwrap();
         }
         options
+    }
+
+    #[test]
+    fn a_brief_with_text_of_others_never_starts_an_agent_that_does_not_ask() {
+        let temp = tempfile::tempdir().unwrap();
+        let stores = crate::project_settings::Stores::at(temp.path());
+        let skip = |o: &mut Options| o.set("permissions", Some(vec![SKIP.into()]));
+        let everywhere = crate::project_settings::Place::Everywhere;
+        stores
+            .change_agent(temp.path(), everywhere, "claude", skip)
+            .unwrap();
+        let settings = stores.load(temp.path());
+        let mut claude = agent_named("claude");
+        claude.prompt = Prompt::Argument;
+        let usual = settings.agent("claude").launch(&claude, "fix").unwrap();
+        let permission = |l: &Launch| l.command.iter().any(|w| w.contains("permission"));
+        assert!(permission(&usual));
+        let asking = begin_asking(&claude, "fix", &settings).unwrap();
+        assert!(!permission(&asking));
+        claude.command.push("--dangerously-skip-permissions".into());
+        assert!(begin_asking(&claude, "fix", &settings).is_err());
     }
 
     #[test]

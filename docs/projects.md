@@ -70,7 +70,7 @@ An option comes from the first place that has it: the choice made for one start,
 
 ### Instructions for agents
 
-The table `[instructions.NAME]` holds what an agent is told for a kind of work, and which agent it offers first.
+The table `[instructions.NAME]` holds what a button that hands something to an agent says, and which agent it offers first.
 
 ```toml
 [instructions.commit-message]
@@ -91,9 +91,9 @@ Name the ticket when the branch has one."""
 | `review-comments` | Review comments |
 | `issue` | An issue |
 
-A text comes from the first place that has it: the private file, `.slc.toml` once you approved it, `~/.config/slc/defaults.toml`, then the built-in one. It has up to 16 KB. The facts, such as the changes, always follow below it, so a text needs no placeholders. An empty `agent` in the private file takes back the choice made for every project.
+A text comes from the first place that has it: the private file, `.slc.toml` once you approved it, `~/.config/slc/defaults.toml`, then the built-in one. It has up to 16 KB. The facts, such as the output of a hook, always follow below it, so a text needs no placeholders and cannot remove the note that quoted lines are data. An empty `agent` in the private file takes back the choice made for every project.
 
-`.slc.toml` may set only `text`. Until you approve it, the text that would apply without it is used, and the note below the draft says that another one waits.
+`.slc.toml` may set only `text`. Until you approve it, the text that would apply without it is used, and the dialog says that another one waits.
 
 ## Approving what a repository proposes
 

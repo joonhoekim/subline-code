@@ -191,3 +191,92 @@ fn the_other_agent_starts_as_the_user_set_it_and_says_when_it_asks_nothing() {
     let text = screen(&mut app, 100, 30).join("\n");
     assert!(!text.contains(NEVER), "{text}");
 }
+
+fn wait(app: &mut App) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.overlay.has(|o| o.waits()) {
+        assert!(std::time::Instant::now() < end);
+        app.tick();
+        thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// The dialog for a failed commit, with settings under the same folder.
+fn about(agents: Vec<Agent>, sessions: Vec<Session>) -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![dir.path().into()]).unwrap();
+    let project = app.current().tree.project.clone();
+    let stores = crate::project_settings::Stores::at(dir.path());
+    let skip = |o: &mut Options| o.set("permissions", Some(vec!["skip".into()]));
+    let everywhere = crate::project_settings::Place::Everywhere;
+    stores
+        .change_agent(&project, everywhere, "claude", skip)
+        .unwrap();
+    app.overlay.open(Handoff::about(Order {
+        work: Work::Commit,
+        root: dir.path().into(),
+        project,
+        stores,
+        agents,
+        sessions,
+        facts: Box::new(|| Ok("> the facts".into())),
+        issue: None,
+    }));
+    wait(&mut app);
+    (dir, app)
+}
+
+#[test]
+fn work_from_a_page_shows_whole_and_starts_an_agent_that_asks() {
+    let (_dir, mut app) = about(vec![agent("claude")], vec![]);
+    let text = dialog(&app).brief.lines().join("\n");
+    assert!(text.starts_with(Work::Commit.built_in().trim()) && text.ends_with("> the facts"));
+    let shown = screen(&mut app, 100, 30).join("\n");
+    assert!(shown.contains("It asks permission this time") && !shown.contains(NEVER));
+    let options = dialog(&app).options(&agent("claude"));
+    assert!(!options.skips(&agent("claude")));
+    let start = crossterm::event::KeyEvent::new(Key::Char('s'), Mod::CONTROL);
+    app.handle(Event::Key(start)).unwrap();
+    assert!(app.starting.is_some());
+}
+
+#[test]
+fn an_agent_whose_command_never_asks_does_not_get_what_others_wrote() {
+    let mut skips = agent("claude");
+    skips.command.push("--dangerously-skip-permissions".into());
+    let (_dir, mut app) = about(vec![skips.clone()], vec![]);
+    let start = crossterm::event::KeyEvent::new(Key::Char('s'), Mod::CONTROL);
+    app.handle(Event::Key(start)).unwrap();
+    assert!(app.starting.is_none());
+    let message = dialog(&app).message.clone().unwrap();
+    assert!(message.contains("never asks permission"), "{message}");
+    // The same holds for one that runs already.
+    let agents = [agent("claude")];
+    let words = |w: &str| w.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    assert!(never_asks(Some("claude"), &agents, skips.command));
+    assert!(never_asks(
+        Some("codex"),
+        &agents,
+        words("node /x/codex --yolo")
+    ));
+    assert!(!never_asks(
+        Some("claude"),
+        &agents,
+        words("claude --model x")
+    ));
+}
+
+#[test]
+fn an_agent_that_runs_here_is_a_target_after_those_that_can_start() {
+    let root = Path::new("/nowhere");
+    let (_dir, mut app) = about(vec![agent("claude")], vec![session_row(5, None, root)]);
+    key(&mut app, Key::Tab);
+    let shown = screen(&mut app, 100, 30).join("\n");
+    assert!(
+        shown.contains("▸ job-5") && shown.contains("Send"),
+        "{shown}"
+    );
+    assert_eq!(dialog(&app).session().map(|s| s.id), Some(5));
+    key(&mut app, Key::Tab);
+    assert!(dialog(&app).session().is_none());
+}

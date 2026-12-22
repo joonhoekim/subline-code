@@ -163,6 +163,8 @@ pub struct Desk {
     pub output: Vec<String>,
     version: u64,
     pub report: Option<Report>,
+    /// The last commit failed, not because the user stopped it.
+    failed: bool,
     pub drafting: Drafting,
     /// The message before a draft took its place, and that draft.
     replaced: Option<(String, String)>,
@@ -209,6 +211,7 @@ impl Desk {
             output: vec![],
             version: 0,
             report: None,
+            failed: false,
             drafting: Drafting::Off,
             replaced: None,
             top: Cell::new(0),
@@ -282,6 +285,14 @@ impl Desk {
         let changed = self.shown.as_ref() != Some(&new);
         self.shown = Some(new);
         changed
+    }
+
+    /// Why the last commit failed, while that is on the page.
+    pub fn refused(&self) -> Option<&str> {
+        match &self.report {
+            Some(Report::Failed(text)) if self.failed && self.run.is_none() => Some(text),
+            _ => None,
+        }
     }
 
     /// Whether a message can be drafted: there is something to describe.
@@ -735,6 +746,7 @@ impl App {
             return;
         };
         desk.report = None;
+        desk.failed = false;
         desk.drafting = Drafting::Off;
         desk.replaced = None;
         desk.output.clear();
@@ -846,6 +858,7 @@ impl App {
             }
             End::Stopped => Some(Report::Failed("Stopped. Nothing was committed.".into())),
             End::Failed(text) => {
+                desk.failed = true;
                 unseen = Some("The commit failed · see its tab");
                 Some(Report::Failed(clean(&text)))
             }

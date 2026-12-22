@@ -18,6 +18,7 @@ These limits hold for every feature. A feature's own document says how it behave
 - From a paired chat, only an agent in a project the user allowed on the computer can be started.
 - A repository can propose a setup command, quick commands and instructions for agents in its settings file. The user approves the exact text once for each project, and again when the text changes.
 - An agent that drafts a text for a field runs without a window, so nobody could answer its questions. It gets no tool that writes: only agents whose own command line can say so are used, with fixed arguments. The user's own arguments and permissions for that agent do not apply. It has a time limit and can be cancelled. The result goes into a field and is never committed or published by itself.
+- An agent that gets text from outside, such as a log or a comment, starts so that it asks permission, whatever the user chose for other starts. A running one that was started to never ask is refused.
 - After a reboot the workbench shows which sessions were there and how to reopen them. The user chooses which ones to open.
 - Removing a worktree, stopping a process or discarding a change says what would be lost first. Without a terminal the command refuses unless the flag naming that loss is given.
 - Only the user's own action on the branch tab pushes, and a force push names the commits it removes. Fetching by itself is a setting that is off, and changes no branch or file.
@@ -27,6 +28,7 @@ These limits hold for every feature. A feature's own document says how it behave
 
 - Text reaches a session's input only when the user sends it, or when the user turned on a feature that names the session and says what it sends. Text the user is typing there is never submitted along with it.
 - A brief for another agent holds text of a conversation. The user sees and edits all of it, and characters that show nothing or change the order of the text are taken out. The agent gets it as an argument, so other users of the machine can see it in the list of processes unless the system hides that.
+- A brief about what a page shows is seen and edited in full too. Lines that programs or other people wrote are quoted and named as data. An issue is only named by its address, because its text could be private and the list of processes is not.
 - A draft gives an agent the changes, commit messages and text of the field on its standard input, never in its arguments. Before the first one in a project the user is told which agent gets them and agrees. Another program under the same name asks again. Files that Git ignores or that look like secrets are left out and named.
 - An instruction from a lead to its worker types one fixed line that names the command to read it, never the instruction itself. It goes only to the session proven to belong to that run, and not while that session asks a question.
 - A line from a paired chat goes only to an agent in front that reports what it does, never to a shell and not while it asks something.
