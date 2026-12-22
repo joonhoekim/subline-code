@@ -8,6 +8,7 @@ use crate::{
     background::{Job, Pace},
     layout_store::Place,
     ports, sessions,
+    settings::Preferences,
 };
 use std::{
     collections::HashSet,
@@ -154,6 +155,11 @@ impl NoteJob {
     }
 
     #[cfg(test)]
+    pub fn to_save(&self) -> (&[Entry], &[(PathBuf, Place)]) {
+        (&self.here, &self.places)
+    }
+
+    #[cfg(test)]
     pub fn places(&self) -> usize {
         self.places.len()
     }
@@ -169,7 +175,15 @@ impl NoteJob {
         }
     }
 
+    /// JSON cannot hold a path that is not UTF-8. Such a session or place is
+    /// left out, and the others are still noted.
+    pub(super) fn drop_unsaved(&mut self) {
+        self.here.retain(|e| serde_json::to_vec(e).is_ok());
+        self.places.retain(|p| serde_json::to_vec(p).is_ok());
+    }
+
     pub(super) fn note(mut self) -> Reply {
+        self.drop_unsaved();
         let mut live = live()?;
         let alive = live.as_ref().map(|l| l.alive.clone()).unwrap_or_default();
         let name = live.as_ref().map(|l| l.daemon.clone());
@@ -264,7 +278,11 @@ impl Job for NoteJob {
         Some(Self::of(app, state))
     }
 
-    fn read(self) -> Reply {
+    fn read(mut self) -> Reply {
+        // Another window can have turned it off since this one started.
+        if let Ok(saved) = Preferences::load() {
+            self.screens = saved.on(&SCREENS);
+        }
         self.note()
     }
 

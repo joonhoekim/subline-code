@@ -61,12 +61,17 @@ impl Contents {
             let same = |(id, identity): &(u64, _)| *id == e.key.id && *identity == e.identity;
             e.identity.is_some() && seen.alive.iter().any(same)
         };
-        // It can also refuse a connection for a moment.
-        self.before.retain(|e| !survived(e));
+        // It can also refuse a connection for a moment. No window may show the
+        // worktree of such a session now, so what is known of it stays.
+        let mut kept: Vec<_> = self.before.extract_if(.., |e| survived(e)).collect();
         if self.daemon != daemon {
             let open = std::mem::take(&mut self.open);
-            let ended = open.into_iter().filter(|e| !survived(e));
-            let ended: Vec<_> = ended.map(|e| Entry { gone: None, ..e }).collect();
+            let (still, ended): (Vec<_>, Vec<_>) = open.into_iter().partition(survived);
+            kept.extend(still);
+            let ended: Vec<_> = ended
+                .into_iter()
+                .map(|e| Entry { gone: None, ..e })
+                .collect();
             // A conversation that was open again since then is offered once.
             let again = |e: &Entry| {
                 e.conversation.is_some()
@@ -79,6 +84,9 @@ impl Contents {
             let extra = self.before.len().saturating_sub(KEPT);
             self.before.drain(..extra);
             self.daemon = daemon;
+        }
+        for entry in kept {
+            self.keep(entry);
         }
         self.open.retain_mut(|e| {
             if seen.alive.iter().any(|(id, _)| *id == e.key.id) {
@@ -122,6 +130,24 @@ impl Contents {
         }
         self.spots.sort_by(|a, b| a.root.cmp(&b.root));
         self.forget_spots();
+    }
+
+    /// Note a session and the place of its tab under the daemon of now.
+    fn keep(&mut self, mut entry: Entry) {
+        let of = |s: &Spot, daemon: &str| s.daemon == daemon && s.root == entry.root;
+        if !self.spots.iter().any(|s| of(s, &self.daemon))
+            && let Some(old) = self.spots.iter().find(|s| of(s, &entry.key.daemon))
+        {
+            let daemon = self.daemon.clone();
+            self.spots.push(Spot {
+                daemon,
+                ..old.clone()
+            });
+        }
+        entry.key.daemon.clone_from(&self.daemon);
+        if !self.open.iter().any(|e| e.key == entry.key) {
+            self.open.push(entry);
+        }
     }
 
     /// Sessions that were just opened again, with their new keys.

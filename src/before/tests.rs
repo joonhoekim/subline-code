@@ -392,3 +392,46 @@ fn a_second_reboot_offers_the_conversation_the_agent_has_not_reported_yet() {
         (vec![5], &None)
     );
 }
+
+#[test]
+fn a_new_name_of_the_socket_keeps_what_is_known_of_running_sessions() {
+    // Another window shows their worktree, so this one does not list them.
+    let mut all = Contents::default();
+    let root = tempfile::tempdir().unwrap();
+    let app = App::new(vec![root.path().into()]).unwrap();
+    all.update(Seen {
+        places: vec![("/p".into(), Place::of(app.current()))],
+        ..seen("a", &[1, 2], 0)
+    });
+    let alive = vec![(1, Some("a-1".into()))];
+    all.update(Seen {
+        alive: alive.clone(),
+        ..seen("b", &[], 1)
+    });
+    assert_eq!((ids(&all.before), ids(&all.open)), (vec![2], vec![1]));
+    assert_eq!(all.spots.iter().filter(|s| s.daemon == "b").count(), 1);
+    all.update(seen("c", &[], 2));
+    assert_eq!(ids(&all.before), [2, 1]);
+}
+
+#[test]
+fn a_folder_that_is_not_utf8_does_not_stop_the_others_from_being_noted() {
+    use std::os::unix::ffi::OsStrExt;
+    let temp = tempfile::tempdir().unwrap();
+    let odd = temp.path().join(std::ffi::OsStr::from_bytes(b"a\xff"));
+    let plain = temp.path().join("plain");
+    fs::create_dir(&odd).unwrap();
+    fs::create_dir(&plain).unwrap();
+    let mut app = App::new(vec![odd.clone(), plain.clone()]).unwrap();
+    let mut rows = vec![session_row(1, None, &odd), session_row(2, None, &plain)];
+    rows.iter_mut().for_each(|r| r.identity = Some("i".into()));
+    app.update(Ok(rows));
+    for w in &mut app.trees {
+        w.open(Page::File(odd.join("x")));
+    }
+    let state = temp.path().join("state");
+    let mut job = job::NoteJob::of(&app, state);
+    job.drop_unsaved();
+    let text = serde_json::to_string(&job.to_save()).unwrap();
+    assert!(text.contains("plain"));
+}

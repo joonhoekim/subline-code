@@ -127,7 +127,7 @@ A parent could otherwise submit a stale result while a child was still editing f
 
 ## Sessions from before a reboot
 
-The daemon keeps no record of its sessions on disk, and slc does not ask it to. A window already receives the session list, so a background reader notes the sessions of its worktrees in a private file about every two seconds. All windows share the file under a lock. The device, inode and change time of the daemon's socket tell one daemon from the next. When they change, the sessions of the old daemon move to the list that is offered. A program that still runs under the new socket survived a hot restart and is taken off the list.
+The daemon keeps no record of its sessions on disk, and slc does not ask it to. A window already receives the session list, so a background reader notes the sessions of its worktrees in a private file about every two seconds. All windows share the file under a lock. The device, inode and change time of the daemon's socket tell one daemon from the next. When they change, the sessions of the old daemon move to the list that is offered. A program that still runs under a socket with another name goes on, and what is known of it moves along.
 
 A session that ends while its daemon goes on is not offered. A shutdown can end the sessions a moment before the daemon, so one that was killed by a signal counts as open for another 30 seconds. An exit with a code below 128 counts as closed at once. Opening takes the entries off the list under the lock first, so two windows cannot start the same conversation twice. Entries that fail to start are put back.
 
