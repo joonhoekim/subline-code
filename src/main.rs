@@ -11,6 +11,7 @@ mod browser;
 mod catalog;
 mod changes;
 mod channel;
+mod cleanup;
 mod cli;
 mod config;
 mod context_menu;

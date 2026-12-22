@@ -1,8 +1,11 @@
 //! The list of worktrees: its order, what it leaves out and the filter.
 use super::*;
 use crate::{
+    cleanup,
     listing::{self, FILTER as LIMIT, SETTINGS},
-    widgets::Edit,
+    overlay::Flow,
+    remove,
+    widgets::{self, Edit},
 };
 use crossterm::event::Event;
 
@@ -14,6 +17,15 @@ pub enum ListingAction {
     Choose(usize, usize),
     Filter,
     Unfilter,
+    /// Choose a worktree together with others.
+    Mark(usize),
+    ClearMarks,
+    /// Remove the chosen worktrees.
+    Remove,
+    /// End what runs in the chosen worktrees.
+    End,
+    /// Look for worktrees that can go.
+    CleanUp,
     Unread(usize, bool),
     /// Move a worktree up or down among those of its project.
     Move(usize, i32),
@@ -53,6 +65,39 @@ pub const UNFILTER: Command = Command {
     available: |app| app.listing.open,
 };
 
+pub const MARK: Command = Command {
+    id: "worktrees.mark",
+    name: "Select worktree",
+    place: Place::Window,
+    bindings: &[char('K')],
+    help: HelpRow::Row(
+        &["worktrees.mark"],
+        "Select several worktrees to remove or end their sessions",
+    ),
+    action: |app| (!app.focus_right).then_some(Action::Listing(ListingAction::Mark(app.selected))),
+    available: |app| !app.trees.is_empty(),
+};
+pub const CLEAR_MARKS: Command = Command {
+    id: "worktrees.clear-marks",
+    name: "Clear selected worktrees",
+    place: Place::Window,
+    bindings: &[Binding::new(Key::Esc)],
+    help: HelpRow::Shared,
+    action: |app| {
+        (!app.focus_right && !app.listing.marked.is_empty())
+            .then_some(Action::Listing(ListingAction::ClearMarks))
+    },
+    available: |app| !app.listing.marked.is_empty(),
+};
+pub const CLEAN_UP: Command = Command {
+    id: "worktrees.clean-up",
+    name: "Clean up worktrees…",
+    place: Place::Window,
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |_| Some(Action::Listing(ListingAction::CleanUp)),
+    available: |app| app.trees.iter().any(|w| worktrees::linked(&w.tree)),
+};
 pub const UNREAD: Command = Command {
     id: "worktrees.unread",
     name: "Mark as unread",
@@ -65,7 +110,7 @@ pub const UNREAD: Command = Command {
 
 impl ListingAction {
     pub fn keeps_terminal(self) -> bool {
-        self != Self::Filter
+        !matches!(self, Self::Filter | Self::End)
     }
 
     pub fn run(self, app: &mut App) -> Result<(), String> {
@@ -86,6 +131,19 @@ impl ListingAction {
             Self::Unfilter => {
                 app.listing.unfilter();
                 app.workspace_view.follow();
+            }
+            Self::Mark(i) => app.mark_worktree(i, false),
+            Self::ClearMarks => app.listing.clear_marks(),
+            Self::Remove => {
+                let roots: Vec<_> = app.marked().iter().map(|&i| app.roots[i].clone()).collect();
+                app.listing.clear_marks();
+                let dialog = cleanup::Dialog::of(app, &roots);
+                app.overlay.open(dialog);
+            }
+            Self::End => app.ask_to_end_marked(),
+            Self::CleanUp => {
+                let dialog = cleanup::Dialog::propose(app);
+                app.overlay.open(dialog);
             }
             Self::Unread(i, unread) => app.set_unread(i, unread),
             Self::Move(i, delta) => {
@@ -117,7 +175,72 @@ impl App {
                 rows.push((format!("{mark} {title}: {}", option.to_lowercase()), action));
             }
         }
+        if (CLEAN_UP.available)(self) {
+            let action = Action::Listing(ListingAction::CleanUp);
+            rows.push((CLEAN_UP.name.into(), action));
+        }
         rows
+    }
+
+    /// What the menu of a worktree offers for all that are chosen.
+    pub fn marked_menu(&self) -> Vec<(String, Action)> {
+        let marked = self.marked();
+        let linked = |i: &&usize| worktrees::linked(&self.trees[**i].tree);
+        let removable = marked.iter().filter(linked).count();
+        let mut rows = vec![];
+        if removable > 0 {
+            let action = Action::Listing(ListingAction::Remove);
+            rows.push((format!("Remove {removable} worktrees…"), action));
+        }
+        if marked.iter().any(|&i| !self.trees[i].sessions.is_empty()) {
+            let action = Action::Listing(ListingAction::End);
+            rows.push((
+                format!("End sessions in {} worktrees…", marked.len()),
+                action,
+            ));
+        }
+        rows.push((
+            CLEAR_MARKS.name.into(),
+            Action::Listing(ListingAction::ClearMarks),
+        ));
+        rows
+    }
+
+    /// Name every session that ends, and end those only.
+    fn ask_to_end_marked(&mut self) {
+        let mut names = vec![];
+        let mut sessions = vec![];
+        for i in self.marked() {
+            for s in &self.trees[i].sessions {
+                names.push(format!("{} · {}", self.worktree_name(i), clean(s.label())));
+                sessions.push((s.id, s.name.clone()));
+            }
+        }
+        if sessions.is_empty() {
+            return;
+        }
+        self.overlay.open(widgets::Confirm {
+            title: match sessions.len() {
+                1 => "End 1 session?".into(),
+                n => format!("End {n} sessions?"),
+            },
+            note: "Their programs stop. The worktrees stay as they are.".into(),
+            items: names,
+            button: "End",
+            run: Box::new(move |_| {
+                let sessions = sessions.clone();
+                Ok(Flow::then(move |app| {
+                    let (send, receive) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let ended = remove::end_named(&sessions);
+                        let _ = send.send(ended.map_err(|e| e.to_string()));
+                    });
+                    app.sending = Some(receive);
+                    app.listing.clear_marks();
+                    Ok(true)
+                }))
+            }),
+        });
     }
 
     /// Keys for the filter of the list while it is typed. None leaves an event

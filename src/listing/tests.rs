@@ -349,3 +349,54 @@ fn new_results_are_marked_until_the_user_was_there() {
     assert!(!f.app.labels.unread(&f.root("beta")));
     assert_eq!(f.app.need(beta), Need::Quiet, "switching there clears it");
 }
+
+#[test]
+fn several_worktrees_are_chosen_by_click_and_key_and_share_a_menu() {
+    let mut f = fixture();
+    draw(&mut f.app, 120, 24);
+    let press = |app: &mut App, i: usize, modifiers| {
+        let (column, row) = row_of(app, i);
+        let kind = MouseEventKind::Down(MouseButton::Left);
+        let event = crossterm::event::MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        };
+        app.handle(Event::Mouse(event)).unwrap();
+        draw(app, 120, 24);
+    };
+    let (zeta, beta) = (f.index("zeta"), f.index("beta"));
+    let selected = f.app.selected;
+    press(&mut f.app, zeta, KeyModifiers::CONTROL);
+    press(&mut f.app, beta, KeyModifiers::SHIFT);
+    assert_eq!(f.app.marked(), [beta, zeta]);
+    assert_eq!(f.app.selected, selected, "choosing opens nothing");
+    let menu = f.app.marked_menu();
+    let names: Vec<_> = menu.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["Remove 2 worktrees…", "Clear selected worktrees"]);
+    key(&mut f.app, Key::Esc);
+    assert!(f.app.marked().is_empty());
+    key(&mut f.app, Key::Char('K'));
+    assert_eq!(f.app.marked(), [selected]);
+    press(&mut f.app, zeta, KeyModifiers::NONE);
+    assert!(f.app.marked().is_empty(), "a plain click starts again");
+}
+
+#[test]
+fn ending_sessions_of_several_worktrees_names_them_first() {
+    let mut f = fixture();
+    f.agent("zeta", State::Idle);
+    f.agent("beta", State::Working);
+    for name in ["zeta", "beta"] {
+        let i = f.index(name);
+        f.app.mark_worktree(i, false);
+    }
+    f.app.act(Action::Listing(ListingAction::End)).unwrap();
+    let text = screen(&mut f.app, 100, 24).join("\n");
+    assert!(text.contains("End 2 sessions?"), "{text}");
+    assert!(
+        text.contains("zeta · ") && text.contains("beta · "),
+        "{text}"
+    );
+}

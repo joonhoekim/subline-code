@@ -130,6 +130,9 @@ pub struct Listing {
     pub typing: bool,
     /// Finished sessions the user has looked at.
     seen: HashSet<u64>,
+    /// Worktrees the user chose to do something with all of them.
+    pub marked: HashSet<PathBuf>,
+    anchor: Option<PathBuf>,
     /// The row that Enter opens while the filter is typed.
     pub at: usize,
 }
@@ -156,6 +159,11 @@ impl Listing {
         (self.open, self.typing) = (false, false);
         self.filter = TextField::default();
         self.at = 0;
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
+        self.anchor = None;
     }
 
     pub fn refresh(&mut self) {
@@ -458,6 +466,33 @@ impl App {
             .into_iter()
             .map(|(row, _)| row.index)
             .collect()
+    }
+
+    /// The worktrees the user chose, from top to bottom.
+    pub fn marked(&self) -> Vec<usize> {
+        let marked = |i: &usize| self.listing.marked.contains(&self.roots[*i]);
+        self.listed_all().into_iter().filter(marked).collect()
+    }
+
+    /// Choose a worktree together with others. A range starts at the one that
+    /// was chosen before.
+    pub fn mark_worktree(&mut self, index: usize, range: bool) {
+        let root = self.roots[index].clone();
+        let rows: Vec<_> = self.listed().0.iter().map(|r| r.index).collect();
+        let at = |i: usize| rows.iter().position(|r| *r == i);
+        let anchor = self.listing.anchor.as_ref();
+        let anchor = anchor.and_then(|a| self.roots.iter().position(|r| r == a));
+        let anchor = anchor.unwrap_or(self.selected);
+        if range && let (Some(from), Some(to)) = (at(anchor), at(index)) {
+            let rows = &rows[from.min(to)..=from.max(to)];
+            self.listing.marked = rows.iter().map(|i| self.roots[*i].clone()).collect();
+            self.listing.anchor = Some(self.roots[anchor].clone());
+            return;
+        }
+        if !self.listing.marked.remove(&root) {
+            self.listing.marked.insert(root.clone());
+        }
+        self.listing.anchor = Some(root);
     }
 
     /// Put a worktree or a whole project where another one is.

@@ -42,6 +42,7 @@ The old status bar repeated both periods for each service, leaving less room for
 | `src/project_settings.rs`, `src/project_settings/` | Settings of one project, approvals and their page |
 | `src/add.rs`, `src/create.rs`, `src/include.rs`, `src/setup.rs` | Creating a worktree, copying ignored files, the setup session and starting an agent |
 | `src/remove.rs`, `src/remove/` | What a removal would lose, and the removal |
+| `src/cleanup.rs`, `src/cleanup/` | Proposing worktrees to remove and removing several |
 | `src/listing.rs`, `src/facts.rs`, `src/labels.rs` | The order, groups and filter of Workspace, what Git says about each worktree, and the user's names and notes |
 | `src/automation.rs`, `src/automation/` | Automations: definitions, schedules, the scheduler and its timer, runs, their supervision and page |
 | `src/workspace.rs`, `src/dock.rs`, `src/sync.rs` | Worktree tabs, splits and refresh of visible content |
@@ -123,6 +124,8 @@ A finished session counts as a new result until its terminal was in front in thi
 `src/facts.rs` reads one worktree with `git status` and asks which default branches contain its head. Only rows on screen are read, or all when merged ones are left out, a few at a time and seldom where Git is slow. A branch that is still at the commit it was made from is contained in the default branch, too, so its reflog decides whether it had anything to merge.
 
 Names, notes, the order within a project and the time of the last use live in `worktrees.json` in the state directory, by path. Windows send changes rather than the file, so two of them do not undo each other. A visit counts after five seconds, or walking through the list would change the order by last use.
+
+Cleaning up uses the look of a single removal for each worktree and keeps its report. `remove::run` compares it again right before the removal, so work that appears after the question stays. What would lose something needs its own question, with the losses named.
 
 ## Agent coordination and visibility
 

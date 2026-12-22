@@ -453,6 +453,14 @@ impl App {
                     );
                 }
             }
+            Some(Action::Worktrees(WorktreeAction::Switch(i)))
+                if self.listing.marked.len() > 1
+                    && self.listing.marked.contains(self.roots.get(i)?) =>
+            {
+                for (label, action) in self.marked_menu() {
+                    add(&label, Run(action));
+                }
+            }
             Some(Action::Worktrees(WorktreeAction::Switch(i))) => {
                 let tree = &self.trees.get(i)?.tree;
                 add(
@@ -489,6 +497,10 @@ impl App {
                 };
                 let action = ListingAction::Unread(i, !unread);
                 add(label, Run(Action::Listing(action)));
+                add(
+                    command::listing::MARK.name,
+                    Run(Action::Listing(ListingAction::Mark(i))),
+                );
                 for (label, delta) in [("Move up", -1), ("Move down", 1)] {
                     if self.own_order() && self.beside_row(i, delta, false).is_some() {
                         let action = ListingAction::Move(i, delta);

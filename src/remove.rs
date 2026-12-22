@@ -150,6 +150,22 @@ fn finish(report: &Report, choice: &Choice, state: &Path) -> Result<Vec<String>,
     Ok(notes)
 }
 
+/// End sessions by number, if they still have the name the user saw.
+pub fn end_named(sessions: &[(u64, String)]) -> io::Result<()> {
+    let mut socket = sessions::connect()?;
+    let list = sessions::list(&mut socket)?;
+    let asked = |s: &&wire::SessionInfo| {
+        let name = sessions::display_name(s);
+        s.ended.is_none() && sessions.iter().any(|(id, n)| *id == s.id.0 && *n == name)
+    };
+    let running = list.iter().filter(asked).map(|s| look::Running {
+        id: s.id.0,
+        pid: s.pid,
+        name: sessions::display_name(s),
+    });
+    end(&running.collect::<Vec<_>>())
+}
+
 /// Ends the programs and waits until the daemon no longer lists them.
 fn end(running: &[look::Running]) -> io::Result<()> {
     let mut socket = sessions::connect()?;

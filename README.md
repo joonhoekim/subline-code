@@ -45,6 +45,18 @@ These choices last as long as the window. **Settings** has the defaults. Rows ne
 
 A **•** marks a worktree whose agent finished while you were elsewhere. Opening its terminal clears the mark. **Mark as unread** in the menu sets it by hand until you come back, and **Mark as read** clears it. The heading of a folded project shows the mark and how many worktrees wait for you.
 
+### Several worktrees at once
+
+Ctrl-click worktrees to select them, or press `K` on the current one. Shift-click selects a range where the terminal passes Shift on. Right-click one of them to remove all or to end their sessions. Esc clears the selection.
+
+**Clean up worktrees…** in **≡** looks through all projects and proposes what can go, with the reason: its pull request or branch is merged, its folder is gone, or nobody used it for 30 days. Each row also says what a removal would lose. Finished ones without a loss are selected already. One with uncommitted work, commits that are nowhere else, running programs or an archive command you have not approved cannot be removed together with others. Press `d` on it for the [usual question](#removing-a-worktree) about that one. Before anything goes, slc asks once and offers to delete the branches whose commits are elsewhere, and each worktree is compared again with what you saw.
+
+An agent working in a child repository stays under its lead in this tree. Opening the agent selects its own worktree. Independent sessions each get a row. The tree follows parent links reported by the terminal daemon. Work inside a single session has no separate rows.
+
+Discovery leaves the shared project list unchanged. A separately added repository appears once under its parent and stays available if you remove the parent. Removing only the repository's registration leaves it visible through the parent. Press `r` to check for changes immediately, including in isolated mode.
+
+Run `slc` to reopen the shared project list. If the list is empty, it adds the current directory unless it is your home directory. The subline-terminal button uses `slc --window` to skip this initial addition. Press `-` to request removal of the current project from all windows. Its files, worktrees and sessions remain intact.
+
 ### Adding projects
 
 1. Click **+** beside **WORKSPACE** or press `p`. Click a folder to enter it, or use the arrow keys and Enter. Backspace goes up. **Home** opens your home directory. Press F2 to enter a path or paste one directly.
@@ -763,6 +775,7 @@ These are the keys unless you [choose others](#keys). The help page (`?`) shows 
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
 | G / V | Filter worktrees / order, groups and details of the list |
+| K | Select several worktrees |
 | D | Remove the selected worktree, after a question |
 | P | Open the settings of the current project |
 | Tab | Switch sidebar |

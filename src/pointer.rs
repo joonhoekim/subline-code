@@ -82,6 +82,14 @@ impl App {
                     } else if let Action::Worktrees(WorktreeAction::Switch(index)) = action
                         && self.layout.left.contains(p)
                     {
+                        if m.modifiers.intersects(
+                            KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
+                        ) {
+                            let range = m.modifiers.contains(KeyModifiers::SHIFT);
+                            self.mark_worktree(index, range);
+                            return Ok(true);
+                        }
+                        self.listing.clear_marks();
                         let root = self.roots[index].clone();
                         let open = self.act(action)?;
                         self.drag = Some(Drag::Row {

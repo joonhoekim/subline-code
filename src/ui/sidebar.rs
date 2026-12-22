@@ -183,7 +183,10 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                 }
                 let need = app.need(i);
                 let news = need == Need::New;
-                let mark = if selected {
+                let chosen = app.listing.marked.contains(&w.tree.root);
+                let mark = if chosen {
+                    "✓ "
+                } else if selected {
                     "› "
                 } else if news {
                     "• "
@@ -193,7 +196,7 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                     "  "
                 };
                 let color = if selected { palette.mint } else { palette.text };
-                let accent = if news { palette.mint } else { color };
+                let accent = if chosen || news { palette.mint } else { color };
                 layout.add(r, Action::Worktrees(WorktreeAction::Switch(i)));
                 let end = card::beside(f, layout, app, i, content);
                 let content = cut(content, 0, content.width - end);
