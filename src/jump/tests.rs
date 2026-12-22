@@ -142,9 +142,11 @@ fn the_dialog_opens_from_a_focused_terminal_and_returns_to_it() {
 
 #[test]
 fn projects_and_worktrees_are_found_by_name_and_a_click_goes_there() {
-    let (_dir, mut app) = window(&["one", "two"]);
-    open(&mut app, "two");
-    assert_eq!(labels(&app, Group::Projects), ["two"]);
+    // A path matches by letters far apart too, and a folder of random letters
+    // is in every path here. No such folder has a plus.
+    let (_dir, mut app) = window(&["one", "two+"]);
+    open(&mut app, "two+");
+    assert_eq!(labels(&app, Group::Projects), ["two+"]);
     assert_eq!(labels(&app, Group::Worktrees).len(), 1);
     let dialog = app.overlay.get::<Dialog>().unwrap();
     let first = dialog.list.index;
