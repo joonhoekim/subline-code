@@ -1,5 +1,5 @@
-use crate::app::{FileAction, TabAction};
-use crate::{Action, App, panes::Divider};
+use crate::app::{FileAction, StagingAction, TabAction, ViewAction};
+use crate::{Action, App, Panel, panes::Divider};
 use crossterm::event::{
     KeyModifiers,
     MouseButton::{Left, Right},
@@ -44,6 +44,18 @@ impl App {
                             return Ok(true);
                         }
                         self.drag = Some(Drag::Tab { index, at: None });
+                    } else if let Action::View(ViewAction::Open(index)) = action
+                        && self.current().panel == Panel::Changes
+                        && m.modifiers.intersects(
+                            KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
+                        )
+                    {
+                        let mark = if m.modifiers.contains(KeyModifiers::SHIFT) {
+                            StagingAction::MarkTo(index)
+                        } else {
+                            StagingAction::Mark(index)
+                        };
+                        return self.act(Action::Staging(mark));
                     } else {
                         return self.act(action);
                     }

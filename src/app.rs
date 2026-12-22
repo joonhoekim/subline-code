@@ -7,6 +7,7 @@ mod input;
 pub mod projects;
 mod run;
 pub mod sessions;
+pub mod staging;
 pub mod tabs;
 pub mod tools;
 pub mod view;
@@ -18,6 +19,7 @@ pub use files::FileAction;
 pub use projects::ProjectAction;
 pub use run::run;
 pub use sessions::SessionAction;
+pub use staging::StagingAction;
 pub use tabs::TabAction;
 pub use tools::ToolAction;
 pub use view::ViewAction;
@@ -56,6 +58,7 @@ pub enum Action {
     Sessions(SessionAction),
     Files(FileAction),
     Changes(ChangeAction),
+    Staging(StagingAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -84,6 +87,7 @@ impl Action {
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
+            Action::Staging(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
             Action::Tools(_)
@@ -131,6 +135,7 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub staging: staging::Staging,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -191,6 +196,7 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            staging: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -223,6 +229,7 @@ impl App {
             Action::Sessions(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
+            Action::Staging(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -249,6 +256,7 @@ impl App {
 
     pub fn tick(&mut self) -> bool {
         self.poll_tools()
+            || self.poll_staging()
             || self.poll_overlay()
             || !self.trees.is_empty()
                 && (self.poll_start() || self.poll_reply() || self.poll_terminal())

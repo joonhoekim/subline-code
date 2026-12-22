@@ -169,6 +169,17 @@ The Committed heading names the comparison branch. The workbench checks local re
 
 ![Source control with the selected path's diff](docs/images/overview.png)
 
+### Staging and discarding
+
+Click **+** at the end of a row to stage a file, a folder or a whole section, and **−** to take it out again. The bar at the bottom of the panel does the same for the selected row. Ctrl-click or Alt-click files to select several, or Shift-click for a range. With the keyboard, `m` selects a file, Shift+↑ and Shift+↓ extend the selection and Esc clears it. `S` stages the selection, or unstages it when it is staged. The context menu has the same actions.
+
+**Discard** or `D` returns files under **Changes** to their staged version and removes new files. A dialog names the files first. Their current contents go to the system trash through `gio`, `trash-put` or `trash`. Without one of these programs the dialog says that the contents are lost for good.
+
+- Staging a conflicted file marks it as resolved. The workbench asks first if lines such as `<<<<<<<` remain.
+- Unstaging during a merge asks first, because the merge commit would lack those changes.
+- A submodule is staged at its current commit. Commit or discard changes inside it from its own checkout.
+- When another Git command holds the index, the panel says so and offers **Retry**. The workbench never removes `index.lock`.
+
 ## Tabs and context menus
 
 Right-click a tab, a project, a worktree, or a row in **Files**, **Agents** or **Changes** for actions on that item. For example, right-click a file to open, edit or copy its path. Right-click a worktree to start a shell there. Use the arrow keys and Enter to choose an action, or click outside the menu or press Esc to dismiss it. **Copy path** uses `pbcopy` on macOS, `wl-copy` on Wayland and `xclip` on X11.
@@ -309,6 +320,8 @@ gold=215
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |
 | o / Backspace | Switch List and Tree / fold the parent in Changes |
+| S / D | Stage or unstage / discard the selection in Changes |
+| m or Shift+↑ / Shift+↓ | Select several files in Changes |
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |

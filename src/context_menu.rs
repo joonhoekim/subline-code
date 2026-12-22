@@ -227,6 +227,10 @@ impl App {
                     let key = &w.changes.items.get(i)?.key;
                     pages.push(Page::Diff(key.clone()));
                     add("Open diff", Run(Action::View(ViewAction::Open(i))));
+                    let line = w.change_rows().selected(i)?;
+                    for (label, action) in self.staging_menu(line) {
+                        add(&label, Run(action));
+                    }
                     add("Copy path", Copy(w.tree.root.join(&key.path)));
                     add(
                         if w.change_tree {
@@ -253,6 +257,9 @@ impl App {
                     if row.folded { "Expand" } else { "Collapse" },
                     Run(Action::Changes(ChangeAction::Fold(line))),
                 );
+                for (label, action) in self.staging_menu(line) {
+                    add(&label, Run(action));
+                }
                 add(
                     if w.change_tree {
                         "Show list"

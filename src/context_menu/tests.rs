@@ -113,11 +113,11 @@ fn changes_menu_switches_to_tree_and_workspace_menu_clamps_to_the_window() {
         .set_changes(crate::changes::scan(&root, None));
     draw(&mut app, 120, 24);
     let row = (0..24)
-        .find(|&y| app.layout.hit((119, y).into()) == Some(Action::View(ViewAction::Open(0))))
+        .find(|&y| app.layout.hit((110, y).into()) == Some(Action::View(ViewAction::Open(0))))
         .unwrap();
     pointer_event(
         &mut app,
-        (119, row),
+        (110, row),
         MouseEventKind::Down(MouseButton::Right),
     );
     let tree = rendered_point(&mut app, "Show tree", 120, 24);

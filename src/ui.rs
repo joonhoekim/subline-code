@@ -212,6 +212,7 @@ pub(crate) mod saved;
 pub(crate) mod settings;
 mod sidebar;
 mod source_control;
+mod staging;
 pub(crate) mod usage;
 pub(crate) use help::Help;
 

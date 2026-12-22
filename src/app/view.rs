@@ -119,7 +119,7 @@ pub const HOME: Command = Command {
             .trees
             .get(app.selected)
             .is_some_and(|w| !w.marked.is_empty());
-        (!marked).then_some(Action::View(ViewAction::Home))
+        (!marked && !staging::clears_marks(app)).then_some(Action::View(ViewAction::Home))
     },
     available: |_| true,
 };

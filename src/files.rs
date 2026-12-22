@@ -247,6 +247,11 @@ impl Files {
         self.generation = NEXT.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Discard replies that were read before now.
+    pub(crate) fn outdate(&mut self) {
+        self.invalidate();
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
