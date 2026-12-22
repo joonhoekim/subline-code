@@ -452,11 +452,20 @@ impl Options {
     /// Whether the agent will ask nobody, by its mode, by an argument or by
     /// the command the user wrote for it.
     pub fn skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.command)
+    }
+
+    fn skips_with(&self, agent: &Agent, command: &[String]) -> bool {
         let known = abilities(agent);
         let written = |words: &[String]| !known.skipped(words).is_empty();
         self.permissions.as_deref() == Some(SKIP)
-            || written(&agent.command)
+            || written(command)
             || self.args.as_deref().is_some_and(written)
+    }
+
+    /// The same for a conversation that goes on, with the command for that.
+    pub fn resume_skips(&self, agent: &Agent) -> bool {
+        self.skips_with(agent, &agent.resume)
     }
 
     /// The same without what skips the questions.
