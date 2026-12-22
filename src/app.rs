@@ -32,7 +32,7 @@ pub mod command {
 use crate::{
     add, catalog, context_menu, dock, editor,
     live::{self, Live},
-    overlay, panes, picker, pointer, registry, saved,
+    overlay, panes, picker, pointer, quick_open, registry, saved,
     sessions::{Session, clean},
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
@@ -69,6 +69,7 @@ pub enum Action {
     Preference(settings::Control),
     Browse(saved::Choice),
     Picker(picker::Command),
+    QuickOpen(quick_open::Choice),
     Input(add::Field),
     Existing(bool),
     Submit,
@@ -239,12 +240,18 @@ impl App {
             Action::Preference(_)
             | Action::Browse(_)
             | Action::Picker(_)
+            | Action::QuickOpen(_)
             | Action::Input(_)
             | Action::Existing(_)
             | Action::Submit
             | Action::Cancel => {}
         }
         Ok(true)
+    }
+
+    /// Whether a thread is about to answer something the user asked for.
+    pub fn waits(&self) -> bool {
+        self.overlay.has(|o| o.waits())
     }
 
     pub fn tick(&mut self) -> bool {

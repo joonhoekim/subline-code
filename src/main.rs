@@ -24,6 +24,7 @@ mod picker;
 mod pointer;
 mod ports;
 mod projects;
+mod quick_open;
 mod registry;
 mod saved;
 mod sessions;

@@ -321,6 +321,10 @@ impl App {
                         Action::Sessions(SessionAction::NewIn(i))
                     })),
                 );
+                add(
+                    command::files::OPEN.name,
+                    Run(Action::Files(FileAction::Open)),
+                );
                 for (i, tool) in self.tools.list.iter().enumerate() {
                     add(
                         &format!("Open {}", tool.name),

@@ -1,5 +1,5 @@
 //! File positions use source lines and bytes. Only scrolling and drawing use visual rows.
-use super::Preview;
+use super::{Preview, place};
 use crate::theme;
 use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -145,6 +145,55 @@ impl Preview {
         });
     }
 
+    pub(super) fn wrap_width(&self) -> Option<usize> {
+        let width = self.layout.width.get();
+        (self.view().wrap && width > 0).then_some(width)
+    }
+
+    /// Do the work of the first draw of a long file ahead of it.
+    pub(super) fn prepare(&self, wrap: Option<usize>) {
+        self.columns();
+        if let Some(width) = wrap {
+            self.layout.rows.borrow_mut().wrap(&self.lines, width);
+        }
+    }
+
+    /// Bring a position into view. What is on screen already stays where it is.
+    pub(super) fn reveal(&self, line: usize, byte: usize) {
+        let height = self.height.get();
+        let above = height / 3;
+        let mut view = self.view();
+        if view.wrap {
+            let mut rows = self.layout.rows.borrow_mut();
+            rows.wrap(&self.lines, self.layout.width.get().max(1));
+            let row = rows.at(line, byte);
+            let first = self.first_row(&rows);
+            if !(first..first + height).contains(&row) {
+                let (line, byte) = rows.starts[row.saturating_sub(above)];
+                self.top.set(line);
+                view.byte = byte;
+                self.set_view(view);
+            }
+            return;
+        }
+        if !(self.top()..self.top() + height).contains(&line) {
+            self.top.set(line.saturating_sub(above));
+        }
+        let width = self.layout.width.get();
+        let column: usize = self.lines[line][..byte]
+            .graphemes(true)
+            .map(|g| usize::from(g.cell_width()))
+            .sum();
+        if !(view.left..view.left + width).contains(&column) {
+            view.left = if column < width {
+                0
+            } else {
+                column - width / 3
+            };
+            self.set_view(view);
+        }
+    }
+
     fn columns(&self) -> &Columns {
         self.layout
             .columns
@@ -227,6 +276,7 @@ impl Preview {
         let width = usize::from(area.width).saturating_sub(digits + 3).max(1);
         self.layout.width.set(width);
         self.height.set(area.height.into());
+        self.settle();
         self.scroll_x(0);
         self.scroll(0);
         let view = self.view();
@@ -246,7 +296,7 @@ impl Preview {
                 if self.truncated {
                     frame.render_widget(
                         Line::styled(
-                            "  … Preview limited to 512 KiB",
+                            format!("  … Preview limited to {}", place::size(self.limit)),
                             Style::new().fg(theme.muted),
                         ),
                         row,
@@ -278,6 +328,14 @@ impl Preview {
                 buffer.set_stringn(x, row.y, visible, (row.right() - x).into(), theme.text);
             self.highlight.paint(
                 buffer,
+                Rect::new(x, row.y, end - x, 1),
+                index,
+                byte,
+                visible,
+            );
+            self.paint_mark(
+                buffer,
+                row,
                 Rect::new(x, row.y, end - x, 1),
                 index,
                 byte,

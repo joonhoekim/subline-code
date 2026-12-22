@@ -9,6 +9,8 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
+const RECENT: usize = 50;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
     #[default]
@@ -40,6 +42,8 @@ pub struct Worktree {
     pub agent_view: Viewport,
     pub change_view: Viewport,
     pub files: Files,
+    /// Files shown in this window, the latest first.
+    pub recent: Vec<PathBuf>,
     pub sessions: Vec<Session>,
     // Retain the last verified birth key for saving, never for input routing.
     pub disconnected: std::collections::HashMap<u64, Option<String>>,
@@ -75,6 +79,7 @@ impl Worktree {
     pub fn new(tree: Tree) -> Self {
         Self {
             files: Files::new(&tree.root),
+            recent: vec![],
             tree,
             tabs: vec![],
             active: None,
@@ -213,6 +218,12 @@ impl Worktree {
         self.dock.get_or_insert(Dock::Tab(index));
         self.show_in_group(self.tabs[index].group, index);
         self.active = Some(index);
+        if let Page::File(path) = &self.tabs[index].page {
+            let path = path.clone();
+            self.recent.retain(|p| *p != path);
+            self.recent.insert(0, path);
+            self.recent.truncate(RECENT);
+        }
     }
 
     // Keep the pane until its last tab leaves. Prefer the next tab, then the previous.

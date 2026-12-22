@@ -3,7 +3,7 @@ use crate::{
     App, Page, Panel,
     background::{Job, Pace, Reader, Source},
     changes,
-    files::{FileStamp, Listing, Preview, TreeWatch},
+    files::{Known, Listing, Preview, TreeWatch},
     panes::Passive,
     sessions::clean,
 };
@@ -38,10 +38,14 @@ fn panes(app: &App) -> impl Iterator<Item = (usize, &Page)> {
     })
 }
 
+fn waiting(app: &App, tab: usize) -> bool {
+    app.file_preview(tab).is_some_and(Preview::waiting)
+}
+
 struct FileJob {
     generation: u64,
     tree: Option<TreeWatch>,
-    files: Vec<(usize, PathBuf, Option<FileStamp>)>,
+    files: Vec<(usize, PathBuf, Option<Known>)>,
 }
 
 struct FileUpdate {
@@ -54,20 +58,24 @@ impl Job for FileJob {
     type Reply = FileUpdate;
     const PACE: Pace = Pace::fixed(Duration::from_millis(700));
 
+    fn urgent(app: &App) -> bool {
+        !app.trees.is_empty() && panes(app).any(|(i, _)| waiting(app, i))
+    }
+
     fn visible(app: &App) -> Option<Self> {
         let w = app.trees.get(app.selected)?;
         let tree = visible(app, Panel::Files).then(|| w.files.watch());
         let mut files = vec![];
         for (i, page) in panes(app) {
             if let Page::File(path) = page {
-                let stamp = if w.active == Some(i) {
-                    w.files.preview_stamp()
+                let known = if w.active == Some(i) {
+                    w.files.preview_known()
                 } else if let Some(Passive::File(f)) = app.passive.get(&i) {
-                    Some(f.stamp())
+                    Some(f.known())
                 } else {
                     None
                 };
-                files.push((i, path.clone(), stamp));
+                files.push((i, path.clone(), known));
             }
         }
         (tree.is_some() || !files.is_empty()).then(|| Self {
@@ -81,8 +89,8 @@ impl Job for FileJob {
         let files = self
             .files
             .into_iter()
-            .filter_map(|(i, path, stamp)| {
-                let preview = Preview::changed(&path, stamp)?;
+            .filter_map(|(i, path, known)| {
+                let preview = Preview::changed(&path, known)?;
                 Some((i, path, preview))
             })
             .collect();
@@ -119,8 +127,7 @@ impl FileUpdate {
             if let Some(old) = app.file_preview(index)
                 && (w.active != Some(index) || w.files.path() == Some(path.as_path()))
             {
-                preview.set_top(old.top());
-                preview.set_view(old.view());
+                preview.adopt(old);
             } else {
                 preview.set_top(w.tabs[index].top);
                 preview.set_view(w.tabs[index].text_view);
@@ -284,7 +291,7 @@ mod tests {
         app.current_mut().select(1);
         app.load().unwrap();
         assert!(!late.apply(&mut app));
-        assert!(Preview::changed(&b, app.current().files.preview_stamp()).is_none());
+        assert!(Preview::changed(&b, app.current().files.preview_known()).is_none());
     }
 
     #[test]

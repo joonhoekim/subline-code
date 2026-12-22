@@ -21,7 +21,6 @@ pub struct Command {
 /// How the help page shows a command.
 pub enum HelpRow {
     /// Its key and name.
-    #[allow(dead_code)] // The rows so far describe pairs of commands.
     Own,
     /// Keys and text for this command and related ones.
     Group(fn(&App) -> (&'static str, &'static str)),
@@ -177,6 +176,7 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &files::OPEN,
     &files::EDIT,
     &files::PAN_LEFT,
     &files::PAN_RIGHT,

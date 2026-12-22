@@ -1,6 +1,6 @@
 use crate::app::{
-    ChangeAction, Command, ProjectAction, SessionAction, TabAction, ViewAction, WorktreeAction,
-    command,
+    ChangeAction, Command, FileAction, ProjectAction, SessionAction, TabAction, ViewAction,
+    WorktreeAction, command,
 };
 use crate::{
     Action, App,
@@ -215,6 +215,24 @@ mod source_control;
 pub(crate) mod usage;
 pub(crate) use help::Help;
 
+/// Buttons beside the title of the Files panel. Returns what is left for the
+/// title, nothing when it would be cut.
+fn files_toolbar(f: &mut Frame, layout: &mut Layout, line: Rect) -> Rect {
+    let mut end = line.width - 4;
+    for (label, action) in [("Open", FileAction::Open)] {
+        let width = label.len() as u16 + 2;
+        end = end.saturating_sub(width);
+        layout.button(
+            f,
+            cut(line, end, width),
+            label,
+            false,
+            Action::Files(action),
+        );
+    }
+    cut(line, 0, if end > 10 { end } else { 0 })
+}
+
 fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
     let a = layout.right;
@@ -252,15 +270,17 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     if w.panel == Panel::Changes {
         source_control::toolbar(f, layout, app);
     } else {
+        let mut line = strip(a, 1);
         let title = if w.panel == Panel::Files {
+            line = files_toolbar(f, layout, line);
             "EXPLORER"
         } else {
             "CONVERSATIONS"
         };
         row(
             f,
-            a,
-            1,
+            line,
+            0,
             format!("  {title}")
                 .fg(if app.focus_right {
                     palette.mint
@@ -782,6 +802,7 @@ fn workbench(f: &mut Frame, app: &App, motion: Option<Motion>) -> Layout {
     offer(&command::general::SAVED, "Saved");
     offer(&command::general::HELP, "Keys");
     offer(&command::sessions::NEW, "Shell");
+    offer(&command::files::OPEN, "Open file");
     if let Some(tool) = app.tools.list.first() {
         offer(&command::tools::FIRST, tool.name.as_str());
     }

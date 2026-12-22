@@ -1,14 +1,29 @@
 //! Actions on an open file.
 use super::*;
 
-use crate::files::Preview;
+use crate::{
+    files::{Place, Preview},
+    quick_open,
+};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FileAction {
     Edit(usize),
     Wrap(usize),
     Pan(usize, i32),
+    /// Ask for a file by name.
+    Open,
 }
+
+pub const OPEN: Command = Command {
+    name: "Open file by name",
+    key: "Ctrl+P",
+    bindings: &[ctrl('p').once(), ctrl('P').once()],
+    help: HelpRow::Own,
+    action: |app| has_tree(app).then_some(Action::Files(FileAction::Open)),
+    available: has_tree,
+};
 
 pub const EDIT: Command = Command {
     name: "Edit file",
@@ -44,6 +59,10 @@ pub const PAN_RIGHT: Command = Command {
     available: |app| open_file(app).is_some(),
 };
 
+fn has_tree(app: &App) -> bool {
+    app.trees.get(app.selected).is_some()
+}
+
 /// The active tab, when it shows a file.
 fn open_file(app: &App) -> Option<usize> {
     let w = app.trees.get(app.selected)?;
@@ -61,6 +80,10 @@ impl FileAction {
         match self {
             Self::Wrap(i) => app.adjust_file(i, Preview::toggle_wrap),
             Self::Pan(i, delta) => app.adjust_file(i, |file| file.scroll_x(delta)),
+            Self::Open => {
+                let dialog = quick_open::Dialog::open(app);
+                app.overlay.open(dialog);
+            }
             Self::Edit(i) => {
                 let Some(Page::File(path)) = app.current().tabs.get(i).map(|t| &t.page) else {
                     return Ok(());
@@ -78,6 +101,25 @@ impl FileAction {
                     top: app.current().files.top(),
                 });
             }
+        }
+        Ok(())
+    }
+}
+
+impl App {
+    /// Show a file of the selected worktree in a tab, at a position if given.
+    pub fn open_file(&mut self, path: &Path, place: Option<Place>) -> Result<(), String> {
+        self.remember();
+        let wrap = self.preferences.on(&crate::files::WRAP);
+        let w = self.current_mut();
+        w.files.open_path(path)?;
+        w.open_with_wrap(Page::File(path.into()), wrap);
+        self.focus_right = false;
+        self.load()?;
+        if let Some(place) = place
+            && let Some(file) = self.current().files.preview()
+        {
+            file.go(place);
         }
         Ok(())
     }
