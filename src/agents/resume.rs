@@ -168,7 +168,7 @@ pub fn start(record: &Record, tree: &Tree, rows: &[Session], told: bool) -> Resu
         dir: Some(folder.to_owned()),
         agent: Some(wanted.program),
         conversation: Some(wanted.id),
-        seen: before::now(),
+        seen: crate::tasks::observe::now(),
         gone: None,
     };
     let settings = Stores::user().load(&tree.project);

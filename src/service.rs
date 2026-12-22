@@ -80,7 +80,7 @@ pub struct Service {
 /// own beside the service.
 pub fn outside(program: PathBuf) -> Command {
     let inside = env::var_os(INSIDE).is_some_and(|v| v == "systemd");
-    let mut command = if inside && find("systemd-run").is_some() {
+    let mut command = if inside && crate::config::on_path("systemd-run").is_some() {
         let mut command = Command::new("systemd-run");
         command
             .args(["--user", "--scope", "--quiet", "--collect", "--"])
@@ -93,12 +93,6 @@ pub fn outside(program: PathBuf) -> Command {
         command.env_remove(name);
     }
     command
-}
-
-fn find(name: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH")?;
-    let mut files = env::split_paths(&path).map(|dir| dir.join(name));
-    files.find(|file| file.is_absolute() && file.is_file())
 }
 
 /// A garbage collection may take such a path away once slc is updated.

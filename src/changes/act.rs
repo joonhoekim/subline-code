@@ -74,13 +74,10 @@ pub struct Trash {
 
 impl Trash {
     pub fn find() -> Option<Self> {
-        let path = std::env::var_os("PATH")?;
         let tools: [(&str, &[&str]); 3] = [("gio", &["trash"]), ("trash-put", &[]), ("trash", &[])];
         tools.into_iter().find_map(|(name, args)| {
-            let mut dirs = std::env::split_paths(&path).filter(|d| d.is_absolute());
-            let program = dirs.find_map(|dir| Some(dir.join(name)).filter(|p| p.is_file()))?;
             Some(Self {
-                program,
+                program: crate::config::on_path(name)?,
                 args: args.to_vec(),
             })
         })

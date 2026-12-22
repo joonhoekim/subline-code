@@ -1,8 +1,9 @@
 //! Note what is open, and find out what was.
 use super::{
-    Before, Entry, Key, SCREENS, Spot, now,
+    Before, Entry, Key, SCREENS, Spot,
     store::{Contents, Seen, change, screens},
 };
+use crate::tasks::observe::now;
 use crate::{
     App,
     background::{Job, Pace},

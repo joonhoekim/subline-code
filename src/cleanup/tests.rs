@@ -150,7 +150,7 @@ fn a_long_unused_worktree_is_proposed_but_not_picked() {
         used: 0,
         chosen: false,
     };
-    let now = labels::now();
+    let now = crate::tasks::observe::now();
     assert_eq!(reason(&question, now), None);
     let later = now + 40 * DAY;
     let old = reason(&question, later).unwrap();

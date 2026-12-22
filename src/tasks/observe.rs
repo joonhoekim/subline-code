@@ -72,6 +72,11 @@ pub(super) struct Seen {
     pub resets_ms: Option<u64>,
 }
 
+/// Seconds since 1970.
+pub(crate) fn now() -> u64 {
+    now_ms() / 1000
+}
+
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

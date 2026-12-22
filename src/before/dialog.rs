@@ -1,6 +1,7 @@
 //! Choose which sessions from before to open again.
-use super::{Entry, Key, dismiss, now, screen};
+use super::{Entry, Key, dismiss, screen};
 use crate::keys::before;
+use crate::tasks::observe::now;
 use crate::{
     Action, App,
     agents::{catalog, options::NEVER},

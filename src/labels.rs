@@ -3,6 +3,7 @@
 //! file, and the entries stay when sessions and windows end.
 pub mod dialog;
 
+use crate::tasks::observe::now;
 use crate::{
     App,
     background::{Job, Pace},
@@ -19,7 +20,7 @@ use std::{
         fs::MetadataExt,
     },
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const FILE: StateFile = StateFile {
@@ -98,11 +99,6 @@ pub struct Labels {
     /// When the file could not be written. The user knows of it.
     failed: Option<Instant>,
     visit: Option<(PathBuf, Instant, bool)>,
-}
-
-pub fn now() -> u64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    now.unwrap_or_default().as_secs()
 }
 
 fn edit(entries: &mut Entries, path: &Path, edit: &Edit) {

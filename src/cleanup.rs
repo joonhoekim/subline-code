@@ -11,7 +11,6 @@ use crate::{
     changes::repo,
     facts,
     keys::cleanup,
-    labels,
     overlay::{Flow, Overlay},
     project_settings::{Script, Settings, Stores},
     projects::Tree,
@@ -300,7 +299,7 @@ impl Dialog {
             thread::spawn(move || {
                 let next = || questions.lock().unwrap().pop();
                 while let Some(question) = next().filter(|_| !stop.load(Relaxed)) {
-                    let reason = reason(&question, labels::now());
+                    let reason = reason(&question, crate::tasks::observe::now());
                     let found = if reason.is_some() || question.chosen {
                         look(&question.tree, &stores)
                     } else {
