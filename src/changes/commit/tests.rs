@@ -1,6 +1,6 @@
 use super::*;
 use crate::{changes::Report, testing::git};
-use std::os::unix::fs::PermissionsExt;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -23,7 +23,9 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn stage(&self, name: &str, text: &str) {
-        fs::write(self.root.join(name), text).unwrap();
+        let path = self.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
         git(&self.root, &["add", "--", name]);
     }
 
@@ -40,7 +42,7 @@ impl Fixture {
             repo: Report::default().repo(&self.root, None),
             message: message.into(),
             amend,
-            print: inspect(&self.root, None, amend).unwrap().print,
+            print: inspect(&self.root, amend).unwrap().print,
         }
     }
 
@@ -78,7 +80,7 @@ fn end(run: &Run) -> End {
 fn the_first_commit_records_the_message_exactly_and_names_its_hash() {
     let f = fixture();
     f.stage("file", "text");
-    let shown = inspect(&f.root, None, false).unwrap();
+    let shown = inspect(&f.root, false).unwrap();
     assert_eq!((shown.head, shown.last), (None, None));
     assert_eq!(shown.branch.as_deref(), Some("main"));
     git(&f.root, &["config", "commit.cleanup", "strip"]);
@@ -104,7 +106,7 @@ fn the_first_commit_records_the_message_exactly_and_names_its_hash() {
 fn files_staged_after_the_list_was_shown_are_reported_instead_of_committed() {
     let f = fixture();
     f.stage("mine", "1");
-    let old = inspect(&f.root, None, false).unwrap();
+    let old = inspect(&f.root, false).unwrap();
     let order = f.order("message", false);
     f.stage("mine", "2");
     f.stage("agent", "1");
@@ -119,31 +121,130 @@ fn files_staged_after_the_list_was_shown_are_reported_instead_of_committed() {
 }
 
 #[test]
-fn staging_while_a_hook_runs_waits_for_the_next_commit() {
+fn what_is_staged_while_a_hook_runs_is_named_after_the_commit() {
     let f = fixture();
     f.stage("mine", "text");
     f.stage("format", "raw");
-    f.stage("both", "raw");
     f.hook(
         "pre-commit",
         "echo checking; touch started; while [ ! -e go ]; do sleep 0.02; done; \
-         echo nice > format; echo nice > both; git add format both",
+         echo nice > format; git add format",
     );
     let run = Run::start(f.order("one", false));
     until(|| f.root.join("started").exists());
     until(|| run.output.lock().unwrap().lines() == ["checking"]);
     f.stage("agent", "text");
-    f.stage("both", "agent's");
     fs::write(f.root.join("go"), "").unwrap();
-    assert!(matches!(end(&run), End::Done { note: None, .. }));
-    let names = f.git(&["ls-tree", "--name-only", "HEAD"]);
-    assert_eq!(names, "both\nformat\nmine");
+    let End::Done {
+        note: Some(note), ..
+    } = end(&run)
+    else {
+        panic!("no note");
+    };
+    assert!(
+        note.contains("added agent, other contents in format"),
+        "{note}"
+    );
+    // As after a commit in a shell, nothing is left over in the index.
     assert_eq!(f.git(&["show", "HEAD:format"]), "nice");
-    // The index has the hook's version, and what the agent staged since.
-    let staged = f.git(&["diff", "--cached", "--name-only"]);
-    assert_eq!(staged, "agent\nboth");
-    assert_eq!(f.git(&["show", ":both"]), "agent's");
+    assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "");
+    assert_eq!(f.git(&["diff", "--name-only"]), "");
     f.no_leftovers();
+}
+
+/// The tests a hook runs often make repositories of their own. An absolute
+/// GIT_INDEX_FILE would let them empty the index of this commit.
+#[test]
+fn a_hook_that_uses_another_repository_does_not_touch_this_commit() {
+    let f = fixture();
+    f.stage("file", "text");
+    f.hook(
+        "pre-commit",
+        "git init -q .git/other && cd .git/other && git config user.name T && \
+         git config user.email t@example.org && git config commit.gpgsign false && \
+         echo a > a && git add a && git commit -qm inner && git reset -q --hard",
+    );
+    let end = f.commit("one");
+    assert!(matches!(end, End::Done { note: None, .. }), "{end:?}");
+    assert_eq!(f.git(&["ls-tree", "--name-only", "HEAD"]), "file");
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_commit_another_program_made_meanwhile_is_not_taken_for_this_one() {
+    let f = fixture();
+    f.stage("file", "text");
+    f.commit("base");
+    f.stage("file", "more");
+    f.hook(
+        "pre-commit",
+        "[ -e .git/once ] && exit 0; touch .git/once; git commit -qm agent",
+    );
+    let End::Failed(text) = f.commit("mine") else {
+        panic!("taken over");
+    };
+    assert!(text.contains("HEAD moved meanwhile"), "{text}");
+    assert_eq!(f.git(&["log", "-1", "--format=%s"]), "agent");
+}
+
+#[test]
+fn a_held_index_is_named_and_its_lock_stays() {
+    let f = fixture();
+    f.stage("file", "text");
+    let lock = f.root.join(".git/index.lock");
+    fs::write(&lock, "held").unwrap();
+    let End::Failed(text) = f.commit("one") else {
+        panic!("committed");
+    };
+    assert!(text.starts_with("Another Git command"), "{text}");
+    assert_eq!(fs::read(&lock).unwrap(), b"held");
+}
+
+/// Layouts of the index and the repository that Git itself has to handle.
+#[test]
+fn unusual_repositories_record_exactly_what_was_shown() {
+    let f = fixture();
+    f.stage("file", "text");
+    f.stage("kept/file", "text");
+    f.commit("base");
+    let linked = f.root.join(".git/linked tree");
+    let path = linked.to_str().unwrap();
+    git(&f.root, &["worktree", "add", "-q", "-b", "linked", path]);
+    let sparse = f.root.join(".git/sparse");
+    git(
+        &f.root,
+        &["worktree", "add", "-q", sparse.to_str().unwrap()],
+    );
+    git(&sparse, &["sparse-checkout", "set", "nothing"]);
+    let sha256 = f.root.join(".git/sha256");
+    let args = ["init", "-q", "--object-format=sha256"];
+    git(&f.root, &[&args[..], &[sha256.to_str().unwrap()]].concat());
+    for (key, value) in [("user.name", "T"), ("user.email", "t@example.org")] {
+        git(&sha256, &["config", key, value]);
+    }
+    git(&sha256, &["config", "commit.gpgsign", "false"]);
+    git(&f.root, &["update-index", "--split-index"]);
+    for root in [&f.root, &linked, &sparse, &sha256] {
+        fs::write(root.join("new"), "text").unwrap();
+        fs::write(root.join("intent"), "text").unwrap();
+        git(root, &["add", "new"]);
+        git(root, &["add", "-N", "intent"]);
+        let shown = inspect(root, false).unwrap();
+        assert_eq!(shown.staged.len(), 1, "{shown:?}");
+        let run = Run::start(Order {
+            repo: Report::default().repo(root, None),
+            message: "one".into(),
+            amend: false,
+            print: shown.print,
+        });
+        let end = end(&run);
+        assert!(matches!(end, End::Done { note: None, .. }), "{end:?}");
+        let status = repo::line(root, &["status", "--porcelain"]);
+        assert_eq!(status.as_deref(), Some(" A intent"));
+    }
+    let names = ["ls-tree", "-r", "--name-only", "HEAD"];
+    let names = repo::line(&sparse, &names).unwrap();
+    assert_eq!(names, "file\nkept/file\nnew");
 }
 
 #[test]
@@ -202,7 +303,7 @@ fn an_amend_shows_the_old_message_and_whether_the_commit_is_published() {
     let f = fixture();
     f.stage("file", "text");
     f.commit("subject\n\nbody");
-    let last = |f: &Fixture| inspect(&f.root, None, true).unwrap().last.unwrap();
+    let last = |f: &Fixture| inspect(&f.root, true).unwrap().last.unwrap();
     assert_eq!(last(&f).message, "subject\n\nbody");
     assert_eq!(last(&f).published, None);
     git(&f.root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -215,7 +316,7 @@ fn an_amend_shows_the_old_message_and_whether_the_commit_is_published() {
     assert_eq!(f.git(&["log", "--format=%s"]), "better");
     assert_eq!(last(&f).published, None);
     git(&f.root, &["checkout", "-q", "--detach"]);
-    assert_eq!(inspect(&f.root, None, false).unwrap().branch, None);
+    assert_eq!(inspect(&f.root, false).unwrap().branch, None);
 }
 
 #[test]
@@ -231,7 +332,7 @@ fn a_merge_offers_its_message_and_waits_for_conflicts() {
     f.commit("main");
     let merge = repo::command(&f.root).args(["merge", "side"]).output();
     assert!(!merge.unwrap().status.success());
-    let shown = inspect(&f.root, None, false).unwrap();
+    let shown = inspect(&f.root, false).unwrap();
     assert_eq!((shown.state, shown.conflicts), (State::Merge, 1));
     assert_eq!(shown.prepared.as_deref(), Some("Merge branch 'side'"));
     assert!(shown.staged.is_empty());
@@ -240,7 +341,7 @@ fn a_merge_offers_its_message_and_waits_for_conflicts() {
     f.stage("file", "main");
     assert!(matches!(f.commit("merged"), End::Done { .. }));
     assert_eq!(f.git(&["rev-list", "--count", "--merges", "HEAD"]), "1");
-    let shown = inspect(&f.root, None, false).unwrap();
+    let shown = inspect(&f.root, false).unwrap();
     assert_eq!((shown.state, shown.prepared), (State::Clean, None));
 }
 
@@ -254,7 +355,7 @@ fn a_key_that_needs_a_passphrase_fails_with_an_explanation() {
     fs::set_permissions(&gpg, fs::Permissions::from_mode(0o755)).unwrap();
     git(&f.root, &["config", "gpg.program", gpg.to_str().unwrap()]);
     git(&f.root, &["config", "commit.gpgsign", "true"]);
-    let shown = inspect(&f.root, None, false).unwrap();
+    let shown = inspect(&f.root, false).unwrap();
     assert_eq!(shown.signs.as_deref(), Some("openpgp"));
     let run = Run::start(f.order("one", false));
     let End::Failed(text) = end(&run) else {

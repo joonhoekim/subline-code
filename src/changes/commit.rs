@@ -1,15 +1,14 @@
-//! Record what is staged. Hooks can run for minutes while an agent goes on
-//! staging in the same checkout, and Git reads the index again after them. A
-//! commit therefore works on a copy of the index from the moment the user
-//! asked for it. What hooks add to the copy goes back into the index.
+//! Record what is staged. The staged files are compared with the ones on
+//! screen before Git starts. Git reads the index again after its hooks, so
+//! the commit is compared once more when it is made.
 use super::{
     output::Output,
-    repo::{self, Failure, Repo},
+    repo::{self, Repo},
 };
 use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     ffi::OsStr,
-    fs::{self, File},
+    fs::File,
     hash::{Hash, Hasher},
     io::{self, Read, Write},
     os::unix::ffi::OsStrExt,
@@ -77,23 +76,6 @@ fn git_dir(root: &Path) -> Result<PathBuf, String> {
     Ok(OsStr::from_bytes(out).into())
 }
 
-fn with_index(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut command = repo::command(root);
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-    }
-    let out = command
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
-        .args(args)
-        .output()
-        .map_err(|e| format!("Could not run git: {e}"))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(repo::message(&out.stderr))
-    }
-}
-
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
@@ -117,18 +99,10 @@ const RAW: [&str; 5] = [
     "--ignore-submodules=none",
 ];
 
-pub fn inspect(root: &Path, index: Option<&Path>, amend: bool) -> Result<Snapshot, String> {
-    let head = repo::line(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
-    let branch = repo::line(root, &["symbolic-ref", "--quiet", "HEAD"]);
-    let tree = repo::head_or_empty(root)?;
-    let mut args = vec!["diff-index", "--cached", "--ita-invisible-in-index"];
-    args.extend(RAW);
-    args.push(&tree);
-    let raw = with_index(root, index, &args)?;
-    let mut hash = DefaultHasher::new();
-    (&head, &branch, &raw).hash(&mut hash);
+/// The files of a raw diff, and how many are in conflict.
+fn staged(raw: &[u8]) -> Result<(Vec<Staged>, usize), String> {
     let (mut staged, mut conflicts) = (vec![], HashSet::new());
-    for (fields, path) in records(&raw) {
+    for (fields, path) in records(raw) {
         let [_, mode, _, new, status] = fields[..] else {
             return Err("Invalid git diff record".into());
         };
@@ -143,6 +117,20 @@ pub fn inspect(root: &Path, index: Option<&Path>, amend: bool) -> Result<Snapsho
         });
     }
     staged.retain(|s| !conflicts.contains(s.path.as_os_str().as_bytes()));
+    Ok((staged, conflicts.len()))
+}
+
+pub fn inspect(root: &Path, amend: bool) -> Result<Snapshot, String> {
+    let head = repo::line(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    let branch = repo::line(root, &["symbolic-ref", "--quiet", "HEAD"]);
+    let tree = repo::head_or_empty(root)?;
+    let mut args = vec!["diff-index", "--cached", "--ita-invisible-in-index"];
+    args.extend(RAW);
+    args.push(&tree);
+    let raw = repo::read(root, &args)?;
+    let mut hash = DefaultHasher::new();
+    (&head, &branch, &raw).hash(&mut hash);
+    let (staged, conflicts) = staged(&raw)?;
     let dir = git_dir(root)?;
     let has = |name: &str| dir.join(name).exists();
     let state = if has("MERGE_HEAD") {
@@ -173,7 +161,7 @@ pub fn inspect(root: &Path, index: Option<&Path>, amend: bool) -> Result<Snapsho
         head,
         branch: branch.map(|b| b.strip_prefix("refs/heads/").unwrap_or(&b).to_owned()),
         staged,
-        conflicts: conflicts.len(),
+        conflicts,
         state,
         prepared,
         last,
@@ -276,7 +264,7 @@ pub enum End {
     Done {
         short: String,
         subject: String,
-        /// Something about the index the user should know.
+        /// What it has besides the files that were shown.
         note: Option<String>,
     },
     /// Nothing ran, because the staged files are not the ones shown.
@@ -331,19 +319,10 @@ impl Run {
 fn commit(order: &Order, stop: &AtomicBool, output: &Arc<Mutex<Output>>) -> Result<End, String> {
     order.repo.verify()?;
     let root = order.repo.root();
-    let dir = git_dir(&root)?;
-    // Beside the index, where Git keeps its own temporary ones.
-    let temp = tempfile::Builder::new()
-        .prefix("slc-commit-")
-        .tempdir_in(&dir)
-        .map_err(|e| format!("Cannot write to {} · {e}", dir.display()))?;
-    let index = temp.path().join("index");
-    copy(&dir.join("index"), &index).map_err(|e| format!("Cannot copy the index · {e}"))?;
-    let shown = inspect(&root, Some(&index), order.amend)?;
+    let shown = inspect(&root, order.amend)?;
     if shown.print != order.print || shown.conflicts > 0 {
         return Ok(End::Changed(Box::new(shown)));
     }
-    let before = text(with_index(&root, Some(&index), &["write-tree"])?);
 
     let mut command = repo::command(&root);
     // Lines that begin with # belong to the message, whatever the settings say.
@@ -354,7 +333,6 @@ fn commit(order: &Order, stop: &AtomicBool, output: &Arc<Mutex<Output>>) -> Resu
     let failed = |e: io::Error| format!("Could not run git: {e}");
     let (mut reader, writer) = io::pipe().map_err(failed)?;
     command
-        .env("GIT_INDEX_FILE", &index)
         .stdin(Stdio::piped())
         .stdout(writer.try_clone().map_err(failed)?)
         .stderr(writer);
@@ -380,56 +358,105 @@ fn commit(order: &Order, stop: &AtomicBool, output: &Arc<Mutex<Output>>) -> Resu
     // A program a hook left behind can hold the pipe open for ever.
     let _ = drained.recv_timeout(Duration::from_secs(1));
 
-    let head = repo::line(
-        &root,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    );
-    let tree = repo::line(&root, &["rev-parse", "--verify", "--quiet", "HEAD^{tree}"]);
-    let committed = status.success() || {
-        // It can be stopped after the commit is made, in a later hook.
-        let staged = with_index(&root, Some(&index), &["write-tree"]).map(text);
-        head != shown.head && tree.is_some() && staged.ok() == tree
-    };
-    if !committed {
+    let commit = made(&root)?;
+    let moved = commit.as_ref().map(|c| &c.id) != shown.head.as_ref();
+    // It can be stopped after the commit is made, in a later hook. Another
+    // program can also have committed, and then the message must stay.
+    let ours = commit.filter(|c| status.success() || moved && c.is(order, &shown));
+    let Some(commit) = ours else {
+        let moved = if moved {
+            " HEAD moved meanwhile, so look at the last commit before trying again."
+        } else {
+            ""
+        };
         if stop.load(Ordering::Relaxed) {
-            return Ok(End::Stopped);
+            return Ok(if moved.is_empty() {
+                End::Stopped
+            } else {
+                End::Failed(format!("Stopped.{moved}"))
+            });
         }
         let lines = output.lock().unwrap().lines();
-        let hint = explain(&lines, shown.signs.as_deref()).map(str::to_owned);
-        let reason = || match status.code() {
+        let reason = explain(&root, &lines, shown.signs.as_deref());
+        let reason = reason.unwrap_or_else(|| match status.code() {
             Some(code) => format!("Failed with status {code}. Nothing was committed."),
             None => "Ended by a signal. Nothing was committed.".into(),
-        };
-        return Ok(End::Failed(hint.unwrap_or_else(reason)));
-    }
-    let note = tree.and_then(|tree| bring_back(&root, &before, &tree).err());
-    let named = [
-        "show",
-        "--no-patch",
-        "--encoding=UTF-8",
-        "--format=%h%n%s",
-        "HEAD",
-    ];
-    let shown = repo::read(&root, &named).map(text).unwrap_or_default();
-    let (short, subject) = shown.split_once('\n').unwrap_or((&shown, ""));
+        });
+        return Ok(End::Failed(reason + moved));
+    };
+    let recorded = Snapshot {
+        staged: recorded(&root, shown.head.as_deref(), &commit.id)?,
+        ..shown.clone()
+    };
+    let more = difference(&shown, &recorded);
+    let note = (!more.is_empty()).then(|| {
+        format!("Differs from the files shown: {more}. A hook or another program staged this while the commit ran.")
+    });
     Ok(End::Done {
-        short: short.into(),
-        subject: subject.into(),
+        short: commit.short,
+        subject: commit.message.lines().next().unwrap_or_default().into(),
         note,
     })
 }
 
-/// Before the first commit there may be no index yet. The time decides which
-/// files Git compares by content, so the copy keeps it.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let mut source = match File::open(from) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
+struct Made {
+    id: String,
+    short: String,
+    parents: String,
+    message: String,
+}
+
+impl Made {
+    /// Whether this is the commit that was asked for. Hooks may add lines
+    /// below the message.
+    fn is(&self, order: &Order, before: &Snapshot) -> bool {
+        fn words(text: &str) -> Vec<&str> {
+            text.split_whitespace().collect()
+        }
+        let follows = order.amend || self.parents.split(' ').next() == before.head.as_deref();
+        let first = before.head.is_none() && self.parents.is_empty();
+        (follows || first) && words(&self.message).starts_with(&words(&order.message))
+    }
+}
+
+/// The last commit, if there is one.
+fn made(root: &Path) -> Result<Option<Made>, String> {
+    let head = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    let Some(id) = repo::line(root, &head) else {
+        return Ok(None);
     };
-    let time = source.metadata()?.modified()?;
-    let mut target = fs::File::create(to)?;
-    io::copy(&mut source, &mut target)?;
-    target.set_modified(time)
+    let args = [
+        "show",
+        "--no-patch",
+        "--encoding=UTF-8",
+        "--format=%h%n%P%n%B",
+        &id,
+    ];
+    let shown = text(repo::read(root, &args)?);
+    let mut parts = shown.splitn(3, '\n').map(str::to_owned);
+    let mut next = || parts.next().unwrap_or_default();
+    Ok(Some(Made {
+        short: next(),
+        parents: next(),
+        message: next(),
+        id,
+    }))
+}
+
+/// What a commit changed since the one that was the last before.
+fn recorded(root: &Path, before: Option<&str>, commit: &str) -> Result<Vec<Staged>, String> {
+    let empty;
+    let before = match before {
+        Some(before) => before,
+        None => {
+            empty = repo::empty_tree(root)?;
+            &empty
+        }
+    };
+    let mut args = vec!["diff-tree", "-r"];
+    args.extend(RAW);
+    args.extend([before, commit]);
+    Ok(staged(&repo::read(root, &args)?)?.0)
 }
 
 /// Stopping asks Git and its hooks to end, then ends what is left of them.
@@ -475,42 +502,8 @@ fn exited(pid: nix::libc::pid_t) -> io::Result<bool> {
     }
 }
 
-/// A hook that formats files stages the result in the copy. Take that over
-/// for every path nobody else has staged since.
-fn bring_back(root: &Path, before: &str, after: &str) -> Result<(), String> {
-    if before == after {
-        return Ok(());
-    }
-    let mut args = vec!["diff-tree", "-r"];
-    args.extend(RAW);
-    args.extend([before, after]);
-    let changed = repo::read(root, &args)?;
-    let mut args = vec!["diff-index", "--cached"];
-    args.extend(RAW);
-    args.push(before);
-    let since = repo::read(root, &args)?;
-    let since: HashSet<_> = records(&since).into_iter().map(|(_, path)| path).collect();
-    let mut lines = vec![];
-    for (fields, path) in records(&changed) {
-        if let [_, mode, _, new, _] = fields[..]
-            && !since.contains(path)
-        {
-            lines.extend([mode, b" ", new, b"\t", path, b"\0"].concat());
-        }
-    }
-    if lines.is_empty() {
-        return Ok(());
-    }
-    repo::update(root, &["update-index", "-z", "--index-info"], &lines).map_err(|e| {
-        let why = match e {
-            Failure::Busy(text) | Failure::Other(text) => text,
-        };
-        format!("A hook changed files in this commit. Stage them again to match it. {why}")
-    })
-}
-
 /// What to do about failures whose own message does not help here.
-fn explain(output: &[String], signs: Option<&str>) -> Option<&'static str> {
+fn explain(root: &Path, output: &[String], signs: Option<&str>) -> Option<String> {
     let has = |words: &[&str]| output.iter().any(|l| words.iter().any(|w| l.contains(w)));
     if has(&[
         "gpg failed to sign",
@@ -518,24 +511,30 @@ fn explain(output: &[String], signs: Option<&str>) -> Option<&'static str> {
         "Couldn't sign",
     ]) || signs.is_some() && has(&["passphrase", "pinentry", "incorrect signature"])
     {
-        return Some(match signs {
-            Some("ssh") => {
-                "Signing failed. No passphrase can be typed here. Run ssh-add in a shell, then commit again."
-            }
+        let how = match signs {
+            Some("ssh") => "Run ssh-add in a shell, then commit again.",
             _ => {
-                "Signing failed. No passphrase can be typed here. Sign something in a shell to unlock the key, for example echo | gpg --clearsign, then commit again."
+                "Sign something in a shell to unlock the key, for example echo | gpg --clearsign, then commit again."
             }
-        });
+        };
+        return Some(format!(
+            "Signing failed. No passphrase can be typed here. {how}"
+        ));
     }
-    if has(&["index.lock", "HEAD.lock", "cannot lock ref"]) {
-        return Some("Another Git command is using this repository. Commit again when it is done.");
+    if has(&["index.lock"]) {
+        return Some(format!("{} Nothing was committed.", repo::busy(root)));
+    }
+    if has(&["HEAD.lock", "cannot lock ref"]) {
+        let text = "Another Git command is using this repository. Commit again when it is done.";
+        return Some(text.into());
     }
     if has(&[
         "Please tell me who you are",
         "empty ident name",
         "unable to auto-detect email",
     ]) {
-        return Some("Git does not know your name yet. Set user.name and user.email in a shell.");
+        let text = "Git does not know your name yet. Set user.name and user.email in a shell.";
+        return Some(text.into());
     }
     None
 }

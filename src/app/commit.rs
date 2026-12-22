@@ -412,7 +412,7 @@ impl Job for CommitJob {
             let root = wanted.repo.root();
             let shown = wanted.repo.verify();
             Found {
-                shown: shown.and_then(|()| commit::inspect(&root, None, wanted.amend)),
+                shown: shown.and_then(|()| commit::inspect(&root, wanted.amend)),
                 draft: wanted.drafts.map(|dir| drafts::load(&dir, &root)),
                 repo: wanted.repo,
                 amend: wanted.amend,

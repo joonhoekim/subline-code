@@ -231,5 +231,10 @@ pub fn head_or_empty(root: &Path) -> Result<String, String> {
     if let Some(head) = line(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
         return Ok(head);
     }
+    empty_tree(root)
+}
+
+/// Its name depends on the hash the repository uses.
+pub fn empty_tree(root: &Path) -> Result<String, String> {
     line(root, &["hash-object", "-t", "tree", "/dev/null"]).ok_or("Cannot read HEAD".into())
 }
