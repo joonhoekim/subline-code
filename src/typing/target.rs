@@ -1,5 +1,5 @@
 //! Text that the user sends to a session chosen by the user.
-use super::{Typed, Typing, Why};
+use super::{Typed, Typing, Why, front};
 use crate::{
     ports,
     sessions::{self, Session, clean},
@@ -86,7 +86,9 @@ impl To {
         if sessions::is_workbench(&s.name, s.program.as_deref()) {
             return Err(Why::Workbench);
         }
-        let agent = sessions::agent_program(s).is_some();
+        // An agent in the background does not read what is typed.
+        let shell = self.identity.is_some() && s.pid.is_some_and(front::shell_reads);
+        let agent = sessions::agent_program(s).is_some() && !shell;
         match how {
             How::Command if agent != self.agent => return Err(Why::Changed),
             How::Enter if !agent => return Err(Why::NoAgent),

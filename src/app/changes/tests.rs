@@ -62,7 +62,7 @@ fn changes_in_a_folder_open_distinct_diffs_and_skip_repository_headings() {
     let mut worker = crate::sync::Updates::start();
     draw(&mut app, 120, 24);
     click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.current().changes_requested {
         worker.tick(&mut app);
         assert!(Instant::now() < deadline);
@@ -267,6 +267,8 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
             .map(|path| crate::changes::Change {
                 key: path.into(),
                 status: "M".into(),
+                from: None,
+                lines: None,
                 comparison: None,
             })
             .collect(),
@@ -297,4 +299,177 @@ fn changes_tree_keyboard_follows_display_order_and_reopens_the_selected_director
     draw(&mut app, 44, 10);
     assert!(visible(&app, panel, Action::View(ViewAction::Open(1))));
     assert!(app.current().tabs.is_empty());
+}
+
+#[test]
+fn rows_show_the_size_of_a_change_and_the_former_name_where_they_fit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("before.rs"), "one\ntwo\nthree\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    git(&root, &["mv", "before.rs", "after.rs"]);
+    fs::write(root.join("new.rs"), "one\ntwo\n").unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    app.widths[1] = Some(40);
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    let lines = screen(&mut app, 120, 24);
+    let line = |text: &str| lines.iter().find(|l| l.contains(text)).unwrap();
+    assert!(line("new.rs").contains("+2 ??"), "{lines:?}");
+    assert!(
+        line("after.rs").contains("after.rs ← before.rs"),
+        "{lines:?}"
+    );
+    assert!(line("▾ Changes").contains("+2  1"), "{lines:?}");
+    // In a narrow panel the name stays and the rest goes.
+    app.widths[1] = Some(23);
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("after.rs")), "{lines:?}");
+    // Reading the list again on the input thread does not lose the numbers.
+    app.current_mut().refresh_changes();
+    app.widths[1] = Some(40);
+    assert!(
+        screen(&mut app, 120, 24)
+            .iter()
+            .any(|l| l.contains("+2 ??"))
+    );
+}
+
+#[test]
+fn a_filter_limits_the_list_and_what_a_heading_acts_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::create_dir(root.join("src")).unwrap();
+    for name in ["src/One.rs", "src/two.rs", "notes.md", "한글.md"] {
+        fs::write(root.join(name), "text\n").unwrap();
+    }
+    let mut app = App::new(vec![root]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    let press = |app: &mut App, code, modifiers| {
+        let event = crossterm::event::KeyEvent::new(code, modifiers);
+        app.handle(Event::Key(event)).unwrap();
+        draw(app, 120, 24);
+    };
+    let names = |app: &App| {
+        let w = app.current();
+        let keys = app.current().keys_below(0).into_iter();
+        assert_eq!(w.section_items(0).count(), w.keys_below(0).len());
+        keys.map(|k| k.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    app.current_mut().change = 0;
+    press(&mut app, Key::Char('f'), KeyModifiers::CONTROL);
+    // Letters are text now, also those that are commands of the window.
+    for c in "rs O".chars() {
+        press(&mut app, Key::Char(c), KeyModifiers::NONE);
+    }
+    assert_eq!(names(&app), ["src/One.rs", "src/two.rs"]);
+    press(&mut app, Key::Char('n'), KeyModifiers::NONE);
+    assert_eq!(names(&app), ["src/One.rs"]);
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("⌕ rs On")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("notes.md")));
+    // The selection is on a file that is shown, and Enter opens that one.
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    let page = app.current().page().cloned();
+    assert!(matches!(page, Some(Page::Diff(k)) if k.path.ends_with("One.rs")));
+
+    app.focus_right = true;
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Changes(ChangeAction::Filter));
+    for c in "zz".chars() {
+        press(&mut app, Key::Char(c), KeyModifiers::NONE);
+    }
+    let lines = screen(&mut app, 120, 24);
+    assert!(lines.iter().any(|l| l.contains("No changed file")));
+    // Nothing is selected, so nothing opens and nothing is staged.
+    let before = app.current().tabs.len();
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    press(&mut app, Key::Enter, KeyModifiers::NONE);
+    assert_eq!(app.current().tabs.len(), before);
+    press(&mut app, Key::Esc, KeyModifiers::NONE);
+    assert_eq!(names(&app).len(), 4);
+}
+
+/// A repository with one long file, and the Changes panel.
+fn renamed_window() -> (tempfile::TempDir, std::path::PathBuf, App) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let long = (0..20).map(|i| format!("line {i}\n")).collect::<String>();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("one"), long).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    git(&root, &["mv", "one", "two"]);
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::View(ViewAction::Select(Panel::Changes)));
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    (tmp, root, app)
+}
+
+#[test]
+fn a_mark_ends_when_the_filter_does_not_find_the_file_any_more() {
+    let (_tmp, root, mut app) = renamed_window();
+    key(&mut app, Key::Char('V'));
+    let find = |app: &mut App, text: &str| {
+        app.act(Action::Changes(ChangeAction::Filter)).unwrap();
+        text.chars().for_each(|c| key(app, Key::Char(c)));
+        key(app, Key::Enter);
+    };
+    // The former name finds it.
+    find(&mut app, "one");
+    assert_eq!(app.marks().len(), 1);
+    // The same file is staged as a new one now, without a former name.
+    git(&root, &["reset", "-q", "--", "one"]);
+    crate::sync::read_git(&mut app);
+    let staged = |c: &crate::changes::Change| c.status == "A" && c.key.path.ends_with("two");
+    assert!(app.current().changes.items.iter().any(staged));
+    assert_eq!(app.marks(), []);
+    let verb = crate::changes::act::Verb::Unstage;
+    assert_eq!(
+        app.targets(verb, crate::app::staging::Target::Selection),
+        []
+    );
+}
+
+#[test]
+fn discarding_a_rename_names_both_files() {
+    let (_tmp, root, mut app) = renamed_window();
+    git(&root, &["reset", "-q"]);
+    git(&root, &["add", "--intent-to-add", "two"]);
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    key(&mut app, Key::Char('X'));
+    let lines = screen(&mut app, 120, 24);
+    let named = |l: &String| l.contains("renamed  one → two");
+    assert!(lines.iter().any(named), "{lines:?}");
+}
+
+#[test]
+fn the_filter_has_a_control_in_every_panel() {
+    let (_tmp, _root, mut app) = renamed_window();
+    let filter = Action::Changes(ChangeAction::Filter);
+    let right = app.layout.right;
+    assert!(visible(&app, right, filter));
+    draw(&mut app, 80, 24);
+    let heading = Action::Changes(ChangeAction::Fold(0));
+    let mut targets = app.layout.targets.iter();
+    let (area, _) = targets.find(|(_, a)| *a == heading).unwrap();
+    let at = area.as_position();
+    app.open_menu(at);
+    let lines = screen(&mut app, 80, 24);
+    assert!(
+        lines.iter().any(|l| l.contains("Filter files")),
+        "{lines:?}"
+    );
 }

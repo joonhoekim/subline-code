@@ -1,5 +1,5 @@
 //! Present one Git report in either order without changing its diff keys.
-use super::{Kind, Report};
+use super::{Change, Kind, Report, filter::Words};
 use crate::workspace::Worktree;
 use std::{
     cmp::Ordering,
@@ -46,6 +46,8 @@ pub struct Row {
     last_child: Option<usize>,
 }
 
+const NOWHERE: usize = usize::MAX;
+
 #[derive(Default)]
 pub struct Rows {
     pub lines: Vec<Row>,
@@ -74,13 +76,18 @@ impl Rows {
         tree: bool,
         repos: &HashSet<PathBuf>,
         folds: &BTreeSet<Fold>,
+        words: &Words,
     ) -> Self {
         let mut rows = Self {
-            positions: vec![0; report.items.len()],
+            positions: vec![NOWHERE; report.items.len()],
             ..Default::default()
         };
         for i in 0..report.groups.len().max(1) {
             let (range, root, parent) = if let Some(group) = report.groups.get(i) {
+                let mut items = report.items[group.range.clone()].iter();
+                if !words.is_empty() && !items.any(|c| words.has(c)) {
+                    continue;
+                }
                 let folded = !group.range.is_empty() && repos.contains(&group.dir);
                 let line = rows.push(Node::Repo(i), group.range.start, None, folded);
                 if folded {
@@ -92,11 +99,16 @@ impl Rows {
                 (0..report.items.len(), Path::new(""), None)
             };
             for files in report.sections(range) {
-                let kind = report.items[files.start].key.kind;
+                let mut files: Vec<_> = files.collect();
+                files.retain(|&i| words.has(&report.items[i]));
+                let Some(&first) = files.first() else {
+                    continue;
+                };
+                let kind = report.items[first].key.kind;
                 let folded = folds.contains(&Fold::Section(kind, root.into()));
-                let section = rows.push(Node::Section(files.len()), files.start, parent, folded);
+                let section = rows.push(Node::Section(files.len()), first, parent, folded);
                 if folded {
-                    rows.positions[files].fill(section);
+                    files.iter().for_each(|&i| rows.positions[i] = section);
                 } else if tree {
                     rows.add_tree(report, section, root, files, folds);
                 } else {
@@ -114,12 +126,11 @@ impl Rows {
         report: &Report,
         section: usize,
         root: &Path,
-        files: std::ops::Range<usize>,
+        mut order: Vec<usize>,
         folds: &BTreeSet<Fold>,
     ) {
         // Git can return tracked and untracked files from the same directory
         // in separate batches. Path ordering keeps each subtree contiguous.
-        let mut order: Vec<_> = files.collect();
         order.sort_by(|&a, &b| tree_order(&report.items[a].key.path, &report.items[b].key.path));
         let mut parent = section;
         for index in order {
@@ -153,8 +164,9 @@ impl Rows {
         }
     }
 
+    /// The line that shows an entry. None when a filter hides it.
     pub fn selected(&self, index: usize) -> Option<usize> {
-        self.positions.get(index).copied()
+        self.positions.get(index).copied().filter(|&l| l != NOWHERE)
     }
 
     pub fn guides(&self, mut line: usize, width: u16) -> String {
@@ -190,8 +202,45 @@ impl Worktree {
                 self.change_tree,
                 &self.folded_changes,
                 &self.change_folds,
+                &self.change_filter.words(),
             )
         })
+    }
+
+    /// The shown entries of the section with this heading.
+    pub fn section_items(&self, line: usize) -> impl Iterator<Item = &Change> {
+        let rows = self.change_rows();
+        let row = &rows.lines[line];
+        let kind = self.changes.items[row.index].key.kind;
+        let end = match rows.repo(line) {
+            Some(i) => self.changes.groups[i].range.end,
+            None => self.changes.items.len(),
+        };
+        let items = self.changes.items[row.index..end].iter().enumerate();
+        items
+            .take_while(move |(_, c)| c.key.kind == kind)
+            .filter(move |(i, _)| rows.selected(row.index + i).is_some())
+            .map(|(_, c)| c)
+    }
+
+    /// Build the list again after the filter changed.
+    pub fn filter_changes(&mut self) {
+        self.change_rows.take();
+        self.select_shown();
+        self.change_view.follow();
+    }
+
+    /// Move a selection that the filter hides to the nearest shown entry.
+    pub fn select_shown(&mut self) {
+        let rows = self.change_rows();
+        let shown = |i: &usize| rows.selected(*i).is_some();
+        if !shown(&self.change) {
+            let mut after = self.change..self.changes.items.len();
+            let next = after
+                .find(shown)
+                .or_else(|| (0..self.change).rev().find(shown));
+            self.change = next.unwrap_or(self.change);
+        }
     }
 
     pub fn set_change_tree(&mut self, tree: bool) {
@@ -275,7 +324,7 @@ impl Worktree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changes::{Change, Key};
+    use crate::changes::{Key, filter::Filter};
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
@@ -298,12 +347,20 @@ mod tests {
                         kind: Kind::Changes,
                     },
                     status: "D".to_owned(),
+                    from: None,
+                    lines: None,
                     comparison: None,
                 })
                 .collect(),
             ..Default::default()
         };
-        let rows = Rows::build(&report, true, &HashSet::new(), &BTreeSet::new());
+        let rows = Rows::build(
+            &report,
+            true,
+            &HashSet::new(),
+            &BTreeSet::new(),
+            &Filter::default().words(),
+        );
         let files: Vec<_> = rows
             .lines
             .iter()
@@ -317,7 +374,13 @@ mod tests {
             Kind::Changes,
             report.items[2].key.path.parent().unwrap().into(),
         );
-        let rows = Rows::build(&report, true, &HashSet::new(), &BTreeSet::from([folded]));
+        let rows = Rows::build(
+            &report,
+            true,
+            &HashSet::new(),
+            &BTreeSet::from([folded]),
+            &Filter::default().words(),
+        );
         assert!(rows.lines[rows.selected(2).unwrap()].folded);
         assert!(!rows.lines[rows.selected(4).unwrap()].folded);
     }

@@ -3,13 +3,16 @@
 pub mod agents;
 pub mod automations;
 pub mod before;
+pub mod blame;
 pub mod branch;
 mod changes;
 pub mod commands;
 pub mod commit;
 pub mod decisions;
+pub mod explorer;
 pub mod files;
 pub mod forge;
+pub mod history;
 pub mod incoming;
 mod input;
 pub mod links;
@@ -31,13 +34,16 @@ pub mod worktrees;
 pub use crate::jump::JumpAction;
 pub use agents::AgentAction;
 pub use before::BeforeAction;
+pub use blame::BlameAction;
 pub use branch::BranchAction;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use commit::CommitAction;
 pub use decisions::DecisionAction;
+pub use explorer::ExplorerAction;
 pub use files::FileAction;
 pub use forge::ForgeAction;
+pub use history::HistoryAction;
 pub use incoming::IncomingAction;
 pub use projects::ProjectAction;
 pub use quick::QuickAction;
@@ -58,8 +64,9 @@ pub use worktrees::WorktreeAction;
 pub mod command {
     pub use super::commands::general;
     pub use super::{
-        agents, automations, before, branch, commit, files, forge, projects, quick, resources,
-        review, search, selection, sessions, tabs, tools, transcript, view, worktrees,
+        agents, automations, before, blame, branch, commit, explorer, files, forge, history,
+        projects, quick, resources, review, search, selection, sessions, tabs, tools, transcript,
+        view, worktrees,
     };
 }
 
@@ -95,6 +102,7 @@ pub enum Action {
     Quick(QuickAction),
     Read(ReadAction),
     Files(FileAction),
+    Explorer(ExplorerAction),
     Changes(ChangeAction),
     Review(ReviewAction),
     Selection(SelectionAction),
@@ -102,6 +110,8 @@ pub enum Action {
     Commit(CommitAction),
     Branch(BranchAction),
     Search(SearchAction),
+    History(HistoryAction),
+    Blame(BlameAction),
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
@@ -139,6 +149,7 @@ impl Action {
             Action::Sessions(a) => a.keeps_terminal(),
             Action::Agents(a) => a.keeps_terminal(),
             Action::Files(a) => a.keeps_terminal(),
+            Action::Explorer(a) => a.keeps_terminal(),
             Action::Changes(a) => a.keeps_terminal(),
             Action::Review(a) => a.keeps_terminal(),
             Action::Staging(a) => a.keeps_terminal(),
@@ -217,6 +228,8 @@ pub struct App {
     pub links: links::Links,
     pub jump: crate::jump::History,
     pub forge: crate::forge::Forge,
+    pub explorer: explorer::Explorer,
+    pub pictures: crate::pictures::Pictures,
     pub board: crate::decisions::Board,
     pub resources: resources::Resources,
     /// The session that got the last selection.
@@ -299,6 +312,8 @@ impl App {
             links: Default::default(),
             jump: Default::default(),
             forge: Default::default(),
+            explorer: Default::default(),
+            pictures: Default::default(),
             board: Default::default(),
             resources: Default::default(),
             sent_to: None,
@@ -324,12 +339,7 @@ impl App {
             return Ok(true);
         }
         if !action.keeps_terminal() {
-            self.starting = None;
-            self.error = None;
-            self.pending = None;
-            if self.attached {
-                self.detach()
-            }
+            self.leave_terminal();
         }
         match action {
             Action::Projects(a) => a.run(self)?,
@@ -340,6 +350,7 @@ impl App {
             Action::Quick(a) => a.run(self)?,
             Action::Read(a) => a.run(self)?,
             Action::Files(a) => a.run(self)?,
+            Action::Explorer(a) => a.run(self)?,
             Action::Changes(a) => a.run(self),
             Action::Review(a) => a.run(self)?,
             Action::Selection(a) => a.run(self)?,
@@ -347,6 +358,8 @@ impl App {
             Action::Commit(a) => a.run(self)?,
             Action::Branch(a) => a.run(self)?,
             Action::Search(a) => a.run(self)?,
+            Action::History(a) => a.run(self)?,
+            Action::Blame(a) => a.run(self)?,
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
@@ -383,15 +396,18 @@ impl App {
     pub fn waits(&self) -> bool {
         self.overlay.has(|o| o.waits())
             || self.staging.busy()
+            || self.explorer.progress().is_some()
+            || self.pictures.waiting()
             || self.find_waits()
             || self.links.waiting()
             || crate::sync::reads(self)
             || self.is_waiting()
             || (self.trees.get(self.selected)).is_some_and(|w| w.search.running())
+            || self.reads_past()
     }
 
     pub fn tick(&mut self) -> bool {
-        let searched = self.poll_search();
+        let searched = self.poll_search() | self.poll_histories() | self.poll_blames();
         self.note_place();
         let asked = self.poll_incoming() | self.poll_links();
         self.poll_tools()
@@ -400,6 +416,8 @@ impl App {
             || self.poll_reopening()
             || self.poll_notes()
             || self.poll_staging()
+            || self.poll_explorer()
+            || self.poll_pictures()
             || self.poll_commits()
             || self.poll_branches()
             || self.poll_resources()

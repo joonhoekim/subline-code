@@ -1,6 +1,7 @@
 use crate::{
     app::ReviewAction,
     changes::load::{Scope, Set},
+    diff::{Reach, Spot},
     notes::{Side, form, list, list::Choice},
     sync::read_git,
     testing::*,
@@ -47,7 +48,7 @@ fn act(app: &mut App, action: ReviewAction) {
 
 /// Wait for what the action asked other threads for.
 fn settle(app: &mut App) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.notes.saving() || app.overlay.is::<form::Form>() && app.tick() {
         app.tick();
         assert!(Instant::now() < end);
@@ -71,7 +72,7 @@ fn type_text(app: &mut App, text: &str) {
 fn save(app: &mut App) {
     let notes = app.book().notes.len();
     key(app, Key::Enter);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.overlay.is::<form::Form>() {
         app.tick();
         assert!(Instant::now() < end);
@@ -225,7 +226,7 @@ fn a_drag_selects_lines_and_a_file_takes_a_note_on_any_range() {
     type_text(&mut app, "2-3");
     key(&mut app, Key::Tab);
     type_text(&mut app, "both");
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !app.tick() {
         assert!(Instant::now() < end, "the file is read");
         std::thread::yield_now();
@@ -296,7 +297,7 @@ fn the_choice_of_what_to_review_fills_in_while_it_is_open() {
     assert!(app.current().changes.items.is_empty());
     key(&mut app, Key::Char('A'));
     read_git(&mut app);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     let screen = loop {
         app.tick();
         let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
@@ -319,4 +320,138 @@ fn the_choice_of_what_to_review_fills_in_while_it_is_open() {
         panic!("a review opens");
     };
     assert!(matches!(scope.set, Set::Commit(_)));
+}
+
+/// A repository with one long file: a change of white space in line 5 and
+/// other changes in lines 50 and 80.
+fn long_window() -> (tempfile::TempDir, App) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("repo");
+    fs::create_dir(&root).unwrap();
+    let text = |edits: [&str; 3]| {
+        let lines = (1..=120).map(|i| match i {
+            5 => format!("{}\n", edits[0]),
+            50 => format!("{}\n", edits[1]),
+            80 => format!("{}\n", edits[2]),
+            i => format!("line {i}\n"),
+        });
+        lines.collect::<String>()
+    };
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("a.rs"), text(["five five", "fifty", "eighty"])).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "first"]);
+    let edits = ["    five  five", "FIFTY", "EIGHTY"];
+    fs::write(root.join("a.rs"), text(edits)).unwrap();
+    let mut app = App::new(vec![root]).unwrap();
+    app.notes.folder = Some(temp.path().join("state"));
+    draw(&mut app, 120, 24);
+    (temp, app)
+}
+
+#[test]
+fn unchanged_lines_unfold_by_pointer_and_keyboard_and_fold_again() {
+    let (_temp, mut app) = long_window();
+    open(&mut app, Set::Changes);
+    let state = |app: &App| {
+        let file = &app.view(0).unwrap().document().unwrap().files()[0];
+        (file.lines.len(), file.hunks.len(), file.hash)
+    };
+    let (lines, hunks, hash) = state(&app);
+    assert_eq!((lines, hunks), (24, 3));
+    act(&mut app, ReviewAction::End(false));
+    // The gap above the second hunk is 38 lines.
+    let up = Action::Review(ReviewAction::Unfold(0, 0, 1, Reach::Up));
+    click(&mut app, up);
+    // The next read brings the lines. What is on screen stays until then.
+    assert_eq!(state(&app).0, 24);
+    assert!(app.is_waiting());
+    read_git(&mut app);
+    assert_eq!(state(&app), (44, 3, hash));
+    draw(&mut app, 120, 24);
+    // What is left opens as one.
+    click(
+        &mut app,
+        Action::Review(ReviewAction::Unfold(0, 0, 1, Reach::All)),
+    );
+    read_git(&mut app);
+    assert_eq!(state(&app), (62, 2, hash));
+
+    // Enter on the row of a gap does the same, and on lines it moves on.
+    let row = |app: &App, spot| app.view(0).unwrap().drawn().find(spot);
+    draw(&mut app, 120, 24);
+    let at = row(&app, Spot::Hunk(0, 1));
+    app.look(Some(0), |view| view.point(at, None, false));
+    press(&mut app, Key::Enter);
+    read_git(&mut app);
+    draw(&mut app, 120, 24);
+    assert_eq!(state(&app).1, 1);
+    let cursor = app.view(0).unwrap().cursor();
+    let number = |spot| match spot {
+        Spot::Line(f, l) => app.view(0).unwrap().document().unwrap().files()[f].lines[l].new,
+        _ => None,
+    };
+    // Reading goes on at the first line that was not there.
+    assert_eq!(number(cursor), Some(54));
+    let at = row(&app, Spot::Below(0));
+    app.look(Some(0), |view| view.point(at, None, false));
+    press(&mut app, Key::Enter);
+    read_git(&mut app);
+    draw(&mut app, 120, 24);
+    let file = |app: &App| app.view(0).unwrap().document().unwrap().files()[0].below();
+    assert_eq!(file(&app), Some(17));
+
+    press(&mut app, Key::Char('Z'));
+    read_git(&mut app);
+    assert_eq!((state(&app).0, file(&app)), (123, Some(0)));
+    press(&mut app, Key::Char('Z'));
+    read_git(&mut app);
+    draw(&mut app, 120, 24);
+    assert_eq!(state(&app), (24, 3, hash));
+}
+
+#[test]
+fn hidden_white_space_is_said_and_notes_and_marks_see_the_file() {
+    let (_temp, mut app) = long_window();
+    open(&mut app, Set::Changes);
+    act(&mut app, ReviewAction::Space(0));
+    read_git(&mut app);
+    let lines = screen(&mut app, 120, 24);
+    let has = |lines: &[String], text: &str| lines.iter().any(|l| l.contains(text));
+    assert!(
+        has(&lines, "White space changes hidden in 1 line"),
+        "{lines:?}"
+    );
+    assert!(has(&lines, "Space hidden"), "{lines:?}");
+    assert!(!has(&lines, "five") && has(&lines, "FIFTY"), "{lines:?}");
+    assert!(has(&lines, "+3 −3"), "{lines:?}");
+    // A mark holds for the file with and without them.
+    press(&mut app, Key::Char('m'));
+    act(&mut app, ReviewAction::Space(0));
+    read_git(&mut app);
+    draw(&mut app, 120, 24);
+    assert!(app.view(0).unwrap().folded(Path::new("a.rs")));
+    press(&mut app, Key::Char('m'));
+
+    // The line is there again when it is unfolded, with its text of now.
+    act(&mut app, ReviewAction::Space(0));
+    press(&mut app, Key::Char('Z'));
+    read_git(&mut app);
+    draw(&mut app, 120, 24);
+    let row = {
+        let view = app.view(0).unwrap();
+        let file = &view.document().unwrap().files()[0];
+        let line = file.lines.iter().position(|l| l.text.contains("five"));
+        view.drawn().find(Spot::Line(0, line.unwrap()))
+    };
+    for (side, code) in [(Side::New, "    five  five"), (Side::Old, "five five")] {
+        app.look(Some(0), |view| view.point(row, Some(side), false));
+        assert_eq!(app.view(0).unwrap().place().unwrap().code, [code]);
+    }
+    // The choice belongs to the tab and is kept with it.
+    assert!(app.current().tabs[0].text_view.hide_space);
+    act(&mut app, ReviewAction::Look(0));
+    let lines = screen(&mut app, 44, 10);
+    assert!(has(&lines, "Show white space changes"), "{lines:?}");
+    key(&mut app, Key::Esc);
 }

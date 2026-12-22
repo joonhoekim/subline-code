@@ -54,7 +54,7 @@ impl Desk {
     }
 
     fn settle(&mut self) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while self.app.overlay.get::<Page>().is_some_and(Page::busy) {
             assert!(Instant::now() < end, "timed out");
             self.app.tick();

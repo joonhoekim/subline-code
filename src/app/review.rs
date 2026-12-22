@@ -9,7 +9,8 @@ use crate::{
         patch::File as Changes,
         view::Node,
     },
-    diff::{Go, Row, SPLIT_WIDTH, Spot, View, outline, scope},
+    diff::{Go, Reach, Row, SPLIT_WIDTH, Spot, View, outline, scope},
+    files::Preview,
     notes::{Note, Side, form, list, store::Op},
 };
 use std::path::Path;
@@ -43,6 +44,14 @@ pub enum ReviewAction {
     Wrap(usize),
     Split(usize),
     Pan(usize, i32),
+    /// Show or hide changes that are only white space.
+    Space(usize),
+    /// Unchanged lines above a hunk of a file, or below its last one.
+    Unfold(usize, usize, usize, Reach),
+    /// The whole file at the cursor, or only its changes.
+    Whole(usize),
+    /// How the diff is shown, as a list.
+    Look(usize),
     Outline(usize),
     Copy(usize),
     /// All actions of a diff, for the pointer.
@@ -310,6 +319,23 @@ command!(
     |app| diff(app).map(|i| Action::Review(ReviewAction::Split(i))),
     |app| diff(app).is_some()
 );
+pub const SPACE: Command = Command {
+    name: "Hide white space changes",
+    key: "",
+    bindings: &[],
+    help: HelpRow::Shared,
+    action: |app| diff(app).map(|i| Action::Review(ReviewAction::Space(i))),
+    available: |app| diff(app).is_some(),
+};
+command!(
+    WHOLE,
+    "Show the whole file",
+    "Z",
+    char('Z'),
+    HelpRow::Group(|_| ("Z", "Show the whole file in a diff / only changes")),
+    |app| diff(app).map(|i| Action::Review(ReviewAction::Whole(i))),
+    |app| diff(app).is_some()
+);
 pub const WRAP: Command = Command {
     name: "Toggle word wrap",
     key: "Ctrl+Shift+G",
@@ -368,6 +394,10 @@ impl ReviewAction {
                 | Self::Viewed(..)
                 | Self::Wrap(_)
                 | Self::Split(_)
+                | Self::Space(_)
+                | Self::Unfold(..)
+                | Self::Whole(_)
+                | Self::Look(_)
                 | Self::Pan(..)
                 | Self::Outline(_)
                 | Self::Menu(_)
@@ -418,6 +448,14 @@ impl ReviewAction {
                 match at {
                     Some(Spot::Note(_, id)) => app.edit_note(id),
                     Some(Spot::File(file)) => app.change_view(active, |v| v.fold(file, None)),
+                    Some(Spot::Hunk(file, hunk)) if app.has_gap(active, file, hunk) => {
+                        app.unfold(active, file, hunk, Reach::Up)
+                    }
+                    Some(Spot::Below(file)) => {
+                        let view = active.and_then(|i| app.view(i)).and_then(View::document);
+                        let hunks = view.and_then(|d| Some(d.files().get(file)?.hunks.len()));
+                        app.unfold(active, file, hunks.unwrap_or(0), Reach::Down);
+                    }
                     _ => app.look(active, |view| view.step(1, false)),
                 }
             }
@@ -464,6 +502,22 @@ impl ReviewAction {
                         "Side by side starts at {SPLIT_WIDTH} columns. Space gives the tab more room."
                     ));
                 }
+            }
+            Self::Space(tab) => {
+                let view = &mut app.current_mut().tabs[tab].text_view;
+                view.hide_space = !view.hide_space;
+                app.diffs.request();
+            }
+            Self::Unfold(tab, file, hunk, reach) => app.unfold(Some(tab), file, hunk, reach),
+            Self::Whole(tab) => {
+                let file = app.view(tab).and_then(View::file);
+                let file = file.ok_or("Move to a file first")?;
+                app.change_view(Some(tab), |view| view.toggle_whole(file));
+                app.diffs.request();
+            }
+            Self::Look(tab) => {
+                let dialog = app.look_dialog(tab);
+                app.overlay.open(dialog);
             }
             Self::Pan(tab, delta) => {
                 let last = app.view(tab).map_or(0, View::max_left);
@@ -549,6 +603,41 @@ impl App {
         }
     }
 
+    fn has_gap(&self, tab: Option<usize>, file: usize, hunk: usize) -> bool {
+        let document = tab.and_then(|i| self.view(i)).and_then(View::document);
+        let file = document.and_then(|d| d.files().get(file));
+        file.is_some_and(|f| f.hunks.len() > hunk && f.above(hunk) > 0)
+    }
+
+    fn unfold(&mut self, tab: Option<usize>, file: usize, hunk: usize, reach: Reach) {
+        self.change_view(tab, |view| view.unfold(file, hunk, reach));
+        self.diffs.request();
+    }
+
+    /// The ways to show a diff, with what each choice would do.
+    fn look_dialog(&self, tab: usize) -> outline::Files {
+        let text = self.current().tabs[tab].text_view;
+        let view = self.view(tab);
+        let whole = view.is_some_and(|v| v.file().is_some_and(|f| v.is_whole(f)));
+        let pick = |on: bool, yes: &str, no: &str| if on { yes } else { no }.to_owned();
+        let rows = vec![
+            pick(text.split, "Unified", SPLIT.name),
+            pick(text.wrap, "Do not wrap", "Wrap lines"),
+            pick(text.hide_space, "Show white space changes", SPACE.name),
+            pick(whole, "Show only the changes of this file", WHOLE.name),
+        ];
+        outline::Files::choose("Diff view", rows, move |app, row| {
+            let action = [
+                ReviewAction::Split,
+                ReviewAction::Wrap,
+                ReviewAction::Space,
+                ReviewAction::Whole,
+            ][row](tab);
+            action.run(app)?;
+            Ok(true)
+        })
+    }
+
     /// Bring a tab of a pane to the front without losing the keyboard.
     fn activate(&mut self, tab: usize) -> Result<(), String> {
         if self.current().active == Some(tab) || tab >= self.current().tabs.len() {
@@ -624,10 +713,19 @@ impl App {
         let form = match page {
             Some(Page::File(path)) => {
                 self.remember();
-                let line = self.current().tabs[tab].top + 1;
+                let top = self.current().tabs[tab].top;
+                let file = self.file_preview(tab);
+                if file.is_some_and(|f| f.picture().is_some()) {
+                    return Err("A picture has no lines to note".into());
+                }
+                let lines = file.map_or(top..=top, Preview::chosen_lines);
                 let path = path.strip_prefix(&root);
                 let path = path.map_err(|_| "Notes belong to files of the worktree")?;
-                form::Form::file(root.clone(), path.into(), line)
+                form::Form::file(
+                    root.clone(),
+                    path.into(),
+                    lines.start() + 1..=lines.end() + 1,
+                )
             }
             _ => {
                 let place = self.view(tab).and_then(View::place);
@@ -661,7 +759,9 @@ impl App {
             return Ok(());
         }
         let mut items = self.current().changes.items.iter();
-        if let Some(change) = items.find(|c| c.key.path == note.path) {
+        if let Some(change) =
+            items.find(|c| c.key.path == note.path || c.from.as_ref() == Some(&note.path))
+        {
             let page = Page::Diff(change.key.clone());
             let target = page.target().unwrap();
             self.remember();
@@ -702,7 +802,7 @@ impl App {
     /// What the menu of a diff offers, at a row or for the whole tab.
     pub fn diff_menu(&self, tab: usize, row: Option<usize>) -> Vec<(&'static str, Action)> {
         use ReviewAction::{
-            All, AllNotes, Copy, Delete, Edit, FoldAll, Note, Outline, Resolve, Split, Viewed, Wrap,
+            All, AllNotes, Copy, Delete, Edit, FoldAll, Look, Note, Outline, Resolve, Viewed,
         };
         let Some(view) = self.view(tab) else {
             return vec![];
@@ -710,6 +810,7 @@ impl App {
         let rows = view.drawn();
         let at = row.and_then(|row| rows.list.get(row));
         let mut items = vec![];
+        let mut code = false;
         let mut add = |name, action| items.push((name, Action::Review(action)));
         if let Some(Row::Spot(Spot::Note(_, id))) = at {
             let open = self.book().note(*id).is_some_and(|n| !n.resolved);
@@ -722,6 +823,7 @@ impl App {
         } else if at.is_none_or(|row| row.line(Side::New).is_some()) {
             add(NOTE.name, Note(tab));
             add("Copy lines", Copy(tab));
+            code = true;
             // The smallest window has no room for one more in the whole menu.
             if row.is_some() || self.layout.screen.height > 10 {
                 let send = Action::Selection(SelectionAction::Send(tab));
@@ -739,29 +841,33 @@ impl App {
             add(OUTLINE.name, Outline(tab));
             add("Fold or open all files", FoldAll(tab));
         }
-        let text = self.current().tabs[tab].text_view;
         // The smallest window has room for eight.
         if row.is_none() {
-            let split = if text.split { "Unified" } else { SPLIT.name };
-            add(split, Split(tab));
-            let wrap = if text.wrap {
-                "Do not wrap"
-            } else {
-                "Wrap lines"
-            };
-            add(wrap, Wrap(tab));
+            add("Diff view…", Look(tab));
+        }
+        if code {
+            let blame = Action::Blame(BlameAction::Tab(tab));
+            items.push((command::blame::SHOW.name, blame));
         }
         items
     }
 
     /// The cursor goes where a menu opens, unless that is inside a selection.
     pub fn point_for_menu(&mut self, at: ratatui::layout::Position) {
-        if let Some(Action::Review(ReviewAction::Point(tab, row, side))) = self.layout.hit(at) {
+        let action = self.layout.hit(at);
+        if let Some(row @ Action::History(HistoryAction::Row(_))) = action {
+            let _ = self.act(row);
+        }
+        if let Some(Action::Review(ReviewAction::Point(tab, row, side))) = action {
             self.look(Some(tab), |view| {
                 if !view.selects(row) {
                     view.point(row, Some(side), false);
                 }
             });
+        } else if self.layout.hit(at).is_none()
+            && let Some(tab) = self.file_at(at)
+        {
+            self.adjust_file(tab, |file| file.point_at(at));
         }
     }
 }

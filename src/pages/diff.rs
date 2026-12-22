@@ -2,7 +2,7 @@
 use super::{Page, Saved, saved::relative};
 use crate::{
     Action, App, Worktree,
-    app::ReviewAction,
+    app::{HistoryAction, ReviewAction},
     changes::{
         Key, Kind,
         load::{Scope, Set},
@@ -71,27 +71,61 @@ pub fn controls(f: &mut Frame, layout: &mut Layout, app: &App, index: usize, cru
             return;
         }
         end -= width;
-        layout.button(f, cut(crumb, end, width), name, on, Action::Review(action));
+        layout.button(f, cut(crumb, end, width), name, on, action);
     };
-    control("⋯", false, ReviewAction::Menu(index), 0);
+    control("⋯", false, Action::Review(ReviewAction::Menu(index)), 0);
     let view = app.view(index);
     let text = app.current().tabs[index].text_view;
     if view.is_some_and(View::single) {
-        control("All", false, ReviewAction::All(index), 16);
+        control("All", false, Action::Review(ReviewAction::All(index)), 16);
     } else if view.is_some() {
-        control("Files", false, ReviewAction::Outline(index), 16);
+        control(
+            "Files",
+            false,
+            Action::Review(ReviewAction::Outline(index)),
+            16,
+        );
+    }
+    if let Page::Review(scope) = &app.current().tabs[index].page
+        && let Set::Commit(_) = scope.set
+    {
+        let action = Action::History(HistoryAction::Commit(index));
+        control("Message", false, action, 16);
+    }
+    if text.hide_space {
+        control(
+            "Space hidden",
+            true,
+            Action::Review(ReviewAction::Space(index)),
+            4,
+        );
     }
     let open = app.book().open().count();
     if open > 0 {
-        control(&format!("Notes {open}"), false, ReviewAction::AllNotes, 20);
+        control(
+            &format!("Notes {open}"),
+            false,
+            Action::Review(ReviewAction::AllNotes),
+            20,
+        );
     }
-    control("Wrap", text.wrap, ReviewAction::Wrap(index), 20);
+    control(
+        "Wrap",
+        text.wrap,
+        Action::Review(ReviewAction::Wrap(index)),
+        20,
+    );
     if crumb.width >= SPLIT_WIDTH {
-        control("Split", text.split, ReviewAction::Split(index), 20);
+        control(
+            "Split",
+            text.split,
+            Action::Review(ReviewAction::Split(index)),
+            20,
+        );
     }
     if view.is_some_and(|v| v.max_left() > 0) {
-        control("›", false, ReviewAction::Pan(index, 8), 24);
-        control("‹", false, ReviewAction::Pan(index, -8), 24);
+        control("›", false, Action::Review(ReviewAction::Pan(index, 8)), 24);
+        control("‹", false, Action::Review(ReviewAction::Pan(index, -8)), 24);
     }
     cut(crumb, 0, end)
 }

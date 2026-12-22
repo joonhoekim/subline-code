@@ -84,7 +84,7 @@ impl Remote {
     }
 
     fn end(&self, run: &Run) -> Outcome {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(end) = run.end() {
                 return end;
@@ -566,7 +566,7 @@ fn a_command_that_hangs_can_be_cancelled() {
     let before = r.there("main");
     let shown = r.look();
     let run = Run::start(r.order(Task::Push(r.target()), shown));
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !ready.exists() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));

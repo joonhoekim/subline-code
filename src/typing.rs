@@ -5,10 +5,12 @@
 //! Every sender keeps the same rules. The process behind the session is the one
 //! that was meant, at each step. A session that asks a question gets nothing.
 //! Before Enter the text has to show on the screen with nothing in front of it,
-//! no draft of the user may be there, and the program must still be an agent. Only
+//! no draft of the user may be there, and the program must still be an agent, with no
+//! shell at its prompt in front. Only
 //! a quick command the user chose for a shell runs there. A prompt stands in front
 //! of what is typed into a shell, so any output after the text counts as showing it.
 mod choose;
+mod front;
 mod screen;
 mod target;
 
@@ -125,6 +127,10 @@ fn ready(s: &SessionInfo, who: Who<'_>) -> std::result::Result<(), Why> {
     let now = observe::now_ms();
     if !s.permissions.is_empty() {
         return Err(Why::Waiting);
+    }
+    // The name of its program says nothing of what a wrapper does afterwards.
+    if s.pid.is_some_and(front::shell_reads) {
+        return Err(Why::NotInFront);
     }
     match who {
         Who::User => {

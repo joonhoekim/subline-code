@@ -3,7 +3,7 @@
 use crate::Failure;
 use std::{
     io::{self, Read, Write},
-    os::unix::{ffi::OsStrExt, process::CommandExt},
+    os::unix::ffi::OsStrExt,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -122,12 +122,12 @@ fn run(url: &str, mut config: Config, time: Duration, limit: u64) -> Result<Vec<
     #[cfg(target_os = "linux")]
     // SAFETY: prctl is async-signal-safe. A request ends with the program.
     unsafe {
-        command.pre_exec(
-            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
                 -1 => Err(io::Error::last_os_error()),
                 _ => Ok(()),
-            },
-        );
+            }
+        });
     }
     let other = |e: io::Error| Failure::Network(e.to_string());
     let mut child = command.spawn().map_err(|e| match e.kind() {
