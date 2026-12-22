@@ -25,7 +25,7 @@ pub(super) fn boot() -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-pub(super) fn process(pid: u32) -> Option<Process> {
+fn info(pid: u32) -> Option<libc::proc_bsdinfo> {
     let pid = i32::try_from(pid).ok()?;
     let size = mem::size_of::<libc::proc_bsdinfo>() as i32;
     // Safety: proc_pidinfo fills a zeroed plain-data structure of the supplied size.
@@ -37,11 +37,29 @@ pub(super) fn process(pid: u32) -> Option<Process> {
         }
         info
     };
-    (info.pbi_status != libc::SZOMB).then_some(Process {
+    (info.pbi_status != libc::SZOMB).then_some(info)
+}
+
+pub(super) fn process(pid: u32) -> Option<Process> {
+    let info = info(pid)?;
+    Some(Process {
         pid: info.pbi_pid,
         parent: info.pbi_ppid,
         start: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
     })
+}
+
+pub(super) fn front(pid: u32) -> Option<u32> {
+    Some(info(pid)?.e_tpgid).filter(|group| *group != 0)
+}
+
+/// `ps` puts spaces between them, so one with a space counts as several.
+pub(super) fn arguments(pid: u32) -> Option<Vec<String>> {
+    let mut ps = Command::new("/bin/ps");
+    let output = ps.args(["-ww", "-o", "args=", "-p", &pid.to_string()]);
+    let line = output.output().ok()?.stdout;
+    let line = String::from_utf8_lossy(&line);
+    Some(line.split_whitespace().map(str::to_owned).collect())
 }
 
 pub(super) fn name(pid: u32) -> Option<String> {

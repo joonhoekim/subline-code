@@ -22,6 +22,21 @@ pub(super) fn process(pid: u32) -> Option<Process> {
     Some(Process { pid, parent, start })
 }
 
+pub(super) fn front(pid: u32) -> Option<u32> {
+    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let end = stat.iter().rposition(|&b| b == b')')?;
+    let fields = std::str::from_utf8(&stat[end + 1..]).ok()?;
+    // Field 8. It is -1 without a terminal.
+    fields.split_ascii_whitespace().nth(5)?.parse().ok()
+}
+
+pub(super) fn arguments(pid: u32) -> Option<Vec<String>> {
+    let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let line = line.strip_suffix(b"\0").unwrap_or(&line);
+    let text = |arg: &[u8]| String::from_utf8_lossy(arg).into_owned();
+    Some(line.split(|&b| b == 0).map(text).collect())
+}
+
 pub(super) fn name(pid: u32) -> Option<String> {
     let name = fs::read(format!("/proc/{pid}/comm")).ok()?;
     Some(String::from_utf8_lossy(&name).trim_end().to_owned())
