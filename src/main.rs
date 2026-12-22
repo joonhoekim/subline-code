@@ -23,6 +23,7 @@ mod panes;
 mod picker;
 mod pointer;
 mod ports;
+mod project_settings;
 mod projects;
 mod registry;
 mod saved;

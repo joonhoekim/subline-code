@@ -1,0 +1,60 @@
+# Projects and their worktrees
+
+How a project prepares its worktrees and what the repository may propose.
+
+## Project settings
+
+Settings belong to the main checkout and apply to all its worktrees. There are two files.
+
+- **Private.** `$XDG_CONFIG_HOME/slc/projects/NAME-HASH/settings.toml`, or below `~/.config/slc`. Only you can read it. The page and `slc project settings set` write here.
+- **Shared.** `.slc.toml` in the main checkout, which a team can commit. `--shared` writes here. The file in a linked worktree is not read, so a branch under review cannot change the settings.
+
+A private value wins over a shared one, key by key. For `env` this holds for each variable.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `base` | Commit, branch or tag where a new branch starts | HEAD of the source checkout |
+| `worktrees` | Folder for a new worktree, relative to the main checkout, with `{project}` and `{branch}` | `../{project}-{branch}` |
+| `copy` | Ignored files to copy into a new worktree, as `.gitignore` patterns | none |
+| `copy_limit_mb` | Ask before copying more than this | 1024 |
+| `setup` | Shell commands to run in a new worktree | none |
+| `wait_for_setup` | Start an agent only after the setup command succeeded | true |
+| `archive` | Shell commands to run before a worktree is removed | none |
+| `env` | Variables for the sessions slc starts in this project | none |
+
+```toml
+base = "main"
+worktrees = "../trees/{branch}"
+copy = [".env", "config/*.local"]
+setup = """
+npm ci
+npm run build
+"""
+
+[env]
+PORT = "3000"
+```
+
+```sh
+slc project settings                      # every key with value, source and meaning
+slc project settings list --json
+slc project settings get copy
+slc project settings set copy .env 'config/*.local'
+slc project settings set env.PORT 3000
+slc project settings set base main --shared
+slc project settings unset base
+```
+
+A value that cannot be used is reported with file, line and key, and the rest of the file still applies. Unknown keys are listed and kept. Editing through slc leaves comments and order alone.
+
+A shared folder may start with one `../`, next to the main checkout. A private one can be anywhere.
+
+## Approving what a repository proposes
+
+A `setup` or `archive` command and the variables in `.slc.toml` do nothing until you approve their exact text. Variables need it because some of them make other programs run. The approval is kept in the state directory for this project. A changed text asks again.
+
+- In the workbench the text is shown in full. The key is `a`, never Enter, and it works only after the last line was on the screen.
+- In a terminal, `slc project settings approve setup` shows the text and waits for `yes`.
+- Without a terminal, `--text` must repeat the text exactly. An agent should ask the user first. No flag approves whatever is there.
+
+Your own file needs no approval.

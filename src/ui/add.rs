@@ -47,11 +47,16 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
     );
     row(f, toggle, 0, Line::from(keycap("F2")).right_aligned());
     let path = if request.branch.is_empty() {
-        "Auto · next to project".into()
+        "Suggested from the branch".into()
     } else {
-        clean(&request.target().to_string_lossy())
+        form.settings
+            .as_ref()
+            .map_or_else(String::new, |s| clean(&request.target(s).to_string_lossy()))
     };
-    let base = format!("HEAD · {}", clean(&request.source.branch));
+    let base = match form.settings.as_ref().and_then(|s| s.base()) {
+        Some(base) => clean(base),
+        None => format!("HEAD · {}", clean(&request.source.branch)),
+    };
     for (i, (field, title, value, hint)) in [
         (
             Field::Branch,
@@ -100,7 +105,7 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         inner.x,
         inner.y + 5 * gap,
         inner.width,
-        if h == 17 { 3 } else { 2 },
+        if gap == 2 { 3 } else { 2 },
     );
     let hint: Line = if let Some(err) = &form.error {
         err.clone().fg(palette.red).into()
@@ -108,6 +113,8 @@ pub(crate) fn draw(f: &mut Frame, layout: &mut Layout, form: &Form) {
         layout
             .indicators
             .progress(message, "Creating worktree…", palette.blue)
+    } else if let Some(problem) = form.settings.as_ref().and_then(|s| s.problems.first()) {
+        clean(&problem.short()).fg(palette.gold).into()
     } else if request.existing && request.path.is_empty() {
         "Already checked out? Open its worktree."
             .to_owned()

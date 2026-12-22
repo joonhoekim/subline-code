@@ -2,6 +2,7 @@
 use crate::{
     Action, App, create,
     overlay::{Flow, Overlay},
+    project_settings::{Settings, Stores},
     projects::Tree,
     sessions::clean,
     ui::{self, Layout},
@@ -22,6 +23,7 @@ pub enum Field {
 
 #[derive(Clone)]
 pub struct Request {
+    pub stores: Stores,
     pub source: Tree,
     pub branch: TextField,
     pub base: TextField,
@@ -30,8 +32,9 @@ pub struct Request {
 }
 
 impl Request {
-    pub fn new(source: Tree) -> Self {
+    pub fn new(source: Tree, stores: Stores) -> Self {
         Self {
+            stores,
             source,
             branch: Default::default(),
             base: Default::default(),
@@ -40,29 +43,21 @@ impl Request {
         }
     }
 
-    pub fn target(&self) -> PathBuf {
+    pub fn target(&self, settings: &Settings) -> PathBuf {
         if !self.path.is_empty() {
             return self.source.root.join(&*self.path);
         }
-        let mut name = self
-            .source
-            .project
-            .file_name()
-            .unwrap_or_default()
-            .to_owned();
-        name.push("-");
-        name.push(self.branch.replace('/', "-"));
-        self.source.project.with_file_name(name)
+        settings.folder(&self.branch)
     }
     pub fn run(self) -> Result<PathBuf, String> {
-        let base = if self.existing {
-            None
-        } else if self.base.is_empty() {
-            Some("HEAD")
-        } else {
-            Some(&*self.base)
+        let settings = self.stores.load(&self.source.project);
+        let base = match (self.existing, &*self.base) {
+            (true, _) => None,
+            (_, "") => Some(settings.base().unwrap_or("HEAD")),
+            (_, base) => Some(base),
         };
-        create::create(&self.source.root, &self.branch, base, &self.target())
+        let target = self.target(&settings);
+        create::create(&self.source.root, &self.branch, base, &target)
     }
 }
 
@@ -70,15 +65,25 @@ pub struct Form {
     pub request: Request,
     pub field: Field,
     pub error: Option<String>,
+    /// Defaults for the hints. They are read once the form is open.
+    pub settings: Option<Settings>,
+    load: Option<mpsc::Receiver<Settings>>,
     job: Option<mpsc::Receiver<Result<PathBuf, String>>>,
 }
 
 impl Form {
-    pub fn new(tree: Tree) -> Self {
+    pub fn new(tree: Tree, stores: Stores) -> Self {
+        let (tx, load) = mpsc::channel();
+        let (project, from) = (tree.project.clone(), stores.clone());
+        thread::spawn(move || {
+            let _ = tx.send(from.load(&project));
+        });
         Self {
-            request: Request::new(tree),
+            request: Request::new(tree, stores),
             field: Field::Branch,
             error: None,
+            settings: None,
+            load: Some(load),
             job: None,
         }
     }
@@ -223,6 +228,11 @@ impl Overlay for Form {
     }
 
     fn poll(&mut self, _: &mut App) -> Option<Flow> {
+        if let Some(Ok(settings)) = self.load.as_ref().map(mpsc::Receiver::try_recv) {
+            self.load = None;
+            self.settings = Some(settings);
+            return Some(Flow::Stay);
+        }
         match self.finished()? {
             Ok(path) => Some(reveal(path)),
             Err(error) => {

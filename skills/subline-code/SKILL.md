@@ -33,3 +33,11 @@ and reuse it only to retry identical input after an uncertain response.
    `finish 'SUMMARY' --evidence 'FILES AND CHECKS' --request final` for review.
    Optionally add `--preview URL` for an HTTP(S) link without secrets, or
    `--tab` to hand off the original live tab from `browser open URL`.
+
+## Worktrees
+
+- `slc worktree add BRANCH --repo FOLDER` prepares a checkout by the project's
+  settings and prints its path.
+- When a command says that the user has not approved a text from `.slc.toml`,
+  show it to the user and let them decide. Never pass `--text` to
+  `slc project settings approve` on your own.

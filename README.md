@@ -81,8 +81,8 @@ Click a project heading to fold or expand it. Click **+** on that heading to cre
 ![New worktree with a branch name, starting revision and suggested folder](docs/images/add-worktree.png)
 
 1. Enter a new local branch name. Choose **Existing branch** or press F2 to use an existing local branch.
-2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
-3. Leave **Folder** blank to use the suggested sibling directory. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
+2. Tab through the fields or click one to edit it. **From** accepts a commit, branch or tag. Its default is the project's base branch setting, or HEAD in the active checkout of this project, or the first checkout of another project. Uncommitted changes stay in the source checkout.
+3. Leave **Folder** blank to use the suggested directory from the project's settings, a sibling by default. Branch slashes become hyphens in the suggested name. An explicit path can be absolute or relative to the source checkout. Choose a path that does not exist.
 4. Press Enter to create and select the worktree. In existing branch mode, a blank folder opens an already listed checkout of that branch. Esc cancels before submission. Git errors leave the form editable.
 
 From the repository root, the following commands run without an interactive terminal. Each creation prints the new path. Use `r` in an open workbench to pick up changes made outside it.
@@ -297,6 +297,10 @@ gold=215
 
 `SLC_THEME` overrides the preset. Individual colours accept `#RRGGBB`, a palette index from 0 to 255 or `reset`. The keys are `base`, `side`, `rule`, `text`, `muted`, `mint`, `gold`, `blue`, `red` and `selected`. Changes take effect on the next launch. Colours explicitly set by a terminal application are preserved. If it sets a dark prompt background against a light theme, the default text can use the lighter colour for contrast.
 
+### Project settings
+
+Press `P` or right-click a project and choose **Project settings…** to set where new worktrees go, what they start from and how they are prepared. The page writes a private file for this project. A repository can propose shared values in `.slc.toml`. See [project settings](docs/projects.md).
+
 ## Controls
 
 | Keys | Action |
@@ -305,6 +309,7 @@ gold=215
 | ← → or h l | Switch worktrees |
 | p / - | Add a project / request removal from the shared list |
 | w or + | Add a worktree |
+| P | Open the settings of the current project |
 | Tab | Switch sidebar |
 | 1 / 2 / 3 or f / a / g | Focus Files / Agents / Changes |
 | o | Expand or fold teams in Workspace |

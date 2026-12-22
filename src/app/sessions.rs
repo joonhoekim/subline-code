@@ -115,10 +115,17 @@ impl SessionAction {
                 return Self::New.run(app);
             }
             Self::New => {
-                let root = app.current().tree.root.clone();
+                let tree = app.current().tree.clone();
+                let stores = app.stores.clone();
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(sessions::new_shell(&root));
+                    let settings = stores.load(&tree.project);
+                    let start = sessions::Start {
+                        vars: &settings.environment(),
+                        ..Default::default()
+                    };
+                    let result = sessions::start(&tree.root, start);
+                    let _ = tx.send(result.map_err(|e| e.to_string()));
                 });
                 app.starting = Some(rx);
             }
@@ -273,7 +280,7 @@ impl App {
                 self.starting = None;
                 match result {
                     Ok(Ok(id)) => self.pending = Some((id, Instant::now())),
-                    Ok(Err(e)) => self.error = Some(clean(&e.to_string())),
+                    Ok(Err(e)) => self.error = Some(clean(&e)),
                     Err(_) => self.error = Some("Shell launcher unavailable".into()),
                 }
                 return true;

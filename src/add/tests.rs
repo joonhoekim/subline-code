@@ -34,7 +34,7 @@ fn project_plus_adds_and_reveals_a_tree_without_losing_other_tabs() {
             .get::<crate::add::Form>()
             .unwrap()
             .request
-            .target(),
+            .target(&crate::project_settings::Stores::at(&root).load(&repo)),
         dest
     );
     click(&mut app, Action::Submit);

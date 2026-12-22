@@ -1,21 +1,26 @@
 //! Create a worktree with the same rules as the form in the window.
 use super::Command;
-use crate::{add, sessions::clean};
+use crate::{add, project_settings::Stores, sessions::clean};
 use anyhow::{Result, anyhow, ensure};
 use std::{ffi::OsString, path::Path};
 
 pub(super) const COMMAND: Command = Command {
     usage: "slc worktree add BRANCH [--repo FOLDER] [--base REF | --existing] [--path FOLDER]",
-    notes: "worktree add starts at HEAD by default. Relative paths resolve inside the
-source checkout. With no --path the target is a sibling of the main checkout
-named PROJECT-BRANCH with slashes replaced by hyphens. Success prints its path.",
+    notes: "worktree add starts at the project's base setting, or HEAD. Relative paths
+resolve inside the source checkout. With no --path the project's worktrees
+setting names the folder, by default PROJECT-BRANCH beside the main checkout.
+Success prints its path.",
     own_help: false,
     claims: |args| args[0] == "worktree",
     run,
 };
 
 fn run(args: &[OsString]) -> Result<()> {
-    let path = parse(&args[1..])?
+    let request = parse(&args[1..])?;
+    for problem in request.stores.load(&request.source.project).problems {
+        eprintln!("slc: {}", clean(&problem.to_string()));
+    }
+    let path = request
         .run()
         .map_err(|e| anyhow!(clean(&e.replace('\n', " "))))?;
     println!("{}", path.display());
@@ -63,6 +68,7 @@ fn parse(args: &[OsString]) -> Result<add::Request> {
     let (i, trees) = super::discover(repo)?;
     ensure!(trees[i].git, "A Git checkout is required");
     Ok(add::Request {
+        stores: Stores::user(),
         source: trees[i].clone(),
         branch: name.to_str().ok_or_else(fail)?.into(),
         base: base.unwrap_or_default().into(),

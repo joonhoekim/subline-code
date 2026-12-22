@@ -282,6 +282,12 @@ impl App {
                         Run(Action::Worktrees(WorktreeAction::Add(i))),
                     );
                 }
+                if tree.git {
+                    add(
+                        command::projects::SETTINGS.name,
+                        Run(Action::Projects(ProjectAction::Settings(i))),
+                    );
+                }
                 add("Copy path", Copy(tree.project.clone()));
                 if self.shared && self.paths.contains(&tree.project) {
                     add(

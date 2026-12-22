@@ -61,7 +61,7 @@ impl WorktreeAction {
                 if !source.git {
                     return Err("Choose a Git project to add a worktree".into());
                 }
-                let form = add::Form::new(source.clone());
+                let form = add::Form::new(source.clone(), app.stores.clone());
                 app.overlay.open(form);
             }
             Self::Switch(i) => {
