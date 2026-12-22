@@ -268,9 +268,12 @@ fn merge(repo: &Value, node: &Value, change: &Change, jobs: &[Job]) -> Merge {
             }
         }
         if status == "BLOCKED" && change.unresolved > 0 {
+            let threads = match change.unresolved {
+                1 => "the open thread".into(),
+                n => format!("the {n} open threads"),
+            };
             needs.push(format!(
-                "Perhaps its {} open threads resolved, if the repository asks for that",
-                change.unresolved
+                "Perhaps {threads} resolved, if the repository asks for that"
             ));
         }
         if needs.is_empty() {

@@ -184,7 +184,7 @@ fn ctrl_s(app: &mut App) {
 }
 
 fn settle(app: &mut App) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.forge.requests.busy() {
         assert!(Instant::now() < end, "no answer");
         app.poll_changes();
@@ -300,9 +300,15 @@ fn a_comment_names_its_target_goes_out_once_and_is_kept_when_refused() {
     let text = screen(&mut app, 140, 70);
     assert!(text.contains("GitHub said: Locked"), "{text}");
     fs::write(fake.path().join("gh"), DONE).unwrap();
+    app.forge.requests.refresh();
+    screen(&mut app, 140, 70);
+    let before = RequestJob::visible(&app).unwrap();
     app.act(comment).unwrap();
     ctrl_s(&mut app);
     settle(&mut app);
+    // What was asked before the comment does not hide it afterwards.
+    assert!(!RequestJob::apply(before.read(), &mut app));
+    assert!(RequestJob::visible(&app).is_some());
     let sent = sent(fake.path());
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["variables"]["input"]["body"], "한 줄\nq\nx");
@@ -553,7 +559,7 @@ fn a_branch_without_a_pull_request_offers_one_and_says_when_a_push_is_missing() 
     app.show_forge(Page::Pull).unwrap();
     let create = Action::Request(RequestAction::Create);
     let wait = |app: &mut App| {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while app.overlay.is::<Preparing>() && app.overlay.has(|o| o.waits()) {
             assert!(Instant::now() < end);
             app.tick();

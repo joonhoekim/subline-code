@@ -102,6 +102,9 @@ pub struct Detail {
     pub checked: Option<u64>,
     pub problem: Option<Problem>,
     pub schedule: Schedule,
+    /// Changes that were sent. An answer asked for before the last one shows
+    /// what was there before it.
+    pub sent: u32,
     /// Parts the user opened or closed against their default.
     pub turned: HashSet<u64>,
     pub wrapped: Wrapped,
@@ -163,6 +166,8 @@ struct Sending {
     place: Place,
     project: PathBuf,
     act: Act,
+    /// What a number starts with.
+    sign: char,
     /// The text to forget once it arrived.
     draft: Option<u64>,
     answer: Receiver<Sent>,
@@ -258,7 +263,8 @@ impl Drop for Requests {
 impl App {
     /// Forget what no tab shows. Unsent texts stay.
     pub fn prune_requests(&mut self) {
-        if self.forge.requests.details.is_empty() && self.forge.requests.logs.is_empty() {
+        let requests = &self.forge.requests;
+        if requests.details.is_empty() && requests.logs.is_empty() && requests.diffs.is_empty() {
             return;
         }
         let mut open = HashSet::new();
@@ -294,6 +300,7 @@ impl App {
         }
         let (send, answer) = mpsc::channel();
         let request = act.clone();
+        let sign = client.repo.kind.sign();
         thread::spawn(move || send.send(client.act(&subject, &request)));
         requests.reports.remove(&place);
         let project = self.current().tree.project.clone();
@@ -301,6 +308,7 @@ impl App {
             place,
             project,
             act,
+            sign,
             draft,
             answer,
         });
@@ -322,13 +330,14 @@ impl App {
                 sending.place.clone(),
                 sending.project.clone(),
                 sending.act.clone(),
+                sending.sign,
                 sending.draft,
                 sent,
             ));
             false
         });
         let any = !done.is_empty();
-        for (place, project, act, draft, sent) in done {
+        for (place, project, act, sign, draft, sent) in done {
             let requests = &mut self.forge.requests;
             let report = match sent.message() {
                 None => {
@@ -338,7 +347,7 @@ impl App {
                     Report {
                         good: true,
                         text: match &sent {
-                            Sent::Done(Some(number)) => format!("{} #{number}", act.done()),
+                            Sent::Done(Some(number)) => format!("{} {sign}{number}", act.done()),
                             _ => act.done().into(),
                         },
                     }
@@ -352,6 +361,7 @@ impl App {
             if let Place::Request(address) = &place
                 && let Some(detail) = requests.details.get_mut(address)
             {
+                detail.sent += 1;
                 detail.schedule.restart();
             }
             let lists = requests.lists.values_mut();
@@ -390,7 +400,7 @@ pub fn pull_of(scope: &Scope) -> Option<&Address> {
 }
 
 enum What {
-    One(Address),
+    One(Address, u32),
     List {
         project: PathBuf,
         query: Query,
@@ -405,7 +415,7 @@ pub struct RequestJob(What, Programs);
 type Found = (Vec<(Address, Change)>, Vec<(String, Problem)>);
 
 pub enum RequestUpdate {
-    One(Address, Box<Result<Pull, Problem>>),
+    One(Address, u32, Box<Result<Pull, Problem>>),
     List(PathBuf, Query, bool, Found),
 }
 
@@ -422,7 +432,8 @@ impl Job for RequestJob {
                 let address = app.request_at(i)?;
                 let detail = state.details.get(&address);
                 let due = detail.is_none_or(|d| d.schedule.is_due(now));
-                return due.then(|| Self(What::One(address), state.programs.clone()));
+                let sent = detail.map_or(0, |d| d.sent);
+                return due.then(|| Self(What::One(address, sent), state.programs.clone()));
             }
             let project = &w.tree.project;
             let list = state.lists.get(project);
@@ -449,9 +460,9 @@ impl Job for RequestJob {
 
     fn read(self) -> RequestUpdate {
         match self.0 {
-            What::One(address) => {
+            What::One(address, sent) => {
                 let answer = address.client(&self.1).pull(address.number);
-                RequestUpdate::One(address, Box::new(answer))
+                RequestUpdate::One(address, sent, Box::new(answer))
             }
             What::List {
                 project,
@@ -526,8 +537,11 @@ impl Requests {
 
     pub fn apply(&mut self, reply: RequestUpdate, now: u64) -> bool {
         match reply {
-            RequestUpdate::One(address, answer) => {
+            RequestUpdate::One(address, sent, answer) => {
                 let detail = self.details.entry(address).or_default();
+                if detail.sent != sent {
+                    return false;
+                }
                 let changed = match *answer {
                     Ok(pull) => {
                         let changed =

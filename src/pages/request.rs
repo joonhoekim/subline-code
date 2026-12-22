@@ -197,6 +197,11 @@ impl Writer<'_> {
                 }
                 let (symbol, ink) = mark(step.outcome);
                 let took = time(step.started, step.ended);
+                let skipped = step.outcome == Outcome::Passed && step.word == "skipped";
+                let (symbol, ink, took) = match skipped {
+                    true => ("–", Ink::Muted, "  skipped".into()),
+                    false => (symbol, ink, took),
+                };
                 let ink = if ink == Ink::Good { Ink::Muted } else { ink };
                 self.text
                     .add(&format!("      {symbol} {}{took}", step.name), ink);

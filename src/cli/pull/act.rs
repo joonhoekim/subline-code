@@ -92,7 +92,8 @@ pub fn run(word: &str, root: &Path, mut options: Options, as_json: bool) -> Resu
     if as_json {
         println!("{}", json!({"done": plan.act.done(), "number": number}));
     } else {
-        println!("{}  #{number}", plan.act.done());
+        let sign = plan.client.repo.kind.sign();
+        println!("{}  {sign}{number}", plan.act.done());
     }
     Ok(())
 }
@@ -161,7 +162,7 @@ fn change(word: &str, root: &Path, mut options: Options) -> Result<Plan> {
     ensure!(options.0.len() <= 1, "expected one pull request");
     let (client, number) = target(root, options.0.first())?;
     let pull = client.pull(number)?;
-    let mut lines = vec![format!("#{number}  {}", pull.change.title)];
+    let mut lines = vec![pull.change.title.clone()];
     let known = |id: String| -> Result<String> {
         let found = pull.threads.iter().any(|t| t.id == id);
         ensure!(found, "There is no thread {id}. slc pr view lists them");
