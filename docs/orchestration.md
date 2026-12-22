@@ -157,7 +157,7 @@ When the record of Claude Code or Codex ends at a usage limit, the worker is sho
       slc continue on '#14'
 ```
 
-The inbox has it as `limit`, and one `limit` event tells the lead, who can wait or give the work to another agent. The command shown makes slc type one fixed line into that session after the reset, as described under [context and usage limits](../README.md#context-and-usage-limits). It is off unless somebody turns it on, and ends when the run reports or is stopped. An agent that has not gone on ten minutes after the reset counts as `error` or `idle`, and the reason says that the limit has reset. Without the hook or a time in the record, a limit looks like any other error.
+The inbox has it as `limit`, and one `limit` event tells the lead, who can wait or give the work to another agent. The command shown makes slc type one fixed line into that session after the reset, as described under [context and usage limits](agents.md#context-and-usage-limits). It is off unless somebody turns it on, and ends when the run reports or is stopped. An agent that has not gone on ten minutes after the reset counts as `error` or `idle`, and the reason says that the limit has reset. Without the hook or a time in the record, a limit looks like any other error.
 
 ## Reading a worker's conversation
 

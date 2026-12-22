@@ -447,10 +447,14 @@ const PARTS: &[(&str, &[&str])] = &[
 /// The rows of the help page below the names of its parts, which have no key.
 /// A command without a key has no row.
 pub fn help(app: &App) -> Vec<(String, &'static str)> {
+    rows(|command| (command.available)(app))
+}
+
+fn rows(available: impl Fn(&Command) -> bool) -> Vec<(String, &'static str)> {
     let mut parts: Vec<_> = PARTS.iter().map(|(name, _)| (*name, vec![])).collect();
     for command in ALL {
         let (id, row) = match command.help {
-            HelpRow::Offered if !(command.available)(app) => continue,
+            HelpRow::Offered if !available(command) => continue,
             HelpRow::Own | HelpRow::Offered => (
                 command.id,
                 command.shortcut().keys().zip(Some(command.name)),
@@ -472,6 +476,27 @@ pub fn help(app: &App) -> Vec<(String, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SLC_WRITE_KEYS=1 cargo test lists_every_key` brings the page up to date.
+    #[test]
+    fn the_guide_lists_every_key() {
+        let mut page = String::from(
+            "# Keys\n\nThese are the keys unless you [choose others](settings.md#keys). \
+             `?` shows the current ones. In a terminal press F6 first.\n",
+        );
+        for (key, text) in rows(|_| true) {
+            page += &match key.is_empty() {
+                true => format!("\n## {text}\n\n| Keys | Action |\n| --- | --- |\n"),
+                false => format!("| {} | {text} |\n", key.replace('|', "\\|")),
+            };
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/keys.md");
+        if std::env::var_os("SLC_WRITE_KEYS").is_some() {
+            std::fs::write(path, &page).unwrap();
+        }
+        let guide = std::fs::read_to_string(path).unwrap();
+        assert!(guide == page, "docs/keys.md is not what the commands say");
+    }
 
     #[test]
     fn a_binding_that_names_a_modifier_comes_first_and_no_key_has_two_meanings() {
