@@ -145,7 +145,13 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                 if selected {
                     paint(f, r, palette.selected)
                 }
-                let mark = if selected { "› " } else { "─ " };
+                let mark = if selected {
+                    "› "
+                } else if app.preferences.tree_guides {
+                    "─ "
+                } else {
+                    "  "
+                };
                 let color = if selected { palette.mint } else { palette.text };
                 row(
                     f,
@@ -163,7 +169,9 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, app: &App) {
                 draw_agent(f, layout, app, content, member, count);
             }
         }
-        row(f, cut(r, 0, offset), 0, guide.fg(palette.muted));
+        if app.preferences.tree_guides {
+            row(f, cut(r, 0, offset), 0, guide.fg(palette.muted));
+        }
     }
 }
 

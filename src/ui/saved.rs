@@ -110,11 +110,16 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
             );
         }
         let msg = if browser.message.is_empty() {
-            "c Copy · Esc Back"
+            Line::from(vec![
+                keycap("c"),
+                " Copy · ".fg(palette.muted),
+                keycap("Esc"),
+                " Back".fg(palette.muted),
+            ])
         } else {
-            &browser.message
+            Line::from(browser.message.as_str()).fg(palette.muted)
         };
-        row(f, cut(bottom, 14, area.width), 0, msg.fg(palette.muted));
+        row(f, cut(bottom, 14, area.width), 0, msg);
     } else {
         button(
             layout,
@@ -189,11 +194,17 @@ pub(super) fn draw(f: &mut Frame, layout: &mut Layout, a: Rect, browser: &Browse
             }
         }
         let msg = if !browser.message.is_empty() {
-            &browser.message
+            Line::from(browser.message.as_str())
         } else if browser.entries.len() == 500 {
-            "Latest 500 · Type to filter"
+            Line::from("Latest 500 · Type to filter")
         } else {
-            "Type to search · Enter opens · Esc closes"
+            Line::from(vec![
+                "Type to search · ".into(),
+                keycap("Enter"),
+                " opens · ".into(),
+                keycap("Esc"),
+                " closes".into(),
+            ])
         };
         row(f, bottom, 0, msg.fg(palette.muted));
     }

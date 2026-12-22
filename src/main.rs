@@ -22,6 +22,7 @@ mod projects;
 mod registry;
 mod saved;
 mod sessions;
+mod settings;
 mod sync;
 mod tasks;
 mod theme;
@@ -51,6 +52,9 @@ use workspace::{Page, Panel, Worktree};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
+    Usage,
+    Settings,
+    Preference(settings::Control),
     Project,
     Saved,
     Browse(saved::Choice),
@@ -93,6 +97,9 @@ enum Action {
 }
 
 struct App {
+    usage_open: bool,
+    preferences: settings::Preferences,
+    settings: Option<settings::Dialog>,
     usage: usage::Usage,
     edit: Option<editor::Request>,
     shared: bool,
@@ -125,6 +132,7 @@ struct App {
     preview_at: Instant,
     diff: Vec<String>,
     layout: ui::Layout,
+    feedback: ui::Feedback,
     drag: Option<pointer::Drag>,
     menu: Option<context_menu::Menu>,
     tools: Vec<tools::Tool>,
@@ -147,7 +155,10 @@ impl App {
             .max_by_key(|(_, p)| p.components().count())
             .map_or(0, |(i, _)| i);
         Ok(Self {
+            usage_open: false,
             usage: usage::Usage::default(),
+            preferences: Default::default(),
+            settings: None,
             edit: None,
             shared: false,
             project: None,
@@ -179,6 +190,7 @@ impl App {
             preview_at: Instant::now(),
             diff: vec![],
             layout: ui::Layout::default(),
+            feedback: Default::default(),
             drag: None,
             menu: None,
             running_tools: tools::Running::default(),
@@ -505,6 +517,7 @@ impl App {
     fn open_right(&mut self, row: Option<usize>) -> Result<(), String> {
         self.remember();
         self.focus_right = true;
+        let wrap = self.preferences.wrap_files;
         let w = self.current_mut();
         let page = match w.panel {
             Panel::Files => {
@@ -542,7 +555,7 @@ impl App {
                 Page::Diff(c.key.clone())
             }
         };
-        w.open(page);
+        w.open_with_wrap(page, wrap);
         self.load()
     }
 
@@ -639,6 +652,9 @@ impl App {
         if !matches!(
             action,
             Action::ToggleChanges(_)
+                | Action::Usage
+                | Action::Settings
+                | Action::Preference(_)
                 | Action::Saved
                 | Action::ChangeTree(_)
                 | Action::Toggle(_)
@@ -806,6 +822,9 @@ impl App {
                     return self.act(Action::Tab(if delta > 0 { 0 } else { w.tabs.len() - 1 }));
                 }
             }
+            Action::Settings => self.open_settings(),
+            Action::Usage => self.usage_open = !self.usage_open,
+            Action::Preference(_) => (), // Handled exclusively by the modal.
             Action::Theme => theme::toggle(),
             Action::Split(edge) => {
                 if let Some(index) = self.current().active {
@@ -932,19 +951,26 @@ impl App {
 
     // Check before dispatch so closing an overlay also repaints an idle terminal.
     fn redraw_for_input(&self, e: &Event) -> bool {
-        self.menu.is_some()
+        self.feedback.changes(&self.layout, e)
+            || self.menu.is_some()
             || !matches!(e, Event::Mouse(m) if m.kind == MouseEventKind::Moved)
                 && (!self.attached
                     || self.saved.is_some()
+                    || self.settings.is_some()
+                    || self.usage_open
                     || matches!(e, Event::Resize(..) | Event::Mouse(_)))
     }
 
     fn handle(&mut self, e: Event) -> Result<bool, String> {
+        self.feedback.handle(&self.layout, &e);
         if matches!(e, Event::Resize(..) | Event::Key(_)) {
             self.drag = None;
         }
         if matches!(e, Event::Resize(..)) {
             self.menu = None;
+            if self.settings.is_some() {
+                self.layout = ui::Layout::default();
+            }
             self.preview_at = Instant::now();
             return Ok(true);
         }
@@ -955,6 +981,33 @@ impl App {
         }
         if self.interrupted {
             self.saved = None;
+            self.usage_open = false;
+            self.cancel_settings();
+        }
+        if self.usage_open {
+            match e {
+                Event::Key(k) if matches!(k.code, Key::Esc | Key::Enter | Key::Char('U')) => {
+                    self.usage_open = false;
+                }
+                Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    let at = (m.column, m.row).into();
+                    if !self.layout.usage_area.contains(at)
+                        || self.layout.hit(at) == Some(Action::Usage)
+                    {
+                        self.usage_open = false;
+                    }
+                }
+                _ => {}
+            }
+            return Ok(true);
+        }
+        if self.settings.is_some() {
+            if self.layout.screen.width >= 44 && self.layout.screen.height >= 10
+                || matches!(&e, Event::Key(k) if k.code == Key::Esc)
+            {
+                self.settings_event(e);
+            }
+            return Ok(true);
         }
         if let Some(saved) = self.saved.as_mut() {
             if saved.event(e, &self.layout) {
@@ -983,13 +1036,24 @@ impl App {
                     Key::Char('q') | Key::Esc => Ok(false),
                     Key::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Ok(false),
                     Key::Char('p' | '+') | Key::Enter => self.act(Action::Project),
+                    Key::Char(',') => self.act(Action::Settings),
+                    Key::Char('U')
+                        if self.preferences.usage && self.usage != usage::Usage::default() =>
+                    {
+                        self.act(Action::Usage)
+                    }
                     _ => Ok(true),
                 },
                 Event::Mouse(m)
                     if m.kind == MouseEventKind::Down(MouseButton::Left)
-                        && self.layout.hit((m.column, m.row).into()) == Some(Action::Project) =>
+                        && let Some(
+                            action @ (Action::Project
+                            | Action::Settings
+                            | Action::Usage
+                            | Action::Quit),
+                        ) = self.layout.hit((m.column, m.row).into()) =>
                 {
-                    self.act(Action::Project)
+                    self.act(action)
                 }
                 _ => Ok(true),
             };
@@ -1036,7 +1100,7 @@ impl App {
             return Ok(true);
         }
         self.error = None;
-        if k.code != Key::Char('n') {
+        if !matches!(k.code, Key::Char('n' | ',')) {
             self.pending = None;
             self.starting = None;
         }
@@ -1065,6 +1129,7 @@ impl App {
             Key::Char('p') => Action::Project,
             Key::Char('-') => Action::RemoveProject(self.selected),
             Key::Char('t') => Action::Theme,
+            Key::Char(',') => Action::Settings,
             Key::Char('o') if self.focus_right && self.current().panel == Panel::Changes => {
                 Action::ChangeTree(!self.current().change_tree)
             }
@@ -1111,6 +1176,9 @@ impl App {
             Key::Char('v') => Action::Split(dock::Edge::Right),
             Key::Char('s') => Action::Split(dock::Edge::Bottom),
             Key::Char('u') => Action::Unsplit,
+            Key::Char('U') if self.preferences.usage && self.usage != usage::Usage::default() => {
+                Action::Usage
+            }
             Key::Char('w' | 'W') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 if k.kind == KeyEventKind::Repeat {
                     return Ok(true);
@@ -1227,12 +1295,14 @@ fn run(
             });
             dirty |= app.update(rows);
         }
-        if let Ok(snapshot) = usage.try_recv()
-            && snapshot != app.usage
-        {
+        if let Ok(snapshot) = usage.try_recv() {
+            dirty |= snapshot != app.usage || app.usage_open;
             app.usage = snapshot;
-            dirty = true;
+            if app.usage == usage::Usage::default() {
+                app.usage_open = false;
+            }
         }
+        dirty |= app.feedback.expire(Instant::now());
         dirty |= app.tick();
         if let Some(layout) = &mut store
             && layout.due()
@@ -1269,12 +1339,9 @@ fn run(
             previews.schedule(&mut app);
         }
         let wait = if app.attached { 25 } else { 160 };
-        if event::poll(Duration::from_millis(wait))? {
+        if event::poll(app.feedback.timeout(Duration::from_millis(wait)))? {
             let e = event::read()?;
             let motion = matches!(&e, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
-            if motion && !app.attached && app.menu.is_none() {
-                continue;
-            }
             dirty |= app.redraw_for_input(&e);
             match app.handle(e) {
                 Ok(false) => {
@@ -1287,7 +1354,7 @@ fn run(
                     app.error = Some(clean(&err));
                     dirty = true
                 }
-                _ => dirty |= !app.attached,
+                _ => dirty |= !app.attached && !motion,
             }
         }
     }
@@ -1333,7 +1400,13 @@ fn start() -> io::Result<()> {
     if let Some(i) = preferred {
         app.selected = i;
     }
-    app.error = theme::init().err().map(|e| clean(&e));
+    match settings::Preferences::load() {
+        Ok(value) => app.preferences = value,
+        Err(e) => app.error = Some(clean(&e)),
+    }
+    if let Err(e) = theme::init(app.preferences.theme.preset()) {
+        app.error = Some(clean(&e));
+    }
     let store = startup.layout.and_then(|key| {
         layout_store::Store::open(key, &mut app, preferred)
             .map_err(|e| {

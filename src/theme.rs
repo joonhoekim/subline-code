@@ -42,8 +42,52 @@ const TERMINAL: Theme = Theme {
     selected: Color::Black,
 };
 
+// Surface, sidebar, dividers, selection, text, muted text, then the four accents.
+const fn palette(rgb: [u32; 10]) -> Theme {
+    let [
+        base,
+        side,
+        rule,
+        selected,
+        text,
+        muted,
+        mint,
+        gold,
+        blue,
+        red,
+    ] = rgb;
+    Theme {
+        base: Color::from_u32(base),
+        side: Color::from_u32(side),
+        rule: Color::from_u32(rule),
+        selected: Color::from_u32(selected),
+        text: Color::from_u32(text),
+        muted: Color::from_u32(muted),
+        mint: Color::from_u32(mint),
+        gold: Color::from_u32(gold),
+        blue: Color::from_u32(blue),
+        red: Color::from_u32(red),
+    }
+}
+
+#[rustfmt::skip]
+const BUILTINS: &[(&str, Theme)] = &[
+    ("midnight", palette([0x0e152c, 0x141f3b, 0x293856, 0x193f58, 0xe1ebff, 0xa2b5d3,
+                          0x60e4ef, 0xffd791, 0xa1b4ff, 0xff92a2])),
+    ("glacier",  palette([0xf6fbff, 0xe8f1fa, 0xc9d9e9, 0xc4e4fa, 0x132a44, 0x425b72,
+                          0x005e90, 0x824700, 0x3c4595, 0xa22249])),
+    ("ember",    palette([0x201918, 0x2a211f, 0x47342d, 0x503129, 0xffecdb, 0xc5ac9c,
+                          0xffb380, 0xffd66e, 0x8edede, 0xff92a0])),
+    ("paper",    palette([0xfffbf0, 0xf6efdf, 0xe3d6bf, 0xf5d7b9, 0x362822, 0x655448,
+                          0x943711, 0x704700, 0x17597b, 0x9f2046])),
+    ("orchid",   palette([0x21192e, 0x2c223b, 0x443351, 0x4e305a, 0xf7ecff, 0xc6afda,
+                          0xf4afff, 0xffd289, 0x99ceff, 0xff96a8])),
+    ("sage",     palette([0xf7faf3, 0xe9f0e5, 0xd2deca, 0xc9e4ce, 0x1d3026, 0x4b6053,
+                          0x005d47, 0x794500, 0x315582, 0x9f3041])),
+];
+
 #[derive(Clone, Copy, Debug)]
-struct Palettes {
+pub(crate) struct Palettes {
     current: Theme,
     other: Option<Theme>,
     names: [&'static str; 2],
@@ -131,10 +175,43 @@ fn from_palette(base: Color, text: Color, names: [Color; 16]) -> Theme {
     }
 }
 
-pub fn init() -> Result<(), String> {
+pub fn snapshot() -> Palettes {
+    PALETTES.get()
+}
+
+pub fn restore(palettes: Palettes) {
+    PALETTES.set(palettes)
+}
+
+impl Palettes {
+    pub fn sample(self) -> Theme {
+        self.current
+    }
+}
+
+/// Resolve the swatches once when the chooser opens. Reading slt starts a process.
+pub fn previews(
+    presets: impl Iterator<Item = Option<&'static str>>,
+) -> Vec<Result<Palettes, String>> {
+    let config = crate::setting("theme.conf").map(Option::unwrap_or_default);
+    let mut slt = None;
+    presets
+        .map(|preset| {
+            parse(config.as_deref().map_err(Clone::clone)?, preset, || {
+                *slt.get_or_insert_with(slt_palette)
+            })
+        })
+        .collect()
+}
+
+pub fn init(preference: Option<&str>) -> Result<(), String> {
     let config = crate::setting("theme.conf")?.unwrap_or_default();
     let preset = env::var("SLC_THEME").ok();
-    PALETTES.set(parse(&config, preset.as_deref(), slt_palette)?);
+    PALETTES.set(parse(
+        &config,
+        preset.as_deref().or(preference),
+        slt_palette,
+    )?);
     Ok(())
 }
 
@@ -173,7 +250,17 @@ fn parse(
             other: None,
             names: ["terminal", "slt"],
         },
-        _ => return Err("Theme preset must be slt, terminal or default".into()),
+        key => {
+            let &(name, current) = BUILTINS
+                .iter()
+                .find(|(name, _)| *name == key)
+                .ok_or("Unknown theme preset. See Settings for available themes.")?;
+            Palettes {
+                current,
+                names: [name, "terminal"],
+                ..LEGACY
+            }
+        }
     };
     let current = &mut palettes.current;
     for (number, key, value) in overrides {
@@ -214,6 +301,35 @@ fn colour(value: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtins_keep_labels_readable_on_all_control_backgrounds() {
+        fn luminance(color: Color) -> f64 {
+            let Color::Rgb(r, g, b) = color else {
+                panic!("Expected an RGB preset")
+            };
+            let channel = |x| {
+                let x = f64::from(x) / 255.;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+        }
+        for &(name, p) in BUILTINS {
+            let resolved = parse("", Some(name), || unreachable!()).unwrap();
+            assert_eq!(resolved.current, p);
+            for bg in [p.base, p.side, p.rule, p.selected] {
+                for fg in [p.text, p.muted, p.mint, p.blue, p.red, p.gold] {
+                    let (a, b) = (luminance(fg), luminance(bg));
+                    let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(contrast >= 4.5, "{name} · {fg:?} on {bg:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn overrides_follow_preset_selection_and_survive_toggle() {

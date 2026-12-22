@@ -29,9 +29,9 @@ fn usage_fits_beside_buttons_and_keeps_the_period_in_compact_windows() {
         week: window(40),
     };
     for (width, expected) in [
-        (140, "Codex 5h 0% 7d 81%  Claude 5h 100% 7d 40%"),
-        (82, "Codex 7d 81%  Claude 5h 100%"),
-        (44, ""),
+        (140, &["CX 7d 81%", "CL 5h 100%"][..]),
+        (82, &["CX 7d 81%", "CL 5h 100%"]),
+        (44, &["Usage"]),
     ] {
         let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
         terminal
@@ -40,14 +40,18 @@ fn usage_fits_beside_buttons_and_keeps_the_period_in_compact_windows() {
         let footer: String = (0..width)
             .map(|x| terminal.backend().buffer()[(x, 23)].symbol())
             .collect();
-        if expected.is_empty() {
-            assert!(!footer.contains('%'));
-        } else {
-            assert!(footer.trim_end().ends_with(expected), "{footer}");
-            for x in width - expected.len() as u16 - 1..width {
-                assert_eq!(app.layout.hit((x, 23).into()), None);
+        for text in expected {
+            let start = footer.find(text).unwrap_or_else(|| panic!("{footer}"));
+            let start = footer[..start].chars().count() as u16;
+            for x in start..start + text.len() as u16 {
+                assert_eq!(app.layout.hit((x, 23).into()), Some(Action::Usage));
             }
         }
+        assert!(footer.ends_with(" Settings "));
+        assert_eq!(
+            app.layout.hit((width - 2, 23).into()),
+            Some(Action::Settings)
+        );
     }
 }
 fn key(app: &mut App, code: Key) {
@@ -1868,4 +1872,178 @@ fn compact_file_preview_has_pan_and_wrap_controls() {
     draw(&mut app, 44, 10);
     click(&mut app, Action::Pan(0, -8));
     assert_eq!(app.file_preview(0).unwrap().view().left, 0);
+}
+
+#[test]
+fn settings_are_reachable_and_modal_even_in_compact_and_empty_workspaces() {
+    use settings::{Control, Field};
+    let root = tempfile::tempdir().unwrap();
+    for paths in [vec![], vec![root.path().to_owned()]] {
+        let mut app = App::new(paths).unwrap();
+        for (width, height) in [(44, 10), (76, 15), (120, 24)] {
+            draw(&mut app, width, height);
+            click(&mut app, Action::Settings);
+            draw(&mut app, width, height);
+            for field in Field::ALL {
+                if field == Field::Theme {
+                    continue;
+                }
+                for index in 0..field.options().len() {
+                    let action = Action::Preference(Control::Choose(field, index));
+                    assert!(
+                        (0..height)
+                            .any(|y| (0..width)
+                                .any(|x| app.layout.hit((x, y).into()) == Some(action))),
+                        "missing {action:?} at {width}×{height}"
+                    );
+                }
+            }
+            for control in [Control::Defaults, Control::Cancel, Control::Apply] {
+                assert!(
+                    (0..height).any(|y| (0..width).any(
+                        |x| app.layout.hit((x, y).into()) == Some(Action::Preference(control))
+                    ))
+                );
+            }
+            key(&mut app, Key::Char('q'));
+            assert!(app.settings.is_some());
+            click(
+                &mut app,
+                Action::Preference(Control::Choose(Field::Shortcuts, 1)),
+            );
+            assert!(app.show_keys());
+            click(&mut app, Action::Preference(Control::Cancel));
+            assert!(!app.show_keys());
+            assert!(app.settings.is_none());
+            key(&mut app, Key::Char(','));
+            key(&mut app, Key::Up);
+            key(&mut app, Key::Right);
+            assert!(app.preferences.wrap_files);
+            key(&mut app, Key::Esc);
+            assert_eq!(app.preferences, settings::Preferences::default());
+        }
+    }
+}
+
+#[test]
+fn settings_keep_terminal_input_and_focus_until_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    app.attached = true;
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::Settings);
+    assert!(app.attached);
+    assert!(app.redraw_for_input(&Event::Key(Key::Esc.into())));
+    app.handle(Event::Paste("input".into())).unwrap();
+    key(&mut app, Key::Char('q'));
+    app.handle(Event::Resize(44, 10)).unwrap();
+    draw(&mut app, 44, 10);
+    key(&mut app, Key::Esc);
+    assert!(app.attached && app.settings.is_none() && !app.interrupted);
+}
+
+#[test]
+fn new_file_wrap_default_never_overwrites_a_tab_choice() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a.md"), "line ".repeat(120)).unwrap();
+    let mut app = App::new(vec![root.path().into()]).unwrap();
+    app.preferences.wrap_files = true;
+    app.open_right(Some(0)).unwrap();
+    assert!(app.current().tabs[0].text_view.wrap);
+    app.act(Action::Wrap(0)).unwrap();
+    app.open_right(Some(0)).unwrap();
+    assert!(!app.current().tabs[0].text_view.wrap);
+}
+
+fn pointer_at((column, row): (u16, u16), kind: MouseEventKind) -> Event {
+    Event::Mouse(MouseEvent {
+        column,
+        row,
+        kind,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+#[test]
+fn usage_popup_captures_input_and_keeps_the_previous_focus() {
+    let root = tempfile::tempdir().unwrap();
+    for paths in [vec![], vec![root.path().to_owned()]] {
+        let mut app = App::new(paths).unwrap();
+        let attached = !app.trees.is_empty();
+        app.attached = attached;
+        app.usage.codex.short = Some(usage::Window {
+            used: 45,
+            reset: u64::MAX,
+        });
+        draw(&mut app, 120, 24);
+        click(&mut app, Action::Usage);
+        assert!(app.usage_open && !app.layout.usage_area.is_empty());
+        app.handle(Event::Paste("not for the terminal".into()))
+            .unwrap();
+        key(&mut app, Key::Char('q'));
+        assert!(app.usage_open && !app.interrupted);
+        let area = app.layout.usage_area;
+        let down = MouseEventKind::Down(MouseButton::Left);
+        app.handle(pointer_at((area.x + 2, area.y + 1), down))
+            .unwrap();
+        assert!(app.usage_open);
+        app.handle(pointer_at((118, 23), down)).unwrap();
+        assert!(!app.usage_open && app.settings.is_none());
+        assert_eq!(app.attached, attached);
+        app.attached = false;
+        draw(&mut app, 44, 10);
+        key(&mut app, Key::Char('U'));
+        draw(&mut app, 44, 10);
+        assert!(app.usage_open);
+        key(&mut app, Key::Esc);
+        assert!(!app.usage_open);
+        app.preferences.usage = false;
+        draw(&mut app, 120, 24);
+        key(&mut app, Key::Char('U'));
+        assert!(!app.usage_open);
+        assert!((0..120).all(|x| app.layout.hit((x, 23).into()) != Some(Action::Usage)));
+    }
+}
+
+#[test]
+fn hover_and_tap_change_the_control_without_activating_on_motion() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![root.path().to_owned()]).unwrap();
+    app.preferences.shortcuts = true;
+    let mut terminal = Terminal::new(TestBackend::new(140, 24)).unwrap();
+    let mut render = |app: &mut App| {
+        terminal.draw(|f| app.layout = ui::draw(f, app)).unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let initial = render(&mut app);
+    let at = (0..140)
+        .find(|&x| app.layout.hit((x, 0).into()) == Some(Action::Select(Panel::Agents)))
+        .unwrap();
+    let hover = pointer_at((at, 0), MouseEventKind::Moved);
+    assert!(app.redraw_for_input(&hover));
+    app.handle(hover).unwrap();
+    let hovered = render(&mut app);
+    assert_ne!(initial[(at, 0)].bg, hovered[(at, 0)].bg);
+    assert_eq!(app.current().panel, Panel::Files);
+    assert!(!app.redraw_for_input(&pointer_at((at + 1, 0), MouseEventKind::Moved)));
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle(pointer_at((at, 0), kind)).unwrap();
+    }
+    let pressed = render(&mut app);
+    assert_eq!(app.current().panel, Panel::Agents);
+    assert_eq!(pressed[(at, 0)].bg, theme::get().blue);
+    assert!(app.feedback.expire(Instant::now() + Duration::from_secs(1)));
+    assert_ne!(render(&mut app)[(at, 0)].bg, pressed[(at, 0)].bg);
+    app.handle(pointer_at((50, 20), MouseEventKind::Moved))
+        .unwrap();
+    let idle = render(&mut app);
+    let key = (at..140).find(|&x| idle[(x, 0)].symbol() == "2").unwrap();
+    assert_ne!(idle[(key, 0)].bg, idle[(key + 3, 0)].bg);
+    assert_eq!(
+        app.layout.hit((key, 0).into()),
+        Some(Action::Select(Panel::Agents))
+    );
 }

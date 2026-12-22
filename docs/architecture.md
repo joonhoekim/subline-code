@@ -10,9 +10,15 @@ In narrow sidebars, padding hid the ends of branch names and file extensions. Wo
 
 Changes builds its tree from Git paths. Reading the current directory would lose deleted files and paths that only exist in a commit. Both views use the original report indices for opening diffs. Each worktree caches the visible rows until a Git report, fold or view changes. Navigation follows the displayed order and maps a hidden selection to its folded ancestor.
 
+Workbench preferences belong to the user across projects. Keeping them outside layout snapshots lets an existing tab retain its own wrap and scroll position. The settings dialog previews changes in the current window, captures input while open and restores both the preferences and temporary colour palette on cancellation. Apply checks for an intervening edit and replaces the settings file atomically. Shortcut labels used to crowd out controls in narrow windows. Showing them is optional, and the settings button has a reserved position.
+
 The outer terminal cannot see the keyboard mode of a program inside a workbench pane. For Shift+Enter it passes a distinct key to the workbench. The workbench uses the attached screen's keyboard and paste modes and the foreground program reported by the session service. The same protocol helper handles a direct terminal prompt and a nested prompt.
 
 An OSC 8 label can hide the path to an image. In a local Subline Terminal window the workbench forwards local file links from unobscured, attached screens when the protocol crate recognises the image extension and validates the URL. A redraw may replace just part of a label, so each cell carries its own link. The terminal checks the location and decodes the file for previews. The workbench does not open the file.
+
+Click targets can overlap, for example where a close button sits inside a tab. Hover and press feedback use the same ordered rectangles as input dispatch. A short highlight survives taps whose press and release arrive together. Movement within one target does not require another workbench draw. The terminal still receives movement reports when the attached program requests them.
+
+The old status bar repeated both periods for each service, leaving less room for actions. The summary now shows the more heavily used period. The details panel uses the reset timestamps already present in the local snapshot. Its clock follows the local time zone at each reset, including daylight saving changes.
 
 ## Ownership
 

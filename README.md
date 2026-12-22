@@ -22,6 +22,8 @@ Run `slc --layout review` to save a window's tabs, split positions and sidebars.
 
 Each directory argument adds a project. For Git repositories, the workspace lists the main checkout and available linked worktrees together. Passing a linked checkout first selects it. Multiple arguments from one repository produce a single project.
 
+In **Overview**, click **New shell**, **Browse files** or **Saved**, or select a session to resume it. For a folder, the **Repositories** list below the sessions opens each child repository's main checkout when there is room to display it.
+
 Open a regular folder to keep its own files and sessions alongside the Git projects directly inside it. For example, opening `~/work/git/subline` shows the parent folder, then the desktop, code and terminal repositories with their worktrees. Fold the parent heading to hide the whole group. Hidden directories, symbolic links and common build and dependency folders are skipped. Use **Find repos** to look deeper.
 
 A live agent appears below its **folder** or branch. Click its name to open the session. The number beside the arrow counts the lead and its linked agents. Click the arrow to show or hide the whole tree, or press `o` with Workspace focused to toggle all teams in the selected worktree. Expanding a team leaves terminal input where it is.
@@ -124,7 +126,9 @@ Inside the focused terminal, applications requesting mouse tracking receive cell
 
 ### CLI usage
 
-The bottom right shows the percentage used in each available five-hour (`5h`) and weekly (`7d`) window. At smaller widths it shows the higher percentage for each CLI or hides the figures to leave room for controls. Run `SLC_USAGE=0 slc` to disable usage reads and the display.
+The status bar shows the higher percentage used for each CLI, marked **CX** for Codex and **CL** for Claude. The period is five hours (`5h`) or seven days (`7d`). In narrow windows the summary shrinks to fit, down to a single **Usage** button.
+
+Click or tap the summary to see both periods, their reset dates and times in your local time zone and, when space permits, the time remaining. Close the details with **×**, a click outside or Esc. With workbench focus, press `U` to toggle details. **Settings → Usage limits** hides the summary. Run `SLC_USAGE=0 slc` to disable usage reads and the display.
 
 The workbench checks local reports every 30 seconds. A percentage can lag behind the service until the CLI reports again. Each figure disappears after its reset time. Values are shared across projects and reflect the last local report, including after a change of account. The workbench never signs in or makes a usage request.
 
@@ -246,9 +250,24 @@ Click a pane to focus it. Press F7 or Shift+F7 to move between panes and **[** o
 
 Dragging a divider changes the split ratio. Drag the outside borders of the centre to resize the sidebars. When space runs out, the focused pane and a combined tab bar appear. The split returns when the window grows. Press `u` to return to one pane while keeping all tabs open.
 
-## Colours
+## Settings
 
-Press `t` or click **Theme** to switch colours in this window. The footer shows the current source. Choose the starting preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`.
+Click **Settings** at the right end of the status bar, even with no projects open. With workbench focus, press `,` to open it. Press F6 first if typing in a terminal. Click an option to preview it. **Apply** saves defaults for this and future windows. **Cancel**, **×** or Esc restores the previous view. **Defaults** resets the preview. Use Tab or ↑/↓ to move, ←/→ to choose, `r` to reset and Enter to apply.
+
+- **Shortcut hints** shows shaded key labels beside actions while the workbench has focus. Shortcuts stay active when the hints are hidden. Click **Keys** or press `?` for the list.
+- **Tree guides** shows connecting lines in Workspace. Hiding them keeps the same indentation and click targets.
+- **Usage limits** shows the available usage reports in the status bar.
+- **Word wrap** sets the starting view of new file tabs. Use **Wrap** or Ctrl+Shift+G to change one tab.
+
+The workbench stores these preferences in `$XDG_CONFIG_HOME/slc/settings.json` or `~/.config/slc/settings.json`. Other open windows keep their settings until restarted.
+
+### Colours
+
+In **Settings**, click the colour swatches beside **Theme** or press Space on that row. The chooser shows each palette on its own background. Click one, or use the arrow keys to preview and Enter to select. **Back** or Esc restores the previous preview. Click **Apply** to save.
+
+**Midnight**, **Ember** and **Orchid** are dark palettes. **Glacier**, **Paper** and **Sage** are light palettes. The same names in lowercase work as presets in `theme.conf` and `SLC_THEME`.
+
+Choose **SLT** for the terminal palette, **Dark** for the original workbench palette or **ANSI** for host colours. **Auto** follows the preset in `$XDG_CONFIG_HOME/slc/theme.conf` or `~/.config/slc/theme.conf`. Click **Theme** in the status bar or press `t` to switch colours temporarily in this window.
 
 - `slt` reads the configured subline-terminal foreground, background and palette on first use. This is the starting preset. If the command is unavailable, the workbench uses the bundled subline-terminal palette.
 - `terminal` uses the host terminal's foreground, background and ANSI colours. Try it with `SLC_THEME=terminal slc`.
@@ -280,6 +299,8 @@ gold=215
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |
+| U | Show or hide usage details when available |
+| , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |

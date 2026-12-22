@@ -18,6 +18,8 @@ use std::path::Path;
 use subline_terminal_proto::activity::State;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use controls::keycap;
+
 fn status(s: &Session) -> (Color, String) {
     let palette = theme::get();
     let Some(state) = s.activity.state else {
@@ -119,6 +121,7 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 
 #[derive(Default)]
 pub struct Layout {
+    pub usage_area: Rect,
     pub screen: Rect,
     pub picker_list: Rect,
     pub tab_strips: Vec<(Rect, Option<usize>)>,
@@ -141,26 +144,6 @@ impl Layout {
     fn add(&mut self, a: Rect, action: Action) {
         self.targets.push((a, action))
     }
-    pub fn hit(&self, p: Position) -> Option<Action> {
-        self.targets
-            .iter()
-            .rev()
-            .find(|(a, _)| a.contains(p))
-            .map(|(_, action)| *action)
-    }
-    fn button(&mut self, f: &mut Frame, a: Rect, text: &str, selected: bool, action: Action) {
-        let palette = theme::get();
-        if selected {
-            paint(f, a, palette.selected)
-        }
-        let line = Line::from(text.to_owned()).centered().fg(if selected {
-            palette.mint
-        } else {
-            palette.text
-        });
-        row(f, a, 0, line);
-        self.add(a, action);
-    }
 }
 fn strip(a: Rect, n: u16) -> Rect {
     Rect::new(a.x, a.y + n, a.width, 1)
@@ -173,9 +156,13 @@ fn cut(a: Rect, x: u16, w: u16) -> Rect {
         a.height,
     )
 }
+mod controls;
+pub(crate) use controls::Feedback;
 mod saved;
+mod settings;
 mod sidebar;
 mod source_control;
+mod usage;
 
 fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
     let palette = theme::get();
@@ -196,7 +183,12 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             i as u16 * third,
             if i == 2 { a.width } else { third },
         );
-        layout.button(f, slot, title, w.panel == panel, Action::Select(panel));
+        let key = if app.show_keys() {
+            ["1", "2", "3"][i]
+        } else {
+            ""
+        };
+        layout.shortcut(f, slot, key, title, w.panel == panel, Action::Select(panel));
     }
     let body = Rect::new(a.x, a.y + 2, a.width, a.height - 2);
     if w.panel == Panel::Changes {
@@ -233,6 +225,9 @@ fn right_panel(f: &mut Frame, layout: &mut Layout, app: &App) {
             w.files
                 .draw_tree(f, cut(body, 1, body.width), app.focus_right);
             for (i, r) in body.rows().enumerate() {
+                if w.files.entry_at(i).is_none() {
+                    break;
+                }
                 layout.add(r, Action::Open(i))
             }
             return;
@@ -437,93 +432,8 @@ fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<
     }
 }
 
-fn overview(f: &mut Frame, layout: &mut Layout, app: &App) {
-    let palette = theme::get();
-    let w = app.current();
-    let inner = inset(layout.body, 1, 1);
-    row(
-        f,
-        inner,
-        0,
-        Line::from(vec![
-            label(&w.tree.project).bold(),
-            "  /  ".fg(palette.rule),
-            clean(&w.tree.branch).fg(palette.mint),
-        ]),
-    );
-    row(
-        f,
-        inner,
-        1,
-        clean(&w.tree.root.to_string_lossy()).fg(palette.muted),
-    );
-    if inner.width >= 18 {
-        layout.button(
-            f,
-            cut(strip(inner, 0), inner.width - 9, 9),
-            "i Saved",
-            true,
-            Action::Saved,
-        );
-    }
-    if w.sessions.is_empty() {
-        let message = if app.offline {
-            "No session service connected"
-        } else {
-            "No active sessions"
-        };
-        row(f, inner, 3, message.fg(palette.muted));
-        if inner.height > 5 {
-            layout.button(
-                f,
-                cut(strip(inner, 5), 0, 14),
-                "Browse files",
-                true,
-                Action::Select(Panel::Files),
-            );
-            if inner.width >= 30 {
-                layout.button(
-                    f,
-                    cut(strip(inner, 5), 16, 13),
-                    "+ New shell",
-                    true,
-                    Action::New,
-                )
-            }
-        }
-        return;
-    }
-    row(f, inner, 3, "Sessions".fg(palette.muted));
-    let capacity = inner.height.saturating_sub(4) as usize / 2;
-    let first = w.overview.layout(w.sessions.len(), capacity, 0);
-    for (i, s) in w.sessions.iter().skip(first).take(capacity).enumerate() {
-        let y = 4 + 2 * i;
-        let r = Rect::new(inner.x, inner.y + y as u16, inner.width, 2);
-        let (color, state) = status(s);
-        row(
-            f,
-            cut(r, 0, r.width.saturating_sub(state.width() as u16 + 1)),
-            0,
-            Line::from(vec!["● ".fg(color), s.name.clone().bold()]),
-        );
-        row(f, r, 0, Line::from(state.fg(color)).right_aligned());
-        let detail = if !s.note.is_empty() {
-            &s.note
-        } else if s.windows > 0 {
-            "Attached"
-        } else {
-            "Detached"
-        };
-        row(
-            f,
-            r,
-            1,
-            format!("  {}", session_detail(s, detail, r.width.saturating_sub(2))).fg(palette.muted),
-        );
-        layout.add(r, Action::Session(s.id));
-        link_source(layout, r, s);
-    }
-}
+mod overview;
+use overview::overview;
 
 fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
     let palette = theme::get();
@@ -551,9 +461,10 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
                     "  Session unavailable. Select a session in Agents.".fg(palette.muted),
                 )
             } else if let Some(Passive::Terminal(live)) = passive {
-                live.draw(f, a, false)
+                live.draw(f, a, app.settings.is_some() || app.usage_open)
             } else {
-                app.live.draw(f, a, false)
+                app.live
+                    .draw(f, a, app.settings.is_some() || app.usage_open)
             }
         }
         Page::Diff(_) => {
@@ -617,7 +528,7 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 fn help(f: &mut Frame, a: Rect, has_tools: bool) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(29);
+    let h = a.height.min(30);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -649,7 +560,8 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
         ("e", "Edit the current file"),
         ("Ctrl+←→", "Pan file horizontally · Shift+wheel"),
         ("Ctrl+Shift+G", "Toggle word wrap in a file"),
-        ("t", "Switch slt / terminal colours"),
+        (",  /  t", "Settings / switch colours"),
+        ("U", "Usage details when available"),
         ("PgUp PgDn", "Scroll file or diff"),
         if has_tools {
             ("n  /  r  /  b", "New shell / refresh / first tool")
@@ -667,56 +579,46 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
             inner,
             i as u16 + 2,
             Line::from(vec![
-                format!("{key:<15}").fg(palette.blue),
+                keycap(key),
+                " ".repeat(15usize.saturating_sub(key.width())).into(),
                 action.fg(palette.text),
             ]),
         )
     }
 }
 
-// Keep complete labels together. In a narrow window show the more heavily
-// used limit for each CLI, retaining the period even when only one fits.
-fn usage_line(usage: crate::usage::Usage, available: u16) -> Line<'static> {
-    let p = theme::get();
-    for compact in [false, true] {
-        let mut parts = vec![];
-        for (name, limits) in [("Codex", usage.codex), ("Claude", usage.claude)] {
-            let windows = [("5h", limits.short), ("7d", limits.week)];
-            let mut visible = windows
-                .into_iter()
-                .filter_map(|(period, value)| value.map(|w| (period, w.used)))
-                .collect::<Vec<_>>();
-            if visible.is_empty() {
-                continue;
-            }
-            if compact {
-                visible.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
-                visible.truncate(1);
-            }
-            parts.push(format!("  {name}").fg(p.text));
-            for (period, used) in visible {
-                let ink = match used {
-                    100 => p.red,
-                    80.. => p.gold,
-                    _ => p.mint,
-                };
-                parts.push(format!(" {period} ").fg(p.muted));
-                parts.push(format!("{used}%").fg(ink).bold());
-            }
-        }
-        if parts.is_empty() {
-            break;
-        }
-        parts.push(Span::raw(" "));
-        let line = Line::from(parts);
-        if line.width() <= available as usize {
-            return line.right_aligned();
-        }
+fn status_area(f: &mut Frame, layout: &mut Layout, app: &App, bar: Rect, reserved: u16) -> u16 {
+    let show = app.show_keys() && bar.width >= 65;
+    let start = bar.width - if show { 15 } else { 10 };
+    layout.shortcut(
+        f,
+        cut(bar, start, bar.width),
+        if show { "," } else { "" },
+        "Settings",
+        true,
+        Action::Settings,
+    );
+    if !app.preferences.usage {
+        return start;
     }
-    Line::default()
+    let x = reserved.min(start.saturating_sub(5));
+    start - usage::badges(f, layout, cut(bar, x, start - x), app.usage)
 }
 
 pub fn draw(f: &mut Frame, app: &App) -> Layout {
+    let mut layout = workbench(f, app);
+    if !app.interrupted && layout.screen.width >= 44 && layout.screen.height >= 10 {
+        if app.usage_open {
+            layout.usage_area = usage::details(f, &mut layout, app.usage);
+        }
+        if !app.help && app.menu.is_none() {
+            app.feedback.draw(f, &layout);
+        }
+    }
+    layout
+}
+
+fn workbench(f: &mut Frame, app: &App) -> Layout {
     let palette = theme::get();
     let a = f.area();
     let mut layout = Layout {
@@ -754,22 +656,24 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             true,
             Action::Project,
         );
-        row(
+        let bottom = strip(a, a.height - 1);
+        paint(f, bottom, palette.rule);
+        layout.shortcut(
             f,
-            strip(a, a.height - 1),
-            0,
-            "  p Open project    q Quit".fg(palette.muted),
+            cut(bottom, 0, 9),
+            if app.show_keys() { "q" } else { "" },
+            "Quit",
+            false,
+            Action::Quit,
         );
-        row(
-            f,
-            strip(a, a.height - 1),
-            0,
-            usage_line(app.usage, a.width.saturating_sub(27)),
-        );
+        status_area(f, &mut layout, app, bottom, 10);
         if let Some(e) = &app.error {
             row(f, a, a.height - 2, e.clone().fg(palette.red))
         }
         project_dialog(f, &mut layout, a, app);
+        if let Some(dialog) = &app.settings {
+            settings::draw(f, &mut layout, app, dialog);
+        }
         return layout;
     }
     let both = a.width >= 100;
@@ -863,12 +767,17 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                 let mut end = crumb.width;
                 let mut control = |width, label, selected, action| {
                     end = end.saturating_sub(width);
-                    layout.button(f, cut(crumb, end, width), label, selected, action);
+                    let key = if app.show_keys() && label == "Edit" && !compact {
+                        "e"
+                    } else {
+                        ""
+                    };
+                    layout.shortcut(f, cut(crumb, end, width), key, label, selected, action);
                 };
-                if compact {
+                if compact || !app.show_keys() {
                     control(5, "Edit", true, Action::Edit(pane.tab));
                 } else {
-                    control(8, "e Edit", true, Action::Edit(pane.tab));
+                    control(8, "Edit", true, Action::Edit(pane.tab));
                 }
                 if let Some(file) = app.file_preview(pane.tab) {
                     let wrap = file.view().wrap;
@@ -992,9 +901,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     }
     let bottom = strip(a, a.height - 1);
     paint(f, bottom, palette.rule);
-    let usage = usage_line(app.usage, bottom.width.saturating_sub(48));
-    let button_end = bottom.width - usage.width() as u16;
-    row(f, bottom, 0, usage);
+    let button_end = status_area(f, &mut layout, app, bottom, 32);
     let count;
     let (mode, color) = if app.starting.is_some() || app.pending.is_some() {
         (" STARTING ", palette.gold)
@@ -1014,63 +921,48 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     row(f, bottom, 0, mode.fg(palette.base).bg(color).bold());
     let mut buttons = vec![];
     if !app.attached && app.terminal().is_some() {
-        buttons.push(("Enter Terminal", Action::Connect))
+        buttons.push(("Enter", "Terminal", Action::Connect))
     }
     if app.wide {
-        buttons.push(("Restore", Action::Wide))
-    } else {
-        if left == 0 {
-            buttons.push(("Workspace", Action::Workspace))
-        }
-        if right == 0 && a.width < 65 {
-            buttons.push(("Panels", Action::Select(w.panel)));
-        } else if right == 0 {
-            buttons.push(("1 Files", Action::Select(Panel::Files)));
-            buttons.push(("2 Agents", Action::Select(Panel::Agents)));
-            buttons.push(("3 Changes", Action::Select(Panel::Changes)))
-        }
+        buttons.push(("Space", "Restore", Action::Wide))
+    } else if left == 0 {
+        buttons.push(("Tab", "Workspace", Action::Workspace))
+    } else if right == 0 {
+        buttons.push(("Tab", "Panels", Action::Select(w.panel)));
     }
     buttons.extend([
-        ("i Saved", Action::Saved),
-        ("? Keys", Action::Help),
-        ("n Shell", Action::New),
+        ("i", "Saved", Action::Saved),
+        ("?", "Keys", Action::Help),
+        ("n", "Shell", Action::New),
     ]);
-    let tool_label;
     if let Some(tool) = app.tools.first() {
-        tool_label = format!("b {}", tool.name);
-        buttons.push((tool_label.as_str(), Action::Tool(0)));
+        buttons.push(("b", tool.name.as_str(), Action::Tool(0)));
     }
     if !app.wide {
-        buttons.push(("Space Focus", Action::Wide));
+        buttons.push(("Space", "Focus", Action::Wide));
     }
     if w.active.is_some()
         && let Some(tree) = &w.dock
     {
         if matches!(tree, crate::dock::Dock::Split { .. }) {
-            buttons.push(("u Unsplit", Action::Unsplit));
+            buttons.push(("u", "Unsplit", Action::Unsplit));
         }
         if w.active.is_some_and(|i| w.group_tabs(i).len() > 1) {
-            buttons.push(("v Right", Action::Split(crate::dock::Edge::Right)));
-            buttons.push(("s Below", Action::Split(crate::dock::Edge::Bottom)));
+            buttons.push(("v", "Split right", Action::Split(crate::dock::Edge::Right)));
+            buttons.push(("s", "Split below", Action::Split(crate::dock::Edge::Bottom)));
         }
     }
-    let theme_label = format!("t Theme · {}", theme::source());
-    buttons.extend([
-        (theme_label.as_str(), Action::Theme),
-        ("q Quit", Action::Quit),
-    ]);
-    for (title, action) in buttons {
-        let title = if app.attached {
-            title.split_once(' ').map_or(title, |(_, label)| label)
-        } else {
-            title
-        };
-        let len = title.chars().count() as u16 + 3;
-        if x + len > button_end {
+    buttons.extend([("t", "Theme", Action::Theme), ("q", "Quit", Action::Quit)]);
+    for (key, title, action) in buttons {
+        let show = app.show_keys() && bottom.width >= 65;
+        let key_len = if show { key.width() + 3 } else { 0 };
+        let len = title.width() + key_len + 2;
+        if len > button_end.saturating_sub(x) as usize {
             break;
         }
-        layout.button(f, cut(bottom, x, len), title, false, action);
-        x += len;
+        let rect = cut(bottom, x, len as u16);
+        layout.shortcut(f, rect, if show { key } else { "" }, title, false, action);
+        x += len as u16;
     }
     if let Some(error) = &app.error {
         let line = strip(main, main.height - 1);
@@ -1091,6 +983,9 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
     project_dialog(f, &mut layout, a, app);
     if let Some(menu) = &app.menu {
         menu.draw(f);
+    }
+    if let Some(dialog) = &app.settings {
+        settings::draw(f, &mut layout, app, dialog);
     }
     layout
 }
@@ -1177,11 +1072,12 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                 3,
                 tail(&clean(&path.to_string_lossy()), r.width).fg(palette.text),
             );
-            layout.button(f, cut(bar, 0, 12), "Esc Cancel", false, Action::Cancel);
-            layout.button(
+            layout.shortcut(f, cut(bar, 0, 12), "Esc", "Cancel", false, Action::Cancel);
+            layout.shortcut(
                 f,
                 cut(bar, bar.width - 14, 14),
-                "Enter Remove",
+                "Enter",
+                "Remove",
                 true,
                 Action::Submit,
             );
@@ -1193,11 +1089,16 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                 _ => "Add projects",
             };
             row(f, r, 0, title.fg(palette.mint).bold());
-            layout.button(
+            layout.shortcut(
                 f,
                 cut(strip(r, 0), r.width - 10, 10),
                 if matches!(p.view, View::Folders) {
-                    "Esc Close"
+                    "Esc"
+                } else {
+                    ""
+                },
+                if matches!(p.view, View::Folders) {
+                    "Close"
                 } else {
                     "× Close"
                 },
@@ -1253,8 +1154,15 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                     let nav = strip(r, 2);
                     layout.button(f, cut(nav, 0, 7), "↑ Up", false, button(C::Up));
                     layout.button(f, cut(nav, 8, 7), "Home", false, button(C::Home));
-                    layout.button(f, cut(nav, 16, 10), ". Hidden", p.hidden, button(C::Hidden));
-                    layout.button(f, cut(nav, 27, 12), "F2 Path", false, button(C::Edit));
+                    layout.shortcut(
+                        f,
+                        cut(nav, 16, 10),
+                        ".",
+                        "Hidden",
+                        p.hidden,
+                        button(C::Hidden),
+                    );
+                    layout.shortcut(f, cut(nav, 27, 12), "F2", "Path", false, button(C::Edit));
                     for (i, path) in p.folders.iter().enumerate().skip(start).take(visible) {
                         draw_entry(
                             f,
@@ -1268,7 +1176,17 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                     if p.folders.is_empty() {
                         row(f, r, 3, "  No visible subfolders".fg(palette.muted));
                     }
-                    row(f, note, 0, "Enter Open   Backspace Up".fg(palette.muted));
+                    row(
+                        f,
+                        note,
+                        0,
+                        Line::from(vec![
+                            keycap("Enter"),
+                            " Open   ".fg(palette.muted),
+                            keycap("Backspace"),
+                            " Up".fg(palette.muted),
+                        ]),
+                    );
                     if !p.folders.is_empty() {
                         let pos = format!("{}/{}", p.index + 1, p.folders.len());
                         row(
@@ -1278,11 +1196,12 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                             Line::from(pos).right_aligned().fg(palette.muted),
                         );
                     }
-                    layout.button(f, cut(bar, 0, 16), "a Add folder", false, Action::Submit);
-                    layout.button(
+                    layout.shortcut(f, cut(bar, 0, 16), "a", "Add folder", false, Action::Submit);
+                    layout.shortcut(
                         f,
                         cut(bar, r.width - 18, 18),
-                        "s Find repos",
+                        "s",
+                        "Find repos",
                         true,
                         button(C::Scan),
                     );
@@ -1299,18 +1218,19 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                     let value = tail(text, input.width - 1);
                     f.set_cursor_position((input.x + value.width() as u16, input.y));
                     row(f, input, 0, value.fg(palette.text));
-                    layout.button(f, cut(bar, 0, 12), "Esc Back", false, button(C::Back));
-                    layout.button(
+                    layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
+                    layout.shortcut(
                         f,
                         cut(bar, r.width - 14, 14),
-                        "Enter Go",
+                        "Enter",
+                        "Go",
                         true,
                         Action::Submit,
                     );
                 }
                 View::Searching(_) => {
                     row(f, r, 3, "Searching subfolders…".fg(palette.text));
-                    layout.button(f, cut(bar, 0, 14), "Esc Stop", true, button(C::Back));
+                    layout.shortcut(f, cut(bar, 0, 14), "Esc", "Stop", true, button(C::Back));
                 }
                 View::Review(rows) => {
                     let n = rows.iter().filter(|row| row.checked).count();
@@ -1322,13 +1242,14 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                         format!("{n} selected · {} found", rows.len()).fg(palette.muted),
                     );
                     if available > 0 {
-                        layout.button(
+                        layout.shortcut(
                             f,
                             cut(strip(r, 2), r.width - 15, 15),
+                            "a",
                             if n == available {
-                                "a Clear all"
+                                "Clear all"
                             } else {
-                                "a Select all"
+                                "Select all"
                             },
                             false,
                             button(C::All),
@@ -1353,15 +1274,24 @@ fn project_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, app: &App) {
                         };
                         draw_entry(f, layout, i, mark, clean(&path.to_string_lossy()), color);
                     }
-                    layout.button(f, cut(bar, 0, 12), "Esc Back", false, button(C::Back));
+                    layout.shortcut(f, cut(bar, 0, 12), "Esc", "Back", false, button(C::Back));
                     if available > 0 {
-                        row(f, note, 0, "Space Toggle selection".fg(palette.muted));
+                        row(
+                            f,
+                            note,
+                            0,
+                            Line::from(vec![
+                                keycap("Space"),
+                                " Toggle selection".fg(palette.muted),
+                            ]),
+                        );
                     }
                     if n > 0 {
-                        layout.button(
+                        layout.shortcut(
                             f,
                             cut(bar, r.width - 20, 20),
-                            &format!("Enter Add {n}"),
+                            "Enter",
+                            &format!("Add {n}"),
                             true,
                             Action::Submit,
                         );
@@ -1417,12 +1347,7 @@ fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
         request.existing,
         Action::Existing(true),
     );
-    row(
-        f,
-        toggle,
-        0,
-        Line::from("F2".fg(palette.muted)).right_aligned(),
-    );
+    row(f, toggle, 0, Line::from(keycap("F2")).right_aligned());
     let path = if request.branch.is_empty() {
         "Auto · next to project".into()
     } else {
@@ -1528,23 +1453,26 @@ fn add_dialog(f: &mut Frame, layout: &mut Layout, a: Rect, form: &Form) {
     let footer = strip(inner, inner.height - 1);
     if !form.busy() {
         if footer.width > 50 {
-            row(f, footer, 0, "Tab  Next field".fg(palette.muted))
+            row(
+                f,
+                footer,
+                0,
+                Line::from(vec![keycap("Tab"), "  Next field".fg(palette.muted)]),
+            )
         }
-        layout.button(
+        layout.shortcut(
             f,
             cut(footer, footer.width - 30, 13),
-            "Esc  Cancel",
+            "Esc",
+            "Cancel",
             false,
             Action::Cancel,
         );
-        layout.button(
+        layout.shortcut(
             f,
             cut(footer, footer.width - 16, 16),
-            if request.existing {
-                "Enter  Open"
-            } else {
-                "Enter  Create"
-            },
+            "Enter",
+            if request.existing { "Open" } else { "Create" },
             true,
             Action::Submit,
         );
