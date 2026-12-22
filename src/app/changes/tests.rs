@@ -443,6 +443,19 @@ fn a_mark_ends_when_the_filter_does_not_find_the_file_any_more() {
 }
 
 #[test]
+fn discarding_a_rename_names_both_files() {
+    let (_tmp, root, mut app) = renamed_window();
+    git(&root, &["reset", "-q"]);
+    git(&root, &["add", "--intent-to-add", "two"]);
+    crate::sync::read_git(&mut app);
+    draw(&mut app, 120, 24);
+    key(&mut app, Key::Char('X'));
+    let lines = screen(&mut app, 120, 24);
+    let named = |l: &String| l.contains("renamed  one → two");
+    assert!(lines.iter().any(named), "{lines:?}");
+}
+
+#[test]
 fn the_filter_has_a_control_in_every_panel() {
     let (_tmp, _root, mut app) = renamed_window();
     let filter = Action::Changes(ChangeAction::Filter);

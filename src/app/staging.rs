@@ -391,7 +391,7 @@ impl App {
         let trash = self.staging.trash.is_some();
         // A section can have thousands of files.
         let status: HashMap<_, _> = (w.changes.items.iter())
-            .map(|c| (&c.key, c.status.as_str()))
+            .map(|c| (&c.key, (c.status.as_str(), &c.from)))
             .collect();
         let restores = |path: &Path| {
             let (path, kind) = (path.to_owned(), Kind::Staged);
@@ -401,8 +401,12 @@ impl App {
         let items = keys
             .iter()
             .map(|key| {
-                let status = status.get(key).copied().unwrap_or_default();
-                let name = key.path.to_string_lossy();
+                let (status, from) = status.get(key).copied().unwrap_or(("", &None));
+                let mut name = key.path.to_string_lossy().into_owned();
+                if let Some(from) = from {
+                    // Both names change on disk.
+                    name = format!("{} → {name}", from.to_string_lossy());
+                }
                 lost |= status != "D";
                 let what = match status {
                     "??" | "A" => "new",
