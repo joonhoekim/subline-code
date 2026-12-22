@@ -82,14 +82,14 @@ fn a_match_can_be_read_from_its_place_and_the_index_deleted() {
 fn tokens_need_a_price_of_the_user_for_an_unknown_model() {
     let home = tempfile::tempdir().unwrap();
     records(home.path());
-    let before = text(home.path(), &["tokens", "--by", "model"]);
+    let before = text(home.path(), &["tokens", "--all-projects", "--by", "model"]);
     assert!(before.contains("No price for made-up-model"), "{before}");
     let folder = home.path().join("config/slc");
     fs::create_dir_all(&folder).unwrap();
     let table = r#"{"dated": "2027-01-15", "models": {"made-up-model": [{"rate":
         {"input": 1000, "cached": 0, "write": 0, "write_long": 0, "output": 2000}}]}}"#;
     fs::write(folder.join("prices.json"), table).unwrap();
-    let after = text(home.path(), &["tokens", "--by", "model"]);
+    let after = text(home.path(), &["tokens", "--all-projects", "--by", "model"]);
     assert!(
         after.contains("$1.10") && !after.contains("No price"),
         "{after}"
@@ -109,8 +109,11 @@ fn a_search_stays_in_the_project_unless_told_otherwise() {
         fs::create_dir_all(folder.join("below")).unwrap();
         let line = json!({"type": "user", "cwd": folder, "timestamp": "2026-12-01T10:00:00Z",
             "message": {"role": "user", "content": format!("zebra {name}")}});
+        let answer = json!({"type": "assistant", "cwd": folder, "requestId": name,
+            "timestamp": "2026-12-01T10:00:01Z", "message": {"id": name, "model": "m",
+            "content": [], "usage": {"input_tokens": 1000 * (i + 1), "output_tokens": 0}}});
         let file = format!("0b1c2d3e-0000-4000-8000-00000000000{i}.jsonl");
-        fs::write(dir.join(file), format!("{line}\n")).unwrap();
+        fs::write(dir.join(file), format!("{line}\n{answer}\n")).unwrap();
     }
     let below = home.path().join("here/below");
     let run = |args: &[&str]| {
@@ -130,6 +133,15 @@ fn a_search_stays_in_the_project_unless_told_otherwise() {
         all.contains("zebra here") && all.contains("zebra there"),
         "{all}"
     );
+    let input = |args: &[&str]| {
+        let all = run(&[&["tokens", "--json"], args].concat());
+        let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+        all["total"]["input"].as_u64().unwrap()
+    };
+    assert_eq!(input(&[]), 1000);
+    assert_eq!(input(&["--project", "../../there"]), 2000);
+    assert_eq!(input(&["--all-projects"]), 3000);
+    assert!(run(&["tokens"]).contains("--all-projects"));
     let other = run(&["search", "--project", "../../there", "zebra"]);
     assert!(!other.contains("zebra here") && other.contains("zebra there"));
 }
@@ -159,5 +171,5 @@ fn wrong_requests_are_refused_and_searching_can_be_off() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("off"));
     // Tokens need no words.
-    assert!(text(home.path(), &["tokens"]).contains("1.0k"));
+    assert!(text(home.path(), &["tokens", "--all-projects"]).contains("1.0k"));
 }

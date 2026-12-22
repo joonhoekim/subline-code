@@ -449,7 +449,7 @@ The new agent gets the brief as its first prompt, in the arguments of its comman
 
 #### Tokens and cost
 
-**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once.
+**Tokens** on that page, or `slc conversations tokens`, adds up what the records say about each request, by day, project, agent or model. Use ← and → or the buttons to change the grouping. Requests of helpers count. A request that a resumed or split conversation repeats counts once. The command counts the project it runs in, unless you add `--all-projects` or `--project FOLDER`.
 
 The cost follows the list prices of the providers, with cheaper cached input and the higher rates for long requests. It is what the requests would cost through the API, not what a subscription costs. Discounts, priority tiers and tools with a price of their own are not in it. A model without a price in the table adds nothing, and the page names it. A **+** beside a cost says that some requests have no price.
 
