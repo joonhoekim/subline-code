@@ -273,6 +273,7 @@ impl Work {
         if remotes.len() > 1 {
             args.push("--multiple");
         }
+        args.push("--");
         args.extend(remotes.iter().map(String::as_str));
         self.must(&args)?;
         fetch::mark(&self.root, true);
@@ -322,7 +323,7 @@ impl Work {
             lease = format!("--force-with-lease=refs/heads/{}:{tip}", to.name);
             args.extend([lease.as_str(), "--force-if-includes"]);
         }
-        args.extend([to.remote.as_str(), &target]);
+        args.extend(["--", to.remote.as_str(), &target]);
         self.must(&args)?;
         // Not --set-upstream: Git takes it only with a branch, which could
         // have more commits by now than the user saw.
@@ -356,6 +357,16 @@ impl Work {
     fn run(&self) -> Result<End, Halt> {
         self.order.repo.verify()?;
         let shown = &self.order.shown;
+        // Two commands that write the same remote references make one fail.
+        let _turn = match &self.order.task {
+            Task::Fetch
+            | Task::Look(_)
+            | Task::Pull
+            | Task::Sync
+            | Task::Push(_)
+            | Task::Force(_) => fetch::Turn::take(&self.root, &self.stop),
+            _ => None,
+        };
         match &self.order.task {
             Task::Fetch => {
                 self.fetch()?;

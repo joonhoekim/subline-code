@@ -351,6 +351,8 @@ pub struct Branches {
     /// Counts requests for a new snapshot. An older reply is late.
     asked: u64,
     answered: u64,
+    /// The fetch by itself, which has no tab.
+    pub timed: Arc<crate::branch::fetch::Timed>,
 }
 
 impl Branches {
@@ -379,6 +381,7 @@ impl Drop for Branches {
         runs.iter().for_each(|run| run.stop());
         runs.iter()
             .for_each(|run| run.finish(Duration::from_secs(7)));
+        self.timed.finish();
     }
 }
 

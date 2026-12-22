@@ -1,13 +1,15 @@
 use super::*;
 use crate::{
     branch::{
-        fetch::{EVERY, FetchJob},
+        fetch::{EVERY, FetchJob, Turn},
         tests::{Remote, commit as write, line, remote},
     },
     overlay::Overlay,
     sync::Updates,
     testing::*,
 };
+
+use std::sync::atomic::AtomicBool;
 
 struct Window {
     app: App,
@@ -356,6 +358,11 @@ fn nothing_is_fetched_unless_the_setting_says_so() {
     let mut w = window(r);
     assert!(FetchJob::visible(&w.app).is_none());
     w.app.preferences.choose(&EVERY, 1);
+    // A task of the user in another window goes first.
+    let user = Turn::take(&w.r.root, &AtomicBool::new(false)).unwrap();
+    let reply = FetchJob::visible(&w.app).unwrap().read();
+    assert!(!FetchJob::apply(reply, &mut w.app));
+    drop(user);
     let job = FetchJob::visible(&w.app).unwrap();
     let reply = job.read();
     assert!(FetchJob::apply(reply, &mut w.app));
@@ -474,4 +481,31 @@ fn the_keys_of_the_tab_never_act_on_the_window() {
         KeyModifiers::NONE,
     )));
     assert!(matches!(w.app.current().page(), Some(Page::Branch(_))));
+}
+
+#[test]
+fn a_task_of_the_user_ends_a_fetch_by_itself() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = remote();
+    let (ready, ssh) = (r.base.join("ready"), r.base.join("ssh"));
+    let script = format!("#!/bin/sh\ntouch '{}'\nexec sleep 600\n", ready.display());
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut w = window(r);
+    w.app.preferences.choose(&EVERY, 1);
+    git(
+        &w.r.root,
+        &["config", "core.sshCommand", ssh.to_str().unwrap()],
+    );
+    git(&w.r.root, &["remote", "set-url", "origin", "host:x"]);
+    let job = FetchJob::visible(&w.app).unwrap();
+    let timed = std::thread::spawn(move || job.read());
+    w.wait(|_| ready.exists());
+    assert!(!w.r.root.join(".git/refs/remotes/origin/main.lock").exists());
+    git(&w.r.root, &["remote", "set-url", "origin", "../origin.git"]);
+    w.run('f');
+    w.shows("✓ Fetched");
+    // Making way is not a failure to report.
+    assert!(!FetchJob::apply(timed.join().unwrap(), &mut w.app));
+    assert!(w.desk().unfetched.is_none());
 }

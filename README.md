@@ -437,7 +437,7 @@ The first line of **Changes** shows the branch with the commits to push (↑) an
 
 While a merge, rebase, cherry-pick or revert waits, the tab shows its step and the files in conflict. **Take** uses one side of the selected file, named by its branch. In a rebase the first side is the new base and the second your own commit. **Open** shows the file, and **Mark resolved** asks first when conflict markers remain. Then **Continue** (`g`), **Skip…** (`s`) or **Abort…** (`x`). Skip and Abort list what is lost. On this tab these keys, `1`, `2` and `v` do nothing else, even when nothing waits. Close the tab with Ctrl+W or its **×**. For a submodule, **Take** records the commit of that side and leaves the submodule's files alone. Run `git submodule update` for those.
 
-Fetching by itself is off. **Fetch by itself** in [Settings](#settings) sets the minutes between fetches. It covers the repositories shown in **Changes** or on a branch tab, never asks for a password and shows a failure on the tab only.
+Fetching by itself is off. **Fetch by itself** in [Settings](#settings) sets the minutes between fetches. It covers the repositories shown in **Changes** or on a branch tab, never asks for a password and shows a failure on the tab only. The worktrees and windows of a repository share one fetch, and it ends when you start a task of your own.
 
 ## Tabs and context menus
 
