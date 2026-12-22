@@ -5,6 +5,7 @@ mod app;
 mod artifacts;
 mod automation;
 mod background;
+mod browser;
 mod catalog;
 mod changes;
 mod cli;

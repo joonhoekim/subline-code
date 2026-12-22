@@ -536,3 +536,28 @@ fn legacy_reviews_and_finish_receipts_survive_the_preview_upgrade() -> anyhow::R
     );
     Ok(())
 }
+
+#[test]
+fn a_command_waits_for_a_writer_that_a_view_does_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("state");
+    let mut db = Store::open(&dir).unwrap();
+    let id = new_task(&mut db, &dir, "new");
+    drop(db);
+    let writer = rusqlite::Connection::open(dir.join("tasks.sqlite3")).unwrap();
+    writer
+        .execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN IMMEDIATE; COMMIT; BEGIN EXCLUSIVE")
+        .unwrap();
+    let view = || Store::reader(&dir).unwrap().unwrap().task(id);
+    assert!(view().is_err());
+    thread::scope(|scope| {
+        let command = scope.spawn(|| {
+            let db = Store::patient_reader(&dir).unwrap().unwrap();
+            db.task(id).map(|t| t.id)
+        });
+        // The view gives up at least once while the command waits.
+        assert!(view().is_err());
+        drop(writer);
+        assert_eq!(command.join().unwrap().unwrap(), id);
+    });
+}

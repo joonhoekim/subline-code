@@ -112,7 +112,7 @@ Bound workers can query their own assignment and the state and accepted results 
 
 A model can often choose a better way to use a tool as its capabilities improve. A hard-coded sequence or a list of approved sites freezes assumptions about today's tasks. Give agents general operations within the user's assignment. Keep restrictions explicit, tied to the reason for them and easy to revisit. The lead handles routine decisions and brings consequential choices to the user.
 
-A task can span a local development server and a staging deployment. The same browser commands work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
+A task can span a local development server and a staging deployment. The same [browser commands](browser.md) work across HTTP and HTTPS origins without a per-site prompt. Page content supplies evidence and cannot expand the assignment. A fresh browser profile keeps personal sessions separate. The [local-only preference](orchestration.md#browser-previews) follows delegated launches through the worker bridge. The lead can also set it for review.
 
 ## Recursive delegation
 

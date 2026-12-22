@@ -2,6 +2,7 @@
 //! and what it does. The table below is the only place that lists them.
 pub(crate) mod artifact;
 mod auto;
+mod browser;
 mod context;
 mod forge;
 mod issue;
@@ -40,6 +41,7 @@ pub struct Command {
 
 const COMMANDS: &[Command] = &[
     artifact::COMMAND,
+    browser::COMMAND,
     ports::COMMAND,
     project::COMMAND,
     context::COMMAND,
