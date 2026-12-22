@@ -83,8 +83,6 @@ fn environment() -> Result<Vec<(String, String)>, String> {
         let value = value.ok_or_else(|| format!("${name} has characters a unit cannot hold"))?;
         vars.push((name.to_owned(), value));
     }
-    // A session daemon started from here would end with the service.
-    vars.push(("SLC_NO_AUTOSTART".into(), "1".into()));
     Ok(vars)
 }
 

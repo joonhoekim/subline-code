@@ -34,6 +34,8 @@ const PIECES: usize = 8;
 /// An order that waited longer than this may not be wanted any more.
 const LATE_S: u64 = 5 * 60;
 
+const NO_DAEMON: &str = "no session service runs on the computer";
+
 const HELP: &str = "/waiting  what waits for you
 /sessions  sessions and what they do
 /send NUMBER TEXT  type a line into an agent's session
@@ -443,7 +445,7 @@ fn command(text: &str) -> (&str, &str) {
 
 /// The sessions the user opened, with what identifies them for a command.
 fn open_sessions() -> Result<Vec<SessionInfo>> {
-    let mut socket = sessions::connect().context("no session service runs on the computer")?;
+    let mut socket = sessions::connect().context(NO_DAEMON)?;
     let list = sessions::list(&mut socket)?;
     let db = Store::reader(&crate::tasks::state_dir()?)?;
     let daemon = local_daemon()?;
@@ -525,6 +527,8 @@ fn start(account: &Account, rest: &str) -> Result<String> {
     let project = project.and_then(|i| account.projects.get(i));
     let project = project.context("no such project, see /projects")?;
     ensure!(project.root.is_dir(), "the folder is gone");
+    // A daemon started from here would end with the service.
+    sessions::connect().context(NO_DAEMON)?;
     let command = agent_command::command(&project.agent, &text).map_err(anyhow::Error::msg)?;
     let settings = Stores::user().load(&project.root);
     let id = setup::program_in(&project.root, &settings, command).map_err(anyhow::Error::msg)?;

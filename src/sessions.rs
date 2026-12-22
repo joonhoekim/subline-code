@@ -1,5 +1,5 @@
 //! A view of the local daemon. All session lifetimes and activity reports belong to slt.
-use crate::ports;
+use crate::{automation::service, ports};
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -179,6 +179,11 @@ fn create_session(
     }
     let mut socket = connect()?;
     let mut vars = wire::env::SessionEnv::default().vars();
+    // A service of slc starts sessions too, and its programs are no service.
+    vars.retain(|var| {
+        let name = var.split(|b| *b == b'=').next().unwrap_or_default();
+        !service::VARS.iter().any(|v| v.as_bytes() == name)
+    });
     replace_vars(&mut vars, start.vars);
     wire::write(&mut socket, &Request::Environment(vars))?;
     wire::write(

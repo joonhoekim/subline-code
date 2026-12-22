@@ -184,6 +184,7 @@ fn slc(root: &Path, telegram: &Telegram, args: &[&str]) -> std::process::Command
     let path = format!("{}:{path}", root.join("bin").display());
     command
         .env("PATH", path)
+        .env("INVOCATION_ID", "of the service")
         .env("SLC_TELEGRAM_SERVER", &telegram.address)
         .args(["telegram"])
         .args(args);
@@ -351,7 +352,7 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     let fake = bin.join("claude");
     fs::write(
         &fake,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > started\nuntil [ -e end ]; do sleep 0.05; done\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"${INVOCATION_ID-no service}\" > started\nuntil [ -e end ]; do sleep 0.05; done\n",
     )
     .unwrap();
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
@@ -392,7 +393,7 @@ fn the_phone_types_only_into_an_agent_and_starts_only_what_is_allowed() {
     telegram.wait_for("did not listen");
     telegram.write(CHAT, "/new 1 fix it", json!({}));
     telegram.wait_for("claude started in");
-    until(|| fs::read_to_string(root.join("started")).is_ok_and(|s| s == "fix it\n"));
+    until(|| fs::read_to_string(root.join("started")).is_ok_and(|s| s == "fix it\nno service\n"));
     fs::write(root.join("done-lead"), "").unwrap();
     fs::write(root.join("end"), "").unwrap();
 }
