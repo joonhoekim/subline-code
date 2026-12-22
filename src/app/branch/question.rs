@@ -110,26 +110,22 @@ impl App {
         choices.push(('m', "Merge"));
         let title = format!("Bring {name} into {branch}?");
         let root = root.to_owned();
-        self.overlay.open(Ask::new(
-            clean(&title),
-            "",
-            text,
-            choices,
-            move |app, choice| {
-                let rebase = changed == 0 && choice == Some(0);
-                if choice.is_some() {
-                    let task = if rebase {
-                        Task::Rebase(with)
-                    } else {
-                        Task::Merge(with)
-                    };
-                    app.start_shown(&root, task, shown)?;
+        let ask = Ask::new(clean(&title), "", text, choices, move |app, choice| {
+            let rebase = changed == 0 && choice == Some(0);
+            if choice.is_some() {
+                let task = if rebase {
+                    Task::Rebase(with)
                 } else {
-                    app.answered(&root);
-                }
-                Ok(true)
-            },
-        ));
+                    Task::Merge(with)
+                };
+                app.start_shown(&root, task, shown)?;
+            } else {
+                app.answered(&root);
+            }
+            Ok(true)
+        });
+        // It comes when the fetch ends, and r is a key of the window too.
+        self.overlay.open(ask.unexpected());
     }
 
     /// The question was dropped, so its hint is out of place.

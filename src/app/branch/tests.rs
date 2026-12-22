@@ -46,6 +46,11 @@ impl Window {
 
     fn key(&mut self, c: char) {
         draw(&mut self.app, 120, 40);
+        // A question that opens by itself takes no answer at once.
+        self.wait(|app| {
+            let ask = app.overlay.get::<crate::widgets::Ask>();
+            ask.is_none_or(|a| a.ready())
+        });
         key(&mut self.app, Key::Char(c));
     }
 
