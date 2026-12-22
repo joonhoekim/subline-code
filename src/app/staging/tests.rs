@@ -156,7 +156,11 @@ fn several_files_are_marked_by_key_or_pointer_and_staged_together() {
     key(&mut w.app, Key::Char('S'));
     w.settle();
     assert_eq!(w.paths(Kind::Staged), ["d", "e"]);
-    key(&mut w.app, Key::Down);
+    // A file that is edited again later starts without a mark.
+    fs::write(w.root.join("d"), "again").unwrap();
+    w.app.current_mut().changes_requested = true;
+    w.settle();
+    assert!(w.paths(Kind::Changes).contains(&"d".into()) && w.app.marks().is_empty());
 }
 
 #[test]

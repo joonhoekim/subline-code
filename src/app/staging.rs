@@ -249,6 +249,14 @@ impl App {
             .collect()
     }
 
+    /// A file that left the list and comes back later is not marked any more.
+    /// Nobody would expect the next discard to include it.
+    pub fn drop_old_marks(&mut self) {
+        if !self.staging.marks.is_empty() && self.staging.marked_in == self.current().tree.root {
+            self.staging.marks = self.marks().into_iter().collect();
+        }
+    }
+
     fn own_marks(&mut self) {
         let marks = self.marks();
         self.staging.marks = marks.into_iter().collect();

@@ -215,6 +215,7 @@ impl GitUpdate {
             return false;
         }
         let mut changed = app.current_mut().set_changes(self.changes);
+        app.drop_old_marks();
         for (index, path, lines) in self.diffs {
             if !panes(app)
                 .any(|(i, page)| i == index && matches!(page, Page::Diff(p) if p == &path))
