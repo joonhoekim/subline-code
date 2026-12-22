@@ -104,7 +104,7 @@ The CLI creates a new checkout and rejects branches already checked out. Check `
 
 ### Issues and pull requests
 
-The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token and changes nothing on the service. A GitLab merge request counts as a pull request below.
+The workbench reads GitHub and GitLab through [`gh`](https://cli.github.com) and [`glab`](https://docs.gitlab.com/cli/), which keep the login. It never sees a token. It changes something on the service only when you say so in a dialog or with a command. A GitLab merge request counts as a pull request below.
 
 Run `slc forge status` if nothing appears. It shows the remote in use, the repository, the account and, when something is wrong, the command that fixes it. The repository comes from `gh repo set-default`, then the remote `upstream`, then `origin`. A fork stands for the repository it came from. A repository that was renamed is found under its old name too. Host aliases from the SSH configuration and private servers work once `gh` or `glab` is logged in to them.
 
@@ -124,7 +124,7 @@ slc issue list crash label:bug --state all --json
 slc issue show 12
 ```
 
-A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for the page with the failing checks, the review, open threads and links.
+A mark beside a worktree in **Workspace** shows the state of its pull request. Click the mark or press `R` for its page.
 
 | Mark | Pull request |
 | --- | --- |
@@ -142,6 +142,43 @@ One request covers all branches of a project. It repeats every 30 seconds while 
 ```sh
 slc pr watch --until checks --timeout 1800
 slc pr watch 41 --after CURSOR --json
+```
+
+The page shows what the merge still waits for, each check with its steps and times, the review threads with their code, the comments and your links. Press ↑ and ↓ to go from button to button and Enter to press one. A click on a check shows all of its steps. A check of another service names the server that **Browser** leads to. **Log** opens the log of a job at the failure, and **Whole log** adds the rest, up to the last 4 MiB. **Files** shows the changes without a checkout, with the same view, notes and marks as your own changes. A note belongs to the worktree it was written in, so it can be called outdated there when that worktree has other files.
+
+These buttons change something on the service. Each names the repository and the number first, and appears only when the service allows it.
+
+| Button | What it does |
+| --- | --- |
+| **Create a pull request…** | For a branch without one. The title and the text come from its commits and the repository's template. The branch has to be pushed, which its [branch tab](#branches-and-remotes) does. |
+| **Comment…**, **Reply…** | Write with Enter for a new line and send with Ctrl+S. Esc keeps the text for the next time, also after the window closes. |
+| **Resolve**, **Open again** | Acts at once, since the other button takes it back |
+| **Run again…** | One failed job, or all failed jobs of a run |
+| **Merge…** | Shows the methods the repository allows, what is missing and what happens to the branch there. GitLab lets you choose about the branch for each merge. GitHub follows the repository's setting. It is refused if there are newer commits than you saw or if it now goes into another branch. |
+| **Merge when ready…** | The service merges it by itself once nothing is missing |
+| **Mark ready…**, **Close…**, **Reopen…** | Ask first |
+
+Every change is sent once. If the connection breaks after sending, the workbench asks the service whether it arrived and tells you. It never sends again by itself. The text is there when you open the dialog again, and the dialog says if it was sent without an answer. Only one change of a pull request goes out at a time.
+
+Once a pull request is merged with all commits of a linked worktree, its page offers to remove that worktree. The usual list of what would be lost comes first. When the commits were squashed or rebased, the list says that the main branch has their changes, as far as the last fetch shows.
+
+**All pull requests of the project** at the end of the page, or the menu of the worktree, opens a list with the state of each. **mine** and **to review** narrow it, and **all projects** adds the other projects of the sidebar. Every pull request opens in a tab, where **New worktree** checks it out.
+
+```sh
+slc pr view 41 --json
+slc pr checks
+slc pr log --job test
+slc pr diff 41
+slc pr list --to-review --everywhere
+```
+
+The same changes are commands too. They print what they send and wait for `yes`. Without a terminal they send nothing unless you add `--yes`.
+
+```sh
+slc pr create --draft
+slc pr comment 41 --body 'Fixed in the last commit'
+slc pr rerun 41 --job failed
+slc pr merge 41 --method squash --head COMMIT
 ```
 
 To work on an issue or a pull request, open the issue and click **New worktree**, or type `#12` or the address as the branch name in the form for a new worktree. The form returns with a branch name to check. A pull request gets its own commits and branch, also from a fork. When a fork's branch has the name of one of yours, the new one is called `OWNER-BRANCH`. If a branch or worktree for it exists, that one is offered. The project's settings apply as for any new worktree, but the setup command is left out when the commits come from a fork. Read them first, then run `slc worktree setup`. The command prints the path.

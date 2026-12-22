@@ -17,9 +17,10 @@ pub fn agrees(question: &str) -> io::Result<bool> {
     Ok(line.trim() == "yes")
 }
 
-/// A text a person is asked to approve, set off from the rest.
+/// A text a person is asked to approve, set off from the rest. What a terminal
+/// would hide or obey is spelled out.
 pub fn quote(text: &str) {
     for line in text.lines() {
-        eprintln!("    {line}");
+        eprintln!("    {}", crate::decisions::body::visible(line));
     }
 }

@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     io,
     os::unix::ffi::{OsStrExt, OsStringExt},
@@ -18,7 +18,10 @@ use std::{
     time::Duration,
 };
 use subline_forge::{
-    Change, Client, Link, Local, Problem, Programs, Repo, Want, change::Outcome, clock, link::What,
+    Change, Client, Link, Local, Problem, Programs, Repo, Want,
+    change::{Outcome, State},
+    clock,
+    link::What,
     local,
 };
 
@@ -42,6 +45,9 @@ pub struct Project {
     pub repo: Option<Repo>,
     /// By worktree. A worktree without a pull request has none here.
     pub changes: HashMap<PathBuf, Change>,
+    /// Worktrees whose commits were all in their merged pull request. One
+    /// with newer commits is still needed.
+    pub done: HashSet<PathBuf>,
     /// When `changes` was true.
     pub checked: Option<u64>,
     /// Why the last request failed. Kept until one succeeds.
@@ -123,6 +129,7 @@ pub struct PullUpdate {
     links: Vec<(PathBuf, Vec<Link>)>,
     saved_only: bool,
     wish: u64,
+    done: HashSet<PathBuf>,
     answer: Result<Answer, Failure>,
 }
 
@@ -232,7 +239,9 @@ impl Job for PullJob {
         } else {
             self.ask(&links, now)
         };
+        let done = answer.as_ref().map(|a| done(&self.trees, &a.changes));
         PullUpdate {
+            done: done.unwrap_or_default(),
             project: self.project,
             trees: self.trees,
             links,
@@ -413,6 +422,21 @@ fn find(
     Ok((changes, answers.remaining))
 }
 
+/// The worktrees with a merged pull request that had all their commits. Unlike
+/// `holds` this takes nothing for granted: a commit that is not here to
+/// compare proves nothing.
+fn done(trees: &[(PathBuf, String)], changes: &HashMap<PathBuf, Change>) -> HashSet<PathBuf> {
+    let merged = trees.iter().filter(|(root, _)| {
+        let change = changes.get(root);
+        change.is_some_and(|c| c.state == State::Merged && !c.head.is_empty())
+    });
+    let all = merged.filter(|(root, _)| {
+        let theirs = &changes[root].head;
+        local::read(root, &["merge-base", "--is-ancestor", "HEAD", theirs]).is_ok()
+    });
+    all.map(|(root, _)| root.clone()).collect()
+}
+
 fn default_branch(root: &Path, local: &Local) -> String {
     let name = local.base().map_or("origin", |(r, _)| &r.name);
     let head = format!("refs/remotes/{name}/HEAD");
@@ -462,6 +486,8 @@ impl Pulls {
                 changed |= news || project.problem.is_some() || project.checked.is_none();
                 project.repo = answer.repo.or(project.repo.take());
                 project.changes = answer.changes;
+                changed |= project.done != reply.done;
+                project.done = reply.done;
                 project.checked = answer.checked.or(project.checked);
                 if reply.saved_only {
                     return changed;

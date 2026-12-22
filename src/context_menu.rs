@@ -471,6 +471,12 @@ impl App {
                         command::forge::PULL.name,
                         Run(Action::Forge(ForgeAction::PullOf(i))),
                     );
+                    if i == self.selected {
+                        add(
+                            crate::app::requests::LIST.name,
+                            Run(Action::Request(crate::app::RequestAction::List)),
+                        );
+                    }
                 }
                 if tree.git {
                     add(
