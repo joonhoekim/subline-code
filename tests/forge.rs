@@ -6,6 +6,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 
 struct World {
@@ -280,4 +282,32 @@ fn a_repository_that_was_renamed_still_gives_its_pull_requests() {
         world.git(&path, &["rev-parse", "--abbrev-ref", "@{u}"]),
         "origin/fix"
     );
+}
+
+/// A request has a time limit only as long as somebody measures it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_request_ends_with_the_command_that_made_it() {
+    let world = World::new();
+    world.script("echo $$ > \"$FAKE_FORGE/pid.new\"; mv \"$FAKE_FORGE/pid.new\" \"$FAKE_FORGE/pid\"; exec sleep 30");
+    let program = env!("CARGO_BIN_EXE_subline-code");
+    let mut command = world.command(program, &world.path("work"));
+    let mut slc = command.args(["issue", "list"]).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let pid = world.path("pid");
+    wait("the request starts", &|| pid.exists());
+    let process = format!("/proc/{}", text(&fs::read(&pid).unwrap()));
+    slc.kill().unwrap();
+    slc.wait().unwrap();
+    wait("the request ends", &|| {
+        // It can stay as a zombie until init collects it.
+        let stat = fs::read_to_string(format!("{process}/stat"));
+        stat.is_err() || stat.is_ok_and(|s| s.contains(") Z "))
+    });
 }

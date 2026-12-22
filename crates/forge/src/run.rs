@@ -114,11 +114,17 @@ pub fn run(command: &mut Command, limits: Limits) -> Result<Output, Failure> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: setsid is async-signal-safe. Without a controlling terminal a
-    // password prompt fails at once and cannot draw over the window.
+    // SAFETY: setsid and prctl are async-signal-safe. Without a controlling terminal a
+    // password prompt fails at once and cannot draw over the window. The
+    // limits below end with this process, so the program has to end too. Git
+    // removes its lock files on SIGTERM.
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            #[cfg(target_os = "linux")]
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
