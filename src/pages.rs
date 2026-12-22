@@ -4,6 +4,8 @@
 mod conversation;
 mod diff;
 mod file;
+mod issue;
+mod issues;
 mod saved;
 mod terminal;
 
@@ -11,7 +13,8 @@ pub use conversation::Record;
 pub use saved::Saved;
 
 use crate::{
-    App, Worktree, changes, panes::Passive, sessions::Session, ui::Layout, workspace::Tab,
+    Action, App, Worktree, app::ForgeAction, changes, panes::Passive, sessions::Session,
+    ui::Layout, workspace::Tab,
 };
 use ratatui::{Frame, layout::Rect};
 use std::path::PathBuf;
@@ -24,6 +27,9 @@ pub enum Page {
     Terminal(u64),
     Diff(changes::Key),
     Conversation(Record),
+    /// The issues of the project.
+    Issues,
+    Issue(u64),
 }
 
 impl Page {
@@ -34,6 +40,8 @@ impl Page {
             Self::Terminal(id) => terminal::title(w, *id),
             Self::Diff(key) => diff::title(w, key),
             Self::Conversation(record) => conversation::title(record),
+            Self::Issues => "Issues".into(),
+            Self::Issue(number) => format!("#{number}"),
         }
     }
 
@@ -44,6 +52,8 @@ impl Page {
             Self::Terminal(id) => terminal::heading(w, *id),
             Self::Diff(key) => diff::heading(key),
             Self::Conversation(record) => conversation::title(record),
+            Self::Issues => "Issues".into(),
+            Self::Issue(number) => format!("Issue #{number}"),
         }
     }
 
@@ -61,6 +71,8 @@ impl Page {
             Self::File(_) => file::controls(f, layout, app, index, line),
             Self::Terminal(id) => terminal::controls(f, app, index, *id, line),
             Self::Diff(_) | Self::Conversation(_) => line,
+            Self::Issues => issues::controls(f, layout, app, line),
+            Self::Issue(number) => issue::controls(f, layout, app, *number, line),
         }
     }
 
@@ -72,6 +84,8 @@ impl Page {
             Self::Terminal(id) => terminal::draw(f, app, index, *id, area),
             Self::Diff(_) => diff::draw(f, app, index, area),
             Self::Conversation(record) => conversation::draw(f, record, area),
+            Self::Issues => issues::draw(f, layout, app, area),
+            Self::Issue(number) => issue::draw(f, layout, app, index, *number, area),
         }
     }
 
@@ -82,6 +96,7 @@ impl Page {
             Self::File(path) => file::show(app, index, path),
             Self::Diff(key) => diff::show(app, key),
             Self::Terminal(_) | Self::Conversation(_) => Ok(()),
+            Self::Issues | Self::Issue(_) => Ok(()),
         }
     }
 
@@ -92,7 +107,7 @@ impl Page {
             Self::File(path) => Some(file::beside(path, tab)),
             Self::Terminal(_) => Some(Ok(Passive::Terminal(Box::default()))),
             Self::Diff(key) => Some(w.changes.diff(&w.tree.root, key).map(Passive::Diff)),
-            Self::Conversation(_) => None,
+            Self::Conversation(_) | Self::Issues | Self::Issue(_) => None,
         }
     }
 
@@ -103,6 +118,8 @@ impl Page {
             Self::Terminal(_) => terminal::scroll(app, index, delta),
             Self::Diff(_) => diff::scroll(app, index, height, delta),
             Self::Conversation(_) => {}
+            Self::Issues => issues::scroll(app, delta),
+            Self::Issue(number) => issue::scroll(app, index, *number, height, delta),
         }
     }
 
@@ -113,6 +130,21 @@ impl Page {
             Self::Terminal(id) => terminal::save(w, *id),
             Self::Diff(key) => diff::save(key),
             Self::Conversation(_) => None,
+            Self::Issues => Some(Saved::Issues {}),
+            Self::Issue(number) => Some(Saved::Issue { number: *number }),
+        }
+    }
+
+    /// What ↑ and ↓ do on the page itself. None leaves them to the sidebar.
+    pub fn step(&self, delta: i32) -> Option<Action> {
+        matches!(self, Self::Issues).then_some(Action::Forge(ForgeAction::Step(delta)))
+    }
+
+    /// What Enter does on the page itself.
+    pub fn enter(&self, app: &App) -> Option<Action> {
+        match self {
+            Self::Issues => issues::selected(app).map(|n| Action::Forge(ForgeAction::Issue(n))),
+            _ => None,
         }
     }
 }
@@ -124,6 +156,8 @@ impl Saved {
             Self::File(path) => file::restore(w, path),
             Self::Terminal { id, identity } => terminal::restore(w, sessions, *id, identity),
             Self::Diff { path, section } => diff::restore(path, section),
+            Self::Issues {} => w.tree.git.then_some(Page::Issues),
+            Self::Issue { number } => w.tree.git.then_some(Page::Issue(*number)),
             Self::Unknown(_) => None,
         }
     }

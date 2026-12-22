@@ -3,6 +3,7 @@
 pub(crate) mod artifact;
 mod context;
 mod forge;
+mod issue;
 mod open;
 mod ports;
 mod project;
@@ -40,6 +41,7 @@ const COMMANDS: &[Command] = &[
     context::COMMAND,
     usage::COMMAND,
     forge::COMMAND,
+    issue::COMMAND,
     task::COMMAND,
     worktree::COMMAND,
 ];
@@ -66,6 +68,14 @@ fn words(args: &[OsString]) -> Result<Options> {
     let words = args.iter().map(|a| a.to_str().map(str::to_owned));
     let words: Option<Vec<_>> = words.collect();
     words.map(Options).ok_or_else(invalid)
+}
+
+/// After all options were taken, only plain words may be left.
+fn no_flags(options: &Options) -> Result<()> {
+    match options.0.iter().any(|w| w.starts_with("--")) {
+        true => Err(invalid()),
+        false => Ok(()),
+    }
 }
 
 /// None once a command has done its work, or the window to open.

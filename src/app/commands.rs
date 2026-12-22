@@ -177,6 +177,8 @@ pub const ALL: &[&Command] = &[
     &DRAG_TAB,
     &DRAG_BORDER,
     &SAVED,
+    &forge::ISSUES,
+    &forge::SEARCH,
     &files::EDIT,
     &files::PAN_LEFT,
     &files::PAN_RIGHT,

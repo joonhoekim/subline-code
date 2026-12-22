@@ -112,6 +112,13 @@ slc worktree links
 slc worktree unlink 12
 ```
 
+Press `I` to list the project's issues. Choose one with ↑, ↓ and Enter or click it. The buttons show open, closed or all issues, or those assigned to you. Press `/` to search for words, `label:bug`, `author:NAME`, `assignee:NAME` or `is:closed`. An issue shows its description and comments. The same is available as text or JSON.
+
+```sh
+slc issue list crash label:bug --state all --json
+slc issue show 12
+```
+
 ### Files
 
 Click a directory to expand or fold it, or click a file to preview it. In **Files** and **Workspace**, tree lines show which entries share a parent. Long names keep their beginning and end. Drag the panel divider to reveal more of a name. The tree skips symbolic links and common build directories. Text previews show up to 512 KiB. Click **‹** or **›** to read long lines. Shift+wheel, a horizontal gesture and Ctrl+Left/Right also scroll sideways. Line numbers stay in place. In wider panes, **Col** shows the first visible column when scrolled. Click **Wrap** or press Ctrl+Shift+G to wrap at word boundaries. A **↳** marks a continuation. Each file tab remembers its own setting and horizontal position. Recognised file types use syntax highlighting in every pane. Unknown formats and text beyond the highlighting limits remain readable as plain text.

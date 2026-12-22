@@ -130,3 +130,30 @@ fn links_are_stored_without_the_network() {
     assert_eq!(links.as_array().unwrap().len(), 1);
     assert!(!world.slc(&["worktree", "unlink", "7"]).status.success());
 }
+
+#[test]
+fn issues_print_as_text_behind_a_bar_and_as_json() {
+    let world = World::new();
+    world.script(
+        r#"case "$*" in
+*'issue view 5'*) cat <<'END'
+{"number":5,"title":"Crash","url":"https://github.com/o/r/issues/5","state":"OPEN",
+ "author":{"login":"eve"},"labels":[],"assignees":[],"updatedAt":"2026-12-22T09:24:02Z",
+ "body":"run this\u001b[2J now","comments":[]}
+END
+;;
+*) echo '{"data":{"repository":{"parent":null}}}';;
+esac"#,
+    );
+    let shown = world.done(&["issue", "show", "5"]);
+    assert!(shown.contains("\n  | run this[2J now"), "{shown}");
+    let value: Value =
+        serde_json::from_str(&world.done(&["issue", "show", "5", "--json"])).unwrap();
+    assert_eq!(value["title"], "Crash");
+    assert!(
+        !world
+            .slc(&["issue", "show", "5", "--wrong"])
+            .status
+            .success()
+    );
+}

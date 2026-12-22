@@ -3,6 +3,7 @@
 mod changes;
 mod commands;
 pub mod files;
+pub mod forge;
 mod input;
 pub mod projects;
 mod run;
@@ -15,6 +16,7 @@ pub mod worktrees;
 pub use changes::ChangeAction;
 pub use commands::{Command, HelpRow, help};
 pub use files::FileAction;
+pub use forge::ForgeAction;
 pub use projects::ProjectAction;
 pub use run::run;
 pub use sessions::SessionAction;
@@ -59,6 +61,7 @@ pub enum Action {
     Tabs(TabAction),
     View(ViewAction),
     Tools(ToolAction),
+    Forge(ForgeAction),
     Usage,
     Settings,
     Saved,
@@ -86,6 +89,7 @@ impl Action {
             Action::Changes(a) => a.keeps_terminal(),
             Action::Tabs(a) => a.keeps_terminal(),
             Action::View(a) => a.keeps_terminal(),
+            Action::Forge(a) => a.keeps_terminal(),
             Action::Tools(_)
             | Action::Usage
             | Action::Settings
@@ -131,6 +135,7 @@ pub struct App {
     pub feedback: ui::Feedback,
     pub drag: Option<pointer::Drag>,
     pub tools: tools::Tools,
+    pub forge: crate::forge::Forge,
     pub passive: HashMap<usize, panes::Passive>,
     pub widths: [Option<u16>; 2],
 }
@@ -191,6 +196,7 @@ impl App {
             feedback: Default::default(),
             drag: None,
             tools: tools::Tools::load(),
+            forge: Default::default(),
             passive: Default::default(),
             widths: [None; 2],
         })
@@ -226,6 +232,7 @@ impl App {
             Action::Tabs(a) => a.run(self)?,
             Action::View(a) => a.run(self)?,
             Action::Tools(a) => a.run(self)?,
+            Action::Forge(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
             Action::Saved => {
