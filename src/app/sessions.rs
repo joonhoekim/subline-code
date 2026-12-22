@@ -32,16 +32,18 @@ impl Default for Reply {
 }
 
 pub const TEAMS: Command = Command {
+    id: "sessions.teams",
     name: "Expand or fold teams",
-    key: "o",
+    place: Place::Window,
     bindings: &[char('o')],
-    help: HelpRow::Group(|_| ("o", "Expand or fold teams in Workspace")),
+    help: HelpRow::Row(&["sessions.teams"], "Expand or fold teams in Workspace"),
     action: |app| (!app.focus_right).then_some(Action::Sessions(SessionAction::AllTeams)),
     available: |app| !app.focus_right,
 };
 pub const NEW: Command = Command {
+    id: "sessions.new",
     name: "New shell",
-    key: "T",
+    place: Place::Window,
     bindings: &[char('T')],
     help: HelpRow::Shared,
     action: |_| Some(Action::Sessions(SessionAction::New)),

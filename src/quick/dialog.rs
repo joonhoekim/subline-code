@@ -1,6 +1,7 @@
 //! The list of quick commands, and the question before a repository's one
 //! runs for the first time.
 use super::{Entry, Listing, Quick, Run, Source, Values, change, expand, find, form::Form};
+use crate::keys::quick as keys;
 use crate::{
     Action, App,
     app::QuickAction,
@@ -235,22 +236,28 @@ impl Dialog {
     }
 
     fn handle(&mut self, app: &App, event: Event) -> Result<Flow, String> {
+        if let Event::Key(k) = &event {
+            let actions = [
+                (keys::NEW, QuickAction::New),
+                (keys::EDIT, QuickAction::Edit),
+                (keys::DELETE, QuickAction::Delete),
+                (keys::UP, QuickAction::Up),
+                (keys::DOWN, QuickAction::Down),
+            ];
+            if let Some((_, action)) = actions.into_iter().find(|(s, _)| s.pressed(k)) {
+                return self.act(action);
+            }
+        }
         if self.finder.event(&event) == Reply::Handled {
             return Ok(Flow::Stay);
         }
         match event {
             Event::Key(k) => {
                 let ctrl = k.modifiers.contains(Mod::CONTROL);
-                let alt = k.modifiers.contains(Mod::ALT);
                 match k.code {
                     Key::Esc => Ok(Flow::Close),
                     Key::Char('c') if ctrl => Ok(Flow::Close),
                     Key::Enter => self.run(),
-                    Key::Char('n') if ctrl => self.act(QuickAction::New),
-                    Key::Char('e') if ctrl => self.act(QuickAction::Edit),
-                    Key::Char('x') if ctrl => self.act(QuickAction::Delete),
-                    Key::Char('k') if alt => self.act(QuickAction::Up),
-                    Key::Char('j') if alt => self.act(QuickAction::Down),
                     _ => Ok(Flow::Stay),
                 }
             }
@@ -278,7 +285,7 @@ impl Overlay for Dialog {
         let p = theme::get();
         layout.targets.clear();
         let r = frame(f, 78, 22);
-        let keys = app.show_keys() && r.width >= 66;
+        let shown = app.show_keys() && r.width >= 66;
         row(
             f,
             r,
@@ -341,14 +348,14 @@ impl Overlay for Dialog {
         let tools = strip(r, r.height - 2);
         let mut x = 0;
         for (key, title, action) in [
-            ("^N", "New", QuickAction::New),
-            ("^E", "Edit", QuickAction::Edit),
-            ("^X", "Delete", QuickAction::Delete),
-            ("Alt+K", "↑", QuickAction::Up),
-            ("Alt+J", "↓", QuickAction::Down),
+            (keys::NEW.key(), "New", QuickAction::New),
+            (keys::EDIT.key(), "Edit", QuickAction::Edit),
+            (keys::DELETE.key(), "Delete", QuickAction::Delete),
+            (keys::UP.key(), "↑", QuickAction::Up),
+            (keys::DOWN.key(), "↓", QuickAction::Down),
         ] {
-            let key = if keys { key } else { "" };
-            let extra = if keys { key.width() + 5 } else { 2 };
+            let key = if shown { key.as_str() } else { "" };
+            let extra = if key.is_empty() { 2 } else { key.width() + 5 };
             let width = (title.width() + extra) as u16;
             layout.shortcut(
                 f,

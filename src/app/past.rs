@@ -30,16 +30,18 @@ fn has_tree(app: &App) -> bool {
 }
 
 pub const SEARCH: Command = Command {
+    id: "past.search",
     name: "Search past conversations",
-    key: "",
+    place: crate::keys::Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |_| Some(Action::Past(PastAction::Search)),
     available: has_tree,
 };
 pub const TOKENS: Command = Command {
+    id: "past.tokens",
     name: "Tokens and cost",
-    key: "",
+    place: crate::keys::Place::Window,
     bindings: &[],
     help: HelpRow::Shared,
     action: |_| Some(Action::Past(PastAction::Tokens)),
@@ -155,12 +157,13 @@ impl App {
     }
 
     fn narrow_key(&mut self, key: &KeyEvent) -> bool {
-        let part = match key.code {
-            _ if !key.modifiers.contains(KeyModifiers::ALT) => return false,
-            Key::Char('p') => Part::Project,
-            Key::Char('a') => Part::Agent,
-            Key::Char('t') => Part::Time,
-            _ => return false,
+        let parts = [
+            (keys::past::PROJECT, Part::Project),
+            (keys::past::AGENT, Part::Agent),
+            (keys::past::TIME, Part::Time),
+        ];
+        let Some((_, part)) = parts.into_iter().find(|(s, _)| s.pressed(key)) else {
+            return false;
         };
         self.past.narrow.change(part);
         self.past.change();
@@ -221,19 +224,22 @@ impl App {
             return Some(Ok(()));
         }
         let index = past.index;
+        let up = keys::lists::UP.pressed(key);
+        let down = keys::lists::DOWN.pressed(key);
+        let field = keys::past_list::FIELD.pressed(key);
         past.index = match key.code {
-            _ if !key.modifiers.is_empty() => return None,
+            _ if !key.modifiers.is_empty() && !(up || down || field) => return None,
             Key::Enter => return Some(self.open_past()),
-            Key::Up | Key::Char('k') if index == 0 => {
+            _ if (up || key.code == Key::Up) && index == 0 => {
                 past.in_list = false;
                 0
             }
-            Key::BackTab | Key::Char('/') => {
+            _ if field || key.code == Key::BackTab => {
                 past.in_list = false;
                 index
             }
-            Key::Up | Key::Char('k') => index - 1,
-            Key::Down | Key::Char('j') => (index + 1).min(last),
+            _ if up || key.code == Key::Up => index - 1,
+            _ if down || key.code == Key::Down => (index + 1).min(last),
             Key::PageUp => index.saturating_sub(10),
             Key::PageDown => (index + 10).min(last),
             Key::Home => 0,

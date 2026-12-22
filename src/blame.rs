@@ -151,12 +151,10 @@ impl App {
     /// Keys for the blame of a file. None leaves the event to the window.
     pub fn blame_input(&mut self, event: &Event) -> Option<Result<bool, String>> {
         use crate::app::BlameAction::{Before, Copy, Open};
+        use crate::keys::{Place, blame as keys, hears};
         let Event::Key(key) = event else { return None };
-        if self.focus_right
-            || key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
+        let held = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        if self.focus_right || key.modifiers.intersects(held) && !hears(Place::Blame, key) {
             return None;
         }
         let height = usize::from(self.layout.body.height);
@@ -165,8 +163,8 @@ impl App {
         let blame = self.current_mut().blame_mut(&subject)?;
         let result = match key.code {
             Key::Enter => Open.run(self),
-            Key::Char('y') => Copy.run(self),
-            Key::Char('p') => Before.run(self),
+            _ if keys::COPY.pressed(key) => Copy.run(self),
+            _ if keys::BEFORE.pressed(key) => Before.run(self),
             Key::Left => {
                 blame.left = blame.left.saturating_sub(8);
                 Ok(())

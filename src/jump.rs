@@ -356,14 +356,14 @@ fn entries(app: &App) -> Vec<Entry> {
             add(
                 Group::Commands,
                 name,
-                command.key.into(),
+                command.key(),
                 Goal::Command(command),
                 bonus,
             );
         }
     }
     if app.trees.get(app.selected).is_some() {
-        let key = command::files::OPEN.key.to_owned();
+        let key = command::files::OPEN.key();
         add(
             Group::More,
             "Open a file by name".into(),
@@ -431,10 +431,11 @@ fn forge(app: &App, w: &crate::Worktree, add: &mut dyn FnMut(String, String, Goa
 }
 
 pub const OPEN: Command = Command {
+    id: "jump.open",
     name: "Jump to…",
-    key: "F12",
-    bindings: &[commands::Binding::new(Key::F(12)).once()],
-    help: HelpRow::Group(|_| ("F12", "Jump to a place, session, tab or command")),
+    place: crate::keys::Place::Window,
+    bindings: &[crate::keys::Binding::new(Key::F(12)).once()],
+    help: HelpRow::Row(&["jump.open"], "Jump to a place, session, tab or command"),
     action: |app| (!app.trees.is_empty()).then_some(Action::Jump(JumpAction::Open)),
     available: |app| !app.trees.is_empty(),
 };
@@ -512,7 +513,8 @@ impl Dialog {
 
     fn key(&mut self, key: &KeyEvent) -> Flow {
         match key.code {
-            Key::Esc | Key::F(12) => return Flow::Close,
+            Key::Esc => return Flow::Close,
+            _ if OPEN.shortcut().pressed(key) => return Flow::Close,
             Key::Enter => return self.choose(),
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
                 self.list.key(key, self.rows.len(), 8);

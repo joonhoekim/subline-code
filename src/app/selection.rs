@@ -18,6 +18,7 @@ use ratatui::{
     widgets::Block,
 };
 use std::path::Path;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SelectionAction {
@@ -55,40 +56,48 @@ pub fn clears(app: &App) -> bool {
 }
 
 pub const UP: Command = Command {
+    id: "selection.up",
     name: "Select lines up",
-    key: "Shift+↑",
+    place: Place::Window,
     bindings: &[alt_key(Key::Up, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| file(app).map(|_| Action::Selection(SelectionAction::Lines(-1))),
     available: |_| false,
 };
 pub const DOWN: Command = Command {
+    id: "selection.down",
     name: "Select lines",
-    key: "Shift+↓",
+    place: Place::Window,
     bindings: &[alt_key(Key::Down, KeyModifiers::SHIFT)],
     help: HelpRow::Shared,
     action: |app| file(app).map(|_| Action::Selection(SelectionAction::Lines(1))),
     available: |app| file(app).is_some(),
 };
 pub const CLEAR: Command = Command {
+    id: "selection.clear",
     name: "Clear selection",
-    key: "Esc",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Esc)],
     help: HelpRow::Shared,
     action: |app| clears(app).then_some(Action::Selection(SelectionAction::Clear)),
     available: clears,
 };
 pub const COPY: Command = Command {
+    id: "selection.copy",
     name: "Copy selection",
-    key: "Y",
+    place: Place::Window,
     bindings: &[char('Y')],
-    help: HelpRow::Group(|_| ("Y  /  H", "Copy selected text / send it to a session")),
+    help: HelpRow::Row(
+        &["selection.copy", "selection.send"],
+        "Copy selected text / send it to a session",
+    ),
     action: |app| shows(app).map(|i| Action::Selection(SelectionAction::Copy(i))),
     available: |app| shows(app).is_some_and(|i| app.selection(i).is_some()),
 };
 pub const SEND: Command = Command {
+    id: "selection.send",
     name: "Send to session…",
-    key: "H",
+    place: Place::Window,
     bindings: &[char('H')],
     help: HelpRow::Shared,
     action: |app| shows(app).map(|i| Action::Selection(SelectionAction::Send(i))),
@@ -275,9 +284,16 @@ impl Overlay for Dialog {
         self.choose.draw(f, layout, area, pick, None);
         row(f, area, 0, title);
         let bar = strip(area, area.height - 1);
+        let key = keys::send_text::COPY.key();
         for (x, width, key, label, action) in [
             (0, 11, "Esc", "Close", SelectionAction::Close),
-            (12, 8, "c", "Copy", SelectionAction::CopyText),
+            (
+                12,
+                7 + key.width() as u16,
+                &key,
+                "Copy",
+                SelectionAction::CopyText,
+            ),
         ] {
             layout.shortcut(f, cut(bar, x, width), key, label, false, button(action));
         }
@@ -315,9 +331,7 @@ impl Overlay for Dialog {
                 }
                 Key::Enter => Some(SelectionAction::Deliver),
                 Key::Esc => Some(SelectionAction::Close),
-                Key::Char('c') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    Some(SelectionAction::CopyText)
-                }
+                _ if keys::send_text::COPY.pressed(key) => Some(SelectionAction::CopyText),
                 _ => None,
             },
             Event::Mouse(m) => match m.kind {

@@ -20,48 +20,57 @@ pub enum ViewAction {
 }
 
 pub const UP: Command = Command {
+    id: "view.up",
     name: "Previous row",
-    key: "↑",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Up), char('k')],
     help: HelpRow::Shared,
     action: |app| Some(step(app, -1)),
     available: |_| true,
 };
 pub const DOWN: Command = Command {
+    id: "view.down",
     name: "Next row",
-    key: "↓",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Down), char('j')],
-    help: HelpRow::Group(|_| ("↑ ↓  /  k j", "Navigate the active sidebar")),
+    help: HelpRow::Row(&["view.up", "view.down"], "Navigate the active sidebar"),
     action: |app| Some(step(app, 1)),
     available: |_| true,
 };
 pub const SIDEBAR: Command = Command {
+    id: "view.sidebar",
     name: "Switch sidebar",
-    key: "Tab",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Tab), Binding::new(Key::BackTab)],
-    help: HelpRow::Group(|_| ("Tab", "Switch sidebar")),
+    help: HelpRow::Row(&["view.sidebar"], "Switch sidebar"),
     action: |_| Some(Action::View(ViewAction::Sidebar)),
     available: |_| true,
 };
 pub const FILES: Command = Command {
+    id: "view.files",
     name: "Files",
-    key: "1",
+    place: Place::Window,
     bindings: &[char('1'), char('f')],
-    help: HelpRow::Group(|_| ("1  2  3", "Files, Agents, Changes")),
+    help: HelpRow::Row(
+        &["view.files", "view.agents", "view.changes"],
+        "Files, Agents, Changes",
+    ),
     action: |_| Some(Action::View(ViewAction::Select(Panel::Files))),
     available: |_| true,
 };
 pub const AGENTS: Command = Command {
+    id: "view.agents",
     name: "Agents",
-    key: "2",
+    place: Place::Window,
     bindings: &[char('2'), char('a')],
     help: HelpRow::Shared,
     action: |_| Some(Action::View(ViewAction::Select(Panel::Agents))),
     available: |_| true,
 };
 pub const CHANGES: Command = Command {
+    id: "view.changes",
     name: "Changes",
-    key: "3",
+    place: Place::Window,
     bindings: &[char('3'), char('g')],
     help: HelpRow::Shared,
     action: |_| Some(Action::View(ViewAction::Select(Panel::Changes))),
@@ -70,18 +79,20 @@ pub const CHANGES: Command = Command {
 /// In the order of the panel's tabs.
 pub const PANELS: [&Command; 3] = [&FILES, &AGENTS, &CHANGES];
 pub const ENTER: Command = Command {
+    id: "view.enter",
     name: "Open or focus the terminal",
-    key: "Enter",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Enter)],
-    help: HelpRow::Group(|_| ("Enter", "Open or focus the terminal")),
+    help: HelpRow::Row(&["view.enter"], "Open or focus the terminal"),
     action: enter,
     available: |_| true,
 };
 pub const PAGE_UP: Command = Command {
+    id: "view.page-up",
     name: "Page up",
-    key: "PgUp",
+    place: Place::Window,
     bindings: &[Binding::new(Key::PageUp)],
-    help: HelpRow::Group(|_| ("PgUp PgDn", "Scroll file or diff")),
+    help: HelpRow::Row(&["view.page-up", "view.page-down"], "Scroll file or diff"),
     action: |_| Some(Action::View(ViewAction::Page(-1))),
     available: |app| {
         app.trees
@@ -90,8 +101,9 @@ pub const PAGE_UP: Command = Command {
     },
 };
 pub const PAGE_DOWN: Command = Command {
+    id: "view.page-down",
     name: "Page down",
-    key: "PgDn",
+    place: Place::Window,
     bindings: &[Binding::new(Key::PageDown)],
     help: HelpRow::Shared,
     action: |_| Some(Action::View(ViewAction::Page(1))),
@@ -102,18 +114,20 @@ pub const PAGE_DOWN: Command = Command {
     },
 };
 pub const WIDE: Command = Command {
+    id: "view.wide",
     name: "Toggle full width",
-    key: "Space",
+    place: Place::Window,
     bindings: &[char(' ')],
-    help: HelpRow::Group(|_| ("Space", "Toggle full width")),
+    help: HelpRow::Row(&["view.wide"], "Toggle full width"),
     action: |_| Some(Action::View(ViewAction::Wide)),
     available: |_| true,
 };
 pub const HOME: Command = Command {
+    id: "view.home",
     name: "Overview",
-    key: "Esc",
+    place: Place::Window,
     bindings: &[Binding::new(Key::Esc)],
-    help: HelpRow::Group(|_| ("Esc  /  q", "Overview / quit")),
+    help: HelpRow::Row(&["view.home", "window.quit"], "Overview / quit"),
     action: |app| {
         let marked = app
             .trees

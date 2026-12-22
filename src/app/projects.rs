@@ -12,26 +12,32 @@ pub enum ProjectAction {
 }
 
 pub const OPEN: Command = Command {
+    id: "projects.open",
     name: "Open project",
-    key: "p",
+    place: Place::Window,
     bindings: &[char('p')],
-    help: HelpRow::Group(|_| ("p  /  -", "Add / remove a shared project")),
+    help: HelpRow::Row(
+        &["projects.open", "projects.remove"],
+        "Add / remove a shared project",
+    ),
     action: |_| Some(Action::Projects(ProjectAction::Open)),
     available: |app| app.shared,
 };
 pub const REMOVE: Command = Command {
+    id: "projects.remove",
     name: "Remove project…",
-    key: "-",
+    place: Place::Window,
     bindings: &[char('-')],
     help: HelpRow::Shared,
     action: |app| Some(Action::Projects(ProjectAction::Remove(app.selected))),
     available: |app| app.shared,
 };
 pub const SETTINGS: Command = Command {
+    id: "projects.settings",
     name: "Project settings…",
-    key: "P",
+    place: Place::Window,
     bindings: &[char('P')],
-    help: HelpRow::Group(|_| ("P", "Settings of this project")),
+    help: HelpRow::Row(&["projects.settings"], "Settings of this project"),
     action: |app| {
         let tree = &app.trees.get(app.selected)?.tree;
         tree.git

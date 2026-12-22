@@ -623,7 +623,7 @@ impl Overlay for Form {
                     Key::Enter if k.kind == KeyEventKind::Press => {
                         return Ok(self.choose(app, Action::Submit));
                     }
-                    Key::F(2) => {
+                    _ if crate::keys::new_worktree::EXISTING.pressed(&k) => {
                         let next = !self.request.existing;
                         return Ok(self.choose(app, Action::Existing(next)));
                     }

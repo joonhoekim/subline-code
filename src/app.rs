@@ -72,8 +72,9 @@ pub mod command {
     };
 }
 
+use crate::keys::{Binding, Place, alt_key, char, ctrl};
 use crate::{
-    add, catalog, context_menu, diff, dock, editor, find,
+    add, catalog, context_menu, diff, dock, editor, find, keys,
     live::{self, Live},
     notes, overlay, panes, picker, pointer,
     project_settings::Stores,
@@ -82,7 +83,6 @@ use crate::{
     settings, theme, ui, usage, viewport,
     workspace::{self, Page, Panel, Worktree},
 };
-use commands::{Binding, alt_key, char, ctrl};
 use crossterm::event::{Event, KeyCode as Key, KeyModifiers, MouseButton, MouseEventKind};
 use std::{
     collections::{HashMap, HashSet},
@@ -125,6 +125,7 @@ pub enum Action {
     Resources(ResourceAction),
     Usage,
     Settings,
+    Keys,
     Automations,
     Saved,
     Help,
@@ -169,6 +170,7 @@ impl Action {
             | Action::Quick(_)
             | Action::Usage
             | Action::Settings
+            | Action::Keys
             | Action::Automations
             | Action::Saved
             | Action::Theme
@@ -376,6 +378,7 @@ impl App {
             Action::Resources(a) => a.run(self)?,
             Action::Usage => self.overlay.open(usage::Details),
             Action::Settings => self.open_settings(),
+            Action::Keys => self.overlay.open(keys::Page::new()),
             Action::Automations => self.open_automations()?,
             Action::Saved => {
                 let project = &self.current().tree.project;
