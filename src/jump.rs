@@ -432,9 +432,9 @@ fn forge(app: &App, w: &crate::Worktree, add: &mut dyn FnMut(String, String, Goa
 
 pub const OPEN: Command = Command {
     name: "Jump to…",
-    key: "F8",
-    bindings: &[commands::Binding::new(Key::F(8)).once()],
-    help: HelpRow::Group(|_| ("F8", "Jump to a place, session, tab or command")),
+    key: "F12",
+    bindings: &[commands::Binding::new(Key::F(12)).once()],
+    help: HelpRow::Group(|_| ("F12", "Jump to a place, session, tab or command")),
     action: |app| (!app.trees.is_empty()).then_some(Action::Jump(JumpAction::Open)),
     available: |app| !app.trees.is_empty(),
 };
@@ -512,7 +512,7 @@ impl Dialog {
 
     fn key(&mut self, key: &KeyEvent) -> Flow {
         match key.code {
-            Key::Esc | Key::F(8) => return Flow::Close,
+            Key::Esc | Key::F(12) => return Flow::Close,
             Key::Enter => return self.choose(),
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
                 self.list.key(key, self.rows.len(), 8);

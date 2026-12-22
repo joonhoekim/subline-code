@@ -153,9 +153,9 @@ slc worktree add --from https://github.com/OWNER/NAME/pull/41
 
 ### Jumping
 
-Press F8 or click **Jump** in the status bar for one list of projects, worktrees, sessions, open tabs, recent files, linked issues and pull requests, and commands. F8 works while a terminal has the keyboard, too, and Esc returns to it.
+Press F12 or click **Jump** in the status bar for one list of projects, worktrees, sessions, open tabs, recent files, linked issues and pull requests, and commands. F12 works while a terminal has the keyboard, too, and Esc returns to it.
 
-The list opens with the places you were at in this window, the previous one selected. F8 and Enter go back to it, and once more returns. Sessions that wait for you come next. Type letters of a name in order, or several parts separated by spaces. What you used last comes first among similar matches, and a waiting session before others. The last row looks for a file in the worktree with what you typed.
+The list opens with the places you were at in this window, the previous one selected. F12 and Enter go back to it, and once more returns. Sessions that wait for you come next. Type letters of a name in order, or several parts separated by spaces. What you used last comes first among similar matches, and a waiting session before others. The last row looks for a file in the worktree with what you typed.
 
 Issues and pull requests appear once the window has read them for the marks beside a worktree. Issues of another repository and other pages open in the browser.
 
@@ -194,7 +194,7 @@ slc open --worktree ../feature
 slc open --artifact ID
 ```
 
-You keep the keyboard and the tab you are on. The file gets a tab marked **•**, and the status bar shows **↗** with its name. Click that or press `O` to go there, or click **×** to dismiss it. The next command takes the same tab until you have looked at it, so many files in a row leave one tab behind. An artifact or a worktree only appears in the status bar until you go to it. `--focus` goes there at once, unless a dialog is open. Keys you type in the moment after such a change are dropped, so that words meant for a terminal do not become shortcuts.
+You keep the keyboard and the tab you are on. The file gets a tab marked **•**, and the status bar shows **↗** with its name. Click that or press `F` to go there, or click **×** to dismiss it. The next command takes the same tab until you have looked at it, so many files in a row leave one tab behind. An artifact or a worktree only appears in the status bar until you go to it. `--focus` goes there at once, unless a dialog is open. Keys you type in the moment after such a change are dropped, so that words meant for a terminal do not become shortcuts.
 
 A command in a session of a window finds that window by itself, also from a shell or a worker started there. If several windows could be meant, `slc windows` lists them and `--window` takes a layout name or number. The path must be in a project of that window. A window with an external editor open does not answer until the editor closes.
 
@@ -494,9 +494,9 @@ Press `P` or right-click a project and choose **Project settings…** to set whe
 | U | Show or hide usage details when available |
 | , | Open Settings |
 | F7 / Shift+F7 | Next / previous pane |
-| F8 | Jump to a place, session, tab, file or command |
+| F12 | Jump to a place, session, tab, file or command |
 | Ctrl+click | Open the file or address under the pointer in a focused terminal |
-| O | Go to what a command opened |
+| F | Go to what a command opened |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |

@@ -35,7 +35,7 @@ fn title(app: &App) -> String {
 }
 
 fn open(app: &mut App, query: &str) {
-    key(app, Key::F(8));
+    key(app, Key::F(12));
     for c in query.chars() {
         key(app, Key::Char(c));
     }
@@ -64,7 +64,7 @@ fn the_key_and_enter_go_back_and_forth_between_two_places() {
     visit(&mut app, "alpha.rs");
     visit(&mut app, "beta.rs");
     for expected in ["alpha.rs", "beta.rs", "alpha.rs"] {
-        key(&mut app, Key::F(8));
+        key(&mut app, Key::F(12));
         key(&mut app, Key::Enter);
         show(&mut app);
         assert_eq!(title(&app), expected);
@@ -72,7 +72,7 @@ fn the_key_and_enter_go_back_and_forth_between_two_places() {
     // The way back also leads to another worktree.
     app.switch(1).unwrap();
     show(&mut app);
-    key(&mut app, Key::F(8));
+    key(&mut app, Key::F(12));
     key(&mut app, Key::Enter);
     assert_eq!((app.selected, title(&app)), (0, "alpha.rs".into()));
     // A closed tab opens again.
@@ -134,7 +134,7 @@ fn the_dialog_opens_from_a_focused_terminal_and_returns_to_it() {
     app.update(Ok(vec![session_row(7, None, &root)]));
     app.current_mut().open(Page::Terminal(7));
     app.attached = true;
-    key(&mut app, Key::F(8));
+    key(&mut app, Key::F(12));
     assert!(app.overlay.is::<Dialog>());
     key(&mut app, Key::Esc);
     assert!(app.attached && !app.overlay.is_open());

@@ -23,8 +23,8 @@ pub enum IncomingAction {
 
 pub const SHOW: Command = Command {
     name: "Show what a command opened",
-    key: "O",
-    bindings: &[char('O').once()],
+    key: "F",
+    bindings: &[char('F').once()],
     help: HelpRow::Own,
     action: |app| {
         let waits = app.incoming.notice.is_some();

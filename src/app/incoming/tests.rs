@@ -173,7 +173,7 @@ fn changes_and_worktrees_are_offered_in_the_worktree_that_holds_them() {
     };
     show(&mut app, &one, false).unwrap();
     assert_eq!(app.selected, 1);
-    key(&mut app, Key::Char('O'));
+    key(&mut app, Key::Char('F'));
     assert_eq!(app.selected, 0);
 }
 
