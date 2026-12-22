@@ -1,5 +1,9 @@
 //! The removal in the window: look, ask, work. Threads do the slow parts.
-use super::{Choice, Failure, Progress, Report, look, run};
+use super::{
+    Choice, Failure, Progress, Report, look,
+    look::{Kind, Loss},
+    run,
+};
 use crate::{
     Action, App,
     overlay::{Flow, Overlay},
@@ -81,6 +85,14 @@ impl Dialog {
     }
 }
 
+/// The word on the button. A session that ends discards no work.
+pub(super) fn verb(losses: &[Loss]) -> &'static str {
+    match losses.iter().all(|loss| loss.kind == Kind::Sessions) {
+        true => "Remove",
+        false => "Discard",
+    }
+}
+
 fn ask(app: &mut App, context: Context) {
     let report = &context.report;
     let branch = report.branch.is_some() && !report.leftover;
@@ -90,7 +102,7 @@ fn ask(app: &mut App, context: Context) {
         text.push("Nothing is lost.".into());
     }
     text.extend(report.notes(report.resumed_branch));
-    let mut choices = vec![('r', if safe { "Remove" } else { "Discard" })];
+    let mut choices = vec![('r', verb(&report.losses(false)))];
     if branch {
         let lost = report.losses(true).len() > report.losses(false).len();
         text.push(String::new());
@@ -120,7 +132,7 @@ fn ask(app: &mut App, context: Context) {
 }
 
 /// Name the commits that go with the branch.
-fn confirm_branch(app: &mut App, context: Context, loss: super::look::Loss) {
+fn confirm_branch(app: &mut App, context: Context, loss: Loss) {
     let branch = context.report.branch.as_deref().unwrap_or_default();
     let title = format!("Delete branch {} too?", clean(branch));
     let mut text = vec![loss.title];
