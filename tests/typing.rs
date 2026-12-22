@@ -9,7 +9,10 @@ use support::*;
 fn wrapped(root: &Path) -> String {
     let path = root.join("bin/claude");
     fs::create_dir(root.join("bin")).unwrap();
-    let script = format!("#!/bin/sh\n{}\nstty sane; echo; {SHELL}\n", agent("one", false));
+    let script = format!(
+        "#!/bin/sh\n{}\nstty sane; echo; {SHELL}\n",
+        agent("one", false)
+    );
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
     path.to_str().unwrap().to_owned()
