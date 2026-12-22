@@ -101,6 +101,9 @@ pub struct Report {
     /// Commits on no remote, no tag and no other branch.
     commits: Vec<String>,
     commit_count: usize,
+    /// The branch that has their changes in other commits, as after a squash
+    /// merge.
+    landed: Option<String>,
     ignored: Vec<String>,
     pub sessions: Vec<Running>,
     tasks: Vec<String>,
@@ -171,6 +174,7 @@ pub fn look(
             }
             _ => (vec![], 0),
         };
+        let landed = landed(&project, &entry.head, commit_count);
         let (sessions, own) = running(root)?;
         Ok(Report {
             tree: tree(&entry.branch, &entry.head),
@@ -181,6 +185,7 @@ pub fn look(
             left: if exists { names(root)? } else { vec![] },
             status: vec![],
             submodules: false,
+            landed,
             commits,
             commit_count,
             ignored: vec![],
@@ -242,6 +247,7 @@ pub fn look(
         },
         tasks: tasks(state, root)?,
         stashes: stashes(&project, entry.branch.as_deref())?,
+        landed: landed(&project, &entry.head, commit_count),
         commits,
         commit_count,
         sessions,
@@ -406,6 +412,51 @@ fn commits(project: &Path, entry: &Entry) -> Result<(Vec<String>, usize), String
         rows.push(format!("and {} more", count - rows.len()));
     }
     Ok((rows, count))
+}
+
+/// A main branch that would not change if `head` were merged into it. The
+/// service leaves nothing else behind when it squashes or rebases commits. A
+/// change that was reverted there would come back, so it does not count.
+fn landed(project: &Path, head: &str, count: usize) -> Option<String> {
+    if count == 0 {
+        return None;
+    }
+    let read = |args: &[&str]| create::run(create::git(project).args(args)).ok();
+    let mut names = read(&[
+        "for-each-ref",
+        "--format=%(symref:short)",
+        "refs/remotes/*/HEAD",
+    ])?;
+    if let Some(own) = read(&["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+        names += "\n";
+        names += &own;
+    }
+    // The merge writes objects, and a look leaves none behind.
+    let objects = read(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+    ])?;
+    let spare = tempfile::tempdir().ok()?;
+    names.lines().filter(|n| !n.is_empty()).find_map(|name| {
+        // Commits without a change are not anywhere else.
+        let common = read(&["merge-base", name, head])?;
+        read(&["diff", "--quiet", &common, head])
+            .is_none()
+            .then_some(())?;
+        let tree = read(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{tree}}"),
+        ])?;
+        let mut git = create::git(project);
+        git.env("GIT_OBJECT_DIRECTORY", spare.path())
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects)
+            .args(["merge-tree", "--write-tree", "--no-messages", name, head]);
+        (create::run(&mut git).ok()? == tree).then(|| clean(name))
+    })
 }
 
 /// A worktree keeps the repositories of its submodules to itself, in its Git
@@ -649,7 +700,10 @@ impl Report {
         }
         if self.commit_count > 0 && (delete_branch || self.branch.is_none()) {
             let title = count(self.commit_count, "commit", "commits");
-            let title = format!("{title} on no remote and no other branch");
+            let title = match &self.landed {
+                Some(base) => format!("{title} on no other branch, but {base} has their changes"),
+                None => format!("{title} on no remote and no other branch"),
+            };
             add(Kind::Commits, title, &self.commits);
         }
         if self.submodules {
@@ -680,7 +734,14 @@ impl Report {
         {
             notes.push(if self.commit_count > 0 {
                 let commits = count(self.commit_count, "commit", "commits");
-                format!("Branch {branch} stays, with {commits} that nothing else has")
+                match &self.landed {
+                    Some(base) => {
+                        format!("Branch {branch} stays. {base} has the changes of its {commits}")
+                    }
+                    None => {
+                        format!("Branch {branch} stays, with {commits} that nothing else has")
+                    }
+                }
             } else {
                 format!("Branch {branch} stays")
             });
