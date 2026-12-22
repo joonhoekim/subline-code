@@ -2,8 +2,7 @@
 //! that a program can make. It shows the change first and makes the one shown.
 use super::{Change, Check, State, checks, look, make};
 use crate::{
-    Action, App,
-    keys::setup::AGAIN,
+    Action, App, keys,
     overlay::{Flow, Overlay},
     sessions::clean,
     theme,
@@ -178,7 +177,7 @@ impl Page {
             Key::Down => self.scroll(1, room),
             Key::PageUp => self.scroll(-page, room),
             Key::PageDown => self.scroll(page, room),
-            _ if AGAIN.pressed(&k) => self.recheck(),
+            _ if keys::setup::AGAIN.pressed(&k) => self.recheck(),
             _ => {}
         }
         Flow::Stay
@@ -297,7 +296,7 @@ impl Page {
         layout.shortcut(
             f,
             again,
-            &AGAIN.key(),
+            &keys::setup::AGAIN.key(),
             "Again",
             false,
             Action::Choice(CHECK),
