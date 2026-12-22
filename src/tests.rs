@@ -578,8 +578,11 @@ fn drag(app: &mut App, start: (u16, u16), end: (u16, u16)) {
     }
 }
 fn tab_at(app: &App, n: usize) -> (u16, u16) {
-    (0..120)
-        .map(|x| (x, 0))
+    app.layout
+        .tab_strips
+        .iter()
+        .flat_map(|(r, _)| r.positions())
+        .map(|p| (p.x, p.y))
         .find(|p| app.layout.hit((*p).into()) == Some(Action::Tab(n)))
         .unwrap()
 }
@@ -634,7 +637,9 @@ fn dock_files_with_pointer_resize_restore_and_reorder() {
     let (start, end) = (tab_at(&app, 2), tab_at(&app, 0));
     drag(&mut app, start, end);
     assert_eq!(app.current().tabs[0].page, initial.unwrap());
-    assert_eq!(app.current().active, Some(2));
+    assert_eq!(app.current().active, Some(0));
+    assert_eq!(app.current().group_tabs(0), [0, 1]);
+    assert_eq!(app.layout.geometry.panes.len(), 2);
     click(&mut app, Action::Tab(0));
     assert_eq!(app.current().files.top(), 3);
     click(&mut app, Action::Close);
@@ -652,6 +657,82 @@ fn dock_files_with_pointer_resize_restore_and_reorder() {
     assert!(app.layout.geometry.panes.is_empty());
     click(&mut app, Action::Tab(0));
     assert_eq!(app.layout.geometry.panes.len(), 2);
+}
+
+#[test]
+fn stacked_panes_keep_their_own_tabs_selection_and_close_buttons() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = tab_fixture(tmp.path());
+    app.current_mut()
+        .place(1, 3, Some(dock::Edge::Bottom))
+        .unwrap();
+    app.current_mut().place(2, 1, None).unwrap();
+    app.load().unwrap();
+    draw(&mut app, 120, 24);
+    let strips = &app.layout.tab_strips;
+    assert_eq!(strips.len(), 2);
+    assert!(strips[0].0.y < strips[1].0.y);
+    for (i, group) in [[0, 3], [1, 2]].iter().enumerate() {
+        for index in 0..4 {
+            assert_eq!(
+                visible(&app, strips[i].0, Action::Tab(index)),
+                group.contains(&index)
+            );
+        }
+    }
+    assert!(visible(&app, strips[0].0, Action::NewIn(3)));
+    assert!(visible(&app, strips[1].0, Action::New));
+    click(&mut app, Action::Tab(1));
+    key(&mut app, Key::Char(']'));
+    assert_eq!(app.current().active, Some(2));
+    key(&mut app, Key::Char(']'));
+    assert_eq!(app.current().active, Some(1));
+    key(&mut app, Key::F(7));
+    assert_eq!(app.current().active, Some(3));
+    draw(&mut app, 120, 24);
+    select_tab(&mut app, 0, KeyModifiers::SHIFT);
+    assert_eq!(app.current().marked, [0, 3].into());
+    draw(&mut app, 120, 24);
+    click(&mut app, Action::CloseTab(1));
+    assert_eq!(app.current().active, Some(0));
+    assert_eq!(app.layout.geometry.panes.len(), 2);
+    assert_eq!(app.current().group_tabs(0), [0, 2]);
+    click(&mut app, Action::CloseTab(1));
+    assert_eq!(app.layout.geometry.panes.len(), 1);
+    assert_eq!(app.current().group_tabs(0), [0, 1]);
+}
+
+#[test]
+fn a_bottom_strip_accepts_a_tab_and_scrolls_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(vec![tmp.path().into()]).unwrap();
+    for id in 1..=9 {
+        app.current_mut().open(Page::Terminal(id));
+    }
+    app.current_mut()
+        .place(8, 8, Some(dock::Edge::Bottom))
+        .unwrap();
+    for id in 10..=16 {
+        app.current_mut().open(Page::Terminal(id));
+    }
+    draw(&mut app, 120, 24);
+    let lower = app.layout.tab_strips[1].0;
+    let (x, y) = (lower.x + 6, lower.y);
+    pointer_event(&mut app, (x, y), MouseEventKind::ScrollUp);
+    draw(&mut app, 120, 24);
+    assert!(!visible(&app, lower, Action::Tab(15)));
+    assert!(visible(&app, app.layout.tab_strips[0].0, Action::Tab(7)));
+    assert_eq!(app.terminal(), Some(16));
+    let (from, to) = (tab_at(&app, 7), tab_at(&app, 14));
+    drag(&mut app, from, to);
+    assert_eq!(app.terminal(), Some(8));
+    assert_eq!(app.layout.geometry.panes.len(), 2);
+    assert_eq!(app.current().group_tabs(14).len(), 9);
+    assert!(visible(&app, lower, Action::Tab(14)));
+    assert!(visible(&app, app.layout.tab_strips[0].0, Action::Tab(6)));
+    app.current_mut().open(Page::Terminal(17));
+    assert_eq!(app.current().group_tabs(16).len(), 10);
+    assert_eq!(app.current().group_tabs(6).len(), 7);
 }
 
 #[test]
@@ -875,7 +956,7 @@ fn wheel_over_tabs_and_overview_preserves_the_active_page() {
         app.current_mut().open(Page::Terminal(i))
     }
     draw(&mut app, 120, 24);
-    let tabs = app.layout.tabs;
+    let tabs = app.layout.tab_strips[0].0;
     pointer_event(&mut app, (tabs.x + 9, tabs.y), MouseEventKind::ScrollUp);
     draw(&mut app, 120, 24);
     assert_eq!(app.terminal(), Some(12));
@@ -926,9 +1007,8 @@ fn session_titles_update_without_moving_focus_or_reopening_the_tab() {
         terminal
             .draw(|frame| app.layout = ui::draw(frame, &app))
             .unwrap();
-        let text: String = app
-            .layout
-            .tabs
+        let text: String = app.layout.tab_strips[0]
+            .0
             .positions()
             .map(|p| terminal.backend().buffer()[p].symbol())
             .collect();
@@ -1554,6 +1634,11 @@ fn background_tab_menu_keeps_the_active_terminal_and_split_mapping() {
     app.current_mut().select(4);
     app.attached = true;
     draw(&mut app, 150, 24);
+    let bar = app.layout.tab_strips[0].0;
+    for _ in 0..4 {
+        pointer_event(&mut app, (bar.x + 4, bar.y), MouseEventKind::ScrollUp);
+    }
+    draw(&mut app, 150, 24);
     let first = tab_at(&app, 0);
     pointer_event(&mut app, first, MouseEventKind::Down(MouseButton::Right));
     let close = rendered_point(&mut app, "Close tab", 150, 24);
@@ -1563,9 +1648,12 @@ fn background_tab_menu_keeps_the_active_terminal_and_split_mapping() {
     let dock = app.current().dock.as_ref().unwrap();
     assert!(dock.contains(1) && dock.contains(3));
     app.close_tabs(1, context_menu::Close::Right).unwrap();
+    assert!(app.attached);
+    assert_eq!(app.current().tabs.len(), 4);
+    app.close_tabs(0, context_menu::Close::Right).unwrap();
     assert!(!app.attached);
     assert_eq!(app.current().tabs.len(), 2);
-    assert_eq!(app.current().active, Some(1));
+    assert_eq!(app.current().active, Some(0));
 }
 
 #[test]

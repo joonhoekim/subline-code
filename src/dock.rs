@@ -1,4 +1,4 @@
-//! A worktree's visible tabs. Hidden tabs stay in the tab strip.
+//! Each leaf names the visible tab of one pane in the worktree.
 //! Geometry and the terminal backend are deliberately outside this module.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Edge {
@@ -32,6 +32,17 @@ impl Dock {
             Self::Split { children, .. } => children[0].first(),
         }
     }
+    pub fn visible(&self, order: &mut Vec<usize>) {
+        match self {
+            Self::Tab(n) => order.push(*n),
+            Self::Split { children, .. } => {
+                for child in children.iter() {
+                    child.visible(order);
+                }
+            }
+        }
+    }
+
     pub fn contains(&self, tab: usize) -> bool {
         match self {
             Self::Tab(n) => *n == tab,

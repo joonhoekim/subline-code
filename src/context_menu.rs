@@ -1,6 +1,6 @@
 //! Menus borrow the workbench's hit targets. Recheck them before dispatch because
 //! session exits, file watches and Git refreshes can move rows under a menu.
-use crate::{Action, App, Event, Key, MouseButton, MouseEventKind, Page, Panel, theme};
+use crate::{Action, App, Event, Key, MouseButton, MouseEventKind, Page, Panel, Worktree, theme};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph},
 };
 use std::{
+    collections::BTreeSet,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -33,9 +34,42 @@ enum Item {
 }
 
 #[derive(PartialEq)]
+struct TabScope {
+    visible: usize,
+    indices: Vec<usize>,
+    selected: BTreeSet<usize>,
+    active: Option<usize>,
+    anchor: Option<usize>,
+}
+
+impl TabScope {
+    fn new(w: &Worktree, index: usize) -> Option<Self> {
+        let visible = w.tabs.get(index)?.group;
+        let indices = w.group_tabs(index);
+        let selected = if w.marked.contains(&index) {
+            indices
+                .iter()
+                .copied()
+                .filter(|i| w.marked.contains(i))
+                .collect()
+        } else {
+            BTreeSet::from([index])
+        };
+        Some(Self {
+            visible,
+            indices,
+            selected,
+            active: w.active,
+            anchor: w.anchor,
+        })
+    }
+}
+
+#[derive(PartialEq)]
 struct Choices {
     root: PathBuf,
     pages: Vec<Page>,
+    tabs: Option<TabScope>,
     rows: Vec<(String, Item)>,
 }
 
@@ -85,19 +119,19 @@ impl App {
     pub fn close_tabs(&mut self, index: usize, how: Close) -> Result<(), String> {
         self.remember();
         let w = self.current_mut();
-        let selected = |i| i == index || (w.marked.contains(&index) && w.marked.contains(&i));
-        let closing: Vec<_> = (0..w.tabs.len())
-            .rev()
-            .filter(|&i| match how {
-                Close::Selected => selected(i),
-                Close::Others => !selected(i),
-                Close::Right => i > index,
-                Close::All => true,
-            })
-            .collect();
+        let Some(scope) = TabScope::new(w, index) else {
+            return Ok(());
+        };
+        let mut closing = scope.indices;
+        closing.retain(|i| match how {
+            Close::Selected => scope.selected.contains(i),
+            Close::Others => !scope.selected.contains(i),
+            Close::Right => *i > index,
+            Close::All => true,
+        });
         let changes_active = w.active.is_some_and(|i| closing.contains(&i));
         let mut regroup = false;
-        for i in closing {
+        for i in closing.into_iter().rev() {
             regroup |= matches!(w.tabs[i].page, Page::Terminal(_));
             w.close_at(i);
         }
@@ -115,22 +149,18 @@ impl App {
     fn choices(&self, at: Position) -> Option<Choices> {
         let w = self.trees.get(self.selected)?;
         let mut pages = vec![];
+        let mut tabs = None;
         let mut rows = vec![];
         let mut add = |label: &str, item| rows.push((label.to_owned(), item));
         use Item::*;
         match self.layout.hit(at) {
-            Some(action @ (Action::Tab(_) | Action::Close)) => {
+            Some(action @ (Action::Tab(_) | Action::CloseTab(_) | Action::Close)) => {
                 let i = match action {
-                    Action::Tab(i) => i,
+                    Action::Tab(i) | Action::CloseTab(i) => i,
                     _ => w.active?,
                 };
-                let page = &w.tabs.get(i)?.page;
-                pages.extend(w.tabs.iter().map(|t| t.page.clone()));
-                let count = if w.marked.contains(&i) {
-                    w.marked.len()
-                } else {
-                    1
-                };
+                let scope = TabScope::new(w, i)?;
+                let count = scope.selected.len();
                 if count > 1 {
                     add(
                         &format!("Close {count} selected tabs"),
@@ -139,19 +169,20 @@ impl App {
                 } else {
                     add("Close tab", CloseTabs(i, Close::Selected));
                 }
-                if count < w.tabs.len() {
+                if count < scope.indices.len() {
                     add("Close other tabs", CloseTabs(i, Close::Others));
                 }
-                if i + 1 < w.tabs.len() {
+                if scope.indices.last() != Some(&i) {
                     add("Close tabs to the right", CloseTabs(i, Close::Right));
                 }
-                if w.tabs.len() > 1 {
+                if scope.indices.len() > 1 {
                     add("Close all tabs", CloseTabs(i, Close::All));
                 }
-                if w.active.is_some_and(|n| n != i) {
+                if scope.visible != i {
                     add("Select range to here", Range(i));
                 }
-                if let Page::File(path) = page {
+                tabs = Some(scope);
+                if let Page::File(path) = &w.tabs[i].page {
                     add("Edit file", Run(Action::Edit(i)));
                     add("Save snapshot", Save(path.clone()));
                     add("Copy path", Copy(path.clone()));
@@ -241,24 +272,34 @@ impl App {
                 add("Copy path", Copy(tree.root.clone()));
             }
             Some(Action::Session(id)) => {
+                let owner = self.trees.iter().position(|w| w.session(id).is_some())?;
                 add("Open session", Run(Action::Session(id)));
-                add("New shell", Run(Action::New));
+                add("New shell here", Shell(owner));
             }
-            _ if self.layout.tabs.contains(at) => {
-                add("New shell", Run(Action::New));
+            _ => {
+                let pane = self.layout.tab_strip(at)?;
+                add("New shell", Run(pane.map_or(Action::New, Action::NewIn)));
                 for (i, tool) in self.tools.iter().enumerate() {
                     add(&format!("Open {}", tool.name), Run(Action::Tool(i)));
                 }
-                if !w.tabs.is_empty() {
-                    pages.extend(w.tabs.iter().map(|t| t.page.clone()));
-                    add("Close all tabs", CloseTabs(0, Close::All));
+                // In the overview, a combined strip identifies a pane only if there is one.
+                let target = pane.or(w.active).or_else(|| {
+                    let group = w.tabs.first()?.group;
+                    w.tabs.iter().all(|t| t.group == group).then_some(group)
+                });
+                if let Some(i) = target {
+                    tabs = Some(TabScope::new(w, i)?);
+                    add("Close all tabs", CloseTabs(i, Close::All));
                 }
             }
-            _ => return None,
+        }
+        if let Some(scope) = &tabs {
+            pages.extend(scope.indices.iter().map(|&i| w.tabs[i].page.clone()));
         }
         Some(Choices {
             root: w.tree.root.clone(),
             pages,
+            tabs,
             rows,
         })
     }

@@ -32,6 +32,9 @@ pub struct Record {
 }
 
 pub struct Tab {
+    /// Index of the visible tab in this pane, including for the visible tab itself.
+    pub group: usize,
+    pub view: Viewport,
     pub page: Page,
     pub top: usize,
 }
@@ -124,22 +127,58 @@ impl Worktree {
             .iter()
             .position(|t| t.page == page)
             .unwrap_or_else(|| {
-                self.tabs.push(Tab { page, top: 0 });
+                let group = self
+                    .active
+                    .or_else(|| self.dock.as_ref().map(Dock::first))
+                    .unwrap_or(0);
+                self.tabs.push(Tab {
+                    page,
+                    top: 0,
+                    group,
+                    view: Default::default(),
+                });
                 self.tabs.len() - 1
             });
         self.select(index);
     }
+
+    pub fn group_tabs(&self, index: usize) -> Vec<usize> {
+        let group = self.tabs[index].group;
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| (t.group == group).then_some(i))
+            .collect()
+    }
+
+    pub fn neighbour(&self, index: usize, delta: i32, wrap: bool) -> Option<usize> {
+        let tabs = self.group_tabs(index);
+        let pos = tabs.iter().position(|&i| i == index)? as i32 + delta;
+        let next = if wrap {
+            pos.rem_euclid(tabs.len() as i32)
+        } else {
+            pos
+        };
+        tabs.get(next as usize).copied()
+    }
+
     pub fn clear_marks(&mut self) {
         self.marked.clear();
         self.anchor = None;
     }
     pub fn mark(&mut self, index: usize, range: bool) {
-        let current = self.active.unwrap_or(index);
+        let group = self.tabs[index].group;
+        if self.active.is_none_or(|i| self.tabs[i].group != group) {
+            self.clear_marks();
+        }
+        let current = group;
         let anchor = self.anchor.unwrap_or(current);
         let mut marked = std::mem::take(&mut self.marked);
         let mut focus = index;
         if range {
-            marked = (anchor.min(index)..=anchor.max(index)).collect();
+            marked = (anchor.min(index)..=anchor.max(index))
+                .filter(|&i| self.tabs[i].group == group)
+                .collect();
         } else {
             marked.insert(current);
             if !marked.insert(index) && marked.len() > 1 {
@@ -157,56 +196,97 @@ impl Worktree {
             self.anchor = Some(if range { anchor } else { focus });
         }
     }
+
+    // A leaf is identified by its visible tab. Switch all its siblings together.
+    fn show_in_group(&mut self, group: usize, index: usize) {
+        if group != index {
+            for tab in &mut self.tabs {
+                if tab.group == group {
+                    tab.group = index;
+                }
+            }
+            if let Some(tree) = &mut self.dock {
+                tree.map(|n| if n == group { index } else { n });
+            }
+        }
+        self.tabs[index].view.follow();
+    }
+
     pub fn select(&mut self, index: usize) {
         self.clear_marks();
         self.tab_view.follow();
-        let tree = self.dock.get_or_insert(Dock::Tab(index));
-        if !tree.contains(index) {
-            let old = self.active.unwrap_or_else(|| tree.first());
-            tree.map(|n| if n == old { index } else { n });
-        }
+        self.dock.get_or_insert(Dock::Tab(index));
+        self.show_in_group(self.tabs[index].group, index);
         self.active = Some(index);
     }
+
+    // Keep the pane until its last tab leaves. Prefer the next tab, then the previous.
+    fn take_from_group(&mut self, index: usize) {
+        if self.tabs[index].group != index {
+            return;
+        }
+        let next = self
+            .neighbour(index, 1, false)
+            .or_else(|| self.neighbour(index, -1, false));
+        if let Some(next) = next {
+            self.show_in_group(index, next);
+        } else {
+            self.dock = self.dock.take().and_then(|root| root.remove(index));
+        }
+        if self.active == Some(index) {
+            self.active = next.or_else(|| self.dock.as_ref().map(Dock::first));
+        }
+    }
+
     pub fn place(&mut self, index: usize, target: usize, edge: Option<Edge>) -> Result<(), String> {
-        let Some(tree) = self.dock.as_mut() else {
-            return Ok(());
-        };
-        if !tree.contains(target) {
+        if !self.dock.as_ref().is_some_and(|tree| tree.contains(target)) {
             return Ok(());
         }
         if let Some(edge) = edge {
-            let mut target = target;
-            if index == target {
-                // Split the focused pane using an unopened neighbour for the other half.
-                target = (1..self.tabs.len())
-                    .map(|offset| (index + offset) % self.tabs.len())
-                    .find(|&n| !tree.contains(n))
-                    .ok_or("Open another tab to split this pane")?;
-                tree.map(|n| if n == index { target } else { n });
-            }
-            let mut root = self.dock.take().unwrap().remove(index).unwrap();
-            root.insert(target, index, edge);
-            self.dock = Some(root);
-        } else {
-            tree.map(|n| {
-                if n == target {
-                    index
-                } else if n == index {
-                    target
-                } else {
-                    n
-                }
-            });
+            let target = if index == target {
+                self.neighbour(index, 1, false)
+                    .or_else(|| self.neighbour(index, -1, false))
+                    .ok_or("Open another tab in this pane to split it")?
+            } else {
+                target
+            };
+            self.take_from_group(index);
+            self.dock.as_mut().unwrap().insert(target, index, edge);
+            self.tabs[index].group = index;
+        } else if self.tabs[index].group != target {
+            self.take_from_group(index);
+            self.tabs[index].group = target;
         }
-        self.clear_marks();
-        self.active = Some(index);
-        self.tab_view.follow();
+        self.select(index);
         Ok(())
     }
+
+    pub fn unsplit(&mut self) {
+        if let Some(index) = self.active {
+            for tab in &mut self.tabs {
+                tab.group = index;
+            }
+            self.dock = Some(Dock::Tab(index));
+            self.select(index);
+        }
+    }
+
+    fn remap(&mut self, remap: impl Fn(usize) -> usize + Copy) {
+        for tab in &mut self.tabs {
+            tab.group = remap(tab.group);
+        }
+        if let Some(root) = &mut self.dock {
+            root.map(remap);
+        }
+        self.active = self.active.map(remap);
+        self.marked = self.marked.iter().copied().map(remap).collect();
+        self.anchor = self.anchor.map(remap);
+    }
+
     pub fn reorder(&mut self, from: usize, to: usize) {
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
-        let remap = |n| {
+        self.remap(|n| {
             if n == from {
                 to
             } else if n > from && n <= to {
@@ -216,36 +296,18 @@ impl Worktree {
             } else {
                 n
             }
-        };
-        if let Some(root) = &mut self.dock {
-            root.map(remap);
-        }
-        self.active = self.active.map(remap);
-        self.marked = self.marked.iter().copied().map(remap).collect();
-        self.anchor = self.anchor.map(remap);
+        });
     }
+
     pub fn close_at(&mut self, index: usize) {
         self.clear_marks();
         self.tab_view.follow();
+        self.take_from_group(index);
         if let Page::Terminal(id) = self.tabs.remove(index).page {
             self.disconnected.remove(&id);
             self.restored.remove(&id);
         }
-        self.dock = self.dock.take().and_then(|root| root.remove(index));
-        let remap = |n| if n > index { n - 1 } else { n };
-        if let Some(tree) = &mut self.dock {
-            tree.map(remap);
-        }
-        if self.active != Some(index) {
-            self.active = self.active.map(remap);
-        } else {
-            self.active = self.dock.as_ref().map(Dock::first);
-            if self.active.is_none()
-                && let Some(last) = self.tabs.len().checked_sub(1)
-            {
-                self.select(index.min(last));
-            }
-        }
+        self.remap(|n| if n > index { n - 1 } else { n });
     }
     pub fn session(&self, id: u64) -> Option<&Session> {
         if self.disconnected.contains_key(&id) {

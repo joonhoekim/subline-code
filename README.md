@@ -232,9 +232,13 @@ A tool runs in the selected worktree, without a shell or arguments. It owns its 
 
 ## Docking
 
-Open two tabs. Drag a tab to the left, right, top or bottom of a pane and release inside the highlighted outline. Drop in the middle to replace the target or swap two visible tabs. Drag along the tab strip to reorder tabs. Click a pane to focus it. Only the focused pane can attach to a session.
+Open two tabs and drag one to a pane edge. Release inside the outline to split the pane. Each pane has its own tab bar. Click **+** in that bar to start a shell there. New files open in the focused pane. Selecting an existing file returns to its tab.
 
-Dragging a divider changes the split ratio. Drag the outside borders of the centre to resize the sidebars. When space runs out, only the focused pane appears. The split returns when the window grows. Press `u` to return to one pane while keeping all tabs open.
+Drag along a tab bar to reorder tabs. Drop on another bar or the centre of a pane to move a tab there. The **×** closes the selected tab in that pane. Range selection, scrolling and the tab menu apply within one pane. Closing its last tab removes the pane.
+
+Click a pane to focus it. Press F7 or Shift+F7 to move between panes and **[** or **]** to switch tabs in the focused pane. Press F6 first when typing in a terminal. Only the focused pane can attach to a session.
+
+Dragging a divider changes the split ratio. Drag the outside borders of the centre to resize the sidebars. When space runs out, the focused pane and a combined tab bar appear. The split returns when the window grows. Press `u` to return to one pane while keeping all tabs open.
 
 ## Colours
 
@@ -270,6 +274,7 @@ gold=215
 | Enter | Open the selection or attach to the selected terminal preview |
 | e | Edit the current file |
 | t | Switch the workbench palette |
+| F7 / Shift+F7 | Next / previous pane |
 | F6 | Move keyboard focus from the terminal to the workbench |
 | [ / ] | Previous / next tab |
 | v / s | Split the current tab to the right / below with another open tab |

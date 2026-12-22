@@ -121,7 +121,7 @@ fn inset(a: Rect, x: u16, y: u16) -> Rect {
 pub struct Layout {
     pub screen: Rect,
     pub picker_list: Rect,
-    pub tabs: Rect,
+    pub tab_strips: Vec<(Rect, Option<usize>)>,
     pub geometry: Geometry,
     pub grips: [Rect; 2],
     pub body: Rect,
@@ -131,6 +131,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    // Overview and the compact fallback use a combined strip.
+    pub fn tab_strip(&self, p: Position) -> Option<Option<usize>> {
+        self.tab_strips
+            .iter()
+            .find(|(r, _)| r.contains(p))
+            .map(|(_, pane)| *pane)
+    }
     fn add(&mut self, a: Rect, action: Action) {
         self.targets.push((a, action))
     }
@@ -328,63 +335,105 @@ fn tab_name(w: &Worktree, page: &Page) -> String {
         Page::Conversation(r) => format!("○ {}", r.session),
     }
 }
-fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree) {
-    layout.tabs = a;
+fn tabs(f: &mut Frame, layout: &mut Layout, a: Rect, w: &Worktree, pane: Option<usize>) {
+    let home = layout.tab_strips.is_empty();
+    layout.tab_strips.push((a, pane));
     let palette = theme::get();
     paint(f, a, palette.side);
-    layout.button(f, cut(a, 0, 4), "⌂", w.active.is_none(), Action::Home);
-    layout.button(f, cut(a, a.width - 4, 4), "+", false, Action::New);
+    let button = if a.width < 27 { 2 } else { 3 };
+    let start = if home { button } else { 0 };
+    if home {
+        layout.button(f, cut(a, 0, button), "⌂", w.active.is_none(), Action::Home);
+    }
+    let new = pane
+        .filter(|&i| Some(i) != w.active)
+        .map_or(Action::New, Action::NewIn);
+    layout.button(f, cut(a, a.width - button, button), "+", false, new);
     if w.tabs.is_empty() {
-        row(f, cut(a, 5, a.width - 9), 0, "Overview".fg(palette.muted));
+        row(
+            f,
+            cut(a, start + 1, a.width - start - button - 1),
+            0,
+            "Overview".fg(palette.muted),
+        );
         return;
     }
-    let room = a.width - 8;
-    let overflow = w.tabs.len() * 11 > room as usize;
-    let inset = if overflow { 3 } else { 0 };
-    let space = room - 2 * inset;
-    let capacity = (space as usize / 11).max(1).min(w.tabs.len());
-    let first = w
-        .tab_view
-        .layout(w.tabs.len(), capacity, w.active.unwrap_or(0));
-    let width = (space / capacity as u16).min(22);
-    for (slot, (index, tab)) in w
-        .tabs
+    let (indices, view) = match pane {
+        Some(i) => (w.group_tabs(i), &w.tabs[i].view),
+        None => ((0..w.tabs.len()).collect(), &w.tab_view),
+    };
+    let current = pane.or(w.active);
+    let selected = indices
         .iter()
-        .enumerate()
-        .skip(first)
-        .take(capacity)
-        .enumerate()
-    {
-        let r = cut(a, 4 + inset + slot as u16 * width, width);
+        .position(|&i| Some(i) == current)
+        .unwrap_or(0);
+    let room = a.width - start - button;
+    let overflow = indices.len() > 1 && indices.len() * 11 > room as usize;
+    let inset = if overflow { button } else { 0 };
+    let space = room - 2 * inset;
+    let capacity = (space as usize / 11).max(1).min(indices.len());
+    let first = view.layout(indices.len(), capacity, selected);
+    let limit = (space / capacity as u16).min(24);
+    let mut x = start + inset;
+    for &index in indices.iter().skip(first).take(capacity) {
+        let name = tab_name(w, &w.tabs[index].page);
+        let width = (name.width() + 5).clamp(11, 24).min(usize::from(limit)) as u16;
+        let r = cut(a, x, width);
+        x += width;
         let active = w.active == Some(index);
+        let shown = current == Some(index);
         let marked = w.marked.contains(&index);
         if marked {
             paint(f, r, palette.selected);
             row(f, cut(r, 0, 1), 0, "✓".fg(palette.mint));
         } else if active {
-            paint(f, r, palette.rule)
-        } else if w.active.is_some() && w.dock.as_ref().is_some_and(|tree| tree.contains(index)) {
+            paint(f, r, palette.rule);
+            row(f, cut(r, 0, 1), 0, "▎".fg(palette.mint));
+        } else if shown {
             paint(f, r, palette.selected)
         }
-        let name = tab_name(w, &tab.page);
+        let text = cut(r, 1, width.saturating_sub(if shown { 4 } else { 2 }));
+        let name = crate::tree::fit(&name, text.width);
         row(
             f,
-            cut(r, 1, width.saturating_sub(if active { 4 } else { 2 })),
+            text,
             0,
             if active {
                 name.fg(palette.mint).bold()
+            } else if shown {
+                name.fg(palette.text).bold()
             } else {
-                name.fg(palette.text)
+                name.fg(palette.muted)
             },
         );
         layout.add(r, Action::Tab(index));
-        if active {
-            layout.button(f, cut(r, width - 3, 3), "×", false, Action::Close)
+        if shown {
+            let close = if active {
+                Action::Close
+            } else {
+                Action::CloseTab(index)
+            };
+            layout.button(f, cut(r, width - 3, 3), "×", false, close)
         }
     }
     if overflow {
-        layout.button(f, cut(a, 4, 3), "‹", false, Action::Cycle(-1));
-        layout.button(f, cut(a, a.width - 7, 3), "›", false, Action::Cycle(1));
+        let count = indices.len();
+        let previous = indices[(selected + count - 1) % count];
+        let next = indices[(selected + 1) % count];
+        layout.button(
+            f,
+            cut(a, start, inset),
+            "‹",
+            false,
+            Action::ShowTab(previous),
+        );
+        layout.button(
+            f,
+            cut(a, a.width - button - inset, inset),
+            "›",
+            false,
+            Action::ShowTab(next),
+        );
     }
 }
 
@@ -568,7 +617,7 @@ fn content(f: &mut Frame, layout: &mut Layout, app: &App, index: usize) {
 fn help(f: &mut Frame, a: Rect, has_tools: bool) {
     let palette = theme::get();
     let w = a.width.min(61);
-    let h = a.height.min(26);
+    let h = a.height.min(29);
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
@@ -589,7 +638,7 @@ fn help(f: &mut Frame, a: Rect, has_tools: bool) {
         ("o", "Expand or fold teams in Workspace"),
         ("o / Backspace", "List or tree / fold parent in Changes"),
         ("Enter", "Open or focus the terminal"),
-        ("F6", "Move focus back to the workbench"),
+        ("F6 / F7", "Focus workbench / next pane"),
         ("[ ] / Ctrl+W", "Previous, next / close selected tabs"),
         ("Shift click/←→", "Select range · Ctrl or Alt click toggles"),
         ("Right click", "Context menu · Esc dismisses"),
@@ -751,13 +800,20 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
         right_panel(f, &mut layout, app)
     }
     let w = app.current();
-    tabs(f, &mut layout, strip(main, 0), w);
-    let area = Rect::new(main.x, main.y + 1, main.width, main.height - 1);
     if let (Some(active), Some(root)) = (w.active, &w.dock) {
-        layout.geometry.build(root, active, area);
+        layout.geometry.build(root, active, main);
+        let compact =
+            layout.geometry.panes.len() == 1 && matches!(root, crate::dock::Dock::Split { .. });
         let mut focus = None;
         for i in 0..layout.geometry.panes.len() {
             let pane = layout.geometry.panes[i];
+            tabs(
+                f,
+                &mut layout,
+                strip(pane.area, 0),
+                w,
+                (!compact).then_some(pane.tab),
+            );
             let selected = pane.tab == active;
             let page = &w.tabs[pane.tab].page;
             let name = match page {
@@ -780,7 +836,9 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                 }
                 _ => tab_name(w, page),
             };
-            let crumb = strip(pane.area, 0);
+            layout.body = pane.body();
+            content(f, &mut layout, app, pane.tab);
+            let crumb = strip(pane.area, 1);
             let multi = layout.geometry.panes.len() > 1;
             if multi && selected {
                 paint(f, crumb, palette.selected)
@@ -836,8 +894,6 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                     palette.muted
                 }),
             );
-            layout.body = pane.body();
-            content(f, &mut layout, app, pane.tab);
             if selected {
                 focus = Some(layout.body);
             }
@@ -862,6 +918,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             }
         }
         if let Some(Drag::Tab { at: Some(p), .. }) = &app.drag
+            && layout.tab_strip(*p).is_none()
             && let Some(target) = layout.geometry.at(*p)
         {
             let (edge, zone) = target.drop_zone(*p);
@@ -880,6 +937,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
             );
         }
     } else {
+        tabs(f, &mut layout, strip(main, 0), w, None);
         layout.body = Rect::new(main.x + 1, main.y + 2, main.width - 2, main.height - 2);
         overview(f, &mut layout, app);
     }
@@ -898,7 +956,9 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
                 palette.rule
             };
             for r in grip.rows() {
-                row(f, r, 0, "│".fg(ink))
+                if layout.tab_strip((r.x, r.y).into()).is_none() {
+                    row(f, r, 0, "│".fg(ink))
+                }
             }
         }
     }
@@ -961,7 +1021,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Layout {
         if matches!(tree, crate::dock::Dock::Split { .. }) {
             buttons.push(("u Unsplit", Action::Unsplit));
         }
-        if (0..w.tabs.len()).any(|i| !tree.contains(i)) {
+        if w.active.is_some_and(|i| w.group_tabs(i).len() > 1) {
             buttons.push(("v Right", Action::Split(crate::dock::Edge::Right)));
             buttons.push(("s Below", Action::Split(crate::dock::Edge::Bottom)));
         }

@@ -94,13 +94,31 @@ impl App {
                             if index >= self.current().tabs.len() {
                                 return Ok(true);
                             }
-                            if let Some(Action::Tab(to)) = self.layout.hit(p) {
-                                if index != to {
-                                    self.remember();
-                                    self.current_mut().reorder(index, to);
-                                    self.prepare_panes();
-                                } else {
+                            if let Some(strip) = self.layout.tab_strip(p) {
+                                let w = self.current();
+                                let to = match self.layout.hit(p) {
+                                    Some(Action::Tab(i) | Action::CloseTab(i)) => i,
+                                    Some(Action::Close) => w.active.unwrap(),
+                                    _ => strip
+                                        .and_then(|i| w.group_tabs(i).last().copied())
+                                        .unwrap_or(index),
+                                };
+                                if index == to {
                                     return self.act(Action::Tab(index));
+                                }
+                                let destination = w.tabs[to].group;
+                                let move_pane =
+                                    strip.is_some() && w.tabs[index].group != destination;
+                                self.remember();
+                                if move_pane {
+                                    self.current_mut().place(index, destination, None)?;
+                                }
+                                self.current_mut().reorder(index, to);
+                                if move_pane {
+                                    self.focus_right = false;
+                                    self.load()?;
+                                } else {
+                                    self.prepare_panes();
                                 }
                             } else if let Some(pane) = self.layout.geometry.at(p) {
                                 self.remember();
@@ -124,8 +142,11 @@ impl App {
                     self.current_mut().panel_view().scroll(by * 3)
                 } else if self.layout.left.contains(p) {
                     self.workspace_view.scroll(by * 3)
-                } else if self.layout.tabs.contains(p) {
-                    self.current_mut().tab_view.scroll(by)
+                } else if let Some(strip) = self.layout.tab_strip(p) {
+                    match strip {
+                        Some(i) => self.current_mut().tabs[i].view.scroll(by),
+                        None => self.current_mut().tab_view.scroll(by),
+                    }
                 } else if let Some(pane) = self.layout.geometry.at(p) {
                     self.scroll_pane(pane, by * 3)
                 } else if self.current().active.is_none() && self.layout.body.contains(p) {

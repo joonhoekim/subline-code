@@ -46,6 +46,9 @@ struct View {
     tabs: Vec<Option<SavedTab>>,
     active: Option<usize>,
     dock: Option<Dock>,
+    // The visible tab of each pane is also its group identifier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<usize>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -141,10 +144,15 @@ impl View {
                 .collect(),
             active: w.active,
             dock: w.dock.clone(),
+            groups: if matches!(w.dock, Some(Dock::Split { .. })) {
+                w.tabs.iter().map(|t| t.group).collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
-    fn valid(&self) -> bool {
+    fn checked_groups(&self) -> Option<Vec<usize>> {
         fn check(node: &Dock, depth: usize, seen: &mut [bool]) -> bool {
             match node {
                 Dock::Tab(i) => seen
@@ -160,35 +168,70 @@ impl View {
             }
         }
         let mut seen = vec![false; self.tabs.len()];
-        self.dock.as_ref().is_none_or(|d| check(d, 0, &mut seen))
-            && self.active.is_none_or(|i| seen.get(i) == Some(&true))
+        if self.dock.as_ref().is_some_and(|d| !check(d, 0, &mut seen))
+            || self.active.is_some_and(|i| seen.get(i) != Some(&true))
+        {
+            return None;
+        }
+        if self.groups.is_empty() {
+            // Older layouts shared one strip. Keep each split and put its
+            // unassigned tabs in the focused pane or the first pane in Overview.
+            let focus = self
+                .active
+                .or_else(|| self.dock.as_ref().map(Dock::first))
+                .unwrap_or(0);
+            return Some(
+                seen.into_iter()
+                    .enumerate()
+                    .map(|(i, visible)| if visible { i } else { focus })
+                    .collect(),
+            );
+        }
+        (self.groups.len() == self.tabs.len()
+            && self
+                .groups
+                .iter()
+                .enumerate()
+                .all(|(i, &group)| seen.get(group) == Some(&true) && (!seen[i] || group == i)))
+        .then(|| self.groups.clone())
     }
 
     fn apply(&self, w: &mut Worktree, rows: &[Session]) {
+        let groups = self.checked_groups().expect("validated layout");
         let mut tabs = Vec::new();
-        let indices: Vec<_> = self
-            .tabs
-            .iter()
-            .map(|slot| {
-                let tab = slot.as_ref()?;
-                let page = tab.page.resolve(w, rows)?;
-                let index = tabs.len();
-                tabs.push(Tab { page, top: tab.top });
-                Some(index)
-            })
-            .collect();
+        let mut visible = vec![None; self.tabs.len()];
+        for (i, (slot, group)) in self.tabs.iter().zip(groups).enumerate() {
+            let Some(tab) = slot else { continue };
+            let Some(page) = tab.page.resolve(w, rows) else {
+                continue;
+            };
+            // If the visible resource disappeared, promote a surviving tab
+            // from that pane before collapsing any empty splits.
+            if group == i || visible[group].is_none() {
+                visible[group] = Some(tabs.len());
+            }
+            tabs.push(Tab {
+                page,
+                top: tab.top,
+                group,
+                view: Default::default(),
+            });
+        }
+        for tab in &mut tabs {
+            tab.group = visible[tab.group].unwrap();
+        }
         w.tabs = tabs;
         w.dock = self
             .dock
             .clone()
-            .and_then(|d| d.filter_map(&mut |i| indices[i]));
+            .and_then(|d| d.filter_map(&mut |i| visible[i]));
         if w.dock.is_none() && !w.tabs.is_empty() {
             w.dock = Some(Dock::Tab(0));
         }
         // An explicit Overview (no active tab) also survives a restart.
         w.active = self
             .active
-            .and_then(|i| indices[i].or_else(|| w.dock.as_ref().map(Dock::first)));
+            .and_then(|i| visible[i].or_else(|| w.dock.as_ref().map(Dock::first)));
     }
 }
 
@@ -333,10 +376,9 @@ impl Layout {
         if self.version != VERSION
             || self.widths[0].is_some_and(|n| !(15..=70).contains(&n))
             || self.widths[1].is_some_and(|n| !(23..=70).contains(&n))
-            || self
-                .trees
-                .iter()
-                .any(|t| !t.root.is_absolute() || !roots.insert(&t.root) || !t.view.valid())
+            || self.trees.iter().any(|t| {
+                !t.root.is_absolute() || !roots.insert(&t.root) || t.view.checked_groups().is_none()
+            })
         {
             return Err(io::Error::other("Invalid or unsupported layout"));
         }

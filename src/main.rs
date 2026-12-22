@@ -72,6 +72,9 @@ enum Action {
     Open(usize),
     Edit(usize),
     Tab(usize),
+    ShowTab(usize),
+    CloseTab(usize),
+    NewIn(usize),
     Close,
     Tool(usize),
     Split(dock::Edge),
@@ -621,7 +624,9 @@ impl App {
         Ok(())
     }
     fn act(&mut self, action: Action) -> Result<bool, String> {
-        if action == Action::New && (self.starting.is_some() || self.pending.is_some()) {
+        if matches!(action, Action::New | Action::NewIn(_))
+            && (self.starting.is_some() || self.pending.is_some())
+        {
             return Ok(true);
         }
         if !matches!(
@@ -631,6 +636,7 @@ impl App {
                 | Action::ChangeTree(_)
                 | Action::Toggle(_)
                 | Action::ToggleTeam(_)
+                | Action::CloseTab(_)
                 | Action::Tool(_)
                 | Action::Theme
                 | Action::Wide
@@ -772,7 +778,7 @@ impl App {
                     self.current_mut().refresh_changes()
                 }
             }
-            Action::Tab(i) => {
+            Action::Tab(i) | Action::ShowTab(i) => {
                 self.remember();
                 self.focus_right = false;
                 self.current_mut().select(i);
@@ -781,13 +787,12 @@ impl App {
             }
             Action::Cycle(delta) => {
                 let w = self.current();
-                if !w.tabs.is_empty() {
-                    let next = (w
-                        .active
-                        .map_or(if delta > 0 { -1 } else { 0 }, |i| i as i32)
-                        + delta)
-                        .rem_euclid(w.tabs.len() as i32);
-                    return self.act(Action::Tab(next as usize));
+                if let Some(i) = w.active
+                    && let Some(next) = w.neighbour(i, delta, true)
+                {
+                    return self.act(Action::Tab(next));
+                } else if !w.tabs.is_empty() {
+                    return self.act(Action::Tab(if delta > 0 { 0 } else { w.tabs.len() - 1 }));
                 }
             }
             Action::Theme => theme::toggle(),
@@ -802,13 +807,16 @@ impl App {
                 }
             }
             Action::Unsplit => {
-                self.current_mut().dock = self.current().active.map(dock::Dock::Tab);
+                self.current_mut().unsplit();
                 self.prepare_panes();
             }
             Action::Tool(index) => {
                 self.error = None;
                 self.running_tools
                     .launch(&self.tools[index], &self.trees[self.selected].tree.root)?;
+            }
+            Action::CloseTab(index) => {
+                self.close_tabs(index, context_menu::Close::Selected)?;
             }
             Action::Close => {
                 if let Some(index) = self.current().active {
@@ -817,6 +825,13 @@ impl App {
             }
             Action::Connect => {
                 self.request_focus();
+            }
+            Action::NewIn(i) => {
+                self.remember();
+                self.current_mut().select(i);
+                self.focus_right = false;
+                self.load()?;
+                return self.act(Action::New);
             }
             Action::New => {
                 let root = self.current().tree.root.clone();
@@ -1012,6 +1027,24 @@ impl App {
         }
         let page = self.layout.body.height.saturating_sub(1).max(1) as i32;
         let action = match k.code {
+            Key::F(7) => {
+                let Some(active) = self.current().active else {
+                    return Ok(true);
+                };
+                let mut panes = Vec::new();
+                if let Some(dock) = &self.current().dock {
+                    dock.visible(&mut panes);
+                }
+                let Some(pos) = panes.iter().position(|&i| i == active) else {
+                    return Ok(true);
+                };
+                let step = if k.modifiers.contains(KeyModifiers::SHIFT) {
+                    panes.len() - 1
+                } else {
+                    1
+                };
+                Action::Tab(panes[(pos + step) % panes.len()])
+            }
             Key::Char('i') => Action::Saved,
             Key::Char('?') => Action::Help,
             Key::Char('p') => Action::Project,
@@ -1066,8 +1099,7 @@ impl App {
             Key::Left | Key::Right if k.modifiers == KeyModifiers::SHIFT => {
                 if let Some(i) = self.current().active {
                     let step = if k.code == Key::Left { -1 } else { 1 };
-                    let next = i.saturating_add_signed(step);
-                    if next != i && next < self.current().tabs.len() {
+                    if let Some(next) = self.current().neighbour(i, step, false) {
                         self.mark_tab(next, true)?;
                     }
                 }

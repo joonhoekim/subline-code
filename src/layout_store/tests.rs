@@ -174,6 +174,84 @@ fn round_trip_restores_tabs_selection_scroll_and_nested_split_after_root_reorder
 }
 
 #[test]
+fn split_groups_restore_their_own_tabs_and_replace_a_missing_visible_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let state = root.join("state");
+    let file = root.join("temporary");
+    fs::write(&file, "temporary").unwrap();
+    let mut first = App::new(vec![root.clone()]).unwrap();
+    let mut store = open(&state, "groups", &mut first);
+    let w = first.current_mut();
+    for i in 0..3 {
+        w.open(diff_page(i));
+    }
+    w.place(0, 2, Some(Edge::Right)).unwrap();
+    w.open(Page::File(file.clone()));
+    store.save(&mut first).unwrap();
+    drop(store);
+
+    let groups = |app: &App| {
+        app.current()
+            .tabs
+            .iter()
+            .map(|t| t.group)
+            .collect::<Vec<_>>()
+    };
+    let mut next = App::new(vec![root.clone()]).unwrap();
+    open(&state, "groups", &mut next);
+    assert_eq!(groups(&next), [3, 2, 2, 3]);
+    assert_eq!(next.current().active, Some(3));
+    assert_eq!(next.current().dock, first.current().dock);
+
+    fs::remove_file(file).unwrap();
+    let mut last = App::new(vec![root]).unwrap();
+    open(&state, "groups", &mut last);
+    assert_eq!(groups(&last), [0, 2, 2]);
+    assert_eq!(last.current().page(), Some(&diff_page(0)));
+    draw(&mut last);
+    let panes = &last.layout.geometry.panes;
+    assert_eq!(panes.len(), 2);
+    assert_eq!((panes[0].tab, panes[1].tab), (2, 0));
+}
+
+#[test]
+fn legacy_hidden_tabs_follow_focus_or_the_first_pane_in_overview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let state = root.join("state");
+    let mut app = App::new(vec![root.clone()]).unwrap();
+    let mut store = open(&state, "legacy", &mut app);
+    let w = app.current_mut();
+    for i in 0..3 {
+        w.open(diff_page(i));
+    }
+    w.place(0, 2, Some(Edge::Right)).unwrap();
+    store.save(&mut app).unwrap();
+    let path = store.dir.join("layout.json");
+    let mut data: serde_json::Value = serde_json::from_str(&contents(&store)).unwrap();
+    drop(store);
+    data["trees"][0]["view"]
+        .as_object_mut()
+        .unwrap()
+        .remove("groups");
+    for (active, group) in [(Some(0), 0), (None, 2)] {
+        data["trees"][0]["view"]["active"] = serde_json::json!(active);
+        fs::write(&path, data.to_string()).unwrap();
+        let mut next = App::new(vec![root.clone()]).unwrap();
+        open(&state, "legacy", &mut next);
+        assert_eq!(next.current().active, active);
+        assert_eq!(next.current().tabs[1].group, group);
+        assert_eq!(next.current().dock, app.current().dock);
+    }
+    for bad in [vec![0], vec![0, 3, 2], vec![0, 1, 2], vec![2, 2, 2]] {
+        data["trees"][0]["view"]["groups"] = serde_json::json!(bad);
+        fs::write(&path, data.to_string()).unwrap();
+        assert!(Store::open_in(&state, named("legacy"), &mut app, None).is_err());
+    }
+}
+
+#[test]
 fn missing_or_escaped_files_are_pruned_without_losing_other_panes() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().canonicalize().unwrap();

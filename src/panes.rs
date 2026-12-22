@@ -35,9 +35,9 @@ impl Pane {
     pub fn body(self) -> Rect {
         Rect::new(
             self.area.x + 1,
-            self.area.y + 1,
+            self.area.y + 2,
             self.area.width - 2,
-            self.area.height - 1,
+            self.area.height - 2,
         )
     }
     pub fn drop_zone(self, p: Position) -> (Option<Edge>, Rect) {
@@ -80,7 +80,7 @@ impl Geometry {
                 if axis {
                     17
                 } else {
-                    4
+                    5
                 }
             }
             Dock::Split {
