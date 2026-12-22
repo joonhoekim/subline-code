@@ -266,4 +266,11 @@ fn an_issue_is_handed_over_by_its_address_and_the_form_keeps_the_brief() {
         text.contains("Task      First line") && text.contains("no-such-agen"),
         "{text}"
     );
+    // A service that does not answer costs nobody the brief.
+    let agent = app.hands.agents[0].clone();
+    app.start_on_issue(2, agent, "First line\nsecond".into());
+    let escape = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc);
+    app.handle(Event::Key(escape)).unwrap();
+    let form = app.overlay.get::<add::Form>().unwrap();
+    assert_eq!(form.brief.as_deref(), Some("First line\nsecond"));
 }

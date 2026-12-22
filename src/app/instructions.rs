@@ -429,8 +429,9 @@ impl App {
         let mut form = add::Form::new(tree, self.stores.clone());
         form.hand(agent, brief);
         let reference = Reference::Number(number);
+        // Backing out leads to the form, which still has the brief.
         self.overlay
-            .open(start::Prepare::new(form, false, reference));
+            .open(start::Prepare::new(form, true, reference));
     }
 
     fn draft_message(&mut self, tab: usize) -> Result<(), String> {
