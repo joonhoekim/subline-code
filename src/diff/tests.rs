@@ -285,6 +285,7 @@ fn notes_stand_below_their_code_and_viewed_files_open_again_when_they_change() {
         sent: None,
         resolved: false,
         outdated: id == 2,
+        repeated: false,
     };
     let mut screen = Screen::new(80, 14);
     screen.book = Arc::new(Book {
@@ -340,4 +341,40 @@ fn a_large_patch_draws_and_scrolls_within_a_frame() {
         assert!(best.as_millis() < 40, "{best:?}");
         view.end(false);
     }
+}
+
+#[test]
+fn a_saved_row_is_where_reading_starts_and_not_where_it_returns_to() {
+    let mut view = View::new(false, 40);
+    view.refresh(document(&patch(&[("a", &["+x"; 60])])));
+    let screen = Screen::new(60, 6);
+    screen.lines(&view);
+    assert_eq!(view.top_row(), 40);
+    view.end(false);
+    screen.lines(&view);
+    assert_eq!(view.top_row(), 0);
+}
+
+#[test]
+fn a_large_patch_that_is_all_new_does_not_hold_the_window() {
+    let text = |word: &str| -> Document {
+        let lines: Vec<_> = (0..50_000)
+            .map(|i| format!("+    {word}_{i}(value_{i});"))
+            .collect();
+        let refs: Vec<_> = lines.iter().map(String::as_str).collect();
+        document(&patch(&[("a.rs", &refs)]))
+    };
+    let mut view = View::new(false, 0);
+    view.refresh(text("old"));
+    Screen::new(100, 20).lines(&view);
+    // The fastest of a few, so that a busy machine does not matter.
+    let best = ["one", "two", "three"].map(|word| {
+        view.scroll(25_000);
+        let new = text(word);
+        let start = Instant::now();
+        view.refresh(new);
+        start.elapsed()
+    });
+    let best = best.iter().min().unwrap();
+    assert!(best.as_millis() < 500, "{best:?}");
 }

@@ -1,14 +1,16 @@
 //! The private file of a worktree's notes. Windows and commands share it, so
 //! every change happens to the file as it is, under a lock.
-use super::{Book, Note, Place, Sent, Side, Viewed};
+use super::{Book, Note, Place, Sent, Side, Viewed, strs};
 use crate::{
     changes::{
+        follow::Text,
         load::{self, Scope},
         patch::{Hash, display},
     },
     state_file::{Directory, StateFile},
 };
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -159,6 +161,7 @@ pub fn apply(state: &Path, root: &Path, op: Op) -> Result<(Book, Option<u64>), S
                     sent: None,
                     resolved: false,
                     outdated: false,
+                    repeated: false,
                 });
                 return Ok(Some(book.last));
             }
@@ -211,20 +214,14 @@ pub fn source(root: &Path, path: &Path) -> Option<Vec<String>> {
 /// Move the notes to where their code is now. A note about removed lines
 /// stays as it is, because what it quotes is in the history.
 fn follow(book: &mut Book) {
-    let mut last: Option<(PathBuf, Option<Vec<String>>)> = None;
-    let root = book.root.clone();
-    let mut order: Vec<_> = book.notes.iter_mut().collect();
-    order.sort_by(|a, b| a.path.cmp(&b.path));
-    for note in order {
-        if note.side == Side::Old {
-            continue;
-        }
-        if last.as_ref().is_none_or(|(path, _)| *path != note.path) {
-            last = Some((note.path.clone(), source(&root, &note.path)));
-        }
-        let text = last.as_ref().and_then(|(_, text)| text.as_ref());
-        let text = text.map(|lines| lines.iter().map(String::as_str).collect::<Vec<_>>());
-        note.follow(text.as_deref());
+    let mut files: BTreeMap<PathBuf, Vec<&mut Note>> = BTreeMap::new();
+    for note in book.notes.iter_mut().filter(|n| n.side == Side::New) {
+        files.entry(note.path.clone()).or_default().push(note);
+    }
+    for (path, notes) in files {
+        let lines = source(&book.root, &path);
+        let text = lines.as_ref().map(|lines| Text::new(strs(lines)));
+        notes.into_iter().for_each(|n| n.follow(text.as_ref()));
     }
 }
 

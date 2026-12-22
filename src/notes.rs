@@ -101,6 +101,9 @@ pub struct Note {
     /// The code is no longer in the file.
     #[serde(default)]
     pub outdated: bool,
+    /// The file had the same code in another place too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeated: bool,
 }
 
 impl Note {
@@ -129,7 +132,7 @@ impl Note {
     }
 
     /// Look for the code in the current lines of its file.
-    fn follow(&mut self, text: Option<&[&str]>) {
+    fn follow(&mut self, text: Option<&follow::Text>) {
         let (above, below) = (self.above.clone(), self.below.clone());
         let (code, above, below) = (strs(&self.code), strs(&above), strs(&below));
         let found = text.and_then(|text| {
@@ -138,11 +141,14 @@ impl Note {
                 above: &above,
                 below: &below,
                 at: (self.line as usize).saturating_sub(1),
+                repeated: self.repeated,
             };
-            Some((text, place.find(text)?))
+            let at = place.find(text)?;
+            Some((text.lines(), at, place.is_repeated(text, at)))
         });
         self.outdated = found.is_none();
-        if let Some((text, at)) = found {
+        if let Some((text, at, repeated)) = found {
+            self.repeated = repeated;
             let now = Place::new(PathBuf::new(), self.side, 0, text, at..at + self.code.len());
             self.line = at as u32 + 1;
             (self.above, self.below) = (now.above, now.below);

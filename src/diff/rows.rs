@@ -3,7 +3,7 @@
 use super::{Document, about};
 use crate::{
     changes::{
-        follow::{CONTEXT, Place},
+        follow::{CONTEXT, Place, Text},
         patch::{Change, File},
     },
     notes::{Book, Note, Side, strs},
@@ -103,8 +103,19 @@ impl Placed {
             let former = file.from.as_ref().filter(|from| **from != file.path);
             let old = former.and_then(|from| paths.get(from));
             let old = old.into_iter().flatten().filter(|n| n.side == Side::Old);
-            for note in paths.get(&file.path).into_iter().flatten().chain(old) {
-                match find(file, note) {
+            let notes: Vec<_> = paths
+                .get(&file.path)
+                .into_iter()
+                .flatten()
+                .chain(old)
+                .collect();
+            let sides = [Side::Old, Side::New].map(|side| {
+                let wanted = notes.iter().any(|n| n.side == side);
+                wanted.then(|| Shown::new(file, side))
+            });
+            for note in notes {
+                let shown = sides[note.side as usize].as_ref();
+                match shown.and_then(|shown| shown.find(file, note)) {
                     Some(line) => placed.lines.entry((f, line)).or_default(),
                     None => placed.others.entry(f).or_default(),
                 }
@@ -121,36 +132,50 @@ impl Placed {
     }
 }
 
-/// The last line of a note's code in the file.
-fn find(file: &File, note: &Note) -> Option<usize> {
-    let hidden = note.side.hides();
-    let lines: Vec<_> = (0..file.lines.len())
-        .filter(|&i| file.lines[i].change != hidden)
-        .collect();
-    let text: Vec<_> = lines.iter().map(|&i| file.lines[i].code()).collect();
-    let number = |i: &usize| note.side.number(&file.lines[*i]).unwrap_or(0);
-    let near = lines.partition_point(|i| number(i) < note.line);
-    let (code, above, below) = (
-        &strs(&note.code)[..],
-        &strs(&note.above)[..],
-        &strs(&note.below)[..],
-    );
-    let place = Place {
-        code,
-        above: &above[above.len().saturating_sub(CONTEXT)..],
-        below,
-        at: near,
-    };
-    // At its own number the text alone is enough. The lines around it may be
-    // outside of the patch.
-    let at = if lines.get(near).is_some_and(|i| number(i) == note.line)
-        && text.get(near..near + code.len()) == Some(code)
-    {
-        near
-    } else {
-        place.find(&text)?
-    };
-    lines.get(at + code.len() - 1).copied()
+/// The lines of one side in a file of the patch.
+struct Shown<'a> {
+    lines: Vec<usize>,
+    text: Text<'a>,
+}
+
+impl<'a> Shown<'a> {
+    fn new(file: &'a File, side: Side) -> Self {
+        let lines: Vec<_> = (0..file.lines.len())
+            .filter(|&i| file.lines[i].change != side.hides())
+            .collect();
+        let text = Text::new(lines.iter().map(|&i| file.lines[i].code()).collect());
+        Self { lines, text }
+    }
+
+    /// The last line of a note's code.
+    fn find(&self, file: &File, note: &Note) -> Option<usize> {
+        let lines = &self.lines;
+        let number = |i: &usize| note.side.number(&file.lines[*i]).unwrap_or(0);
+        let near = lines.partition_point(|i| number(i) < note.line);
+        let (code, above, below) = (
+            &strs(&note.code)[..],
+            &strs(&note.above)[..],
+            &strs(&note.below)[..],
+        );
+        let place = Place {
+            code,
+            above: &above[above.len().saturating_sub(CONTEXT)..],
+            below,
+            at: near,
+            // Nobody follows removed code, so nothing is known about copies.
+            repeated: note.repeated || note.side == Side::Old,
+        };
+        // At its own number the text alone is enough. The lines around it may be
+        // outside of the patch.
+        let at = if lines.get(near).is_some_and(|i| number(i) == note.line)
+            && self.text.lines().get(near..near + code.len()) == Some(code)
+        {
+            near
+        } else {
+            place.find(&self.text)?
+        };
+        lines.get(at + code.len() - 1).copied()
+    }
 }
 
 impl Rows {

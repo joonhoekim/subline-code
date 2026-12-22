@@ -45,8 +45,8 @@ pub struct View {
     anchor: Cell<Option<Spot>>,
     /// Which text of a row side by side the cursor is on.
     side: Cell<Side>,
-    /// A saved row to start from, before there is a document.
-    first: Option<usize>,
+    /// A saved row to start from. It counts once, when the rows are there.
+    first: Cell<Option<usize>>,
     built: RefCell<Built>,
     pub(super) metrics: Cell<Metrics>,
 }
@@ -63,7 +63,7 @@ impl View {
             cursor: Cell::new(Spot::File(0)),
             anchor: Cell::new(None),
             side: Cell::new(Side::New),
-            first: Some(top),
+            first: Cell::new(Some(top)),
             built: Default::default(),
             metrics: Default::default(),
         }
@@ -109,12 +109,17 @@ impl View {
         self.error = None;
         if let Some(old) = &self.document {
             let (top, skip) = self.top.get();
-            let next = carry(old, top, &new);
+            let mut carry = Carry {
+                old,
+                new: &new,
+                file: None,
+            };
+            let next = carry.spot(top);
             // The offset is within the same line only if that line is there.
             let kept = text_at(old, top) == text_at(&new, next);
             self.top.set((next, if kept { skip } else { 0 }));
-            self.cursor.set(carry(old, self.cursor.get(), &new));
-            let anchor = self.anchor.get().map(|spot| carry(old, spot, &new));
+            self.cursor.set(carry.spot(self.cursor.get()));
+            let anchor = self.anchor.get().map(|spot| carry.spot(spot));
             self.anchor
                 .set(anchor.filter(|a| a.file() == self.cursor.get().file()));
         }
@@ -158,8 +163,7 @@ impl View {
         if rows.list.is_empty() {
             return (0, 0);
         }
-        let (mut row, mut skip) = match self.first {
-            // A saved row counts until the reader moves.
+        let (mut row, mut skip) = match self.first.take() {
             Some(row) if self.top.get() == (Spot::File(0), 0) => (row.min(rows.list.len() - 1), 0),
             _ => {
                 let (spot, skip) = self.top.get();
@@ -234,7 +238,7 @@ impl View {
     pub fn top_row(&self) -> usize {
         let rows = self.drawn();
         if rows.list.is_empty() {
-            return self.first.unwrap_or(0);
+            return self.first.get().unwrap_or(0);
         }
         self.first(&rows).0
     }
@@ -489,6 +493,7 @@ impl View {
         let Some(file) = files.iter().position(|f| f.path == path) else {
             return false;
         };
+        self.first.set(None);
         self.top.set((Spot::File(file), 0));
         self.cursor.set(Spot::File(file));
         self.anchor.set(None);
@@ -633,41 +638,56 @@ fn text_at(document: &Document, spot: Spot) -> Option<&str> {
     Some(&document.files().get(f)?.lines.get(l)?.text)
 }
 
-/// The same place in a newer document, by file name and text.
-fn carry(old: &Document, spot: Spot, new: &Document) -> Spot {
-    let Some(file) = spot.file() else {
-        return Spot::End;
-    };
-    let same = |path: &Path| new.files().iter().position(|f| f.path == path);
-    let Some(from) = old.files().get(file) else {
-        return Spot::File(0);
-    };
-    let Some(to) = same(&from.path) else {
-        // The file has no changes any more. Go on with the next one that has.
-        let (before, after) = old.files().split_at(file);
-        let next = after.iter().find_map(|f| same(&f.path));
-        let next = next.or_else(|| before.iter().rev().find_map(|f| same(&f.path)));
-        return Spot::File(next.unwrap_or(0));
-    };
-    let there = &new.files()[to];
-    let line = |l: usize| {
-        if from.hash == there.hash {
-            return Some(l);
+/// Finds the same places in a newer document, by file name and text.
+struct Carry<'a> {
+    old: &'a Document,
+    new: &'a Document,
+    /// The file of the last place, its lines before and now. The places of a
+    /// reader are mostly in one file.
+    file: Option<(usize, Vec<&'a str>, follow::Text<'a>)>,
+}
+
+impl Carry<'_> {
+    fn spot(&mut self, spot: Spot) -> Spot {
+        let (old, new) = (self.old, self.new);
+        let Some(file) = spot.file() else {
+            return Spot::End;
+        };
+        let same = |path: &Path| new.files().iter().position(|f| f.path == path);
+        let Some(from) = old.files().get(file) else {
+            return Spot::File(0);
+        };
+        let Some(to) = same(&from.path) else {
+            // The file has no changes any more. Go on with the next one that has.
+            let (before, after) = old.files().split_at(file);
+            let next = after.iter().find_map(|f| same(&f.path));
+            let next = next.or_else(|| before.iter().rev().find_map(|f| same(&f.path)));
+            return Spot::File(next.unwrap_or(0));
+        };
+        let there = &new.files()[to];
+        let mut line = |l: usize| {
+            if from.hash == there.hash {
+                return Some(l);
+            }
+            if self.file.as_ref().is_none_or(|(f, ..)| *f != file) {
+                let before = from.lines.iter().map(|l| &*l.text).collect();
+                let now = there.lines.iter().map(|l| &*l.text).collect();
+                self.file = Some((file, before, follow::Text::new(now)));
+            }
+            let (_, before, now) = self.file.as_ref()?;
+            follow::line(before, l, now)
+        };
+        match spot {
+            Spot::Line(_, l) => line(l).map_or(Spot::File(to), |l| Spot::Line(to, l)),
+            Spot::Hunk(_, h) => {
+                let first = from.hunks.get(h).map_or(0, |h| h.lines.start);
+                line(first)
+                    .and_then(|l| there.hunks.iter().position(|h| h.lines.contains(&l)))
+                    .map_or(Spot::File(to), |h| Spot::Hunk(to, h))
+            }
+            Spot::Note(_, id) => Spot::Note(to, id),
+            Spot::About(_) => Spot::About(to),
+            Spot::File(_) | Spot::End => Spot::File(to),
         }
-        let a: Vec<_> = from.lines.iter().map(|l| &*l.text).collect();
-        let b: Vec<_> = there.lines.iter().map(|l| &*l.text).collect();
-        follow::line(&a, l, &b)
-    };
-    match spot {
-        Spot::Line(_, l) => line(l).map_or(Spot::File(to), |l| Spot::Line(to, l)),
-        Spot::Hunk(_, h) => {
-            let first = from.hunks.get(h).map_or(0, |h| h.lines.start);
-            line(first)
-                .and_then(|l| there.hunks.iter().position(|h| h.lines.contains(&l)))
-                .map_or(Spot::File(to), |h| Spot::Hunk(to, h))
-        }
-        Spot::Note(_, id) => Spot::Note(to, id),
-        Spot::About(_) => Spot::About(to),
-        Spot::File(_) | Spot::End => Spot::File(to),
     }
 }

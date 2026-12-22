@@ -63,6 +63,7 @@ mod tests {
             sent: None,
             resolved: false,
             outdated: false,
+            repeated: false,
         }
     }
 
