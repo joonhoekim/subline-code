@@ -6,6 +6,7 @@ use crate::{
     text,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,7 +63,18 @@ pub enum Problem {
     Network {
         host: String,
     },
+    /// The service answered a change with no. The text is its reason.
+    Refused(String),
     Other(String),
+}
+
+/// Why a change to the service has no answer that says it worked.
+#[derive(Debug, PartialEq)]
+pub enum Broken {
+    /// Nothing changed: the service said no, or nothing was sent.
+    Refused(Problem),
+    /// It may have happened all the same.
+    Lost(Problem),
 }
 
 impl Problem {
@@ -83,6 +95,7 @@ impl Problem {
             Self::NotFound(_) => "not_found",
             Self::RateLimit { .. } => "rate_limit",
             Self::Network { .. } => "network",
+            Self::Refused(_) => "refused",
             Self::Other(_) => "failed",
         }
     }
@@ -141,7 +154,7 @@ impl Problem {
                 None => format!("{host} asked for fewer requests. Wait a few minutes"),
             },
             Self::Network { host } => format!("Cannot reach {host}. Check the network"),
-            Self::Other(text) => text.clone(),
+            Self::Refused(text) | Self::Other(text) => text.clone(),
         }
     }
 
@@ -183,7 +196,7 @@ impl Problem {
     pub fn lasts(&self) -> bool {
         !matches!(
             self,
-            Self::Network { .. } | Self::Other(_) | Self::RateLimit { .. }
+            Self::Network { .. } | Self::Other(_) | Self::Refused(_) | Self::RateLimit { .. }
         )
     }
 
@@ -202,6 +215,45 @@ impl Problem {
                 repo.kind.tool(),
                 text::line(&e)
             )),
+        }
+    }
+
+    /// Read the failure of a change. Only an answer of the service, or a
+    /// connection that never came about, proves that nothing happened.
+    pub(crate) fn of_change(output: &Output, repo: &Repo, variable: Option<String>) -> Broken {
+        let known = Self::of_output(output, repo, variable);
+        let said = output.stderr.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
+        let answer = serde_json::from_slice::<Value>(&output.stdout).ok();
+        let reason = answer.as_ref().map(refusal).unwrap_or_default();
+        let server = has(&["http 5", "internal server error", "bad gateway"]);
+        let refused = has(&["http 4"]) || !reason.is_empty() && !server;
+        match known {
+            Self::NotLoggedIn { .. }
+            | Self::SignOn { .. }
+            | Self::Scope { .. }
+            | Self::BadLogin { .. }
+            | Self::RateLimit { .. } => Broken::Refused(known),
+            _ if refused => Broken::Refused(Self::Refused(if reason.is_empty() {
+                text::line(&output.stderr)
+            } else {
+                format!("{} said: {reason}", repo.kind.name())
+            })),
+            Self::Network { .. }
+                if has(&[
+                    "dial tcp",
+                    "no such host",
+                    "error connecting to",
+                    "connection refused",
+                    "network is unreachable",
+                ]) =>
+            {
+                Broken::Refused(known)
+            }
+            Self::Network { .. } => Broken::Lost(known),
+            _ => Broken::Lost(Self::Network {
+                host: repo.host.clone(),
+            }),
         }
     }
 
@@ -303,6 +355,41 @@ impl Problem {
     }
 }
 
+/// The reasons in the body of a refusal. Both services nest them in several
+/// ways: a text, a list, or lists by field.
+fn refusal(answer: &Value) -> String {
+    fn gather(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => {
+                let text = text::line(text);
+                if !text.is_empty() && !found.contains(&text) {
+                    found.push(text);
+                }
+            }
+            Value::Array(all) => all.iter().for_each(|v| gather(v, found)),
+            Value::Object(map) => match map.get("message") {
+                Some(message) => gather(message, found),
+                None => map.values().for_each(|v| gather(v, found)),
+            },
+            _ => {}
+        }
+    }
+    let mut found = vec![];
+    let mut list = |path: &str| {
+        if let Some(value) = answer.pointer(path) {
+            gather(value, &mut found);
+        }
+    };
+    ["/message", "/errors", "/error", "/error_description"]
+        .iter()
+        .for_each(|p| list(p));
+    let mut text = found.join(". ");
+    if let Some((cut, _)) = text.char_indices().nth(400) {
+        text.truncate(cut);
+    }
+    text
+}
+
 /// The line that says what went wrong. glab puts warnings about its own
 /// settings and a heading before it, and wraps it.
 fn reason(stderr: &str) -> String {
@@ -357,6 +444,7 @@ mod tests {
             code: Some(code),
             stdout: vec![],
             stderr: stderr.into(),
+            cut: false,
         };
         let repo = Repo {
             kind,
